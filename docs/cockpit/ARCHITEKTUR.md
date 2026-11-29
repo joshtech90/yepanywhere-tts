@@ -651,7 +651,10 @@ Das Dokument selbst scrollt nie, auch nicht seitwaerts (19.10.2026):
 - Antworttext im Transcript (Markdown und Klartext) bricht lange Links und
   Pfade mit `overflow-wrap: anywhere` um. Ein einziger langer Link machte den
   Transcript am Handy breiter als den Bildschirm, sodass sich der ganze Verlauf
-  seitwaerts schieben liess. Codebloecke und Tabellen scrollen weiterhin in sich.
+  seitwaerts schieben liess. Tabellen beruecksichtigen bei der Spaltenbreite
+  ganze Woerter und richten Zellen oben aus. Sehr lange Links und Pfade in
+  Zellen koennen weiterhin umbrechen. Breite Tabellen und Codebloecke lassen
+  sich innerhalb der Antwort seitwaerts scrollen.
 
 ### Globale Codex-Update-Anzeige auf Cockpit-Routen
 

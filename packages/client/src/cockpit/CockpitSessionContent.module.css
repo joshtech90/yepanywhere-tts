@@ -90,12 +90,16 @@
   max-width: 100%;
   overflow-x: auto;
   border-collapse: collapse;
+  /* Emergency breaks must not shrink the table's intrinsic column widths. */
+  overflow-wrap: break-word;
 }
 
 .renderedMarkdown :where(th, td) {
+  max-width: min(75dvw, 48rem);
   padding: 0.45rem 0.6rem;
   border: 1px solid var(--cockpit-border);
   text-align: left;
+  vertical-align: top;
 }
 
 .thinking {
