@@ -125,6 +125,7 @@ export function createProvidersRoutes(deps: ProviderRouteDeps = {}): Hono {
     provider: AgentProvider,
     providerName: ProviderName,
     forceRefresh: boolean,
+    catalogCacheKey: string | undefined,
   ): Promise<ProviderInfoCacheValue> => {
     const [authStatus, models] = await Promise.all([
       provider.getAuthStatus(),
@@ -133,7 +134,7 @@ export function createProvidersRoutes(deps: ProviderRouteDeps = {}): Hono {
         : provider.getAvailableModels(),
     ]);
     return {
-      catalogCacheKey: provider.getModelCatalogCacheKey?.(),
+      catalogCacheKey,
       info: {
         name: provider.name,
         displayName: provider.displayName,
@@ -168,6 +169,7 @@ export function createProvidersRoutes(deps: ProviderRouteDeps = {}): Hono {
         additionalModelOptions: provider.getAdditionalModelOptions?.(),
         imageSizing: getProviderImageSizing(provider.name),
         supportsPermissionMode: provider.supportsPermissionMode,
+        supportsLaunchPermissionMode: provider.supportsLaunchPermissionMode,
         supportsThinkingToggle: provider.supportsThinkingToggle,
         supportsSlashCommands: provider.supportsSlashCommands,
         supportsSteering: provider.supportsSteering,
@@ -253,7 +255,12 @@ export function createProvidersRoutes(deps: ProviderRouteDeps = {}): Hono {
           key: providerName,
           sourceVersion,
           compute: () =>
-            readProviderInfo(provider, providerName, generation.forced),
+            readProviderInfo(
+              provider,
+              providerName,
+              generation.forced,
+              generation.catalogCacheKey,
+            ),
           isCurrent: (candidate) =>
             admission.current?.sourceVersion === candidate &&
             provider.getModelCatalogCacheKey?.() === generation.catalogCacheKey,

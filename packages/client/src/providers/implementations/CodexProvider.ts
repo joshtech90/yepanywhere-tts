@@ -43,10 +43,9 @@ export class CodexOssProvider implements Provider {
   };
 
   readonly metadata: ProviderMetadata = {
-    description:
-      "Codex with local models via Ollama. All operations visible through shell commands.",
+    description: "Codex with configured model services or local Ollama models.",
     limitations: [
-      "Requires Ollama running locally",
+      "Requires a configured model service or Ollama running locally",
       "Model quality varies",
       "More verbose output",
     ],

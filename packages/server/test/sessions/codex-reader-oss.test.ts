@@ -1468,6 +1468,26 @@ describe("CodexSessionReader - OSS Support", () => {
     expect(summary?.provider).toBe("codex-oss");
   });
 
+  it("identifies session as codex-oss when model_provider starts with ya_", async () => {
+    const sessionId = "oss-session-ya-neon";
+    await createSessionFile(sessionId, "ya_neon", "gemini-4-neon");
+
+    await expect(reader.getGatewayProviderKey(sessionId)).resolves.toBe(
+      "ya_neon",
+    );
+    const summary = await reader.getSessionSummary(
+      sessionId,
+      "test-project" as UrlProjectId,
+    );
+    expect(summary?.provider).toBe("codex-oss");
+
+    const session = await reader.getSession(
+      sessionId,
+      "test-project" as UrlProjectId,
+    );
+    expect(session?.data.provider).toBe("codex-oss");
+  });
+
   it("identifies session as codex when model_provider is openai", async () => {
     const sessionId = "openai-session-1";
     await createSessionFile(sessionId, "openai", "gpt-4o");
@@ -1636,6 +1656,41 @@ describe("CodexSessionReader - OSS Support", () => {
     expect(summary?.contextUsage?.contextWindow).toBe(258_000);
   });
 
+  it("surfaces cacheReadTokens and outputTokens from token_count in summary and full session", async () => {
+    const sessionId = "context-cache-and-output";
+    await createSessionFile(sessionId, "ya_neon", "gemini-4-neon", undefined, {
+      totalInputTokens: 240_000,
+      totalCachedInputTokens: 150_000,
+      lastInputTokens: 120_000,
+      lastCachedInputTokens: 96_000,
+      modelContextWindow: 320_000,
+    });
+
+    const summary = await reader.getSessionSummary(
+      sessionId,
+      "test-project" as UrlProjectId,
+    );
+    expect(summary?.contextUsage).toEqual({
+      inputTokens: 120_000,
+      percentage: 38,
+      contextWindow: 320_000,
+      cacheReadTokens: 96_000,
+      outputTokens: 5,
+    });
+
+    const full = await reader.getSession(
+      sessionId,
+      "test-project" as UrlProjectId,
+    );
+    expect(full?.summary.contextUsage).toEqual({
+      inputTokens: 120_000,
+      percentage: 38,
+      contextWindow: 320_000,
+      cacheReadTokens: 96_000,
+      outputTokens: 5,
+    });
+  });
+
   it("falls back to total_token_usage input_tokens when last_token_usage is absent", async () => {
     const sessionId = "context-total-fallback";
     await createSessionFile(sessionId, "openai", "gpt-5.3-codex", undefined, {
@@ -1649,8 +1704,17 @@ describe("CodexSessionReader - OSS Support", () => {
       "test-project" as UrlProjectId,
     );
 
-    expect(summary?.contextUsage?.inputTokens).toBe(85_000);
-    expect(summary?.contextUsage?.percentage).toBe(33);
+    const usage = {
+      inputTokens: 85_000,
+      percentage: 33,
+      contextWindow: 258_000,
+    };
+    expect(summary?.contextUsage).toEqual(usage);
+    const full = await reader.getSession(
+      sessionId,
+      "test-project" as UrlProjectId,
+    );
+    expect(full?.summary.contextUsage).toEqual(usage);
   });
 
   it("excludes developer messages from messageCount", async () => {

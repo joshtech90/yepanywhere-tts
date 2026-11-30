@@ -134,11 +134,10 @@ editor, so late metadata cannot replace an editor while input is underway.
   default entry is not hoisted: a read's authority to start a service is
   decided by comparing its id against the default, and the reads run
   concurrently, so position never affected anything but the picker.
-- A model id stays exactly as its service advertises it while only one service
-  offers it. When two do, both gain a `<serviceId>::<model>` prefix; `/` is
-  unusable as a separator because a vLLM server with no `--served-model-name`
-  advertises a Hugging Face repo id that already contains one. A launch always
-  reaches the owning service under the plain name that service knows.
+- A model id keeps its advertised name until it collides. Models with a shared
+  name gain a `<serviceId>::` prefix, and a literal name that matches a
+  generated id gains its own service prefix too. A launch sends the original
+  name to the owning service.
 - A CodexOSS session is bound to one endpoint when it launches, because each of
   its turns is a separate `codex exec`. The server process resolves the model
   against the catalog it holds, reading that catalog first when the model is
@@ -181,6 +180,8 @@ editor, so late metadata cannot replace an editor while input is underway.
   `capabilities.supports.reasoning_effort`, then from the model families YA
   knows, then from what the endpoint answered when asked. A model no source
   describes offers no effort control at all rather than a guessed one.
+  When a row advertises only `none`, Claude Gateway shows no effort control
+  unless the service configures named levels.
 - One resolution serves both transports. Claude Gateway and CodexOSS reach the
   same endpoint over different wires; a model offering effort through one offers
   it through the other, so both read the same four sources. Only what each wire
@@ -315,9 +316,56 @@ later turns; native UUID addressing and lifecycle behavior follow
   an endpoint added to the list is usually the reason CodexOSS is being turned
   on at all. Existing entries keep whatever was saved, and the single-gateway
   legacy paths still default to off.
-- With no such entry configured, CodexOSS keeps its existing behavior exactly:
-  `codex exec --oss --local-provider <ollama|lmstudio>`, with models enumerated
-  from `ollama list`.
+- CodexOSS passes `--skip-git-repo-check` on both first-turn `codex exec` and
+  subsequent `codex exec resume` invocations, so project directories without a
+  Git repository work.
+- The New Session form offers Workspace write (`default`) and Full access
+  (`bypassPermissions`) for CodexOSS when provider discovery advertises
+  `supportsLaunchPermissionMode: true`. Older servers omit this field, so the
+  form hides the choice and uses the configured launch mode. An explicit
+  Workspace write launch stays restricted even when the global default is Full
+  access. Cold resumes
+  inherit the saved launch mode, unless the resume request explicitly selects
+  a mode. A start request that omits the mode inherits the configured default.
+  A live resume with a different mode replaces an idle worker when allowed.
+  While a turn is active or the worker must be retained, the resume returns
+  a conflict before accepting the message.
+  After a server reload, the host reattaches a CodexOSS worker only when its
+  recorded launch mode matches the requested mode. When continuation permits
+  a fresh worker, the host replaces the incompatible worker. Otherwise the
+  request fails.
+- Persisted Codex rollouts whose `session_meta.model_provider` begins with
+  `ya_` are classified as `codex-oss` when read and resumed, including resume
+  requests without a provider. The recorded service remains the endpoint even
+  when multiple services list the same model. A missing or disabled recorded
+  service rejects the resume.
+- CodexOSS incorporates active `codexEnabled` gateway service settings (id, URL,
+  labels, window/model limits, effort levels, and `codexWireApi`) into its
+  model-catalog cache key so `/api/providers` invalidates on service edits.
+  When a model is missing, launch joins the in-flight catalog refresh or
+  requests one fresh read before falling back to the local provider.
+  Failed reads preserve the last launch routes and metadata for each service
+  whose endpoint and catalog settings are unchanged, including after relabeling.
+  A bound session keeps its native model name across catalog changes and
+  resumes unless the resume request explicitly selects a model. The rollout
+  supplies the native name when available. A saved launch can supply the
+  bound service and native name before a rollout exists. An explicit picker id
+  resolves through the bound service's catalog route before checking literal
+  names. A picker id qualified for the bound service can also resolve when
+  that service's catalog is unavailable.
+- When a gateway service omits explicit context window or effort configuration,
+  CodexOSS also accepts `capabilities.limits.max_context_window_tokens`,
+  `max_model_len`, `input_token_limit`, `context_window`, and
+  `context_length` for context windows, and `supported_reasoning_levels` or
+  `thinking_levels` alongside `capabilities.supports.reasoning_effort` for
+  advertised effort levels.
+- YA passes `-c model_context_window=<trunc>` on the first launch and on resume.
+  For an unrecognized model name, Codex CLI 0.172.0 may still record its
+  fallback window (for example, `258400`) in the rollout. YA uses the window
+  reported by the rollout for recorded context usage.
+- With no such entry configured, CodexOSS keeps its existing behavior:
+  `codex exec --oss --local-provider <ollama|lmstudio>` (with
+  `--skip-git-repo-check`), with models enumerated from `ollama list`.
 
 ## Compatibility
 

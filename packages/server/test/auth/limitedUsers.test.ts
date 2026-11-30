@@ -708,7 +708,10 @@ describe("limited-user launch policy", () => {
           lock: { ...alice.grants.lock, effort: "medium" },
         },
       };
-      const settings = sandboxed();
+      const settings: ModelSettings = {
+        ...sandboxed(),
+        requestedModelInherited: true,
+      };
       expect(
         applyLimitedResumePolicy(contextFor(withEffort), settings, {}),
       ).toEqual({
@@ -717,6 +720,7 @@ describe("limited-user launch policy", () => {
       });
       expect(settings.model).toBe("gpt-5");
       expect(settings.requestedModel).toBe("gpt-5");
+      expect(settings.requestedModelInherited).toBeUndefined();
       expect(settings.effort).toBe("medium");
     });
   });

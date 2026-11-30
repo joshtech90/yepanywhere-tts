@@ -1286,8 +1286,8 @@ export class Process {
   private _forceYaOrchestratedCompaction: boolean;
   readonly compactAtContextTokenLimit: number | undefined;
   readonly launchCompactPercentOverride: number | undefined;
-  /** Configured model endpoint the provider bound this session to at launch. */
   readonly gatewayServiceId: string | undefined;
+  readonly gatewayModelId: string | undefined;
 
   /** Deferred message queue — messages queued while agent is in-turn, auto-sent when turn ends */
   private deferredQueue: DeferredQueueEntry[] = [];
@@ -1335,9 +1335,10 @@ export class Process {
       options.sessionQueuePersistenceService;
     this.abortFn = options.abortFn ?? null;
     this.detachForServerReloadFn = options.detachForServerReloadFn ?? null;
-    this._permissionMode = applyStandingPermissionMode(options.permissionMode);
+    const { permissionMode: mode, provider } = options;
+    this._permissionMode = applyStandingPermissionMode(mode, provider);
     this._permissions = options.permissions;
-    this.provider = options.provider;
+    this.provider = provider;
     this.toolResultMediaMaterializer =
       options.toolResultMediaStore?.createMaterializer(
         {
@@ -1357,6 +1358,7 @@ export class Process {
     this.compactAtContextTokenLimit = options.compactAtContextTokenLimit;
     this.launchCompactPercentOverride = options.launchCompactPercentOverride;
     this.gatewayServiceId = options.gatewayServiceId;
+    this.gatewayModelId = options.gatewayModelId;
     this._serviceTier = options.serviceTier;
     this.executor = options.executor;
     this.sandboxEnforcement = options.sandboxEnforcement;
@@ -2895,12 +2897,9 @@ export class Process {
     return null;
   }
 
-  /**
-   * Update the standing permission mode for this process.
-   * Increments modeVersion, emits for multi-tab sync, and applies the selected
-   * approval policy to requests already waiting for user input.
-   */
+  /** Apply a live mode change to pending approvals and sync it across tabs. */
   setPermissionMode(requested: PermissionMode): void {
+    if (this.provider === "codex-oss") return;
     const mode = applyStandingPermissionMode(requested);
     this._permissionMode = mode;
     this._modeVersion++;
@@ -3850,11 +3849,12 @@ export class Process {
       this.applyTurnTimestamp(this.expandEmulatedSlashCommand(message)),
       composeAnchor,
     );
+    if (this.provider === "codex-oss")
+      return { ...prepared, mode: this._permissionMode };
     const mode = applyStandingPermissionMode(
       prepared.mode ?? this._permissionMode,
     );
-    // A standing bypass switched on after this process started still has to
-    // reach the approval bridge and the UI, not just this one message.
+    // Propagate a newly enabled standing bypass to the approval bridge and UI.
     if (mode !== this._permissionMode && prepared.mode === undefined) {
       this.setPermissionMode(mode);
     }

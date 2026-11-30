@@ -40,6 +40,7 @@ import { ClaudeSessionReader } from "./reader.js";
 import type { SummaryParserWorkerMode } from "./summary-parser-worker-protocol.js";
 import {
   type GetSessionSummaryOptions,
+  type RecoveredSessionLaunchSettings,
   type ISessionReader,
   type SessionReaderFactory,
   type SessionListSummary,
@@ -184,6 +185,49 @@ export async function resolveLegacySessionSource(
       }
     : source;
   return { source: selected, nativeSessionId, ...(native ? { native } : {}) };
+}
+
+/** A recorded cloud Codex provider may be stale for an explicit gateway rollout. */
+export async function correctCodexGatewayProvider(
+  provider: ProviderName,
+  source: ResolvedSessionSource | null | undefined,
+): Promise<ProviderName> {
+  if (provider !== "codex" || !source?.source.reader.getGatewayProviderKey)
+    return provider;
+  const key = await source.source.reader.getGatewayProviderKey(
+    source.nativeSessionId,
+  );
+  return key ? "codex-oss" : provider;
+}
+
+export async function recoverCodexResumeSettings(
+  project: Project,
+  sessionId: string,
+  deps: ProviderResolutionDeps,
+  provider: ProviderName | undefined,
+): Promise<RecoveredSessionLaunchSettings | null | undefined> {
+  const bound = boundSessionSource(project, sessionId, deps);
+  if (bound === null) return undefined;
+  const recoveryProvider =
+    bound?.source.provider ?? provider ?? project.provider;
+  if (recoveryProvider !== "codex" && recoveryProvider !== "codex-oss")
+    return undefined;
+  const candidate = bound
+    ? undefined
+    : getSessionSourceForProvider(project, deps, recoveryProvider);
+  const source =
+    bound ??
+    (candidate &&
+      (await resolveLegacySessionSource(candidate, sessionId, project, deps)));
+  if (!source) return undefined;
+  const { reader } = source.source;
+  const gatewayProviderKey = await reader.getGatewayProviderKey?.(
+    source.nativeSessionId,
+  );
+  const settings = await reader.getRecoveredLaunchSettings?.(
+    source.nativeSessionId,
+  );
+  return gatewayProviderKey ? { ...settings, gatewayProviderKey } : settings;
 }
 
 /** A public lookup either resolves its exact stored source or stays legacy. */

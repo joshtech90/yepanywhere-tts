@@ -223,6 +223,7 @@ export interface LoadedSession {
  * the complete server-owned launch-settings snapshot.
  */
 export interface RecoveredSessionLaunchSettings {
+  gatewayProviderKey?: string;
   permissionMode?: PermissionMode;
   requestedModel?: string;
   serviceTier?: string;
@@ -313,6 +314,8 @@ export interface ISessionReader {
    * session. Reading is side-effect free; successful process launch owns the
    * later metadata write.
    */
+  /** The explicit gateway provider in a qualified Codex rollout header. */
+  getGatewayProviderKey?(sessionId: string): Promise<string | undefined>;
   getRecoveredLaunchSettings?(
     sessionId: string,
   ): Promise<RecoveredSessionLaunchSettings | null>;

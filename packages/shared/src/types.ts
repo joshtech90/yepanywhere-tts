@@ -522,6 +522,8 @@ export interface ProviderInfo extends ProviderDescriptor {
   imageSizing?: ProviderImageSizing;
   /** Whether this provider supports permission modes (default: true for backward compat) */
   supportsPermissionMode?: boolean;
+  /** Whether the server supports selecting a permission mode at launch only. */
+  supportsLaunchPermissionMode?: boolean;
   /** Whether this provider supports extended thinking toggle (default: true for backward compat) */
   supportsThinkingToggle?: boolean;
   /** Whether this provider supports slash commands (default: false) */

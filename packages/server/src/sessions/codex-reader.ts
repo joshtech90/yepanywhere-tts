@@ -123,6 +123,8 @@ import {
   iterateCodexRolloutLineageEntries,
   readCodexRolloutLineageEntries,
   readCodexSessionMeta,
+  codexGatewayProviderKey,
+  codexRolloutProvider,
   resolveCodexRolloutLineage,
 } from "./codex-rollout-lineage.js";
 import {
@@ -140,6 +142,7 @@ import {
 import {
   type CodexSummaryContextCandidate,
   codexContextUsageFromCandidate,
+  codexSummaryContextCandidateFromTokenCount,
   extractCodexContextUsage,
 } from "./codex-context-usage.js";
 import { SummaryParserClient } from "./summary-parser-worker-client.js";
@@ -2226,6 +2229,15 @@ export class CodexSessionReader implements ISessionReader {
     return [...sessionsById.values()];
   }
 
+  async getGatewayProviderKey(sessionId: string): Promise<string | undefined> {
+    const file = await this.findSessionFile(sessionId);
+    if (!file) return undefined;
+    const { payload } = await readCodexSessionMeta(file.filePath);
+    return payload.id === sessionId
+      ? codexGatewayProviderKey(payload.model_provider)
+      : undefined;
+  }
+
   async getSessionFilePath(sessionId: string): Promise<string | null> {
     const sessionFile = await this.findSessionFile(sessionId);
     return sessionFile?.filePath ?? null;
@@ -3082,16 +3094,11 @@ export class CodexSessionReader implements ISessionReader {
       }
 
       if (entry.payload.type === "token_count") {
-        const info = entry.payload.info;
-        const usage = info?.last_token_usage ?? info?.total_token_usage;
-        const inputTokens = usage?.input_tokens ?? 0;
-        if (inputTokens > 0) {
-          state.contextCandidate = {
-            inputTokens,
-            ...(info?.model_context_window && info.model_context_window > 0
-              ? { contextWindow: info.model_context_window }
-              : {}),
-          };
+        const candidate = codexSummaryContextCandidateFromTokenCount(
+          entry.payload.info,
+        );
+        if (candidate) {
+          state.contextCandidate = candidate;
         }
       }
       return;
@@ -3151,7 +3158,7 @@ export class CodexSessionReader implements ISessionReader {
     if (messageCount === 0) return null;
 
     const model = state.model;
-    const provider = this.determineProvider(metaEntry, model);
+    const provider = codexRolloutProvider(metaEntry, model);
     const contextUsage = codexContextUsageFromCandidate(
       state.contextCandidate,
       model,
@@ -3218,7 +3225,7 @@ export class CodexSessionReader implements ISessionReader {
     const { title, fullTitle } = this.extractTitle(entries);
     const messageCount = this.countMessages(entries);
     const model = this.extractModel(entries);
-    const provider = this.determineProvider(metaEntry, model);
+    const provider = codexRolloutProvider(metaEntry, model);
     const turnContext = this.extractTurnContext(entries);
     const contextUsage = extractCodexContextUsage(entries, model, provider);
     const forkedFromSessionId =
@@ -3557,51 +3564,6 @@ export class CodexSessionReader implements ISessionReader {
   /**
    * Determine provider based on session metadata or model.
    */
-  private determineProvider(
-    metaEntry: CodexSessionMetaEntry,
-    model?: string,
-  ): "codex" | "codex-oss" {
-    // Check explicit provider field if available
-    if (metaEntry.payload.model_provider) {
-      const provider = metaEntry.payload.model_provider.toLowerCase();
-      if (
-        provider === "ollama" ||
-        provider === "lmstudio" ||
-        provider === "local"
-      ) {
-        return "codex-oss";
-      }
-      if (provider === "openai" || provider === "azure") {
-        return "codex";
-      }
-    }
-
-    // fallback: check model name for known local models if provider not set
-    if (model) {
-      const lowerModel = model.toLowerCase();
-      // Heuristic: models starting with "gpt-" or "o1-" are usually OpenAI
-      if (lowerModel.startsWith("gpt-") || lowerModel.startsWith("o1-")) {
-        return "codex";
-      }
-      // Heuristic: other models often implying local usage (llama, mistral, qwen, etc)
-      // or if we just default to everything else being oss?
-      // For safety, let's just stick to specific local keywords for now to avoid false positives.
-      if (
-        lowerModel.includes("llama") ||
-        lowerModel.includes("mistral") ||
-        lowerModel.includes("qwen") ||
-        lowerModel.includes("gemma") ||
-        lowerModel.includes("deepseek") ||
-        lowerModel.includes("phi")
-      ) {
-        return "codex-oss";
-      }
-    }
-
-    // Default to codex if we can't be sure
-    return "codex";
-  }
-
   /**
    * Helper to determine provider from a list of entries.
    */
@@ -3615,7 +3577,7 @@ export class CodexSessionReader implements ISessionReader {
     if (!metaEntry) return "codex";
 
     const model = this.extractModel(entries);
-    return this.determineProvider(metaEntry, model);
+    return codexRolloutProvider(metaEntry, model);
   }
 }
 

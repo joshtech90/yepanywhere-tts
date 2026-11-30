@@ -16,29 +16,23 @@ import { nativeStorageScope } from "./native-storage-scope.js";
 import { type ChildProcess, exec, spawn } from "node:child_process";
 import { realpath } from "node:fs/promises";
 import { homedir, userInfo } from "node:os";
-import { isAbsolute, join, relative, resolve, sep } from "node:path";
+import { join, resolve } from "node:path";
 import { promisify } from "node:util";
 import { iterateJsonlRecords } from "@yep-anywhere/shared/jsonl";
 import {
-  DEFAULT_GATEWAY_SERVICE_MODEL_LIMIT,
-  advertisedGatewayEffortLevels,
   codexProviderKey,
-  gatewayModelEffort,
-  gatewayServiceDisplayName,
-  nearestGatewayEffortLevel,
-  parseGatewayModelId,
-  qualifiedGatewayModelId,
   tomlString,
-  unionModelCatalogs,
-  fromUrlProjectId,
-  parseNativeSessionId,
-  type EffortLevel,
-  type GatewayEndpointEffortProbe,
-  type GatewayModelEffort,
   type GatewayService,
-  type ModelCatalogRoute,
   type ModelInfo,
 } from "@yep-anywhere/shared";
+import {
+  type CodexOssGatewayRoute,
+  CodexOssGatewayCatalog,
+  CodexOssGatewayBindingError,
+  buildCodexOssModelArgs,
+  buildCodexOssServiceLaunchArgs,
+  codexOssModelCatalogCacheKey,
+} from "./codex-oss-gateway-catalog.js";
 import {
   type CodexToolCallContext,
   normalizeCodexCommandExecutionOutput,
@@ -50,10 +44,9 @@ import {
   type ProviderInstallationCoordinator,
   providerInstallationCoordinator,
 } from "../../services/ProviderInstallationCoordinator.js";
-import { probeServiceEffort } from "../../services/GatewayEffortProbe.js";
+import { codexOssResumeBinding } from "./codex-oss-resume.js";
 import { codexCli } from "../cli-installation-runtime.js";
 import { MessageQueue, type QueuedSDKUserMessage } from "../messageQueue.js";
-import { readFirstLine } from "../../utils/jsonl.js";
 import type { SDKMessage } from "../types.js";
 import { stripYaControlPlaneCredentials } from "./env-filter.js";
 import type {
@@ -62,15 +55,14 @@ import type {
   AuthStatus,
   StartSessionOptions,
 } from "./types.js";
-import {
-  assertProviderForkSource,
-  inactiveProviderSessionOptionsResult,
-} from "./types.js";
+import { inactiveProviderSessionOptionsResult } from "./types.js";
 
 const log = getLogger().child({ component: "codex-oss-provider" });
 
 /** Where a chosen model lives: a configured endpoint, or Ollama when absent. */
-type CodexModelRoute = ModelCatalogRoute<string | undefined>;
+type CodexModelRoute = Omit<CodexOssGatewayRoute, "serviceId"> & {
+  serviceId?: string;
+};
 const execAsync = promisify(exec);
 
 /**
@@ -211,6 +203,7 @@ export class CodexOSSProvider implements AgentProvider {
   readonly name = "codex-oss" as const;
   readonly displayName = "CodexOSS";
   readonly supportsPermissionMode = false;
+  readonly supportsLaunchPermissionMode = true;
   /**
    * A configured endpoint's model can carry thinking effort, so the control
    * exists at the provider level and each model decides whether it appears.
@@ -224,16 +217,11 @@ export class CodexOSSProvider implements AgentProvider {
 
   private codexPath?: string;
   private getServices: () => readonly GatewayService[] = () => [];
-  private modelRoutes = new Map<string, CodexModelRoute>();
-  /**
-   * What each service-qualified model offered when its catalog was last read.
-   *
-   * A launch cannot re-derive this: the per-model and per-endpoint sources live
-   * in the catalog response, so resolving from configuration alone at launch
-   * time would drop a selected effort for exactly the models whose levels came
-   * from the endpoint rather than from the settings form.
-   */
-  private modelEfforts = new Map<string, GatewayModelEffort>();
+  private readonly catalog = new CodexOssGatewayCatalog(
+    () => this.getModelCatalogCacheKey(),
+    () => this.codexServices(),
+    () => this.getOllamaModels(),
+  );
   private readonly installationCoordinator: ProviderInstallationCoordinator;
   private readonly localProvider: "ollama" | "lmstudio";
   private readonly timeout: number;
@@ -251,7 +239,10 @@ export class CodexOSSProvider implements AgentProvider {
   }
 
   getModelCatalogCacheKey(): string {
-    return codexCli.catalogKey(this.installationCoordinator);
+    return codexOssModelCatalogCacheKey(
+      codexCli.catalogKey(this.installationCoordinator),
+      this.codexServices(),
+    );
   }
 
   /**
@@ -338,297 +329,71 @@ export class CodexOSSProvider implements AgentProvider {
    * `unionModelCatalogs` owns how colliding ids are qualified, so a CodexOSS
    * launch and a Claude Gateway launch name their source the same way.
    */
-  async getAvailableModels(): Promise<ModelInfo[]> {
-    const services = this.codexServices();
-    const perSource = await Promise.all([
-      ...services.map(async (service) => ({
-        serviceId: service.id,
-        models: await this.readServiceModels(service),
-      })),
-      ...(services.length === 0
-        ? [
-            {
-              serviceId: undefined,
-              models: await this.getOllamaModels(),
-            },
-          ]
-        : []),
-    ]);
-
-    const read = perSource.filter(
-      (
-        source,
-      ): source is { serviceId: string | undefined; models: ModelInfo[] } =>
-        source.models !== undefined,
-    );
-    const { models, routes } = unionModelCatalogs(read);
-
-    // An endpoint that could not be read this time keeps its last good routes,
-    // as it does for Claude Gateway: a slow or restarting server must not send
-    // a live session's next turn to the local provider, or leave it counted
-    // against no endpoint so auto-stop kills the one it is using. Only a
-    // successful read publishes a change.
-    const refreshed = new Set(read.map((source) => source.serviceId));
-    for (const [exposedId, route] of this.modelRoutes) {
-      if (
-        route.serviceId !== undefined &&
-        !refreshed.has(route.serviceId) &&
-        services.some((service) => service.id === route.serviceId) &&
-        !routes.has(exposedId)
-      ) {
-        routes.set(exposedId, route);
-      }
-    }
-    this.modelRoutes = routes;
-    return models;
+  getAvailableModels(options?: {
+    forceRefresh?: boolean;
+  }): Promise<ModelInfo[]> {
+    return this.catalog.getModels(options?.forceRefresh);
   }
 
-  /**
-   * Read one endpoint's OpenAI-compatible catalog, or undefined when it cannot
-   * be read now. An empty list is a real answer: the endpoint serves nothing.
-   */
-  private async readServiceModels(
-    service: GatewayService,
-  ): Promise<ModelInfo[] | undefined> {
-    try {
-      const response = await fetch(`${service.url}/v1/models`, {
-        signal: AbortSignal.timeout(5000),
-      });
-      if (!response.ok) return undefined;
-      const payload = (await response.json()) as {
-        data?: {
-          id?: unknown;
-          max_model_len?: unknown;
-          /** copilot-api states a model's reasoning support here. */
-          capabilities?: { supports?: { reasoning_effort?: unknown } };
-        }[];
-      };
-      if (!Array.isArray(payload.data)) return undefined;
-      // The same sources Claude Gateway resolves from. A model reached over
-      // the Responses API offers the same thinking effort it offers over the
-      // Anthropic wire; only "none" differs, and that is expressed below.
-      const probed = await probeServiceEffort(service, service.url, payload);
-      const limit = service.maxModels ?? DEFAULT_GATEWAY_SERVICE_MODEL_LIMIT;
-      const models: ModelInfo[] = [];
-      for (const row of payload.data) {
-        if (models.length >= limit) break;
-        const id = typeof row?.id === "string" ? row.id.trim() : "";
-        if (!id) continue;
-        const contextWindow =
-          service.contextWindowTokens ??
-          (typeof row.max_model_len === "number" && row.max_model_len > 0
-            ? row.max_model_len
-            : undefined);
-        const modelProbe = probed.get(id);
-        const effort = this.serviceModelEffort(service, id, {
-          advertisedLevels: advertisedGatewayEffortLevels(row),
-          ...(modelProbe ? { probed: modelProbe } : {}),
-        });
-        models.push({
-          id,
-          name: id,
-          ...(contextWindow === undefined ? {} : { contextWindow }),
-          ...(effort
-            ? {
-                supportsEffort: true,
-                supportedEffortLevels: effort.levels,
-                // Codex reaches these endpoints over the Responses API, whose
-                // `reasoning.effort` does carry "none", so a model that can
-                // stop thinking can say so here — unlike the Anthropic wire
-                // Claude Gateway speaks.
-                supportedReasoningEfforts: [
-                  ...(effort.noThinking ? [{ reasoningEffort: "none" }] : []),
-                  ...effort.levels.map((reasoningEffort) => ({
-                    reasoningEffort,
-                  })),
-                ],
-                ...(effort.defaultLevel
-                  ? {
-                      defaultEffortLevel: effort.defaultLevel,
-                      defaultReasoningEffort: effort.defaultLevel,
-                    }
-                  : {}),
-                supportsAdaptiveThinking: true,
-              }
-            : {
-                // Nothing describes this model's reasoning, so it offers no
-                // thinking control rather than a guessed one. Said explicitly
-                // because the client's default for an unstated model is to
-                // offer the control.
-                supportsEffort: false,
-                supportsAdaptiveThinking: false,
-              }),
-        });
-        const effortKey = qualifiedGatewayModelId(service.id, id);
-        // Overwritten rather than rebuilt per read, so a launch racing a
-        // refresh still finds the previous answer. A model that stopped
-        // offering effort is removed, or a narrowed configuration would leave
-        // a launch snapping onto levels no longer offered.
-        if (effort) this.modelEfforts.set(effortKey, effort);
-        else this.modelEfforts.delete(effortKey);
-      }
-      return models;
-    } catch (error) {
-      log.debug(
-        { error, serviceId: service.id, url: service.url },
-        "Failed to read CodexOSS service models",
-      );
-      return undefined;
-    }
+  resolveServiceForModel(model: string | undefined) {
+    return this.catalog.resolveRoute(model) ?? undefined;
   }
 
-  /**
-   * Which configured endpoint a launch with this model would use now.
-   *
-   * Public so that auto-stop can attribute a live CodexOSS process that carries
-   * no launch-bound endpoint — `gatewayServiceUsage` asks this the way it asks
-   * `ClaudeGatewayProvider.resolveServiceForModel`. Nothing comes back for a
-   * model no configured endpoint serves, which is the honest answer: that
-   * launch went to the local provider and holds no service open.
-   */
-  resolveServiceForModel(
-    model: string | undefined,
-  ): { serviceId: string; modelId: string } | undefined {
-    const route = this.resolveModelRoute(model);
-    const service = this.serviceById(route.serviceId);
-    return service
-      ? { serviceId: service.id, modelId: route.modelId }
-      : undefined;
-  }
-
-  /**
-   * The endpoint a launch of this model is bound to for the session's life.
-   *
-   * Every turn of a CodexOSS session is a separate `codex exec`, so a route
-   * looked up per turn would follow whatever the latest catalog read said. It
-   * is decided here once instead, reading the catalog first when this process
-   * has not seen the model: nothing has read it yet after a server restart,
-   * and a provider-host worker never reads it at all.
-   */
   async resolveLaunchGatewayRoute(
     model: string | undefined,
-  ): Promise<ModelCatalogRoute | null> {
-    if (
-      model &&
-      this.codexServices().length > 0 &&
-      !this.modelRoutes.has(model) &&
-      !this.qualifiedModelRoute(model)
-    ) {
-      await this.getAvailableModels();
+    options?: StartSessionOptions,
+  ): Promise<CodexOssGatewayRoute | null> {
+    const binding = options ? await codexOssResumeBinding(options) : {};
+    return this.resolveBoundGatewayRoute(model, {
+      ...binding,
+      gatewayModelIsNative: options?.gatewayModelIsNative,
+    });
+  }
+
+  private async resolveBoundGatewayRoute(
+    model: string | undefined,
+    binding: Pick<
+      StartSessionOptions,
+      "gatewayServiceId" | "gatewayProviderKey" | "gatewayModelIsNative"
+    >,
+  ): Promise<CodexOssGatewayRoute | null> {
+    for (;;) {
+      const generation = this.getModelCatalogCacheKey();
+      const boundService = this.boundGatewayService(binding);
+      const route = await this.catalog.resolveLaunchRoute(
+        model,
+        boundService,
+        binding.gatewayModelIsNative,
+      );
+      if (generation === this.getModelCatalogCacheKey()) return route;
     }
-    return this.resolveServiceForModel(model) ?? null;
   }
 
-  /** Which configured endpoint serves a model, if any. */
-  private resolveModelRoute(model: string | undefined): CodexModelRoute {
-    if (!model) return { serviceId: undefined, modelId: model ?? "" };
-    const known = this.modelRoutes.get(model);
-    if (known) return known;
-    return (
-      this.qualifiedModelRoute(model) ?? {
-        serviceId: undefined,
-        modelId: model,
-      }
+  private boundGatewayService({
+    gatewayServiceId,
+    gatewayProviderKey,
+  }: Pick<StartSessionOptions, "gatewayServiceId" | "gatewayProviderKey">):
+    | GatewayService
+    | undefined {
+    if (!gatewayServiceId && !gatewayProviderKey) return undefined;
+    const matches = this.codexServices().filter(
+      (service) =>
+        (!gatewayServiceId || service.id === gatewayServiceId) &&
+        (!gatewayProviderKey ||
+          codexProviderKey(service) === gatewayProviderKey),
     );
-  }
-
-  /** A `<serviceId>::<model>` id naming a configured endpoint. */
-  private qualifiedModelRoute(model: string): ModelCatalogRoute | null {
-    return parseGatewayModelId(model, (serviceId) =>
-      this.codexServices().some((service) => service.id === serviceId),
-    );
+    if (matches.length !== 1) {
+      throw new CodexOssGatewayBindingError(
+        `CodexOSS session is bound to gateway service ${gatewayServiceId ?? gatewayProviderKey}, which is missing, disabled for Codex OSS, or no longer matches the rollout`,
+      );
+    }
+    return matches[0];
   }
 
   private serviceById(serviceId: string | undefined) {
     return serviceId
       ? this.codexServices().find((service) => service.id === serviceId)
       : undefined;
-  }
-
-  /**
-   * What one of a service's models offers by way of thinking effort.
-   *
-   * `catalog` carries the per-model and per-endpoint sources, which are only
-   * available while a catalog is being read. A launch resolving effort for an
-   * already-chosen model passes none and gets the configured levels or the
-   * built-in family — enough to place the selected level, since a launch never
-   * needs to decide which levels to offer.
-   */
-  private serviceModelEffort(
-    service: GatewayService,
-    modelId: string,
-    catalog: {
-      advertisedLevels?: readonly EffortLevel[];
-      probed?: GatewayEndpointEffortProbe;
-    } = {},
-  ): GatewayModelEffort | undefined {
-    return gatewayModelEffort({
-      modelId,
-      ...(service.effortLevels === undefined
-        ? {}
-        : { configuredLevels: service.effortLevels }),
-      ...(service.defaultEffortLevel === undefined
-        ? {}
-        : { configuredDefaultLevel: service.defaultEffortLevel }),
-      ...(catalog.advertisedLevels?.length
-        ? { advertisedLevels: catalog.advertisedLevels }
-        : {}),
-      ...(catalog.probed ? { probed: catalog.probed } : {}),
-    });
-  }
-
-  /**
-   * The config override that carries the selected effort to the endpoint.
-   *
-   * Codex turns `model_reasoning_effort` into the Responses API's
-   * `reasoning.effort`, which an OpenAI-compatible server passes to the model's
-   * own chat encoder. Nothing is sent when no effort was selected, so a vanilla
-   * turn keeps whatever the endpoint does by default; an unlisted level snaps
-   * down to a listed one rather than asking for thinking the model has no
-   * distinct behavior for.
-   */
-  private reasoningEffortArgs(
-    options: StartSessionOptions,
-    route: CodexModelRoute,
-  ): string[] {
-    const service = this.serviceById(route.serviceId);
-    if (!service) return [];
-    const effort =
-      this.modelEfforts.get(
-        qualifiedGatewayModelId(service.id, route.modelId),
-      ) ?? this.serviceModelEffort(service, route.modelId);
-    if (!effort) return [];
-    if (options.thinking?.type === "disabled") {
-      const level = effort.noThinking ? "none" : effort.levels[0];
-      return level ? ["-c", `model_reasoning_effort=${tomlString(level)}`] : [];
-    }
-    if (!options.effort) return [];
-    const level = nearestGatewayEffortLevel(effort, options.effort);
-    return level ? ["-c", `model_reasoning_effort=${tomlString(level)}`] : [];
-  }
-
-  /**
-   * Codex config overrides that point a launch at a configured endpoint.
-   *
-   * These are command-line overrides rather than edits to the user's
-   * `~/.codex/config.toml`: YA never rewrites a CLI's own settings files.
-   *
-   * Each value is a TOML string, so a display name carrying a quote or a
-   * backslash reaches Codex as the name the user typed instead of breaking
-   * the override.
-   */
-  private serviceLaunchArgs(service: GatewayService): string[] {
-    const key = codexProviderKey(service);
-    return [
-      "-c",
-      `model_providers.${key}.name=${tomlString(gatewayServiceDisplayName(service))}`,
-      "-c",
-      `model_providers.${key}.base_url=${tomlString(`${service.url}/v1`)}`,
-      "-c",
-      `model_providers.${key}.wire_api=${tomlString(service.codexWireApi)}`,
-      "-c",
-      `model_provider=${tomlString(key)}`,
-    ];
   }
 
   private async getOllamaModels(): Promise<ModelInfo[]> {
@@ -705,69 +470,7 @@ export class CodexOSSProvider implements AgentProvider {
   }
 
   async startSession(options: StartSessionOptions): Promise<AgentSession> {
-    const source = options.nativeResumeSource;
-    if (source) {
-      if (
-        !options.resumeSessionId ||
-        !source.filePath ||
-        options.executor ||
-        options.sessionSandbox
-      )
-        throw new Error(
-          "Codex OSS scoped continuation requires its local native source",
-        );
-      assertProviderForkSource(
-        {
-          nativeSessionId: parseNativeSessionId(options.resumeSessionId),
-          nativeSource: source,
-        },
-        this.name,
-      );
-      // UUIDs select thread/resume directly in pinned Codex. A name can miss
-      // lookup and fall back to thread/start; it cannot address a scoped owner.
-      if (
-        !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(
-          options.resumeSessionId,
-        )
-      )
-        throw new Error("Codex OSS scoped continuation requires a native UUID");
-      const home =
-        process.env.CODEX_HOME ||
-        join(
-          process.platform === "win32" ? userInfo().homedir : homedir(),
-          ".codex",
-        );
-      if (!isAbsolute(home))
-        throw new Error(
-          "Codex OSS scoped continuation requires an absolute native home",
-        );
-      const scope = await realpath(join(home, "sessions"));
-      const file = await realpath(source.filePath);
-      const path = relative(scope, file);
-      if (
-        scope !== source.native.storageScope ||
-        !path ||
-        path === ".." ||
-        path.startsWith(".." + sep) ||
-        isAbsolute(path)
-      )
-        throw new Error(
-          "Codex OSS continuation is outside the launch session store",
-        );
-      const line = await readFirstLine(file, 1024 * 1024);
-      const header = line ? JSON.parse(line) : null;
-      if (
-        header?.type !== "session_meta" ||
-        header.payload?.id !== source.native.id ||
-        typeof header.payload.cwd !== "string" ||
-        !isAbsolute(header.payload.cwd) ||
-        (await realpath(header.payload.cwd)) !==
-          (await realpath(fromUrlProjectId(source.projectId)))
-      )
-        throw new Error(
-          "Codex OSS continuation header does not match its native source",
-        );
-    }
+    const catalogKey = this.getModelCatalogCacheKey();
     const gatewayRoute = await this.launchGatewayRoute(options);
     const installationLease =
       await this.installationCoordinator.acquireRuntimeLease(
@@ -787,6 +490,7 @@ export class CodexOSSProvider implements AgentProvider {
     const sessionIterator = this.runSession(
       options,
       gatewayRoute,
+      catalogKey,
       input,
       abortController.signal,
       runtime,
@@ -820,7 +524,12 @@ export class CodexOSSProvider implements AgentProvider {
         await runtime.exit;
         await installationLease.release();
       },
-      ...(gatewayRoute ? { gatewayServiceId: gatewayRoute.serviceId } : {}),
+      ...(gatewayRoute
+        ? {
+            gatewayServiceId: gatewayRoute.serviceId,
+            gatewayModelId: gatewayRoute.modelId,
+          }
+        : {}),
       setSessionOptions: async (requested) =>
         inactiveProviderSessionOptionsResult(
           requested,
@@ -836,12 +545,26 @@ export class CodexOSSProvider implements AgentProvider {
    * The route a launch was handed by the server process, else the one this
    * process resolves now. Either way it is decided once, for every turn.
    */
-  private launchGatewayRoute(
+  private async launchGatewayRoute(
     options: StartSessionOptions,
-  ): Promise<ModelCatalogRoute | null> {
-    return options.gatewayRoute !== undefined
-      ? Promise.resolve(options.gatewayRoute)
-      : this.resolveLaunchGatewayRoute(options.model);
+  ): Promise<CodexOssGatewayRoute | null> {
+    if (options.gatewayRoute === undefined) {
+      return this.resolveLaunchGatewayRoute(options.model, options);
+    }
+    const bound = this.boundGatewayService(
+      await codexOssResumeBinding(options),
+    );
+    if (bound && bound.id !== options.gatewayRoute?.serviceId) {
+      throw new CodexOssGatewayBindingError(
+        `CodexOSS launch route does not match the session's bound service ${bound.id}`,
+      );
+    }
+    if (options.gatewayRoute) {
+      this.boundGatewayService({
+        gatewayServiceId: options.gatewayRoute.serviceId,
+      });
+    }
+    return options.gatewayRoute;
   }
 
   /**
@@ -858,7 +581,8 @@ export class CodexOSSProvider implements AgentProvider {
    */
   private async *runSession(
     options: StartSessionOptions,
-    gatewayRoute: ModelCatalogRoute | null,
+    gatewayRoute: CodexOssGatewayRoute | null,
+    catalogKey: string,
     input: AsyncIterable<QueuedSDKUserMessage>,
     signal: AbortSignal,
     runtime: { process?: ChildProcess; exit: Promise<number | null> },
@@ -873,8 +597,7 @@ export class CodexOSSProvider implements AgentProvider {
       } as SDKMessage;
       return;
     }
-    const route: CodexModelRoute = gatewayRoute ?? {
-      serviceId: undefined,
+    let route: CodexModelRoute = gatewayRoute ?? {
       modelId: options.model ?? "",
     };
 
@@ -933,15 +656,28 @@ export class CodexOSSProvider implements AgentProvider {
 
       // Build CLI arguments - use resume for subsequent turns
       const isFirstTurn = turnNumber === 1 && !options.resumeSessionId;
-      if (route.serviceId !== undefined && !this.serviceById(route.serviceId)) {
-        // The endpoint this session is bound to was removed or stopped offering
-        // CodexOSS. Its turns must not quietly move to the local provider.
-        yield {
-          type: "error",
-          session_id: currentSessionId,
-          error: `CodexOSS endpoint ${route.serviceId} is no longer configured`,
-        } as SDKMessage;
-        return;
+      if (route.serviceId && catalogKey !== this.getModelCatalogCacheKey()) {
+        try {
+          const serviceId = route.serviceId;
+          do {
+            catalogKey = this.getModelCatalogCacheKey();
+            route = (await this.resolveBoundGatewayRoute(route.modelId, {
+              gatewayServiceId: serviceId,
+              gatewayModelIsNative: true,
+            }))!;
+          } while (
+            catalogKey !== this.getModelCatalogCacheKey() &&
+            !signal.aborted
+          );
+        } catch (error) {
+          yield {
+            type: "error",
+            session_id: currentSessionId,
+            error: error instanceof Error ? error.message : String(error),
+          } as SDKMessage;
+          return;
+        }
+        if (signal.aborted) break;
       }
       const args = isFirstTurn
         ? this.buildFirstTurnArgs(options, route)
@@ -1192,13 +928,25 @@ export class CodexOSSProvider implements AgentProvider {
     const args: string[] = service
       ? // A configured endpoint replaces `--oss`, which only ever meant
         // "whichever local provider Codex is configured for".
-        ["exec", ...this.serviceLaunchArgs(service), "--json"]
-      : ["exec", "--oss", "--local-provider", this.localProvider, "--json"];
+        [
+          "exec",
+          ...buildCodexOssServiceLaunchArgs(service),
+          "--json",
+          "--skip-git-repo-check",
+        ]
+      : [
+          "exec",
+          "--oss",
+          "--local-provider",
+          this.localProvider,
+          "--json",
+          "--skip-git-repo-check",
+        ];
 
-    if (options.model) {
+    if (route.modelId) {
       args.push("--model", route.modelId);
     }
-    args.push(...this.reasoningEffortArgs(options, route));
+    args.push(...buildCodexOssModelArgs(options, service, route));
 
     args.push(...this.sandboxArgs(options));
 
@@ -1237,15 +985,16 @@ export class CodexOSSProvider implements AgentProvider {
       sessionId,
       prompt,
       "--json",
+      "--skip-git-repo-check",
       ...(service
-        ? this.serviceLaunchArgs(service)
+        ? buildCodexOssServiceLaunchArgs(service)
         : ["-c", `model_provider=${tomlString(this.localProvider)}`]),
     ];
 
-    if (options.model) {
+    if (route.modelId) {
       args.push("-c", `model=${tomlString(route.modelId)}`);
     }
-    args.push(...this.reasoningEffortArgs(options, route));
+    args.push(...buildCodexOssModelArgs(options, service, route));
 
     return args;
   }

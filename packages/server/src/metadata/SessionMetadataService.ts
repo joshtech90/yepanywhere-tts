@@ -966,6 +966,8 @@ export class SessionMetadataService {
       existing &&
       existing.permissionMode === value.permissionMode &&
       existing.requestedModel === value.requestedModel &&
+      existing.gatewayServiceId === value.gatewayServiceId &&
+      existing.gatewayModelId === value.gatewayModelId &&
       existing.serviceTier === value.serviceTier &&
       JSON.stringify(existing.thinking) === JSON.stringify(value.thinking) &&
       existing.effort === value.effort

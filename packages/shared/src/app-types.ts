@@ -795,6 +795,9 @@ export interface EffectiveSessionLaunchSettings
   permissionMode: PermissionMode;
   /** Null intentionally selects the provider default. */
   serviceTier: string | null;
+  /** Gateway endpoint and native model name selected at launch, when known. */
+  gatewayServiceId?: string;
+  gatewayModelId?: string;
 }
 
 export interface SessionMetadataPayload

@@ -16,7 +16,6 @@
  */
 
 import {
-  advertisedGatewayEffortLevels,
   DEFAULT_GATEWAY_SERVICE_MODEL_LIMIT,
   describedGatewayModelLevels,
   gatewayEffortProbeRequest,
@@ -28,6 +27,7 @@ import {
   type GatewayEndpointEffortProbe,
   type GatewayService,
 } from "@yep-anywhere/shared";
+import { advertisedGatewayEffort } from "./gateway-catalog-effort.js";
 import { getLogger } from "../logging/logger.js";
 
 const log = getLogger().child({ component: "gateway-effort-probe" });
@@ -361,7 +361,10 @@ export async function probeServiceEffort(
     service.maxModels ?? DEFAULT_GATEWAY_SERVICE_MODEL_LIMIT,
     isListed,
   );
-  const first = listed[0];
+  const first = listed.find(
+    ({ advertisedLevels, noThinking }) =>
+      !advertisedLevels.length && !noThinking,
+  );
   if (!first) return answers;
   const schema = await gatewayEffortProbeCache.endpointProbe(
     baseUrl,
@@ -370,7 +373,8 @@ export async function probeServiceEffort(
   if (!schema) return answers;
 
   const undescribed: string[] = [];
-  for (const { modelId, advertisedLevels } of listed) {
+  for (const { modelId, advertisedLevels, noThinking } of listed) {
+    if (noThinking) continue;
     const described = describedGatewayModelLevels({
       modelId,
       advertisedLevels,
@@ -400,10 +404,14 @@ function listedCatalogModels(
   payload: unknown,
   limit: number,
   isListed: (row: unknown, modelId: string) => boolean,
-): { modelId: string; advertisedLevels: EffortLevel[] }[] {
+): Array<{
+  modelId: string;
+  advertisedLevels: EffortLevel[];
+  noThinking: boolean;
+}> {
   const rows = (payload as { data?: unknown } | null)?.data;
   if (!Array.isArray(rows)) return [];
-  const listed: { modelId: string; advertisedLevels: EffortLevel[] }[] = [];
+  const listed: ReturnType<typeof listedCatalogModels> = [];
   const seen = new Set<string>();
   for (const row of rows) {
     if (listed.length >= limit) break;
@@ -411,12 +419,8 @@ function listedCatalogModels(
     const modelId = typeof id === "string" ? id.trim() : "";
     if (!modelId || seen.has(modelId) || !isListed(row, modelId)) continue;
     seen.add(modelId);
-    listed.push({
-      modelId,
-      advertisedLevels: advertisedGatewayEffortLevels(
-        row as Parameters<typeof advertisedGatewayEffortLevels>[0],
-      ),
-    });
+    const { levels, noThinking } = advertisedGatewayEffort(row);
+    listed.push({ modelId, advertisedLevels: levels, noThinking });
   }
   return listed;
 }

@@ -7,10 +7,10 @@
  */
 
 import type { Settings } from "@anthropic-ai/claude-agent-sdk";
+import { advertisedGatewayEffort } from "../../services/gateway-catalog-effort.js";
 import {
   DEFAULT_GATEWAY_SERVICE_ID,
   DEFAULT_GATEWAY_SERVICE_MODEL_LIMIT,
-  advertisedGatewayEffortLevels,
   gatewayModelEffort,
   legacyGatewayServiceEntry,
   parseGatewayModelId,
@@ -336,17 +336,19 @@ function parseClaudeGatewayCatalog(
     // reasoning, so an endpoint that accepts effort is indistinguishable from
     // one that does not until something says otherwise.
     const probedEffort = options.probedEffort?.get(id);
-    const effort = gatewayModelEffort({
-      modelId: id,
-      ...(options.declaredEffort?.levels
-        ? { configuredLevels: options.declaredEffort.levels }
-        : {}),
-      ...(options.declaredEffort?.defaultLevel
-        ? { configuredDefaultLevel: options.declaredEffort.defaultLevel }
-        : {}),
-      advertisedLevels: advertisedGatewayEffortLevels(item),
-      ...(probedEffort ? { probed: probedEffort } : {}),
-    });
+    const advertised = advertisedGatewayEffort(item);
+    const configuredLevels = options.declaredEffort?.levels;
+    const offOnly = advertised.noThinking && !advertised.levels.length;
+    const effort =
+      offOnly && !configuredLevels?.length
+        ? undefined
+        : gatewayModelEffort({
+            modelId: id,
+            configuredLevels,
+            configuredDefaultLevel: options.declaredEffort?.defaultLevel,
+            advertisedLevels: advertised.levels,
+            probed: probedEffort,
+          });
     const supportedEffortLevels = effort?.levels ?? [];
     const advertisedWindows = modelWindows(item, options.declared);
     launchMetadata.set(

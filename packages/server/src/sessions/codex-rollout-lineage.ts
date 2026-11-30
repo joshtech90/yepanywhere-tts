@@ -85,6 +85,34 @@ export async function readCodexSessionMeta(
   return entry;
 }
 
+export function codexGatewayProviderKey(value: unknown): string | undefined {
+  return typeof value === "string" && value.toLowerCase().startsWith("ya_")
+    ? value
+    : undefined;
+}
+
+export function codexRolloutProvider(
+  meta: CodexSessionMetaEntry,
+  model?: string,
+): "codex" | "codex-oss" {
+  if (codexGatewayProviderKey(meta.payload.model_provider)) return "codex-oss";
+  const provider = meta.payload.model_provider?.toLowerCase();
+  if (provider === "ollama" || provider === "lmstudio" || provider === "local")
+    return "codex-oss";
+  if (provider === "openai" || provider === "azure") return "codex";
+
+  const name = model?.toLowerCase();
+  if (
+    name &&
+    !name.startsWith("gpt-") &&
+    !name.startsWith("o1-") &&
+    /llama|mistral|qwen|gemma|deepseek|phi/.test(name)
+  ) {
+    return "codex-oss";
+  }
+  return "codex";
+}
+
 /**
  * Resolve the immutable rollout segments that form one logical Codex thread.
  * This mirrors Codex Core's local rollout-lineage rules while leaving path

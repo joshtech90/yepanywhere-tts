@@ -326,7 +326,7 @@ export function piProviderName(service: Pick<GatewayService, "id">): string {
   return `ya-${service.id}`;
 }
 
-/** `<serviceId>::<modelId>`, used only when services collide on a model id. */
+/** `<serviceId>::<modelId>`, used to disambiguate catalog ids. */
 export function qualifiedGatewayModelId(
   serviceId: string,
   modelId: string,
@@ -352,21 +352,32 @@ export interface ModelCatalogRoute<S extends string | undefined = string> {
 /**
  * Merge per-source catalogs into one list, with the routes back to the sources.
  *
- * A model id stays exactly as its source advertises it while only one source
- * offers it. When two do, both sides gain their service prefix, because leaving
- * one of them bare would make the same id mean different things depending on
- * which source answered first. A colliding id from a source with no service id
- * cannot be qualified and keeps the bare id, so the later source wins its
- * route; only CodexOSS has such a source, and only when no service is
- * configured at all.
+ * Sources keep their advertised ids unless an id collides with another
+ * advertised id or a generated service-qualified id. Only CodexOSS has a
+ * source without a service id, and only when no service is configured.
  */
 export function unionModelCatalogs<S extends string | undefined>(
   reads: readonly ModelCatalogRead<S>[],
 ): { models: ModelInfo[]; routes: Map<string, ModelCatalogRoute<S>> } {
-  const sources = new Map<string, number>();
+  const sources = new Map<string, S[]>();
   for (const read of reads) {
     for (const model of read.models) {
-      sources.set(model.id, (sources.get(model.id) ?? 0) + 1);
+      const serviceIds = sources.get(model.id);
+      if (serviceIds) serviceIds.push(read.serviceId);
+      else sources.set(model.id, [read.serviceId]);
+    }
+  }
+
+  const qualified = new Set<string>();
+  for (const [id, serviceIds] of sources) {
+    if (serviceIds.length > 1) qualified.add(id);
+  }
+  // A generated id can displace a literal id, whose own prefix can collide too.
+  for (const id of qualified) {
+    for (const serviceId of sources.get(id) ?? []) {
+      if (serviceId === undefined) continue;
+      const exposedId = qualifiedGatewayModelId(serviceId, id);
+      if (sources.has(exposedId)) qualified.add(exposedId);
     }
   }
 
@@ -374,9 +385,8 @@ export function unionModelCatalogs<S extends string | undefined>(
   const routes = new Map<string, ModelCatalogRoute<S>>();
   for (const read of reads) {
     for (const model of read.models) {
-      const collides = (sources.get(model.id) ?? 0) > 1;
       const exposedId =
-        collides && read.serviceId !== undefined
+        qualified.has(model.id) && read.serviceId !== undefined
           ? qualifiedGatewayModelId(read.serviceId, model.id)
           : model.id;
       routes.set(exposedId, { serviceId: read.serviceId, modelId: model.id });

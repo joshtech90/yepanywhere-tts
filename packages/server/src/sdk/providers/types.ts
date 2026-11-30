@@ -402,7 +402,14 @@ export interface StartSessionOptions {
    * which a provider-host worker never reads and a later read can re-key.
    * Absent means the provider resolves the route itself at launch.
    */
-  gatewayRoute?: import("@yep-anywhere/shared").ModelCatalogRoute | null;
+  gatewayRoute?:
+    | import("./codex-oss-gateway-catalog.js").CodexOssGatewayRoute
+    | null;
+  /** Verified Codex rollout provider key and any independently known binding. */
+  gatewayProviderKey?: string;
+  gatewayServiceId?: string;
+  /** Interpret the bound gateway model as the endpoint's literal model name. */
+  gatewayModelIsNative?: boolean;
   /** Provider-visible service tier. undefined means provider/default behavior. */
   serviceTier?: string;
   /** Thinking configuration (undefined = thinking disabled) */
@@ -516,6 +523,8 @@ export interface AgentSession {
   queue: AgentMessageQueue;
   /** Configured model endpoint this session is bound to for its lifetime. */
   gatewayServiceId?: string;
+  /** Native model name selected on that endpoint. */
+  gatewayModelId?: string;
   /** Abort function to cancel the session */
   abort: () => void | Promise<void>;
   /** Release only the replaceable server's proxy, retaining the provider owner. */
@@ -673,6 +682,7 @@ export interface AgentProvider {
   /** Accepts and verifies a trusted scoped native continuation source. */
   readonly supportsNativeResumeSource?: boolean;
   readonly supportsPermissionMode: boolean;
+  readonly supportsLaunchPermissionMode?: boolean;
   /** Whether this provider supports extended thinking toggle (default: true) */
   readonly supportsThinkingToggle: boolean;
   /** Whether this provider supports slash commands (default: false) */
@@ -830,7 +840,10 @@ export interface AgentProvider {
    */
   resolveLaunchGatewayRoute?(
     model: string | undefined,
-  ): Promise<import("@yep-anywhere/shared").ModelCatalogRoute | null>;
+    options?: StartSessionOptions,
+  ): Promise<
+    import("./codex-oss-gateway-catalog.js").CodexOssGatewayRoute | null
+  >;
 
   /**
    * Generate a YA-owned summary through one of the supported helper

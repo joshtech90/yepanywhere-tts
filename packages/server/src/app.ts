@@ -435,7 +435,9 @@ import { PiSessionReader } from "./sessions/pi-reader.js";
 import { CopilotSessionReader } from "./sessions/copilot-reader.js";
 import {
   boundSessionSource,
+  correctCodexGatewayProvider,
   resolveLegacySessionSource,
+  recoverCodexResumeSettings,
   findSessionListSummaryAcrossProviders,
   findSessionSummaryAcrossProviders,
   getSessionSourceForProvider,
@@ -2208,6 +2210,7 @@ export function createApp(options: AppOptions): AppResult {
   const getSessionListSummary = async (
     sessionId: string,
     projectId: string,
+    forResume = false,
   ) => {
     if (sessionReadersDisposal) return null;
     const project = isUrlProjectId(projectId)
@@ -2244,6 +2247,12 @@ export function createApp(options: AppOptions): AppResult {
         ?.workingProjectId ?? resolved.summary.projectId;
     return {
       ...resolved.summary,
+      ...(forResume && {
+        provider: await correctCodexGatewayProvider(
+          resolved.summary.provider ?? resolved.source.provider,
+          resolved,
+        ),
+      }),
       projectId: publicProjectId,
       projectName: projectDisplayName(decodeProjectId(publicProjectId)),
     };
@@ -2531,7 +2540,8 @@ export function createApp(options: AppOptions): AppResult {
           )
       : undefined,
     onSessionSummary: getSessionSummary,
-    readSessionSummaryForResume: getSessionListSummary,
+    readSessionSummaryForResume: (sessionId, projectId) =>
+      getSessionListSummary(sessionId, projectId, true),
     resolveNativeSessionSource: async (sessionId, projectPath, provider) => {
       const deps = {
         signal: sessionReadLifetime.signal,
@@ -2605,37 +2615,14 @@ export function createApp(options: AppOptions): AppResult {
     },
     recoverSessionLaunchSettings: async (sessionId, projectId, provider) => {
       const project = await scanner.getOrCreateProject(projectId);
-      if (!project) return undefined;
-      const deps = sessionProviderResolutionDeps();
-      const bound = boundSessionSource(project, sessionId, deps);
-      if (bound === null) return undefined;
-      const recoveryProvider =
-        bound?.source.provider ?? provider ?? project.provider;
-      if (recoveryProvider !== "codex" && recoveryProvider !== "codex-oss") {
-        return undefined;
-      }
-      const legacy = bound
-        ? undefined
-        : await resolveLegacySessionSource(
-            {
-              provider: recoveryProvider,
-              reader: readerFactory({
-                ...project,
-                provider: recoveryProvider,
-                sessionDir: codexSessionsDir,
-              }),
-              sessionDir: codexSessionsDir,
-              kind: "codex",
-            },
-            sessionId,
+      return project
+        ? recoverCodexResumeSettings(
             project,
-            deps,
-          );
-      return (
-        bound?.source.reader ?? legacy?.source.reader
-      )?.getRecoveredLaunchSettings?.(
-        bound?.nativeSessionId ?? legacy!.nativeSessionId,
-      );
+            sessionId,
+            sessionProviderResolutionDeps(),
+            provider,
+          )
+        : undefined;
     },
     getPromptCacheKeepaliveSettings: (providerName) => {
       const capability =

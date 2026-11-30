@@ -27,7 +27,7 @@ import {
   reserveLocalMemory,
 } from "./provider-launch-admission.js";
 import { randomUUID } from "node:crypto";
-import { resolveStandingPermissionMode } from "./standingPermissionMode.js";
+import { resolveProviderLaunchPermissionMode } from "./standingPermissionMode.js";
 import {
   boundProcessIdentity,
   creationProcessIdentity,
@@ -173,8 +173,11 @@ import {
   type ModelSettings,
   type ReadSessionProvider,
   SessionActivationCoordinator,
+  SessionConfigurationConflictError,
   type SessionReactivationOptions,
   canApplyThinkingConfigDynamically,
+  changesCodexOssLaunchPermissionMode,
+  logResumeThinkingRestart,
   thinkingConfigsEqual,
 } from "./SessionActivationCoordinator.js";
 import {
@@ -1594,6 +1597,9 @@ export class Supervisor {
     const projectId = launchOptions?.projectId ?? encodeProjectId(projectPath);
     const provider = this.resolveProvider(modelSettings);
     assertProviderExecutable(modelSettings?.providerName, provider?.name);
+    if (provider?.name === "codex-oss" && permissionMode === undefined)
+      permissionMode =
+        this.getStandingPermissionMode?.() ?? this.defaultPermissionMode;
 
     // Every native new-session launch shares admission; capability bits only
     // describe the narrower workflows supported by older clients.
@@ -2783,9 +2789,12 @@ export class Supervisor {
     const managedIdentity = managedLaunch?.identity ?? resume?.identity;
 
     const processHolder: { process: Process | null } = { process: null };
-
-    // Use provided mode or fall back to default
-    const effectiveMode = this.resolvePermissionMode(permissionMode);
+    const effectiveMode = resolveProviderLaunchPermissionMode(
+      activeProvider.name,
+      permissionMode,
+      this.getStandingPermissionMode?.(),
+      this.defaultPermissionMode,
+    );
     const promptSuggestionMode = this.resolvePromptSuggestionMode(
       modelSettings?.promptSuggestionMode,
       activeProvider,
@@ -2905,6 +2914,7 @@ export class Supervisor {
           : undefined,
         publicSessionId: managedIdentity?.sessionId,
         nativeResumeSource: resume?.source,
+        ...modelSettings?.gatewayResume,
         assertResumeAdmission: resume?.identity
           ? () => resume.identity!.assertInputAdmission()
           : undefined,
@@ -3066,6 +3076,7 @@ export class Supervisor {
         model: modelSettings?.model,
         requestedModel: modelSettings?.requestedModel,
         gatewayServiceId: result.gatewayServiceId,
+        gatewayModelId: result.gatewayModelId,
         compactAtContextPercent: modelSettings?.compactAtContextPercent,
         compactAtContextWindow: modelSettings?.compactAtContextWindow,
         forceYaOrchestratedCompaction:
@@ -3199,11 +3210,13 @@ export class Supervisor {
         "Session startup has not completed; use creation recovery",
       );
     }
-    const { projectPath, modelSettings } = this.withSettledSandbox(
+    const settled = this.withSettledSandbox(
       sessionId,
       requestedProjectPath,
       requestedModelSettings,
     );
+    const { projectPath } = settled;
+    let { modelSettings } = settled;
     this.assertSessionSandboxSettings(modelSettings);
     await this.activationCoordinator.waitForActivation(sessionId);
 
@@ -3219,7 +3232,10 @@ export class Supervisor {
         } else {
           this.assertProcessSandboxMatches(existingProcess, modelSettings);
           let restartExistingProcess = false;
-          // Check if thinking/effort settings changed
+          const launchModeChanged = changesCodexOssLaunchPermissionMode(
+            existingProcess,
+            permissionMode,
+          );
           const thinkingWasRequested = modelSettings?.thinking !== undefined;
           const effortWasRequested =
             thinkingWasRequested || modelSettings?.effort !== undefined;
@@ -3252,8 +3268,9 @@ export class Supervisor {
               },
             );
           }
-          if (thinkingChanged || effortChanged) {
+          if (launchModeChanged || thinkingChanged || effortChanged) {
             if (
+              !launchModeChanged &&
               thinkingChanged &&
               !effortChanged &&
               canApplyThinkingConfigDynamically(
@@ -3285,41 +3302,33 @@ export class Supervisor {
                 );
               }
             } else {
-              if (
+              if (launchModeChanged)
+                modelSettings = {
+                  ...modelSettings,
+                  providerName:
+                    modelSettings?.providerName ?? existingProcess.provider,
+                };
+              const retainsOwner =
                 this.isSavedHostedSession(sessionId) ||
-                this.requiresRetainedHostedRuntime(sessionId, modelSettings)
+                this.requiresRetainedHostedRuntime(sessionId, modelSettings);
+              if (
+                launchModeChanged &&
+                (retainsOwner || existingProcess.state.type !== "idle")
               )
+                throw new SessionConfigurationConflictError([
+                  "permission mode",
+                ]);
+              if (retainsOwner)
                 throw new SessionMessageRejectedError(
                   "Saved hosted session cannot replace its provider owner for configuration",
                 );
-              // Effort changed or no dynamic support: restart process
-              const log = getLogger();
-              log.info(
-                {
-                  event: "thinking_mode_changed_restart",
-                  sessionId,
-                  processId: existingProcess.id,
-                  oldThinking: existingProcess.thinking?.type,
-                  oldThinkingDisplay:
-                    existingProcess.thinking?.type === "adaptive" ||
-                    existingProcess.thinking?.type === "enabled"
-                      ? existingProcess.thinking.display
-                      : undefined,
-                  oldEffort: existingProcess.effort,
-                  newThinking: modelSettings?.thinking?.type,
-                  newThinkingDisplay:
-                    modelSettings?.thinking?.type === "adaptive" ||
-                    modelSettings?.thinking?.type === "enabled"
-                      ? modelSettings.thinking.display
-                      : undefined,
-                  newEffort: modelSettings?.effort,
-                },
-                "Thinking/effort changed, restarting process",
-              );
-              await existingProcess.abort();
+              if (thinkingChanged || effortChanged)
+                logResumeThinkingRestart(existingProcess, modelSettings);
+              await (launchModeChanged
+                ? existingProcess.terminateAndWait("permission mode changed")
+                : existingProcess.abort());
               this.unregisterProcess(existingProcess);
               restartExistingProcess = true;
-              // Fall through to start a new session with the updated settings
             }
           }
           // Update permission mode if specified
@@ -6503,15 +6512,6 @@ export class Supervisor {
       this.emitWorkerActivity();
     }
     return preservedCount;
-  }
-
-  /** See `getStandingPermissionMode`: a standing bypass wins over "default". */
-  private resolvePermissionMode(requested?: PermissionMode): PermissionMode {
-    return resolveStandingPermissionMode(
-      requested,
-      this.getStandingPermissionMode?.(),
-      this.defaultPermissionMode,
-    );
   }
 
   // ============ Staleness Detection ============

@@ -302,6 +302,37 @@ describe("probeServiceEffort", () => {
     expect(answers.has("unlisted")).toBe(false);
   });
 
+  it("probes only missing or empty claims, preserving none-only and alternate fields", async () => {
+    const requests: { model: string; reasoning_effort: string }[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (_input: unknown, init?: RequestInit) => {
+        const body = JSON.parse(String(init?.body));
+        requests.push(body);
+        return body.reasoning_effort === "ya-capability-probe"
+          ? rejecting()
+          : templateRejecting();
+      }),
+    );
+    const answers = await probeServiceEffort({}, "http://127.0.0.1:8001", {
+      data: [
+        { id: "off-only", thinking_levels: ["none"] },
+        { id: "thinking", thinking_levels: ["low"] },
+        { id: "reasoning", supported_reasoning_levels: [{ effort: "high" }] },
+        { id: "missing" },
+        { id: "empty", capabilities: { supports: { reasoning_effort: [] } } },
+      ],
+    });
+
+    expect(requests.map(({ model }) => model)).toEqual([
+      "missing",
+      "missing",
+      "empty",
+    ]);
+    expect(answers.has("off-only")).toBe(false);
+    expect(answers.get("empty")?.levels).toEqual(["low", "medium", "xhigh"]);
+  });
+
   it("asks nothing for an entry that states its own levels", async () => {
     const fetchImpl = vi.fn(async () => rejecting());
     vi.stubGlobal("fetch", fetchImpl);

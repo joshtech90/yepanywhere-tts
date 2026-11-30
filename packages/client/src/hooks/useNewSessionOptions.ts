@@ -56,7 +56,7 @@ import {
   seedNewSessionOptions,
   switchNewSessionProvider,
 } from "../lib/newSessionOptionsState";
-import { getPermissionModeOptions } from "../lib/permissionModes";
+import { newSessionPermissionModeOptions } from "../lib/permissionModes";
 import { providerSupportsLocalSessionSandbox } from "../lib/providerCapabilities";
 import { selectableServiceTiers } from "../lib/serviceTiers";
 import {
@@ -462,9 +462,10 @@ export function useNewSessionOptions({
     ],
     [helperSelectableModels, selectedModel, t],
   );
-  // Default to true for backwards compatibility with providers that don't set these flags
-  const supportsPermissionMode =
-    selectedProviderInfo?.supportsPermissionMode ?? true;
+  const supportsLaunchPermissionMode =
+    selectedProvider === "codex-oss"
+      ? Boolean(selectedProviderInfo?.supportsLaunchPermissionMode)
+      : (selectedProviderInfo?.supportsPermissionMode ?? true);
   const supportsThinkingToggle =
     selectedProviderInfo?.supportsThinkingToggle ?? true;
   const effortOptions = useMemo(
@@ -498,8 +499,8 @@ export function useNewSessionOptions({
     !launchLock.effort &&
     thinkingModeOptions.some((option) => option !== "off");
   const permissionModeOptions = useMemo(
-    () => getPermissionModeOptions({ model: selectedModelInfo }),
-    [selectedModelInfo],
+    () => newSessionPermissionModeOptions(selectedProvider, selectedModelInfo),
+    [selectedProvider, selectedModelInfo],
   );
   const effectivePermissionMode = permissionModeOptions.includes(mode)
     ? mode
@@ -852,7 +853,7 @@ export function useNewSessionOptions({
     showThinkingControls,
     subscriptionUsage,
     supportsInstalledMachineControl,
-    supportsPermissionMode,
+    supportsLaunchPermissionMode,
     supportsSessionSandboxing,
     thinkingModeOptions,
     visibleModels,

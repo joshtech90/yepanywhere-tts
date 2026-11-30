@@ -1,6 +1,7 @@
 import type { ModelInfo, ProviderInfo } from "@yep-anywhere/shared";
 import { describe, expect, it, vi } from "vitest";
 import { createProvidersRoutes } from "../../src/routes/providers.js";
+import { CodexOSSProvider } from "../../src/sdk/providers/codex-oss.js";
 import { getRawProvider } from "../../src/sdk/providers/index.js";
 import type {
   AgentProvider,
@@ -45,6 +46,29 @@ function deferred<T>(): {
 }
 
 describe("Providers Routes", () => {
+  it("advertises Codex OSS launch permissions separately from live permissions", async () => {
+    const provider = new CodexOSSProvider();
+    vi.spyOn(provider, "getAuthStatus").mockResolvedValue({
+      installed: true,
+      authenticated: true,
+      enabled: true,
+    });
+    vi.spyOn(provider, "getAvailableModels").mockResolvedValue([]);
+    const routes = createProvidersRoutes({ providers: [provider] });
+    const permissions = {
+      name: "codex-oss",
+      supportsPermissionMode: false,
+      supportsLaunchPermissionMode: true,
+    };
+
+    expect(await (await routes.request("/")).json()).toMatchObject({
+      providers: [permissions],
+    });
+    expect(await (await routes.request("/codex-oss")).json()).toMatchObject({
+      provider: permissions,
+    });
+  });
+
   it("keeps Antigravity in discovery when stale allowlists include Gemini", async () => {
     const routes = createProvidersRoutes({
       enabledProviders: ["gemini", "gemini-acp", "antigravity"],

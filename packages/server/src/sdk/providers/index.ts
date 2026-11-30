@@ -226,22 +226,26 @@ function hostedProvider(rawProvider: AgentProvider): AgentProvider {
               ? hostedAntigravityOwnerLink()
               : undefined;
           hostedNativeOwner?.expect(options.nativeResumeSource?.native);
+          // Resolve the route and model facts in the same settings generation
+          // as the worker's service configuration.
+          let gatewayRoute = options.gatewayRoute;
+          if (target.resolveLaunchGatewayRoute && gatewayRoute === undefined) {
+            for (;;) {
+              const generation = target.getModelCatalogCacheKey?.();
+              gatewayRoute = await target.resolveLaunchGatewayRoute(
+                options.model,
+                options,
+              );
+              if (generation === target.getModelCatalogCacheKey?.()) break;
+            }
+          }
           return startHostedProviderSession(
             target.name,
             {
               ...options,
               ...(hostedNativeOwner ? { hostedNativeOwner } : {}),
               launchModel: target.resolveLaunchModel?.(options.model),
-              // The worker holds no catalog, so the endpoint is decided here,
-              // from the one this process reads for the model picker.
-              ...(target.resolveLaunchGatewayRoute &&
-              options.gatewayRoute === undefined
-                ? {
-                    gatewayRoute: await target.resolveLaunchGatewayRoute(
-                      options.model,
-                    ),
-                  }
-                : {}),
+              gatewayRoute,
             },
             getProviderRuntimeSnapshot(),
           ).catch((error: unknown) => {

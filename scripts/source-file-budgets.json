@@ -96,9 +96,6 @@
     "packages/server/src/sdk/providers/claude.ts": {
       "maxLines": 2440
     },
-    "packages/server/src/sdk/providers/codex-oss.ts": {
-      "maxLines": 1579
-    },
     "packages/server/src/sdk/providers/grok-acp.ts": {
       "maxLines": 1853
     },
@@ -124,7 +121,7 @@
       "maxLines": 1588
     },
     "packages/server/src/sessions/codex-reader.ts": {
-      "maxLines": 3720
+      "maxLines": 3682
     },
     "packages/server/src/sessions/normalization.ts": {
       "maxLines": 2296

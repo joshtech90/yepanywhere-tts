@@ -371,6 +371,25 @@ describe("ClaudeGatewayProvider", () => {
     ]);
   });
 
+  it("only shows effort for an off-only model if the service configures levels", () => {
+    const payload = {
+      data: [{ id: "deepseek-v4-flash", thinking_levels: ["none"] }],
+    };
+    expect(parseClaudeGatewayModels(payload)).toEqual([
+      {
+        id: "deepseek-v4-flash",
+        name: "deepseek-v4-flash",
+        supportsEffort: false,
+        supportsAdaptiveThinking: false,
+      },
+    ]);
+    expect(
+      parseClaudeGatewayModels(payload, {
+        declaredEffort: { levels: ["low"] },
+      }),
+    ).toMatchObject([{ supportedEffortLevels: ["low"] }]);
+  });
+
   it("takes the service's stated effort levels over the catalog's", () => {
     const [model] = parseClaudeGatewayModels(
       {

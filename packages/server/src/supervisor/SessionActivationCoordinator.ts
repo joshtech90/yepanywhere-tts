@@ -20,14 +20,23 @@ import { getSessionSandboxSettingsError } from "../session-sandbox.js";
 import type { RecoveredSessionLaunchSettings } from "../sessions/types.js";
 import type { BootInstructions } from "../sessions/session-boot-instructions.js";
 import { assertProviderExecutable } from "../sdk/providers/retired-provider.js";
-import { resolveInheritedForkModel } from "../sdk/providers/types.js";
+import {
+  resolveInheritedForkModel,
+  type StartSessionOptions,
+} from "../sdk/providers/types.js";
 import { splitAntigravityLegacyModel } from "../sdk/providers/antigravity-models.js";
 import type { PermissionMode } from "../sdk/types.js";
 import type { Process } from "./Process.js";
 import { persistedSandboxFromProcess } from "./sessionSandboxMetadata.js";
+import { resolveCodexOssLaunchPermissionMode } from "./standingPermissionMode.js";
 
 /** Launch and live configuration settings for a session. */
 export interface ModelSettings {
+  /** Internal binding recovered from the native rollout or a saved launch. */
+  gatewayResume?: Pick<
+    StartSessionOptions,
+    "gatewayProviderKey" | "gatewayServiceId" | "gatewayModelIsNative"
+  >;
   routerAccountId?: string;
   routerPoolId?: string;
   routerPolicy?: string;
@@ -41,6 +50,8 @@ export interface ModelSettings {
   model?: string;
   /** Exact YA request token, including "default", used for durable restore. */
   requestedModel?: string;
+  /** Whether the resume caller filled the model from saved metadata. */
+  requestedModelInherited?: boolean;
   /** Provider-visible service tier. undefined means provider/default behavior. */
   serviceTier?: string;
   /** Thinking configuration. undefined = thinking disabled for new sessions. */
@@ -120,6 +131,45 @@ export class SessionConfigurationConflictError extends Error {
     this.name = "SessionConfigurationConflictError";
     this.changes = changes;
   }
+}
+
+export function changesCodexOssLaunchPermissionMode(
+  process: Process,
+  requested: PermissionMode | undefined,
+): boolean {
+  return (
+    process.provider === "codex-oss" &&
+    requested !== undefined &&
+    resolveCodexOssLaunchPermissionMode(requested) !== process.permissionMode
+  );
+}
+
+export function logResumeThinkingRestart(
+  process: Process,
+  settings: ModelSettings | undefined,
+): void {
+  getLogger().info(
+    {
+      event: "thinking_mode_changed_restart",
+      sessionId: process.sessionId,
+      processId: process.id,
+      oldThinking: process.thinking?.type,
+      oldThinkingDisplay:
+        process.thinking?.type === "adaptive" ||
+        process.thinking?.type === "enabled"
+          ? process.thinking.display
+          : undefined,
+      oldEffort: process.effort,
+      newThinking: settings?.thinking?.type,
+      newThinkingDisplay:
+        settings?.thinking?.type === "adaptive" ||
+        settings?.thinking?.type === "enabled"
+          ? settings.thinking.display
+          : undefined,
+      newEffort: settings?.effort,
+    },
+    "Thinking/effort changed, restarting process",
+  );
 }
 
 interface ProcessModelConfiguration {
@@ -357,21 +407,25 @@ export class SessionActivationCoordinator {
       binding?.provider,
       modelSettings?.providerName,
     );
-    if (
-      !storedProvider &&
-      !binding &&
-      !modelSettings?.providerName &&
-      this.options.readSessionProvider
-    ) {
-      const summary = await this.options.readSessionProvider(
-        sessionId,
-        projectId,
-      );
-      assertProviderExecutable(summary?.provider);
-    }
+    const explicitProvider = modelSettings?.providerName;
     const durable = metadata?.getEffectiveLaunchSettings(sessionId);
-    const explicitRequestedModel =
-      modelSettings?.requestedModel ?? modelSettings?.model;
+    const savedProvider =
+      binding?.provider ??
+      storedProvider ??
+      (durable?.gatewayServiceId ? "codex-oss" : undefined);
+    const detectedProvider =
+      !explicitProvider && (!savedProvider || savedProvider === "codex")
+        ? (await this.options.readSessionProvider?.(sessionId, projectId))
+            ?.provider
+        : undefined;
+    const provider =
+      explicitProvider ??
+      (detectedProvider === "codex-oss" ? detectedProvider : savedProvider) ??
+      detectedProvider;
+    assertProviderExecutable(provider);
+    const explicitRequestedModel = modelSettings?.requestedModelInherited
+      ? undefined
+      : (modelSettings?.requestedModel ?? modelSettings?.model);
     const legacyRequestedModel = durable
       ? undefined
       : metadata?.getRequestedModel(sessionId);
@@ -382,8 +436,13 @@ export class SessionActivationCoordinator {
           legacyRequestedModel === undefined) ||
         modelSettings?.thinking === undefined);
     let recovered: RecoveredSessionLaunchSettings | undefined;
-    if (needsRecovery && this.options.recoverSessionLaunchSettings) {
-      const provider = modelSettings?.providerName ?? storedProvider;
+    const needsGatewayBinding =
+      provider === "codex-oss" ||
+      (!explicitProvider && !durable && (!provider || provider === "codex"));
+    if (
+      (needsRecovery || needsGatewayBinding) &&
+      this.options.recoverSessionLaunchSettings
+    ) {
       try {
         recovered =
           (await this.options.recoverSessionLaunchSettings(
@@ -392,6 +451,7 @@ export class SessionActivationCoordinator {
             provider,
           )) ?? undefined;
       } catch (error) {
+        if (needsGatewayBinding && provider === "codex-oss") throw error;
         getLogger().debug(
           {
             event: "session_launch_settings_recovery_failed",
@@ -404,11 +464,27 @@ export class SessionActivationCoordinator {
         );
       }
     }
+    const gatewayProviderKey = recovered?.gatewayProviderKey;
+    const providerName =
+      gatewayProviderKey && (provider === "codex" || !provider)
+        ? "codex-oss"
+        : provider;
 
     const inheritedRequestedModel = durable
       ? (durable.requestedModel ?? undefined)
-      : (legacyRequestedModel ?? recovered?.requestedModel);
-    const requestedModel = explicitRequestedModel ?? inheritedRequestedModel;
+      : legacyRequestedModel;
+    const requestedModel =
+      explicitRequestedModel ??
+      inheritedRequestedModel ??
+      (durable ? undefined : recovered?.requestedModel) ??
+      modelSettings?.requestedModel;
+    const gatewayServiceId =
+      providerName === "codex-oss" ? durable?.gatewayServiceId : undefined;
+    const nativeGatewayModel =
+      explicitRequestedModel === undefined
+        ? ((gatewayProviderKey ? recovered?.requestedModel : undefined) ??
+          (gatewayServiceId ? durable?.gatewayModelId : undefined))
+        : undefined;
     const inheritedServiceTier = durable
       ? (durable.serviceTier ?? undefined)
       : recovered?.serviceTier;
@@ -424,14 +500,23 @@ export class SessionActivationCoordinator {
       permissionMode:
         permissionMode ??
         (durable ? durable.permissionMode : recovered?.permissionMode) ??
-        this.options.defaultPermissionMode,
+        (providerName === "codex-oss"
+          ? "default"
+          : this.options.defaultPermissionMode),
       modelSettings: {
         ...modelSettings,
+        providerName,
+        gatewayResume: {
+          gatewayProviderKey,
+          gatewayServiceId,
+          gatewayModelIsNative: nativeGatewayModel !== undefined,
+        },
         requestedModel: requestedModel ?? undefined,
         model:
-          requestedModel && requestedModel !== "default"
+          nativeGatewayModel ??
+          (requestedModel && requestedModel !== "default"
             ? requestedModel
-            : undefined,
+            : undefined),
         serviceTier: modelSettings?.serviceTier ?? inheritedServiceTier,
         thinking: modelSettings?.thinking ?? inheritedThinking,
         effort: thinkingWasRequested
@@ -483,6 +568,13 @@ export class SessionActivationCoordinator {
     return {
       permissionMode: process.permissionMode,
       requestedModel: process.requestedModel ?? null,
+      ...(process.provider === "codex-oss" && process.gatewayServiceId
+        ? { gatewayServiceId: process.gatewayServiceId }
+        : {}),
+      ...(process.provider === "codex-oss" &&
+      process.gatewayModelId !== undefined
+        ? { gatewayModelId: process.gatewayModelId }
+        : {}),
       serviceTier: process.serviceTier ?? null,
       thinking: process.thinking ?? null,
       effort: process.appliedEffort ?? null,

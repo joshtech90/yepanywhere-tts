@@ -412,6 +412,7 @@ export interface ProcessOptions {
   requestedModel?: string;
   /** Configured model endpoint the provider bound this session to at launch. */
   gatewayServiceId?: string;
+  gatewayModelId?: string;
   /** Configured per-model compaction threshold percentage, if any. */
   compactAtContextPercent?: number;
   /** Effective full context window used to derive the threshold. */

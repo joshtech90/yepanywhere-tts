@@ -6,7 +6,10 @@ import {
   parseYaSessionId,
   toUrlProjectId,
 } from "@yep-anywhere/shared";
-import type { AgentProvider } from "../../../src/sdk/providers/types.js";
+import type {
+  AgentProvider,
+  StartSessionOptions,
+} from "../../../src/sdk/providers/types.js";
 import { openSqliteOrThrow } from "../../../src/storage/sqlite.js";
 import { migrateDiscoveryDatabase } from "../../../src/storage/discovery-sqlite.js";
 import { ApiReceiptStore } from "../../../src/core-api/receipt-store.js";
@@ -2526,6 +2529,7 @@ describe.skipIf(!nativeHostSupported)("ProviderRuntimeHost", () => {
       {},
     );
     expect(first.gatewayServiceId).toBe("vllm");
+    expect(first.gatewayModelId).toBe("deepseek-v4-flash");
     const firstEvent = await first.iterator.next();
     expect(firstEvent.value?.session_id).toBe("fake-session-1");
     expect(first.initializedSessionId).toBeUndefined();
@@ -2568,6 +2572,7 @@ describe.skipIf(!nativeHostSupported)("ProviderRuntimeHost", () => {
     // The replacement server resolved no endpoint of its own for this resume;
     // the worker is still bound to the one it launched against.
     expect(second.gatewayServiceId).toBe("vllm");
+    expect(second.gatewayModelId).toBe("deepseek-v4-flash");
     const secondEvent = await second.iterator.next();
     expect(secondEvent.value?.session_id).toBe("fake-session-2");
     const environmentEvent = await second.iterator.next();
@@ -2945,66 +2950,83 @@ describe.skipIf(!nativeHostSupported)("ProviderRuntimeHost", () => {
     await host.shutdown("router reattachment proof complete");
   });
 
-  it("replaces a retained runtime when its network boundary changes", async () => {
-    const runtimeRoot = await mkdtemp(
-      join(runtimeTmpDir, "provider-proxy-test-"),
-    );
-    temporaryPaths.push(runtimeRoot);
-    const controlSocketPath = join(runtimeRoot, "host.sock");
-    const host = new ProviderRuntimeHost({
-      runtimeDir: runtimeRoot,
-      controlSocketPath,
-      token: "sandbox-boundary-token",
-      workerPath: fixtureWorker,
-    });
-    await host.start();
-    process.env.YEP_PROVIDER_RUNTIME_SOCKET = controlSocketPath;
-    process.env.YEP_PROVIDER_RUNTIME_TOKEN = "sandbox-boundary-token";
-    process.env.YEP_SERVER_GENERATION = "sandbox-boundary-one";
-    expect(await initializeProviderRuntimeHost()).toBe(true);
+  it.each(["network boundary", "Codex OSS launch permission mode"] as const)(
+    "replaces a retained runtime when its %s changes",
+    async (changedSetting) => {
+      const runtimeRoot = await mkdtemp(
+        join(runtimeTmpDir, "provider-proxy-test-"),
+      );
+      temporaryPaths.push(runtimeRoot);
+      const controlSocketPath = join(runtimeRoot, "host.sock");
+      const host = new ProviderRuntimeHost({
+        runtimeDir: runtimeRoot,
+        controlSocketPath,
+        token: "sandbox-boundary-token",
+        workerPath: fixtureWorker,
+      });
+      await host.start();
+      process.env.YEP_PROVIDER_RUNTIME_SOCKET = controlSocketPath;
+      process.env.YEP_PROVIDER_RUNTIME_TOKEN = "sandbox-boundary-token";
+      process.env.YEP_SERVER_GENERATION = "sandbox-boundary-one";
+      expect(await initializeProviderRuntimeHost()).toBe(true);
 
-    const first = await startHostedProviderSession(
-      "claude",
-      {
-        cwd: runtimeRoot,
-        sessionSandboxOptions: {
-          level: "project-write",
-          networkFirewall: false,
-          provider: "claude",
-          projectPath: runtimeRoot,
-        },
-      },
-      {},
-    );
-    await first.iterator.next();
-    await first.publishAgentctlSessionId?.("sandbox-boundary-session");
-    const firstRuntimeId = [...host.runtimes.keys()][0];
-    await first.detachForServerReload?.();
+      const options: StartSessionOptions = { cwd: runtimeRoot };
+      const provider =
+        changedSetting === "network boundary" ? "claude" : "codex-oss";
+      const before: Partial<StartSessionOptions> =
+        provider === "claude"
+          ? {
+              sessionSandboxOptions: {
+                level: "project-write",
+                networkFirewall: false,
+                provider,
+                projectPath: runtimeRoot,
+              },
+            }
+          : { permissionMode: "bypassPermissions" };
+      const after: Partial<StartSessionOptions> = before.sessionSandboxOptions
+        ? {
+            sessionSandboxOptions: {
+              ...before.sessionSandboxOptions,
+              networkFirewall: true,
+            },
+          }
+        : { permissionMode: "default" };
+      const first = await startHostedProviderSession(
+        provider,
+        { ...options, ...before },
+        {},
+      );
+      await first.iterator.next();
+      await first.publishAgentctlSessionId?.("sandbox-boundary-session");
+      const firstRuntimeId = [...host.runtimes.keys()][0];
+      if (provider === "codex-oss") {
+        expect(host.runtimes.get(firstRuntimeId).reattach.permissionMode).toBe(
+          "bypassPermissions",
+        );
+      }
+      await first.detachForServerReload?.();
 
-    closeProviderRuntimeHostRegistration();
-    process.env.YEP_SERVER_GENERATION = "sandbox-boundary-two";
-    expect(await initializeProviderRuntimeHost()).toBe(true);
-    const second = await startHostedProviderSession(
-      "claude",
-      {
-        cwd: runtimeRoot,
-        resumeSessionId: "sandbox-boundary-session",
-        sessionSandboxOptions: {
-          level: "project-write",
-          networkFirewall: true,
-          provider: "claude",
-          projectPath: runtimeRoot,
-        },
-      },
-      {},
-    );
-    await second.iterator.next();
-
-    expect(host.runtimes.size).toBe(1);
-    expect([...host.runtimes.keys()][0]).not.toBe(firstRuntimeId);
-
-    await second.abort();
-    await waitUntil(() => host.runtimes.size === 0);
-    await host.shutdown("sandbox boundary replacement test complete");
-  });
+      closeProviderRuntimeHostRegistration();
+      process.env.YEP_SERVER_GENERATION = "sandbox-boundary-two";
+      expect(await initializeProviderRuntimeHost()).toBe(true);
+      const second = await startHostedProviderSession(
+        provider,
+        { ...options, ...after, resumeSessionId: "sandbox-boundary-session" },
+        {},
+      );
+      try {
+        expect(host.runtimes.size).toBe(1);
+        expect([...host.runtimes.keys()][0]).not.toBe(firstRuntimeId);
+        if (provider === "codex-oss") {
+          expect([...host.runtimes.values()][0].reattach.permissionMode).toBe(
+            "default",
+          );
+        }
+      } finally {
+        await second.abort();
+        await host.shutdown("launch boundary replacement test complete");
+      }
+    },
+  );
 });

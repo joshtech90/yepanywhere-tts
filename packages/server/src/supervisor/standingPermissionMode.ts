@@ -1,4 +1,4 @@
-import type { PermissionMode } from "@yep-anywhere/shared";
+import type { PermissionMode, ProviderName } from "@yep-anywhere/shared";
 
 /**
  * The owner's saved default mode (Settings -> new session defaults). When it
@@ -34,7 +34,30 @@ export function resolveStandingPermissionMode(
 /** Applies the configured standing mode (if any) to one requested mode. */
 export function applyStandingPermissionMode(
   requested: PermissionMode | undefined,
+  provider?: ProviderName,
+): PermissionMode {
+  return provider === "codex-oss"
+    ? resolveCodexOssLaunchPermissionMode(requested)
+    : resolveStandingPermissionMode(requested, standingSource?.(), "default");
+}
+
+/** Codex OSS fixes its permission mode when the CLI session is launched. */
+export function resolveCodexOssLaunchPermissionMode(
+  requested: PermissionMode | undefined,
   fallback: PermissionMode = "default",
 ): PermissionMode {
-  return resolveStandingPermissionMode(requested, standingSource?.(), fallback);
+  return (requested ?? fallback) === "bypassPermissions"
+    ? "bypassPermissions"
+    : "default";
+}
+
+export function resolveProviderLaunchPermissionMode(
+  provider: ProviderName,
+  requested: PermissionMode | undefined,
+  standing: PermissionMode | undefined,
+  fallback: PermissionMode,
+): PermissionMode {
+  return provider === "codex-oss"
+    ? resolveCodexOssLaunchPermissionMode(requested, standing ?? fallback)
+    : resolveStandingPermissionMode(requested, standing, fallback);
 }

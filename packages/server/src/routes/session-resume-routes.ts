@@ -30,6 +30,7 @@ import { parseSessionSandboxLevel } from "./session-sandbox-settings.js";
 import type { UserMessage } from "../sdk/types.js";
 import { getSessionSandboxSettingsError } from "../session-sandbox.js";
 import type { ProjectQueueScheduler } from "../services/ProjectQueueScheduler.js";
+import { CodexOssGatewayBindingError } from "../sdk/providers/codex-oss-gateway-catalog.js";
 import { getProvider } from "../sdk/providers/index.js";
 import {
   isRetiredProvider,
@@ -321,7 +322,11 @@ export function registerSessionResumeRoutes(
       ),
     };
 
-    const providerName = body.provider ?? metadataProvider ?? identity.provider;
+    const providerName =
+      identity.provider === "codex-oss" &&
+      (body.provider ?? metadataProvider) === "codex"
+        ? identity.provider
+        : (body.provider ?? metadataProvider ?? identity.provider);
     const previousProcess = deps.supervisor.getProcessForSession?.(sessionId);
     const resumeDiagnostics = {
       requestedMode: resumeMode,
@@ -482,6 +487,8 @@ export function registerSessionResumeRoutes(
       }
       if (
         error instanceof SessionMessageRejectedError ||
+        error instanceof SessionConfigurationConflictError ||
+        error instanceof CodexOssGatewayBindingError ||
         error instanceof RetiredProviderError
       ) {
         return c.json({ error: error.message, reason: error.message }, 409);
@@ -654,8 +661,13 @@ export function registerSessionResumeRoutes(
       let providerName = hasProvider
         ? body.provider
         : (metadata?.provider as ProviderName | undefined);
-      if (!providerName) {
-        providerName = existingProcess?.provider ?? identity?.provider;
+      const activeOrDetectedProvider =
+        existingProcess?.provider ?? identity?.provider;
+      if (
+        !providerName ||
+        (providerName === "codex" && activeOrDetectedProvider === "codex-oss")
+      ) {
+        providerName = activeOrDetectedProvider;
       }
       if (!providerName) {
         return c.json({ error: "Session provider not found" }, 404);
@@ -699,6 +711,7 @@ export function registerSessionResumeRoutes(
       const coldSettings: ModelSettings = {
         model,
         requestedModel,
+        requestedModelInherited: !hasModel && requestedModel !== undefined,
         ...(hasServiceTier ? { serviceTier } : {}),
         ...thinkingOptions,
         providerName,
@@ -730,7 +743,7 @@ export function registerSessionResumeRoutes(
         ...(hasModel ? { model, requestedModel: body.model } : {}),
         ...(hasServiceTier ? { serviceTier } : {}),
         ...thinkingOptions,
-        ...(hasProvider ? { providerName: body.provider } : {}),
+        ...(hasProvider ? { providerName } : {}),
         ...(hasExecutor ? { executor: parsedBodyExecutor.executor } : {}),
         ...(hasPermissions
           ? { permissions: body.permissions ?? undefined }
@@ -824,7 +837,10 @@ export function registerSessionResumeRoutes(
                 ? error.message
                 : "Failed to reactivate session",
           },
-          error instanceof SessionConfigurationConflictError ? 409 : 503,
+          error instanceof SessionConfigurationConflictError ||
+            error instanceof CodexOssGatewayBindingError
+            ? 409
+            : 503,
         );
       } finally {
         release?.();

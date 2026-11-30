@@ -19,12 +19,15 @@ import { setProviderHostDegraded } from "./provider-host-status.js";
 import { nativeSessionFamily } from "@yep-anywhere/shared";
 import type {
   PermissionMode,
-  ThinkingConfig,
-  EffortLevel,
   ImagePreparationProfile,
 } from "@yep-anywhere/shared";
 import { HostedMessageQueue } from "./hosted-message-queue.js";
 import { HostedNativeOwnerSync } from "./hosted-native-owner.js";
+import {
+  hostedProviderReattachSpec,
+  hostedRuntimeReplacementReason,
+  type HostedProviderReattachSpec,
+} from "./hosted-provider-reattach.js";
 import {
   reviveActivity,
   reviveRetention,
@@ -118,31 +121,6 @@ interface WorkerMetadata {
   providerActivity?: ProviderActivitySnapshot;
   providerRetention?: ProviderRetentionSnapshot;
   capabilities: WorkerCapabilities;
-}
-
-export interface HostedProviderReattachSpec {
-  /** Public binding identity only; credentials remain on the private launch channel. */
-  routerBindingId?: string;
-  permissionMode?: PermissionMode;
-  model?: string;
-  serviceTier?: string;
-  thinking?: ThinkingConfig;
-  effort?: EffortLevel;
-  clientName?: string;
-  executor?: string;
-  sandboxLevel?: StartSessionOptions["sessionSandboxOptions"] extends infer T
-    ? T extends { level: infer L }
-      ? L
-      : never
-    : never;
-  sandboxNetworkFirewall?: boolean;
-  sandboxStateKey?: string;
-  /**
-   * Configured model endpoint the worker was launched against. Kept here so a
-   * replacement server still knows it after a reload; a host that predates the
-   * field returns no value, and usage falls back to resolving the model.
-   */
-  gatewayServiceId?: string;
 }
 
 export interface HostedProviderRuntimeInfo {
@@ -830,31 +808,6 @@ function cloneableOptions(
   };
 }
 
-function reattachSpec(
-  options: StartSessionOptions,
-): HostedProviderReattachSpec {
-  const sandboxLevel = options.sessionSandboxOptions?.level;
-  return {
-    routerBindingId: options.routerLaunch?.bindingId,
-    permissionMode: options.permissionMode,
-    model: options.model,
-    serviceTier: options.serviceTier,
-    thinking: options.thinking,
-    effort: options.effort,
-    clientName: options.clientName,
-    executor: options.executor,
-    sandboxLevel,
-    sandboxNetworkFirewall:
-      sandboxLevel === "project-write"
-        ? options.sessionSandboxOptions?.networkFirewall !== false
-        : undefined,
-    sandboxStateKey: options.sessionSandboxOptions?.stateKey,
-    ...(options.gatewayRoute
-      ? { gatewayServiceId: options.gatewayRoute.serviceId }
-      : {}),
-  };
-}
-
 export async function startHostedProviderSession(
   providerName: ProviderName,
   options: StartSessionOptions,
@@ -968,7 +921,7 @@ export async function startHostedProviderSession(
       `Retained runtime provider ${runtime.providerName} does not match ${providerName}`,
     );
   }
-  const requestedReattach = reattachSpec(options);
+  const requestedReattach = hostedProviderReattachSpec(providerName, options);
   if (
     runtime &&
     runtime.reattach.routerBindingId !== requestedReattach.routerBindingId
@@ -977,17 +930,17 @@ export async function startHostedProviderSession(
       "Retained runtime router binding does not match this session",
     );
   }
-  if (
+  const replacementReason =
     runtime &&
-    ((runtime.reattach.sandboxLevel ?? "none") !==
-      (requestedReattach.sandboxLevel ?? "none") ||
-      (requestedReattach.sandboxLevel === "project-write" &&
-        runtime.reattach.sandboxNetworkFirewall !==
-          requestedReattach.sandboxNetworkFirewall))
-  ) {
+    hostedRuntimeReplacementReason(
+      providerName,
+      runtime.reattach,
+      requestedReattach,
+    );
+  if (runtime && replacementReason) {
     if (creation || binding || options.retainedRuntimeOnly)
       throw new Error(
-        "Retained continuation cannot replace a worker with different sandbox settings",
+        `Retained continuation cannot replace a worker with different ${replacementReason}`,
       );
     await requestHost("terminate", { runtimeId: runtime.runtimeId });
     runtime = null;
@@ -1009,7 +962,7 @@ export async function startHostedProviderSession(
         deferInstructionHistory: hydrateHistory,
       },
       runtimeConfig,
-      reattach: reattachSpec(options),
+      reattach: requestedReattach,
     });
   }
   if (
@@ -1776,7 +1729,10 @@ class HostedAgentSession {
       pid: this.runtime.pid,
       sessionId: this.runtime.worker.sessionId,
       ...(this.runtime.reattach.gatewayServiceId
-        ? { gatewayServiceId: this.runtime.reattach.gatewayServiceId }
+        ? {
+            gatewayServiceId: this.runtime.reattach.gatewayServiceId,
+            gatewayModelId: this.runtime.reattach.gatewayModelId,
+          }
         : {}),
       initializedSessionId: this.initializedSessionId,
       initialSteering: this.steering,

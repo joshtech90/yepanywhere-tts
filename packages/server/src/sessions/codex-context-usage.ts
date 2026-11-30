@@ -8,6 +8,37 @@ import type { ContextUsage } from "../supervisor/types.js";
 export interface CodexSummaryContextCandidate {
   inputTokens: number;
   contextWindow?: number;
+  outputTokens?: number;
+  cacheReadTokens?: number;
+}
+
+type CodexTokenCountInfo = Extract<
+  Extract<CodexSessionEntry, { type: "event_msg" }>["payload"],
+  { type: "token_count" }
+>["info"];
+
+export function codexSummaryContextCandidateFromTokenCount(
+  info: CodexTokenCountInfo,
+): CodexSummaryContextCandidate | undefined {
+  const usage = info?.last_token_usage;
+  const inputTokens = (usage ?? info?.total_token_usage)?.input_tokens ?? 0;
+  if (inputTokens <= 0) {
+    return undefined;
+  }
+
+  return {
+    inputTokens,
+    ...(info?.model_context_window && info.model_context_window > 0
+      ? { contextWindow: info.model_context_window }
+      : {}),
+    ...(usage?.output_tokens !== undefined && usage.output_tokens > 0
+      ? { outputTokens: usage.output_tokens }
+      : {}),
+    ...(usage?.cached_input_tokens !== undefined &&
+    usage.cached_input_tokens > 0
+      ? { cacheReadTokens: usage.cached_input_tokens }
+      : {}),
+  };
 }
 
 export function codexContextUsageFromCandidate(
@@ -29,6 +60,12 @@ export function codexContextUsageFromCandidate(
     inputTokens: candidate.inputTokens,
     percentage,
     contextWindow,
+    ...(candidate.outputTokens !== undefined && candidate.outputTokens > 0
+      ? { outputTokens: candidate.outputTokens }
+      : {}),
+    ...(candidate.cacheReadTokens !== undefined && candidate.cacheReadTokens > 0
+      ? { cacheReadTokens: candidate.cacheReadTokens }
+      : {}),
   };
 }
 
@@ -52,27 +89,11 @@ export function extractCodexContextUsage(
       entry.type === "event_msg" &&
       entry.payload.type === "token_count"
     ) {
-      const info = entry.payload.info;
-      if (info?.last_token_usage || info?.total_token_usage) {
-        // Codex context meter is based on the latest turn's input_tokens,
-        // not cumulative totals and not cached-input totals.
-        const usage = info.last_token_usage ?? info.total_token_usage;
-        if (!usage) continue;
-        const inputTokens = usage.input_tokens;
-
-        if (inputTokens === 0) continue;
-
-        // Prefer model_context_window from Codex if available, fall back to model-based lookup
-        const contextWindow =
-          info.model_context_window && info.model_context_window > 0
-            ? info.model_context_window
-            : getModelContextWindow(model, provider);
-        const percentage = Math.min(
-          100,
-          Math.round((inputTokens / contextWindow) * 100),
-        );
-
-        return { inputTokens, percentage, contextWindow };
+      const candidate = codexSummaryContextCandidateFromTokenCount(
+        entry.payload.info,
+      );
+      if (candidate) {
+        return codexContextUsageFromCandidate(candidate, model, provider);
       }
     }
   }

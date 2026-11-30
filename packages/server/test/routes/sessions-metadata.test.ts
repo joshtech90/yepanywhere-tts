@@ -3909,66 +3909,79 @@ describe("Sessions metadata route", () => {
     );
   });
 
-  it("resumes from the Codex transcript cwd instead of the request project", async () => {
-    const requestProjectPath = "/tmp/stale-project";
-    const transcriptProjectPath = "/tmp/native-project";
-    const requestProject = {
-      ...createProject(),
-      id: encodeProjectId(requestProjectPath),
-      path: requestProjectPath,
-    };
-    const transcriptProject = {
-      ...createProject(),
-      id: encodeProjectId(transcriptProjectPath),
-      path: transcriptProjectPath,
-      provider: "codex" as ProviderName,
-    };
-    const resumeSession = vi.fn(async () => ({
-      id: "proc-1",
-      sessionId: "sess-1",
-      permissionMode: "default",
-      modeVersion: 0,
-    }));
-    const routes = createTestSessionsRoutes({
-      supervisor: { resumeSession } as unknown as SessionsDeps["supervisor"],
-      scanner: {
-        getOrCreateProject: vi.fn(async (projectId: UrlProjectId) =>
-          projectId === requestProject.id
-            ? requestProject
-            : projectId === transcriptProject.id
-              ? transcriptProject
-              : null,
+  it.each([
+    { gatewayKey: undefined, expectedProvider: "codex" },
+    { gatewayKey: "ya_neon", expectedProvider: "codex-oss" },
+  ])(
+    "resumes $expectedProvider from the transcript cwd without body.provider",
+    async ({ gatewayKey, expectedProvider }) => {
+      const requestProjectPath = "/tmp/stale-project";
+      const transcriptProjectPath = "/tmp/native-project";
+      const requestProject = {
+        ...createProject(),
+        id: encodeProjectId(requestProjectPath),
+        path: requestProjectPath,
+      };
+      const transcriptProject = {
+        ...createProject(),
+        id: encodeProjectId(transcriptProjectPath),
+        path: transcriptProjectPath,
+        provider: "codex" as ProviderName,
+      };
+      const resumeSession = vi.fn(async () => ({
+        id: "proc-1",
+        sessionId: "sess-1",
+        permissionMode: "default",
+        modeVersion: 0,
+      }));
+      const routes = createTestSessionsRoutes({
+        supervisor: { resumeSession } as unknown as SessionsDeps["supervisor"],
+        scanner: {
+          getOrCreateProject: vi.fn(async (projectId: UrlProjectId) =>
+            projectId === requestProject.id
+              ? requestProject
+              : projectId === transcriptProject.id
+                ? transcriptProject
+                : null,
+          ),
+        },
+        codexScanner: mockCodexProjectPath(transcriptProjectPath),
+        codexReaderFactory: vi.fn(
+          () =>
+            ({
+              getSessionSummary: async () => null,
+              getGatewayProviderKey: async () => gatewayKey,
+            }) as unknown as CodexSessionReader,
         ),
-      },
-      codexScanner: mockCodexProjectPath(transcriptProjectPath),
-      readerFactory: () => stubSessionReader(),
-      sessionMetadataService: {
-        getMetadata: vi.fn(() => ({ provider: "codex" as ProviderName })),
-        getProvider: vi.fn(() => "codex"),
-        getRequestedModel: vi.fn(() => undefined),
-        getExecutor: vi.fn(() => undefined),
-      } as unknown as NonNullable<SessionsDeps["sessionMetadataService"]>,
-    });
+        readerFactory: () => stubSessionReader(),
+        sessionMetadataService: {
+          getMetadata: vi.fn(() => ({ provider: "codex" as ProviderName })),
+          getProvider: vi.fn(() => "codex"),
+          getRequestedModel: vi.fn(() => undefined),
+          getExecutor: vi.fn(() => undefined),
+        } as unknown as NonNullable<SessionsDeps["sessionMetadataService"]>,
+      });
 
-    const response = await routes.request(
-      `/projects/${requestProject.id}/sessions/sess-1/resume`,
-      {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ message: "continue" }),
-      },
-    );
+      const response = await routes.request(
+        `/projects/${requestProject.id}/sessions/sess-1/resume`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ message: "continue" }),
+        },
+      );
 
-    expect(response.status).toBe(200);
-    expect(resumeSession).toHaveBeenCalledWith(
-      "sess-1",
-      transcriptProjectPath,
-      expect.objectContaining({ text: "continue" }),
-      undefined,
-      expect.objectContaining({ providerName: "codex" }),
-      { requireProviderSessionId: true },
-    );
-  });
+      expect(response.status).toBe(200);
+      expect(resumeSession).toHaveBeenCalledWith(
+        "sess-1",
+        transcriptProjectPath,
+        expect.objectContaining({ text: "continue" }),
+        undefined,
+        expect.objectContaining({ providerName: expectedProvider }),
+        { requireProviderSessionId: true },
+      );
+    },
+  );
 
   it("normal-resumes a safe no-owner Claude transcript after restart", async () => {
     const project = createProject();
@@ -8272,6 +8285,106 @@ describe("Session reactivation route", () => {
           },
         },
       },
+    );
+  });
+
+  it("clears requestedModelInherited when limited model lock applies on cold resume and reactivate", async () => {
+    const project = { ...createProject(), provider: "codex" as ProviderName };
+    const limitedPrincipal = {
+      kind: "limited",
+      username: "alice",
+      grants: {
+        lock: { provider: "codex", model: "locked-model" },
+        newSessionProjects: [project.id],
+        joinProjects: [],
+      },
+    } as unknown as Principal;
+    const resumeSession = vi.fn(async () => ({
+      id: "proc-resumed",
+      sessionId: "sess-1",
+      permissionMode: "default",
+      modeVersion: 0,
+    }));
+    const reactivateSession = vi.fn(async () => ({
+      id: "proc-reactivated",
+      projectId: project.id,
+      projectPath: project.path,
+      provider: "codex" as ProviderName,
+      permissionMode: "default",
+      appliedPermissionMode: "default",
+      modeVersion: 0,
+    }));
+    const routes = createSessionsRoutes({
+      supervisor: {
+        getProcessForSession: vi.fn(() => null),
+        resumeSession,
+        reactivateSession,
+      } as unknown as SessionsDeps["supervisor"],
+      scanner: {
+        getOrCreateProject: vi.fn(async () => project),
+      } as unknown as SessionsDeps["scanner"],
+      readerFactory: () => stubSessionReader(),
+      sessionMetadataService: {
+        getMetadata: vi.fn(() => ({
+          provider: "codex" as ProviderName,
+          requestedModel: "stored-model",
+          sandboxLevel: "project-write" as const,
+        })),
+        getProvider: vi.fn(() => "codex"),
+        getRequestedModel: vi.fn(() => "stored-model"),
+        getExecutor: vi.fn(() => undefined),
+      } as unknown as NonNullable<SessionsDeps["sessionMetadataService"]>,
+    });
+    const app = new Hono();
+    app.use("*", async (c, next) => {
+      c.set(PRINCIPAL_VARIABLE as never, limitedPrincipal as never);
+      await next();
+    });
+    app.route("/", routes);
+
+    const resumeResponse = await app.request(
+      `/projects/${project.id}/sessions/sess-1/resume`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ message: "continue" }),
+      },
+    );
+    expect(resumeResponse.status).toBe(200);
+    expect(resumeSession).toHaveBeenCalledWith(
+      "sess-1",
+      project.path,
+      expect.objectContaining({ text: "continue" }),
+      undefined,
+      expect.objectContaining({
+        providerName: "codex",
+        model: "locked-model",
+        requestedModel: "locked-model",
+        requestedModelInherited: undefined,
+      }),
+      { requireProviderSessionId: true },
+    );
+
+    const reactivateResponse = await app.request(
+      `/projects/${project.id}/sessions/sess-1/reactivate`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({}),
+      },
+    );
+    expect(reactivateResponse.status).toBe(200);
+    expect(reactivateSession).toHaveBeenCalledWith(
+      project.path,
+      "sess-1",
+      undefined,
+      expect.objectContaining({
+        providerName: "codex",
+        model: "locked-model",
+        requestedModel: "locked-model",
+        requestedModelInherited: undefined,
+      }),
+      expect.any(Object),
     );
   });
 

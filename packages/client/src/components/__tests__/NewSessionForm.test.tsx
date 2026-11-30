@@ -160,6 +160,7 @@ const {
       authenticated: boolean;
       enabled?: boolean;
       supportsPermissionMode?: boolean;
+      supportsLaunchPermissionMode?: boolean;
       supportsThinkingToggle?: boolean;
       supportsRecaps?: boolean;
       supportsNativeRecaps?: boolean;
@@ -205,7 +206,12 @@ const {
     settings: null as {
       newSessionDefaults?: {
         selectionMode?: "last-used" | "fixed";
-        provider?: "claude" | "claude-gateway" | "codex" | "opencode";
+        provider?:
+          | "claude"
+          | "claude-gateway"
+          | "codex"
+          | "codex-oss"
+          | "opencode";
         model?: string;
         serviceTier?: string;
         permissionMode?: "default" | "auto" | "bypassPermissions" | "plan";
@@ -217,7 +223,7 @@ const {
         helperSideModel?: string;
         providers?: Partial<
           Record<
-            "claude" | "claude-gateway" | "codex",
+            "claude" | "claude-gateway" | "codex" | "codex-oss",
             {
               model?: string;
               serviceTier?: string;
@@ -1330,6 +1336,71 @@ describe("NewSessionForm", () => {
       expect(selectedDropdownValue("newSessionThinkingEffortTitle")).toBe(
         "on:medium",
       );
+    },
+  );
+
+  it.each([
+    { supportsLaunchPermissionMode: undefined, workspaceOverride: false },
+    { supportsLaunchPermissionMode: true, workspaceOverride: false },
+    { supportsLaunchPermissionMode: true, workspaceOverride: true },
+  ])(
+    "gates Codex OSS launch permissions on server support ($supportsLaunchPermissionMode, workspace override $workspaceOverride)",
+    async ({ supportsLaunchPermissionMode, workspaceOverride }) => {
+      providersState.providers.push({
+        name: "codex-oss",
+        displayName: "Codex OSS",
+        installed: true,
+        authenticated: true,
+        supportsPermissionMode: false,
+        ...(supportsLaunchPermissionMode
+          ? { supportsLaunchPermissionMode }
+          : {}),
+        models: [{ id: "gemini-4-neon", name: "Gemini 4 Neon" }],
+      });
+      serverSettingsState.isLoading = false;
+      serverSettingsState.settings = {
+        newSessionDefaults: {
+          provider: "codex-oss",
+          permissionMode: "bypassPermissions",
+          providers: { "codex-oss": { model: "gemini-4-neon" } },
+        },
+      };
+      render(
+        <NewSessionForm
+          projectId="project-1"
+          selectedProject={chooserProjects[0]}
+          projects={[...chooserProjects]}
+        />,
+      );
+      openAdvancedOptions();
+      if (supportsLaunchPermissionMode) {
+        expect(selectedDropdownValue("codexOssLaunchPermissions")).toBe(
+          "bypassPermissions",
+        );
+      } else {
+        expect(
+          screen.queryByTestId("filter-codexOssLaunchPermissions"),
+        ).toBeNull();
+      }
+      if (workspaceOverride) {
+        fireEvent.click(
+          dropdownOption(
+            "codexOssLaunchPermissions",
+            "codexOssWorkspaceWriteLabel",
+          ),
+        );
+      }
+      fireEvent.change(screen.getByPlaceholderText("newSessionPlaceholder"), {
+        target: { value: "hello" },
+      });
+      fireEvent.click(
+        screen.getByRole("button", { name: "newSessionStartAction" }),
+      );
+      await waitFor(() => expect(mockStartSession).toHaveBeenCalledOnce());
+      expect(mockStartSession.mock.calls[0]?.[2]).toMatchObject({
+        provider: "codex-oss",
+        mode: workspaceOverride ? "default" : "bypassPermissions",
+      });
     },
   );
 

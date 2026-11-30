@@ -13,6 +13,8 @@ import { encodeProjectId } from "../projects/paths.js";
 import type { ProjectScanner } from "../projects/scanner.js";
 import {
   findNativeSessionProjectAcrossProviders,
+  correctCodexGatewayProvider,
+  boundSessionSource,
   getSessionSources,
   getSessionSourceForProvider,
   resolveLegacySessionSource,
@@ -82,7 +84,15 @@ export async function resolveExistingSessionIdentity(options: {
         : await scanner.getOrCreateProject(workingProjectId, undefined, saved);
     return workingProject && !providerDeps.signal?.aborted
       ? {
-          provider: identity.provider,
+          provider: await correctCodexGatewayProvider(
+            identity.provider,
+            boundSessionSource(
+              transcriptProject,
+              sessionId,
+              providerDeps,
+              options.identityLookup,
+            ),
+          ),
           transcriptProject,
           transcriptProjectId: identity.projectId,
           workingProject,
@@ -148,7 +158,10 @@ export async function resolveExistingSessionIdentity(options: {
       return finish(
         transcriptProject,
         transcriptProjectId,
-        providerPreference ?? native.provider,
+        await correctCodexGatewayProvider(
+          providerPreference ?? native.provider,
+          legacy,
+        ),
         "native",
         legacy?.native,
       );
@@ -183,7 +196,12 @@ export async function resolveExistingSessionIdentity(options: {
     return finish(
       candidateProject,
       candidateProjectId,
-      providerPreference ?? resolved.source.provider,
+      await correctCodexGatewayProvider(
+        providerPreference ??
+          resolved.summary.provider ??
+          resolved.source.provider,
+        resolved,
+      ),
       candidateProjectId === metadata?.transcriptProjectId
         ? "metadata"
         : "request",
