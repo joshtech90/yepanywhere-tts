@@ -85,7 +85,7 @@ import {
   type ArtifactConfig,
 } from "./artifacts/config.js";
 import { createArtifactConfigWriter } from "./routes/artifactConfigWriter.js";
-import { createArtifactPreviewRoutes } from "./routes/artifact-previews.js";
+import { mountArtifactPreviewRoutes } from "./routes/artifact-previews.js";
 import { createArtifactRoutes } from "./routes/artifacts.js";
 import { createVhostSiteRoutes } from "./routes/vhostSites.js";
 import { createVhostAppRoutes } from "./routes/vhostApps.js";
@@ -1355,19 +1355,19 @@ export function createApp(options: AppOptions): AppResult {
     },
   );
   // Paths as a session names them: a sandboxed session's /tmp is its own.
-  // Shared by the session-scoped file reads below and the artifact grant.
   const sessionPathScope = createSessionPathScopeResolver({
     sessionMetadataService: options.sessionMetadataService,
     sandboxStateRoot,
     allowedPaths: getAllowedFilePaths,
     includeProjects: shouldIncludeProjects,
   });
-  const artifactPreviews = createArtifactPreviewRoutes({
+  const artifactPreviews = mountArtifactPreviewRoutes(app, {
     policy: localResourcePathPolicy,
     scope: sessionPathScope,
     scanner,
+    settings: options.serverSettingsService,
+    events: options.eventBus,
   });
-  app.route("/api", artifactPreviews.routes);
   const projectApps = createProjectAppRuntime({
     dataDir: effectiveDataDir,
     hosted: isProviderRuntimeHostAvailable(),

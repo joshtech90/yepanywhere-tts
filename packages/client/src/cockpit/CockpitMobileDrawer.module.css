@@ -8,7 +8,7 @@
   margin: 0;
   padding: 0;
   border: 0;
-  border-radius: 0 var(--cockpit-radius-lg) var(--cockpit-radius-lg) 0;
+  border-radius: 0 calc(var(--radius-lg) * 2.25) calc(var(--radius-lg) * 2.25) 0;
   color: var(--cockpit-text);
   background: var(--cockpit-surface);
   box-shadow: var(--cockpit-elevation-dialog);

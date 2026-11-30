@@ -1,4 +1,4 @@
-import "./testActWarnings";
+import "../../test/cockpitActWarnings";
 import {
   act,
   cleanup,

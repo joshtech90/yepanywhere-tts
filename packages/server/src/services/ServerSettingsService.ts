@@ -375,6 +375,7 @@ export function defaultLiveWorktreeMonitoringEnabled(
 
 /** Default settings */
 export const DEFAULT_SERVER_SETTINGS: ServerSettings = {
+  agentContextHints: { cockpitVisualizations: null },
   projectDirectoryStorage: "app-data",
   toolResultMediaPreservation: "on-demand",
   serviceWorkerEnabled: true,
@@ -518,6 +519,10 @@ function mergeLoadedClientDefaults(
 
 function normalizeLoadedSettings(settings: ServerSettings): ServerSettings {
   const normalized = { ...DEFAULT_SERVER_SETTINGS, ...settings };
+  normalized.agentContextHints = {
+    cockpitVisualizations: null,
+    ...settings.agentContextHints,
+  };
   if (settings.rendez !== undefined) {
     normalized.rendez = parseRendezSettings(settings.rendez);
   }
@@ -844,6 +849,20 @@ export class ServerSettingsService {
         ...previousSettings,
         ...updates,
       };
+      if ("agentContextHints" in updates) {
+        merged.agentContextHints = updates.agentContextHints
+          ? {
+              ...previousSettings.agentContextHints,
+              ...updates.agentContextHints,
+            }
+          : {
+              cockpitVisualizations:
+                previousSettings.agentContextHints?.cockpitVisualizations ==
+                null
+                  ? null
+                  : false,
+            };
+      }
       // The services list and the legacy single-gateway keys are two views of
       // one configuration, so an edit to either has to settle both before the
       // save — the runtime reads this result, not the reloaded file.

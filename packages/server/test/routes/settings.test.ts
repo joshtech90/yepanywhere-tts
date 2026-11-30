@@ -909,7 +909,9 @@ describe("Settings Routes", () => {
         latexMathRendering: true,
       });
       expect(mockServerSettingsService.updateSettings).toHaveBeenCalledWith({
-        agentContextHints: { latexMathRendering: true },
+        agentContextHints: {
+          latexMathRendering: true,
+        },
       });
     });
 

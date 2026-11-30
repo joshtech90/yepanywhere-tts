@@ -1,3 +1,4 @@
+import { Button } from "../components/ui/Button";
 import type { CockpitProjectFavorite } from "@yep-anywhere/shared";
 import { type MouseEvent, type ReactNode, useCallback, useState } from "react";
 import { api } from "../api/client";
@@ -91,7 +92,11 @@ function FavoriteChip({
     onOpenMenu(favorite, { x: event.clientX, y: event.clientY });
   };
   return (
-    <button
+    <Button
+      variant="outline"
+      size="large"
+      textFlow="truncate"
+      touchTarget="large"
       aria-pressed={selected}
       className={styles.chip}
       onClick={() => onChoose(favorite)}
@@ -101,7 +106,7 @@ function FavoriteChip({
       {...longPress}
     >
       {favorite.label}
-    </button>
+    </Button>
   );
 }
 

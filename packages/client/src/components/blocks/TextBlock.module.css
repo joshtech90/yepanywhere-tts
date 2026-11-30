@@ -298,24 +298,6 @@
 .textBlockSpeak[data-speak-active] {
   opacity: 1;
   pointer-events: auto;
-  color: var(--text-primary);
-  border-color: color-mix(
-    in srgb,
-    var(--app-yep-green) 45%,
-    var(--border-color)
-  );
-  background: color-mix(in srgb, var(--app-yep-green) 14%, var(--bg-secondary));
-}
-
-.textBlockSpeakSpinner {
-  animation: text-block-speak-spin 0.8s linear infinite;
-  transform-origin: center;
-}
-
-@keyframes text-block-speak-spin {
-  to {
-    transform: rotate(360deg);
-  }
 }
 
 /* Fork: touch devices have no hover, so the action buttons would otherwise

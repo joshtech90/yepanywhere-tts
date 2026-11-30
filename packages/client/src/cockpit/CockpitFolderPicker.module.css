@@ -4,7 +4,7 @@
   max-height: min(40rem, calc(100dvh - 2rem));
   padding: 0;
   border: 1px solid var(--cockpit-border);
-  border-radius: var(--cockpit-radius-lg);
+  border-radius: calc(var(--radius-lg) * 2.25);
   color: var(--cockpit-text);
   background: var(--cockpit-surface);
   box-shadow: var(--cockpit-elevation-dialog);
@@ -29,7 +29,7 @@
 
 .header h2 {
   margin: 0;
-  font-size: var(--cockpit-text-lg);
+  font-size: var(--font-size-2xl);
   letter-spacing: var(--cockpit-tracking-tight);
 }
 
@@ -41,27 +41,7 @@
 }
 
 .toolButton {
-  display: grid;
-  width: 2.35rem;
-  height: 2.35rem;
   flex: none;
-  padding: 0;
-  place-items: center;
-  border: 1px solid var(--cockpit-border);
-  border-radius: var(--cockpit-radius-sm);
-  color: var(--cockpit-muted);
-  background: var(--cockpit-surface);
-  cursor: pointer;
-}
-
-.toolButton:hover:not(:disabled) {
-  color: var(--cockpit-text);
-  background: var(--cockpit-hover);
-}
-
-.toolButton:disabled {
-  cursor: default;
-  opacity: 0.45;
 }
 
 .toolButton svg,
@@ -81,21 +61,9 @@
   margin: 0 0 0 0.3rem;
   overflow: hidden;
   color: var(--cockpit-muted);
-  font-size: var(--cockpit-text-sm);
+  font-size: var(--font-size-lg);
   text-overflow: ellipsis;
   white-space: nowrap;
-}
-
-.filter {
-  width: 100%;
-  min-height: 2.35rem;
-  padding: 0 0.7rem;
-  border: 1px solid var(--cockpit-border-strong);
-  border-radius: var(--cockpit-radius-md);
-  color: var(--cockpit-text);
-  background: var(--cockpit-bg);
-  font: inherit;
-  font-size: var(--cockpit-text-sm);
 }
 
 .list {
@@ -108,20 +76,8 @@
 }
 
 .entry {
-  display: flex;
   width: 100%;
-  min-height: 2.4rem;
-  padding: 0 0.65rem;
-  align-items: center;
-  gap: 0.6rem;
-  border: 0;
-  border-radius: var(--cockpit-radius-sm);
-  color: var(--cockpit-text);
-  background: transparent;
-  font: inherit;
-  font-size: var(--cockpit-text-sm);
-  text-align: left;
-  cursor: pointer;
+  justify-content: flex-start;
 }
 
 .entry svg {
@@ -135,18 +91,10 @@
   white-space: nowrap;
 }
 
-.entry:hover:not(:disabled) {
-  background: var(--cockpit-hover);
-}
-
-.entry:disabled {
-  cursor: progress;
-}
-
 .message {
   padding: 1rem;
   color: var(--cockpit-muted);
-  font-size: var(--cockpit-text-sm);
+  font-size: var(--font-size-lg);
   text-align: center;
 }
 
@@ -158,66 +106,13 @@
   border-top: 1px solid var(--cockpit-border);
 }
 
-.primary,
-.secondary {
-  min-height: 2.5rem;
-  padding: 0 1.05rem;
-  border: 1px solid var(--cockpit-border);
-  border-radius: var(--cockpit-radius-md);
-  font: inherit;
-  font-size: var(--cockpit-text-sm);
-  font-weight: var(--cockpit-weight-medium);
-  cursor: pointer;
-}
-
-.secondary {
-  color: var(--cockpit-text);
-  background: var(--cockpit-surface);
-}
-
-.primary {
-  border-color: var(--cockpit-accent);
-  color: var(--cockpit-on-accent);
-  background: var(--cockpit-accent);
-}
-
-.primary:disabled {
-  cursor: default;
-  opacity: 0.5;
-}
-
-.toolButton:focus-visible,
-.entry:focus-visible,
-.filter:focus-visible,
-.primary:focus-visible,
-.secondary:focus-visible {
-  outline: 3px solid var(--cockpit-accent-ring);
-  outline-offset: 1px;
-}
-
 @media (width <= 700px) {
   .dialog {
     width: calc(100dvw - 1rem);
     max-height: calc(100dvh - 1rem);
   }
 
-  .toolButton {
-    width: 2.75rem;
-    height: 2.75rem;
-  }
-
-  .entry {
-    min-height: 2.9rem;
-    font-size: var(--cockpit-text-md);
-  }
-
-  .filter {
-    min-height: 2.75rem;
-    font-size: var(--cockpit-text-md);
-  }
-
   .actions > * {
     flex: 1;
-    min-height: 2.9rem;
   }
 }

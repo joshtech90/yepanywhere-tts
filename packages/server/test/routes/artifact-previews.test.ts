@@ -25,6 +25,7 @@ type PrincipalEnv = { Variables: Record<typeof PRINCIPAL_VARIABLE, Principal> };
 let root: string;
 let allowed: string[];
 let clock: number;
+let inlineEnabled: boolean;
 let app: Hono<PrincipalEnv>;
 let previews: ReturnType<typeof createArtifactPreviewRoutes>;
 beforeEach(async () => {
@@ -40,6 +41,7 @@ beforeEach(async () => {
   await writeFile(join(bundle, ".secret"), "hidden");
   allowed = [root];
   clock = Date.now();
+  inlineEnabled = false;
   mount();
 });
 function mount(maxViewerBytes?: number) {
@@ -69,6 +71,7 @@ function mount(maxViewerBytes?: number) {
       includeProjects: () => false,
     }),
     scanner: { listProjects: async () => [], getProject: async () => null },
+    inlineEnabled: () => inlineEnabled,
     now: () => clock,
     maxViewerBytes,
   });
@@ -101,6 +104,39 @@ function file(
     headers: user ? { user } : {},
   });
 }
+it("requires the live Cockpit setting for both inline admission and reads", async () => {
+  const base = "/api/sessions/session-1/artifact-previews";
+  const path = join(root, "bundle/index.html");
+  const request = (url: string) =>
+    app.request(url, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ path, inline: true }),
+    });
+  expect((await request(base)).status).toBe(403);
+  inlineEnabled = true;
+  expect((await request("/api/artifact-previews")).status).toBe(400);
+  const admitted = await request(base);
+  expect(admitted.status).toBe(200);
+  const { id, expiresAt, inline } = await admitted.json();
+  expect(inline).toBe(true);
+  expect(expiresAt - clock).toBe(60_000);
+  expect((await file(id, "data.json", base)).status).toBe(403);
+  expect(await (await file(id, "index.html", base)).text()).toContain(
+    "interactive",
+  );
+  inlineEnabled = false;
+  expect((await file(id, "index.html", base)).status).toBe(403);
+  const ordinary = await admit(base);
+  expect(await (await file(ordinary.id, "index.html", base)).text()).toContain(
+    "interactive",
+  );
+  inlineEnabled = true;
+  await truncate(path, 2 * 1024 * 1024 + 1);
+  expect((await file(id, "index.html", base)).status).toBe(413);
+  clock = expiresAt;
+  expect((await file(id, "index.html", base)).status).toBe(404);
+});
 it("serves native bytes without a listener, with inert active responses and ranges", async () => {
   const grant = await admit();
   expect(grant.entry).toBe("index.html");

@@ -39,7 +39,7 @@ function valid(value: unknown): value is Record {
   );
 }
 function available() {
-  if (!navigator.locks?.request) return false;
+  if (!navigator.locks?.request || !crypto.randomUUID) return false;
   try {
     localStorage.getItem(JOURNAL);
     return true;
@@ -162,21 +162,22 @@ export async function retainArtifactPreviewLease(
   lease: ArtifactPreviewLease,
   transport: SourceTransport,
 ): Promise<() => Promise<void>> {
+  const reference = { base, id: lease.id };
+  if (!endpoint(reference)) throw new Error("Invalid preview cleanup endpoint");
+  if (!available())
+    return async () => {
+      await revoke(transport, reference);
+    };
   const row: Record = {
     key: crypto.randomUUID(),
     source,
-    base,
-    id: lease.id,
+    ...reference,
     expiresAt: lease.expiresAt,
   };
   if (!valid(row)) {
     if (endpoint(row)) await revoke(transport, row);
     throw new Error("Invalid preview cleanup owner");
   }
-  if (!available())
-    return async () => {
-      await revoke(transport, row);
-    };
   let unlock!: () => void;
   const held = new Promise<void>((resolve) => {
     unlock = resolve;

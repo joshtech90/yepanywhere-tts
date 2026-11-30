@@ -41,3 +41,11 @@
   padding-block: var(--space-2);
   color: var(--link-color);
 }
+
+.inlineFrame {
+  display: block;
+  width: 100%;
+  height: clamp(260px, 46vh, 380px);
+  border: 0;
+  background: white;
+}

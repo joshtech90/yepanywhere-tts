@@ -4,7 +4,7 @@
   width: min(100%, 47rem);
   margin: 0 auto 0.5rem 0;
   border: 1px solid var(--cockpit-border);
-  border-radius: var(--cockpit-radius-lg);
+  border-radius: calc(var(--radius-lg) * 2.25);
   background: color-mix(
     in srgb,
     var(--cockpit-surface-raised) 91%,
@@ -44,7 +44,7 @@
   width: 1.75rem;
   height: 1.75rem;
   place-items: center;
-  border-radius: var(--cockpit-radius-sm);
+  border-radius: var(--radius-lg);
   color: var(--cockpit-accent);
   background: var(--cockpit-accent-soft);
 }
@@ -73,18 +73,18 @@
 }
 
 .title strong {
-  font-size: var(--cockpit-text-sm);
+  font-size: var(--font-size-lg);
   font-weight: var(--cockpit-weight-medium);
 }
 
 .title small {
   color: var(--cockpit-muted);
-  font-size: var(--cockpit-text-xs);
+  font-size: var(--font-size-base);
 }
 
 .card > summary time {
   color: var(--cockpit-faint);
-  font-size: var(--cockpit-text-2xs);
+  font-size: var(--font-size-caption);
 }
 
 .status {
@@ -93,10 +93,10 @@
   padding: 0 0.52rem;
   align-items: center;
   gap: 0.36rem;
-  border-radius: 999px;
+  border-radius: var(--radius-full);
   color: var(--cockpit-muted);
   background: var(--cockpit-hover);
-  font-size: var(--cockpit-text-2xs);
+  font-size: var(--font-size-caption);
   font-weight: var(--cockpit-weight-medium);
 }
 
@@ -110,7 +110,7 @@
 .status i {
   width: 0.4rem;
   height: 0.4rem;
-  border-radius: 50%;
+  border-radius: var(--radius-full);
   background: var(--cockpit-faint);
 }
 
@@ -171,10 +171,10 @@
 .metadata span {
   padding: 0.2rem 0.48rem;
   border: 1px solid var(--cockpit-border);
-  border-radius: 999px;
+  border-radius: var(--radius-full);
   color: var(--cockpit-muted);
   background: var(--cockpit-surface);
-  font-size: var(--cockpit-text-2xs);
+  font-size: var(--font-size-caption);
   font-weight: var(--cockpit-weight-medium);
 }
 
@@ -193,7 +193,7 @@
 .codeHeading h4 {
   margin: 0;
   color: var(--cockpit-muted);
-  font-size: var(--cockpit-text-2xs);
+  font-size: var(--font-size-caption);
   letter-spacing: var(--cockpit-tracking-caps);
   text-transform: uppercase;
 }
@@ -204,11 +204,11 @@
   margin: 0;
   overflow: auto;
   border: 1px solid var(--cockpit-border);
-  border-radius: var(--cockpit-radius-md);
+  border-radius: calc(var(--radius-lg) * 1.5);
   color: var(--cockpit-text);
   background: var(--cockpit-surface);
   font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-  font-size: var(--cockpit-text-xs);
+  font-size: var(--font-size-base);
   line-height: 1.55;
   overflow-wrap: normal;
   tab-size: 2;
@@ -229,7 +229,7 @@
 .truncated {
   margin: 0;
   color: var(--cockpit-muted);
-  font-size: var(--cockpit-text-xs);
+  font-size: var(--font-size-base);
   line-height: 1.5;
 }
 
@@ -237,7 +237,7 @@
   padding: 0.62rem 0.72rem;
   border: 1px solid
     color-mix(in srgb, var(--cockpit-warning) 28%, var(--cockpit-border));
-  border-radius: var(--cockpit-radius-md);
+  border-radius: calc(var(--radius-lg) * 1.5);
   background: color-mix(in srgb, var(--cockpit-warning) 8%, transparent);
 }
 
@@ -246,37 +246,6 @@
   padding-bottom: 0.18rem;
   gap: 0.35rem;
   overflow-x: auto;
-}
-
-.fileTabs button {
-  min-height: 2.35rem;
-  padding: 0 0.7rem;
-  border: 1px solid var(--cockpit-border);
-  border-radius: var(--cockpit-radius-sm);
-  color: var(--cockpit-muted);
-  background: var(--cockpit-surface);
-  font: inherit;
-  font-size: var(--cockpit-text-xs);
-  font-weight: var(--cockpit-weight-medium);
-  white-space: nowrap;
-  cursor: pointer;
-}
-
-.fileTabs button:hover,
-.fileTabs button:focus-visible,
-.fileTabs .activeFile {
-  border-color: color-mix(
-    in srgb,
-    var(--cockpit-accent) 45%,
-    var(--cockpit-border)
-  );
-  color: var(--cockpit-accent);
-  background: var(--cockpit-accent-soft);
-}
-
-.fileTabs button:focus-visible {
-  outline: 3px solid var(--cockpit-accent-ring);
-  outline-offset: 2px;
 }
 
 .fileHeader {
@@ -292,7 +261,7 @@
   overflow: hidden;
   color: var(--cockpit-text);
   font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-  font-size: var(--cockpit-text-xs);
+  font-size: var(--font-size-base);
   text-overflow: ellipsis;
   white-space: nowrap;
   font-weight: var(--cockpit-weight-medium);
@@ -308,7 +277,7 @@
 .fileHeaderActions > span {
   display: inline-flex;
   gap: 0.5rem;
-  font-size: var(--cockpit-text-xs);
+  font-size: var(--font-size-base);
 }
 
 .visuallyHidden {
@@ -327,7 +296,7 @@
   color: var(--cockpit-accent);
 }
 
-.fileHeader i {
+.fileDeletions {
   color: var(--cockpit-danger);
   font-style: normal;
   font-weight: var(--cockpit-weight-medium);
@@ -337,10 +306,10 @@
   max-height: 28rem;
   overflow: auto;
   border: 1px solid var(--cockpit-border);
-  border-radius: var(--cockpit-radius-md);
+  border-radius: calc(var(--radius-lg) * 1.5);
   background: var(--cockpit-surface);
   font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-  font-size: var(--cockpit-text-xs);
+  font-size: var(--font-size-base);
   line-height: 1.55;
 }
 
@@ -430,10 +399,6 @@
 
   .body {
     padding: 0.65rem;
-  }
-
-  .fileTabs button {
-    min-height: 2.75rem;
   }
 
   .diffLine,

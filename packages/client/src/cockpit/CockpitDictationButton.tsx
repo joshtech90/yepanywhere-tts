@@ -1,4 +1,6 @@
+import { IconButton } from "../components/ui/Button";
 import { useI18n } from "../i18n";
+import styles from "./CockpitComposer.module.css";
 import type { useCockpitDictation } from "./useCockpitDictation";
 
 /** The mic toggle; renders nothing where the server offers no dictation. */
@@ -6,30 +8,38 @@ export function CockpitDictationButton({
   className,
   dictation,
 }: {
-  className: string | undefined;
+  className?: string;
   dictation: ReturnType<typeof useCockpitDictation>;
 }) {
   const { t } = useI18n();
   if (!dictation.available) return null;
-  const label =
-    dictation.state === "recording"
-      ? t("cockpitDictationStop")
-      : dictation.state === "transcribing"
-        ? t("cockpitDictationTranscribing")
-        : t("cockpitDictationStart");
+  const recording = dictation.state === "recording";
+  const label = recording
+    ? t("cockpitDictationStop")
+    : dictation.state === "transcribing"
+      ? t("cockpitDictationTranscribing")
+      : t("cockpitDictationStart");
   return (
-    <button
-      aria-label={label}
-      aria-pressed={dictation.state === "recording"}
+    <IconButton
+      aria-pressed={recording}
       className={className}
       data-state={dictation.state}
       disabled={dictation.state === "transcribing"}
+      label={label}
       onClick={dictation.toggle}
-      title={label}
-      type="button"
+      touchTarget="large"
+      variant={recording ? "danger-outline" : "outline"}
     >
-      <svg aria-hidden="true" viewBox="0 0 24 24">
-        {dictation.state === "recording" ? (
+      <svg
+        aria-hidden="true"
+        className={
+          recording
+            ? `${styles.dictationIcon} ${styles.dictationIconRecording}`
+            : styles.dictationIcon
+        }
+        viewBox="0 0 24 24"
+      >
+        {recording ? (
           <rect height="9" rx="1.5" width="9" x="7.5" y="7.5" />
         ) : (
           <>
@@ -38,6 +48,6 @@ export function CockpitDictationButton({
           </>
         )}
       </svg>
-    </button>
+    </IconButton>
   );
 }

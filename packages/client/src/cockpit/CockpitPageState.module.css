@@ -1,0 +1,77 @@
+.stateIcon svg {
+  fill: none;
+  stroke: currentColor;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-width: 1.7;
+  width: 1.6rem;
+  height: 1.6rem;
+}
+
+.statePanel {
+  display: grid;
+  width: min(100%, 38rem);
+  padding: clamp(1.5rem, 4vw, 2.4rem);
+  justify-items: center;
+  gap: 1.15rem;
+  border: 1px solid var(--cockpit-border);
+  border-radius: calc(var(--radius-lg) * 3);
+  background: color-mix(
+    in srgb,
+    var(--cockpit-surface-raised) 90%,
+    transparent
+  );
+  box-shadow: var(--cockpit-elevation-low);
+  text-align: center;
+}
+
+.stateIcon {
+  display: grid;
+  width: 3.5rem;
+  height: 3.5rem;
+  place-items: center;
+  border-radius: calc(var(--radius-lg) * 2.25);
+  color: var(--cockpit-accent);
+  background: var(--cockpit-accent-soft);
+}
+
+.statePanel[data-state="offline"] .stateIcon {
+  color: var(--cockpit-warning);
+}
+
+.statePanel[data-state="error"] .stateIcon {
+  color: var(--cockpit-danger);
+}
+
+.loadingSpinner {
+  width: 1.5rem;
+  height: 1.5rem;
+  color: var(--cockpit-accent);
+}
+
+.statePanel h2 {
+  margin: 0.4rem 0 0;
+  font-size: calc(var(--font-size-2xl) * 1.65);
+  letter-spacing: var(--cockpit-tracking-tight);
+}
+
+.stateBody {
+  max-width: 31rem;
+  margin: 0.7rem auto 0;
+  color: var(--cockpit-muted);
+  font-size: var(--font-size-xl);
+  line-height: 1.65;
+}
+
+@media (width <= 700px) {
+  .statePanel {
+    width: 100%;
+    margin: auto 0;
+    padding: 1.5rem 1.1rem;
+    border-radius: calc(var(--radius-lg) * 2.25);
+  }
+
+  .statePanel[data-catalog="true"][data-state="empty"] {
+    display: none;
+  }
+}

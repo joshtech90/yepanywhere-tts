@@ -282,6 +282,8 @@ final class HostModel: ObservableObject {
       guard let self, self.generation == token, var updated = try? self.store.catalog(),
         let i = updated.tabs?.firstIndex(where: { $0.id == tab.id })
       else { return }
+      // Keep the last restorable page while the scoped file viewer is open.
+      guard !HostTab.isFileViewerRoute(route) else { return }
       let path = HostTab.savedPath(route)
       guard updated.tabs?[i].path != path else { return }
       updated.tabs?[i].path = path

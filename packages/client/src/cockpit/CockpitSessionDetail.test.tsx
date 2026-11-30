@@ -34,6 +34,10 @@ vi.mock("../contexts/SourceRuntimeContext", () => ({
   }),
 }));
 
+vi.mock("../hooks/useServerSettings", () => ({
+  useServerSettings: () => ({ settings: null }),
+}));
+
 vi.mock("./useCockpitSessionDetail", () => ({
   useCockpitSessionDetail: () => detailMocks.data,
 }));

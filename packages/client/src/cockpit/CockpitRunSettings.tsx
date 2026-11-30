@@ -1,3 +1,5 @@
+import { Select } from "../components/ui/Field";
+import { SegmentedControl } from "../components/ui/SegmentedControl";
 import type {
   EffortLevel,
   ModelInfo,
@@ -12,40 +14,7 @@ import styles from "./CockpitRunSettings.module.css";
 interface SegmentOption<T extends string> {
   value: T;
   label: string;
-  title?: string;
-}
-
-function Segments<T extends string>({
-  disabled,
-  label,
-  onChange,
-  options,
-  value,
-}: {
-  disabled?: boolean;
-  label: string;
-  onChange: (value: T) => void;
-  options: SegmentOption<T>[];
-  value: T;
-}) {
-  return (
-    <div aria-label={label} className={styles.segments} role="radiogroup">
-      {options.map((option) => (
-        <button
-          aria-checked={option.value === value}
-          className={styles.segment}
-          disabled={disabled}
-          key={option.value}
-          onClick={() => onChange(option.value)}
-          role="radio"
-          title={option.title}
-          type="button"
-        >
-          {option.label}
-        </button>
-      ))}
-    </div>
-  );
+  tooltip?: string;
 }
 
 /** "GPT-6-Luna · gpt-6-luna" says the same thing twice; keep one. */
@@ -78,7 +47,8 @@ export function CockpitModelField({
       <label className={styles.label} htmlFor={id}>
         {t("newSessionModelTitle")}
       </label>
-      <select
+      <Select
+        touchTarget="large"
         className={styles.select}
         disabled={disabled || (models.length === 0 && listed)}
         id={id}
@@ -94,7 +64,7 @@ export function CockpitModelField({
             {modelLabel(model)}
           </option>
         ))}
-      </select>
+      </Select>
     </div>
   );
 }
@@ -135,7 +105,7 @@ export function CockpitThinkingField({
       options.push({
         value: `on:${option.value}`,
         label: option.label,
-        title: option.description,
+        tooltip: option.description,
       });
     }
   }
@@ -143,9 +113,10 @@ export function CockpitThinkingField({
   return (
     <div className={styles.field}>
       <span className={styles.label}>{t("cockpitRunThinkingLabel")}</span>
-      <Segments
+      <SegmentedControl
+        aria-label={t("cockpitRunThinkingLabel")}
+        className={styles.segments}
         disabled={disabled}
-        label={t("cockpitRunThinkingLabel")}
         onChange={(next) => {
           if (next === "off" || next === "auto") {
             onModeChange(next);
@@ -192,14 +163,15 @@ export function CockpitPermissionField({
   return (
     <div className={styles.field}>
       <span className={styles.label}>{t("newSessionModeTitle")}</span>
-      <Segments
+      <SegmentedControl
+        aria-label={t("newSessionModeTitle")}
+        className={styles.segments}
         disabled={disabled}
-        label={t("newSessionModeTitle")}
         onChange={onChange}
         options={modes.map((mode) => ({
           value: mode,
           label: labels[mode],
-          title: descriptions[mode],
+          tooltip: descriptions[mode],
         }))}
         value={value}
       />

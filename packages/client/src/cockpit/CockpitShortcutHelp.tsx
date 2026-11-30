@@ -1,4 +1,6 @@
-import { useEffect, useRef, type KeyboardEvent, type RefObject } from "react";
+import { useEffect, useRef, type RefObject } from "react";
+import { Button } from "../components/ui/Button";
+import { Dialog } from "../components/ui/Dialog";
 import { useI18n } from "../i18n";
 import styles from "./CockpitShortcutHelp.module.css";
 
@@ -24,7 +26,9 @@ export function CockpitShortcutButton({
 }: CockpitShortcutButtonProps) {
   const { t } = useI18n();
   return (
-    <button
+    <Button
+      variant="ghost"
+      touchTarget="large"
       aria-expanded={open}
       aria-haspopup="dialog"
       aria-keyshortcuts="?"
@@ -38,7 +42,7 @@ export function CockpitShortcutButton({
         <KeyboardIcon />
       </span>
       <span>{t("cockpitShortcutsNav")}</span>
-    </button>
+    </Button>
   );
 }
 
@@ -56,14 +60,11 @@ export function CockpitShortcutDialog({
   triggerRef,
 }: CockpitShortcutDialogProps) {
   const { t } = useI18n();
-  const closeRef = useRef<HTMLButtonElement>(null);
-  const panelRef = useRef<HTMLElement>(null);
   const wasOpenRef = useRef(false);
 
   useEffect(() => {
     if (open) {
       wasOpenRef.current = true;
-      closeRef.current?.focus({ preventScroll: true });
       return;
     }
     if (wasOpenRef.current) {
@@ -77,46 +78,6 @@ export function CockpitShortcutDialog({
 
   if (!open) return null;
 
-  const close = () => {
-    onClose();
-  };
-  const handleKeyDown = (event: KeyboardEvent<HTMLElement>) => {
-    if (event.key === "Escape") {
-      event.preventDefault();
-      event.stopPropagation();
-      close();
-      return;
-    }
-    if (event.key !== "Tab") return;
-
-    const panel = panelRef.current;
-    if (!panel) return;
-    const focusable = Array.from(
-      panel.querySelectorAll<HTMLElement>(
-        "a[href], button:not(:disabled), input:not(:disabled), " +
-          "select:not(:disabled), textarea:not(:disabled), " +
-          '[tabindex]:not([tabindex="-1"])',
-      ),
-    );
-    const first = focusable[0];
-    const last = focusable.at(-1);
-    if (!first || !last) {
-      event.preventDefault();
-      return;
-    }
-
-    const active = document.activeElement;
-    if (!panel.contains(active)) {
-      event.preventDefault();
-      first.focus({ preventScroll: true });
-    } else if (event.shiftKey && active === first) {
-      event.preventDefault();
-      last.focus({ preventScroll: true });
-    } else if (!event.shiftKey && active === last) {
-      event.preventDefault();
-      first.focus({ preventScroll: true });
-    }
-  };
   const shortcuts = [
     ["/", t("cockpitShortcutSearch")],
     ["N", t("cockpitShortcutNewSession")],
@@ -129,55 +90,25 @@ export function CockpitShortcutDialog({
   ] as const;
 
   return (
-    <div className={styles.backdrop}>
-      <button
-        aria-label={t("cockpitShortcutsClose")}
-        className={styles.backdropDismiss}
-        onClick={close}
-        tabIndex={-1}
-        type="button"
-      />
-      <section
-        aria-describedby="cockpit-shortcuts-description"
-        aria-labelledby="cockpit-shortcuts-title"
-        aria-modal="true"
-        className={styles.panel}
-        onKeyDown={handleKeyDown}
-        ref={panelRef}
-        role="dialog"
-      >
-        <header>
-          <div>
-            <p>{t("cockpitShortcutsEyebrow")}</p>
-            <h2 id="cockpit-shortcuts-title">{t("cockpitShortcutsTitle")}</h2>
+    <Dialog
+      title={t("cockpitShortcutsTitle")}
+      description={t("cockpitShortcutsBody")}
+      bodyClassName={styles.panel}
+      onClose={onClose}
+    >
+      <dl>
+        {shortcuts.map(([keys, label]) => (
+          <div key={keys}>
+            <dt>
+              {keys.split(" ").map((key) => (
+                <kbd key={key}>{key}</kbd>
+              ))}
+            </dt>
+            <dd>{label}</dd>
           </div>
-          <button
-            aria-label={t("cockpitShortcutsClose")}
-            className={styles.close}
-            onClick={close}
-            ref={closeRef}
-            type="button"
-          >
-            ×
-          </button>
-        </header>
-        <p className={styles.intro} id="cockpit-shortcuts-description">
-          {t("cockpitShortcutsBody")}
-        </p>
-        <dl>
-          {shortcuts.map(([keys, label]) => (
-            <div key={keys}>
-              <dt>
-                {keys.split(" ").map((key) => (
-                  <kbd key={key}>{key}</kbd>
-                ))}
-              </dt>
-              <dd>{label}</dd>
-            </div>
-          ))}
-        </dl>
-        <p className={styles.note}>{t("cockpitShortcutsEditingNote")}</p>
-      </section>
-    </div>
+        ))}
+      </dl>
+      <p className={styles.note}>{t("cockpitShortcutsEditingNote")}</p>
+    </Dialog>
   );
 }

@@ -53,7 +53,9 @@ export function StartupShell({
         data-theme={cockpitStartupTheme()}
       >
         <div className={styles.cockpitStatus} role="status" aria-live="polite">
-          <span className={styles.cockpitSpinner} aria-hidden="true" />
+          <span className={styles.cockpitSpinner}>
+            <Spinner />
+          </span>
           {/* A reconnect can take a while and deserves words; loading the
               page itself is short and stays a spinner. */}
           <span

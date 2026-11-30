@@ -1,5 +1,8 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { agentApiBootstrapInstructions } from "@yep-anywhere/shared";
+import {
+  agentApiBootstrapInstructions,
+  buildEffectiveAgentContext,
+} from "@yep-anywhere/shared";
 import { AGENT_API_BOOTSTRAP_NOTICE } from "@yep-anywhere/shared/agent-api-bootstrap";
 import {
   machineControlInstructions,
@@ -19,27 +22,36 @@ afterEach(async () => {
 describe.each(providers.filter((p) => p.startsWith("claude") || p === "codex"))(
   "native API instructions: %s",
   (provider) => {
-    it("refreshes Machine Control on cold resume with API discovery disabled", {
+    it("delivers Cockpit and Machine Control instructions on start and cold resume", {
       timeout: 20_000,
     }, async () => {
-      const context = (command: string): Partial<StartSessionOptions> => {
+      const context = (
+        command: string,
+        cockpitVisualizations?: boolean,
+      ): Partial<StartSessionOptions> => {
         const fragment = machineControlInstructions("0.7.2", `'${command}'`);
-        return provider === "codex"
-          ? { machineControlInstructions: fragment }
-          : { globalInstructions: fragment };
+        return {
+          globalInstructions: buildEffectiveAgentContext({
+            globalInstructions: provider === "codex" ? undefined : fragment,
+            hints: { cockpitVisualizations },
+          }),
+          ...(provider === "codex" && { machineControlInstructions: fragment }),
+        };
       };
       const launch = { agentSelf: false, ...context("/owned/initial-command") };
       const f = await nativeFixture(provider, "gentle", { launch });
       fixture = f;
       const initial = await f.model.next();
-      expect(JSON.stringify(initial.body)).toContain("/owned/initial-command");
+      const initialRequest = JSON.stringify(initial.body);
+      expect(initialRequest).toContain("/owned/initial-command");
+      expect(initialRequest).not.toContain("yep-visualize");
       initial.finish("INITIAL_MC_DONE");
       await f.idle();
       const nativeId = f.nativeId();
       await f.stop();
       await f.restart({
         agentSelf: false,
-        ...context("/owned/current-command"),
+        ...context("/owned/current-command", true),
         resumeSessionId: nativeId,
         initialMessage: {
           text: "MC_RESUME_REQUEST",
@@ -51,6 +63,7 @@ describe.each(providers.filter((p) => p.startsWith("claude") || p === "codex"))(
         provider === "codex" ? resumed.body.input : resumed.body.system,
       );
       expect(text).toContain("/owned/current-command");
+      expect(text).toContain("yep-visualize");
       expect(text).not.toContain("[Yep Anywhere API]");
       const user =
         provider === "codex"
@@ -59,7 +72,46 @@ describe.each(providers.filter((p) => p.startsWith("claude") || p === "codex"))(
             )
           : resumed.body.messages;
       expect(JSON.stringify(user)).not.toContain("[Installed Machine Control]");
+      expect(JSON.stringify(user)).not.toContain("yep-visualize");
       resumed.finish("RESUMED_MC_DONE");
+      await f.idle();
+      await f.stop();
+      await f.restart({
+        agentSelf: false,
+        globalInstructions: buildEffectiveAgentContext({
+          hints: { cockpitVisualizations: false },
+        }),
+        resumeSessionId: nativeId,
+        initialMessage: {
+          text: "COCKPIT_HINT_DISABLED",
+          uuid: "44444444-4444-4444-8444-444444444444",
+        },
+      });
+      const disabled = await f.model.next();
+      const disabledInstructions =
+        provider === "codex" ? disabled.body.input : disabled.body.system;
+      const disabledText = JSON.stringify(disabledInstructions);
+      expect(disabledText).toContain(
+        "This supersedes any earlier Cockpit visualization hint.",
+      );
+      if (provider === "codex") {
+        expect(disabledText.lastIndexOf("This supersedes")).toBeGreaterThan(
+          disabledText.lastIndexOf("yep-visualize"),
+        );
+        const userItems = (
+          disabled.body.input as Array<{
+            role?: string;
+            content?: Array<{ type: string; text?: string }>;
+          }>
+        ).filter((item) => item.role === "user");
+        expect(userItems.at(-1)?.content).toEqual([
+          { type: "input_text", text: "COCKPIT_HINT_DISABLED" },
+        ]);
+        expect(JSON.stringify(userItems)).not.toContain(
+          "[Cockpit visualizations]",
+        );
+      }
+      disabled.finish("DISABLED_MC_DONE");
       await f.idle();
       expect(f.errors).toEqual([]);
       expect(f.model.failures).toEqual([]);

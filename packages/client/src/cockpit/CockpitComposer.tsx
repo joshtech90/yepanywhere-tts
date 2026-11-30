@@ -4,6 +4,8 @@ import {
   useLayoutEffect,
   useRef,
 } from "react";
+import { Button, IconButton } from "../components/ui/Button";
+import { Textarea } from "../components/ui/Field";
 import { useCurrentSourceRuntime } from "../contexts/SourceRuntimeContext";
 import { useI18n } from "../i18n";
 import { hasCoarsePointer } from "../lib/deviceDetection";
@@ -147,29 +149,33 @@ function CockpitComposerSession(props: CockpitComposerProps) {
                   <span className={styles.fileError} title={attachment.error}>
                     {attachment.error}
                   </span>
-                  <button
+                  <Button
                     onClick={() => composer.retryAttachment(attachment.id)}
-                    type="button"
+                    size="small"
+                    touchTarget="large"
+                    variant="outline"
                   >
                     {t("cockpitSessionRetry")}
-                  </button>
+                  </Button>
                 </>
               )}
-              <button
-                aria-label={t("attachmentRemove", { name: attachment.name })}
+              <IconButton
+                label={t("attachmentRemove", { name: attachment.name })}
                 onClick={() => composer.removeAttachment(attachment.id)}
-                type="button"
+                size="small"
+                touchTarget="large"
               >
                 ×
-              </button>
+              </IconButton>
             </li>
           ))}
         </ul>
       )}
 
       <div className={styles.composerBox}>
-        <textarea
+        <Textarea
           aria-label={t("sessionPlaceholderResume")}
+          variant="composer"
           aria-keyshortcuts="R"
           data-cockpit-shortcut="composer"
           enterKeyHint="send"
@@ -232,19 +238,23 @@ function CockpitComposerSession(props: CockpitComposerProps) {
             ref={fileInputRef}
             type="file"
           />
-          <button
-            aria-label={t("toolbarAttachFiles")}
-            className={styles.attachButton}
+          <IconButton
+            label={t("toolbarAttachFiles")}
             onClick={() => fileInputRef.current?.click()}
-            title={t("cockpitComposerAttachmentHint")}
-            type="button"
+            tooltip={t("cockpitComposerAttachmentHint")}
+            touchTarget="large"
+            variant="outline"
           >
             {/* A paper clip: the toolbar's navigation has its own plus for a
                 new session. */}
-            <svg aria-hidden="true" viewBox="0 0 24 24">
+            <svg
+              aria-hidden="true"
+              className={styles.toolIcon}
+              viewBox="0 0 24 24"
+            >
               <path d="m19 11.5-7.1 7.1a4.6 4.6 0 0 1-6.5-6.5l7.8-7.8a3.1 3.1 0 0 1 4.4 4.4l-7.8 7.8a1.5 1.5 0 0 1-2.1-2.1l7.1-7.1" />
             </svg>
-          </button>
+          </IconButton>
           <CockpitDictationButton
             className={styles.dictationButton}
             dictation={dictation}
@@ -264,7 +274,7 @@ function CockpitComposerSession(props: CockpitComposerProps) {
           </span>
           {composer.actions.canQueue &&
             composer.actions.primary !== "queue" && (
-              <button
+              <Button
                 aria-keyshortcuts="Control+Enter Meta+Enter"
                 aria-label={t("toolbarQueueLabel")}
                 className={styles.secondaryAction}
@@ -272,15 +282,16 @@ function CockpitComposerSession(props: CockpitComposerProps) {
                 disabled={!canSubmit}
                 onClick={() => void composer.submit("queue")}
                 title={t("toolbarQueueLabel")}
-                type="button"
+                touchTarget="large"
+                variant="outline"
               >
                 <span className={styles.actionText}>
                   {t("toolbarQueueLabel")}
                 </span>
                 <ActionIcon action="queue" />
-              </button>
+              </Button>
             )}
-          <button
+          <Button
             aria-keyshortcuts={
               composer.actions.primary === "queue"
                 ? "Control+Enter Meta+Enter"
@@ -294,11 +305,12 @@ function CockpitComposerSession(props: CockpitComposerProps) {
             disabled={!canSubmit}
             onClick={() => void composer.submit()}
             title={primaryLabel}
-            type="button"
+            touchTarget="large"
+            variant="primary"
           >
             <span className={styles.actionText}>{primaryLabel}</span>
             <ActionIcon action={composer.actions.primary} />
-          </button>
+          </Button>
         </div>
       </div>
 
@@ -313,9 +325,9 @@ function CockpitComposerSession(props: CockpitComposerProps) {
           {dictation.canRetry && (
             <>
               {" "}
-              <button type="button" onClick={dictation.retry}>
+              <Button onClick={dictation.retry} size="small" variant="outline">
                 {t("cockpitDictationRetry")}
-              </button>
+              </Button>
             </>
           )}
         </p>

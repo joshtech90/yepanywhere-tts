@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   buildEffectiveAgentContext,
   LATEX_MATH_RENDERING_CLIENT_CAPABILITY,
+  splitCockpitVisualizationHint,
 } from "../src/agent-context.js";
 
 describe("buildEffectiveAgentContext", () => {
@@ -36,6 +37,23 @@ describe("buildEffectiveAgentContext", () => {
     ).toBe(
       `[Client capabilities]\n${LATEX_MATH_RENDERING_CLIENT_CAPABILITY}\n\n[Global instructions]\nUse TypeScript strict mode.`,
     );
+  });
+
+  it("separates the native Cockpit hint without rewriting other instructions", () => {
+    const operatorText = "  Keep exact spacing.  ";
+    const context = buildEffectiveAgentContext({
+      globalInstructions: operatorText,
+      hints: { cockpitVisualizations: true },
+    });
+    expect(splitCockpitVisualizationHint(context)).toEqual({
+      hint: expect.stringContaining(
+        '[Hardware comparison](</absolute/path/hardware.html> "yep-visualize")',
+      ),
+      remaining: operatorText,
+    });
+    expect(splitCockpitVisualizationHint(operatorText)).toEqual({
+      remaining: operatorText,
+    });
   });
 
   it("omits empty sections", () => {

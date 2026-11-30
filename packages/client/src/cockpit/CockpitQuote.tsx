@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { Button } from "../components/ui/Button";
 import { useI18n } from "../i18n";
 import styles from "./CockpitQuote.module.css";
 import { COCKPIT_QUOTES, pickCockpitQuote } from "./core/quotes";
@@ -21,13 +22,14 @@ export function CockpitQuote() {
       <figcaption>
         {quote.author}, <cite>{quote.work}</cite>
       </figcaption>
-      <button
-        className={styles.next}
+      <Button
+        variant="ghost"
+        size="small"
         onClick={() => setIndex((current) => pickCockpitQuote(current))}
         type="button"
       >
         {t("cockpitQuoteNext")}
-      </button>
+      </Button>
     </figure>
   );
 }

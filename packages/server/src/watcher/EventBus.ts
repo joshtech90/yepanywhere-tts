@@ -400,6 +400,7 @@ export type BusEvent =
   | SessionForkedEvent
   | SessionUpdatedEvent
   | NetworkBindingChangedEvent
+  | { type: "cockpit-visualizations-changed"; timestamp: string }
   | BrowserTabConnectedEvent
   | BrowserTabDisconnectedEvent
   | CacheMissBillingEvent;

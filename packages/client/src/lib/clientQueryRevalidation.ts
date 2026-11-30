@@ -23,6 +23,10 @@ import {
   invalidateClientQuery,
 } from "./clientQueryController";
 import type { ClientSummarySourceKey } from "./clientSummaryStore";
+import {
+  invalidateServerVisualizationSettings,
+  SERVER_SETTINGS_QUERY_KEY,
+} from "./serverSettingsQuery";
 
 export interface QueryRevalidationEvent {
   eventType: ActivityEventType;
@@ -216,6 +220,16 @@ function handleOwnerEvent(
         ? { key: catalogKey, skipped: false }
         : undefined;
   if (!wanted) return;
+  if (owner.queryKey === SERVER_SETTINGS_QUERY_KEY) {
+    // A disconnected stream may have missed a settings event.
+    if (
+      eventType === "reconnect" ||
+      eventType === "cockpit-visualizations-changed"
+    )
+      invalidateClientQuery(owner.sourceKey, owner.queryKey);
+    if (eventType === "cockpit-visualizations-changed")
+      invalidateServerVisualizationSettings(owner.sourceKey);
+  }
   if (catalogKey !== undefined) owner.catalogRun = true;
   scheduleOwner(owner);
 }
@@ -236,11 +250,12 @@ function syncOwnerSubscriptions(owner: RevalidationOwner): void {
 
   for (const eventType of wanted) {
     if (owner.unsubscribeByEvent.has(eventType)) continue;
+    const handle = (data: unknown) => handleOwnerEvent(owner, eventType, data);
     owner.unsubscribeByEvent.set(
       eventType,
-      activityBus.on(eventType, (data: unknown) => {
-        handleOwnerEvent(owner, eventType, data);
-      }),
+      eventType === "cockpit-visualizations-changed"
+        ? activityBus.onSource(owner.sourceKey, eventType, handle)
+        : activityBus.on(eventType, handle),
     );
   }
 }

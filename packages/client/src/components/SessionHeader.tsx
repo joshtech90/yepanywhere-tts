@@ -829,16 +829,16 @@ export function SessionHeader({
           className={`${sessionHeaderStyles["session-header-right"]} ${sessionHeaderStyles.actions}`}
           data-session-header-right
         >
-          <button
-            type="button"
-            className={sessionHeaderStyles["auto-read-toggle"]}
+          <IconButton
+            variant={autoReadEnabled ? "success-outline" : "ghost"}
+            size="small"
             onClick={toggleAutoRead}
-            title={
+            tooltip={
               autoReadEnabled
                 ? "Auto-Vorlesen an (antippen zum Ausschalten)"
                 : "Auto-Vorlesen aus (antippen zum Einschalten)"
             }
-            aria-label="Auto-Vorlesen umschalten"
+            label="Auto-Vorlesen umschalten"
             aria-pressed={autoReadEnabled}
           >
             <svg
@@ -856,7 +856,7 @@ export function SessionHeader({
               <path d="M11 5.5a3 3 0 0 1 0 5" />
               <path d="M12.5 3.5a5.5 5.5 0 0 1 0 9" />
             </svg>
-          </button>
+          </IconButton>
           <ProviderChildSessionControl
             projectId={projectId}
             sessionId={actualSessionId}

@@ -1,3 +1,4 @@
+import { Button } from "../components/ui/Button";
 import { useEffect, useRef, useState } from "react";
 import { useI18n } from "../i18n";
 import type {
@@ -49,7 +50,10 @@ export function CockpitStopButton({
 
   return (
     <span className={styles.wrapper}>
-      <button
+      <Button
+        variant="danger-outline"
+        size="large"
+        touchTarget="large"
         aria-label={t("cockpitStopAction")}
         className={styles.button}
         aria-keyshortcuts="Escape"
@@ -66,7 +70,7 @@ export function CockpitStopButton({
               ? t("cockpitStopAccepted")
               : t("cockpitStopAction")}
         </span>
-      </button>
+      </Button>
       {result?.kind === "error" && (
         <span className={styles.error} role="alert">
           {t("cockpitStopFailed", {

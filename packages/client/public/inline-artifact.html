@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <!-- The srcdoc preview inherits this policy. The frame-src rule rejects
+         URL frames and permits the one inline srcdoc document below. -->
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; media-src data: blob:; font-src data:; frame-src 'none'; form-action 'none'; base-uri 'none'"
+    />
+    <meta name="referrer" content="no-referrer" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Inline visualization</title>
+    <style>
+      html, body { height: 100%; margin: 0; }
+      iframe { display: block; width: 100%; height: 100%; border: 0; }
+    </style>
+  </head>
+  <body>
+    <script>
+      document.body.dataset.inlineArtifactReady = "1";
+      window.addEventListener("message", function loadVisualization(event) {
+        const message = event.data;
+        if (
+          window.parent === window ||
+          event.origin !== location.origin ||
+          event.source !== window.parent ||
+          message?.type !== "yep:inline-artifact" ||
+          typeof message.html !== "string" ||
+          typeof message.title !== "string"
+        ) return;
+        window.removeEventListener("message", loadVisualization);
+        const preview = document.createElement("iframe");
+        preview.setAttribute("sandbox", "allow-scripts");
+        preview.referrerPolicy = "no-referrer";
+        preview.title = message.title;
+        preview.srcdoc = message.html;
+        document.body.replaceChildren(preview);
+      });
+    </script>
+  </body>
+</html>

@@ -8,6 +8,9 @@ import {
 } from "react";
 import { Link } from "react-router-dom";
 import { getSessionDisplayTitle } from "../utils";
+import { IconButton } from "../components/ui/Button";
+import { Checkbox } from "../components/ui/Checkbox";
+import { TextInput } from "../components/ui/Field";
 import type { SearchField } from "../components/session-search/model";
 import { useI18n } from "../i18n";
 import { createCockpitNavigation } from "./core/navigation";
@@ -23,7 +26,7 @@ export interface CockpitSearchPanelProps {
 
 function SearchIcon() {
   return (
-    <svg viewBox="0 0 24 24" aria-hidden="true">
+    <svg className={styles.searchIcon} viewBox="0 0 24 24" aria-hidden="true">
       <circle cx="10.5" cy="10.5" r="6" />
       <path d="m15 15 4.5 4.5" />
     </svg>
@@ -32,7 +35,7 @@ function SearchIcon() {
 
 function CloseIcon() {
   return (
-    <svg viewBox="0 0 24 24" aria-hidden="true">
+    <svg className={styles.closeIcon} viewBox="0 0 24 24" aria-hidden="true">
       <path d="m6 6 12 12M18 6 6 18" />
     </svg>
   );
@@ -171,41 +174,43 @@ export function CockpitSearchPanel({
           <p>{t("cockpitGlobalSearchEyebrow")}</p>
           <h1 id="cockpit-search-title">{t("cockpitGlobalSearchTitle")}</h1>
         </div>
-        <button
-          aria-label={t("cockpitGlobalSearchClose")}
+        <IconButton
           className={styles.close}
+          label={t("cockpitGlobalSearchClose")}
           onClick={onClose}
-          type="button"
+          touchTarget="large"
+          variant="outline"
         >
           <CloseIcon />
-        </button>
+        </IconButton>
       </header>
 
       <div className={styles.searchBox}>
-        <label className={styles.searchField}>
-          <SearchIcon />
-          <span className={styles.srOnly}>
-            {t("cockpitGlobalSearchInputLabel")}
-          </span>
-          <input
-            aria-label={t("cockpitGlobalSearchInputLabel")}
-            onChange={(event) => editQuery(event.currentTarget.value)}
-            onKeyDown={handleInputKeyDown}
-            placeholder={t("cockpitGlobalSearchPlaceholder")}
-            ref={inputRef}
-            type="search"
-            value={draft}
-          />
-          {draft && (
-            <button
-              aria-label={t("cockpitGlobalSearchClear")}
-              onClick={() => editQuery("")}
-              type="button"
-            >
-              ×
-            </button>
-          )}
-        </label>
+        <TextInput
+          aria-label={t("cockpitGlobalSearchInputLabel")}
+          className={styles.searchField}
+          hideNativeSearchClear
+          leading={<SearchIcon />}
+          onChange={(event) => editQuery(event.currentTarget.value)}
+          onKeyDown={handleInputKeyDown}
+          placeholder={t("cockpitGlobalSearchPlaceholder")}
+          ref={inputRef}
+          touchTarget="large"
+          trailing={
+            draft ? (
+              <IconButton
+                label={t("cockpitGlobalSearchClear")}
+                onClick={() => editQuery("")}
+                size="small"
+                touchTarget="large"
+              >
+                ×
+              </IconButton>
+            ) : null
+          }
+          type="search"
+          value={draft}
+        />
 
         <fieldset className={styles.fields}>
           <legend>{t("cockpitGlobalSearchIn")}</legend>
@@ -216,17 +221,17 @@ export function CockpitSearchPanel({
               ["assistant", t("cockpitGlobalSearchFieldAssistant")],
             ] as const
           ).map(([field, label]) => (
-            <label key={field}>
-              <input
-                checked={fields.includes(field)}
-                disabled={field !== "title" && contentFieldsDisabled}
-                onChange={() =>
-                  setFields((current) => toggleField(current, field))
-                }
-                type="checkbox"
-              />
-              <span>{label}</span>
-            </label>
+            <Checkbox
+              checked={fields.includes(field)}
+              disabled={field !== "title" && contentFieldsDisabled}
+              key={field}
+              label={label}
+              onCheckedChange={() =>
+                setFields((current) => toggleField(current, field))
+              }
+              touchTarget="large"
+              variant="option"
+            />
           ))}
         </fieldset>
 

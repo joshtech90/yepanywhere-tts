@@ -3,45 +3,12 @@
   display: inline-flex;
 }
 
-.button {
-  display: inline-flex;
-  min-height: 2.45rem;
-  padding: 0 0.72rem;
-  align-items: center;
-  justify-content: center;
-  gap: 0.42rem;
-  border: 1px solid
-    color-mix(in srgb, var(--cockpit-danger) 38%, var(--cockpit-border));
-  border-radius: var(--cockpit-radius-md);
-  color: var(--cockpit-danger);
-  background: color-mix(in srgb, var(--cockpit-danger) 7%, transparent);
-  font: inherit;
-  font-size: var(--cockpit-text-xs);
-  font-weight: var(--cockpit-weight-medium);
-  cursor: pointer;
-}
-
-.button:hover {
-  border-color: var(--cockpit-danger);
-  background: color-mix(in srgb, var(--cockpit-danger) 13%, transparent);
-}
-
-.button:focus-visible {
-  outline: 3px solid color-mix(in srgb, var(--cockpit-danger) 36%, transparent);
-  outline-offset: 2px;
-}
-
-.button:disabled {
-  cursor: default;
-  opacity: 0.58;
-}
-
 .icon {
   width: 0.68rem;
   height: 0.68rem;
   flex: 0 0 auto;
   /* Icon geometry, not a surface: the stop square keeps its corners. */
-  border-radius: 0.16rem;
+  border-radius: var(--radius-xs);
   background: currentColor;
 }
 
@@ -54,18 +21,16 @@
   padding: 0.45rem 0.65rem;
   border: 1px solid
     color-mix(in srgb, var(--cockpit-danger) 42%, var(--cockpit-border));
-  border-radius: var(--cockpit-radius-sm);
+  border-radius: var(--radius-lg);
   color: var(--cockpit-danger);
   background: var(--cockpit-surface-raised);
   box-shadow: var(--cockpit-elevation-float);
-  font-size: var(--cockpit-text-xs);
+  font-size: var(--font-size-base);
 }
 
 @media (width <= 760px) {
   .button {
-    width: 2.7rem;
-    height: 2.7rem;
-    padding: 0;
+    width: 2.75rem;
   }
 
   .label {
@@ -82,13 +47,6 @@
 }
 
 @media (width <= 700px) {
-  .button {
-    width: 1.9rem;
-    height: 1.9rem;
-    min-height: 0;
-    border-radius: var(--cockpit-radius-sm);
-  }
-
   /* Anchored to the button mid-header, the message ran off the left edge. */
   .error {
     position: fixed;
@@ -96,11 +54,5 @@
     right: 0.5rem;
     left: 0.5rem;
     max-width: none;
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .button {
-    transition: none;
   }
 }

@@ -103,10 +103,10 @@ function isEnabled(item: HTMLElement): boolean {
 }
 
 export interface MenuProps
-  extends Omit<PopoverProps, "onClose" | "role" | "surface"> {
+  extends Omit<PopoverProps, "onClose" | "role" | "surface" | "autoFocus"> {
   onClose: (reason: MenuCloseReason) => void;
-  /** Focus the first enabled item on open. Default true. */
-  autoFocus?: boolean;
+  /** Focus the first enabled item on keyboard open, or on any open with "always". */
+  autoFocus?: boolean | "always";
   /** How checked items are shown. Default `mark`. */
   selection?: MenuSelectionStyle;
 }
@@ -130,7 +130,8 @@ export function Menu({
   );
 
   useLayoutEffect(() => {
-    if (!open || !autoFocus || !keyboardModality) return;
+    if (!open || !autoFocus || (autoFocus !== "always" && !keyboardModality))
+      return;
     const items = menuItems(menuRef.current).filter(isEnabled);
     // A one-of-several menu opens on its current choice.
     const checked = items.find(

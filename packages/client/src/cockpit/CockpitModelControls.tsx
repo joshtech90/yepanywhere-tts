@@ -1,3 +1,5 @@
+import { Button } from "../components/ui/Button";
+import { Popover } from "../components/ui/Popover";
 import type {
   EffortLevel,
   ModelInfo,
@@ -62,7 +64,6 @@ export function CockpitModelControls({
 }: CockpitModelControlsProps) {
   const { t } = useI18n();
   const panelId = useId();
-  const rootRef = useRef<HTMLDivElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
   const [open, setOpen] = useState(false);
   const [loading, setLoading] = useState(false);
@@ -161,29 +162,6 @@ export function CockpitModelControls({
     };
   }, [open, processId, actualSessionId]);
 
-  // Outside click and Escape close the panel.
-  useEffect(() => {
-    if (!open) return;
-    const onPointer = (event: PointerEvent) => {
-      if (!rootRef.current?.contains(event.target as Node)) setOpen(false);
-    };
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key !== "Escape") return;
-      // Capture phase on document runs before the global Stop shortcut,
-      // which also ignores prevented events.
-      event.preventDefault();
-      event.stopPropagation();
-      setOpen(false);
-      triggerRef.current?.focus();
-    };
-    document.addEventListener("pointerdown", onPointer);
-    document.addEventListener("keydown", onKey, true);
-    return () => {
-      document.removeEventListener("pointerdown", onPointer);
-      document.removeEventListener("keydown", onKey, true);
-    };
-  }, [open]);
-
   const models = withVisibleModelSelection(
     processModels ?? providerInfo?.models ?? [],
     draft?.model,
@@ -270,11 +248,17 @@ export function CockpitModelControls({
     }
   };
 
+  const pickerVisible = open && !guard.warning;
+
   return (
-    <div className={styles.root} ref={rootRef}>
-      <button
-        aria-controls={open ? panelId : undefined}
-        aria-expanded={open}
+    <div className={styles.root}>
+      <Button
+        variant="outline"
+        size="large"
+        touchTarget="large"
+        aria-haspopup="dialog"
+        aria-controls={pickerVisible ? panelId : undefined}
+        aria-expanded={pickerVisible}
         aria-label={t("cockpitModelPanelTitle")}
         className={styles.trigger}
         onClick={() => setOpen((value) => !value)}
@@ -289,83 +273,91 @@ export function CockpitModelControls({
           )}
         </b>
         {effort && <em>{effort}</em>}
-      </button>
+      </Button>
 
-      {open && (
-        <div
-          aria-label={t("cockpitModelPanelTitle")}
-          className={styles.panel}
-          id={panelId}
-          role="dialog"
-        >
-          <p className={styles.panelTitle}>{t("cockpitModelPanelTitle")}</p>
-          {loading || !effective ? (
-            <p className={styles.note} role="status">
-              {error ?? t("cockpitLoadingTitle")}
-            </p>
-          ) : (
-            <>
-              <CockpitModelField
+      <Popover
+        open={pickerVisible}
+        anchorRef={triggerRef}
+        placement="bottom-end"
+        phoneSheet
+        surface="card"
+        onClose={() => setOpen(false)}
+        aria-label={t("cockpitModelPanelTitle")}
+        className={styles.panel}
+        id={panelId}
+        role="dialog"
+      >
+        <p className={styles.panelTitle}>{t("cockpitModelPanelTitle")}</p>
+        {loading || !effective ? (
+          <p className={styles.note} role="status">
+            {error ?? t("cockpitLoadingTitle")}
+          </p>
+        ) : (
+          <>
+            <CockpitModelField
+              disabled={applying}
+              models={models}
+              onChange={(model) =>
+                setDraft((value) => (value ? { ...value, model } : value))
+              }
+              value={effective.model}
+            />
+            {supportsThinking && (
+              <CockpitThinkingField
                 disabled={applying}
-                models={models}
-                onChange={(model) =>
-                  setDraft((value) => (value ? { ...value, model } : value))
+                effort={effective.effortLevel}
+                effortOptions={effortOptions}
+                mode={effective.thinkingMode}
+                modes={thinkingModes}
+                onEffortChange={(level) =>
+                  setDraft((value) =>
+                    value ? { ...value, effortLevel: level } : value,
+                  )
                 }
-                value={effective.model}
+                onModeChange={(mode) =>
+                  setDraft((value) =>
+                    value ? { ...value, thinkingMode: mode } : value,
+                  )
+                }
               />
-              {supportsThinking && (
-                <CockpitThinkingField
-                  disabled={applying}
-                  effort={effective.effortLevel}
-                  effortOptions={effortOptions}
-                  mode={effective.thinkingMode}
-                  modes={thinkingModes}
-                  onEffortChange={(level) =>
-                    setDraft((value) =>
-                      value ? { ...value, effortLevel: level } : value,
-                    )
-                  }
-                  onModeChange={(mode) =>
-                    setDraft((value) =>
-                      value ? { ...value, thinkingMode: mode } : value,
-                    )
-                  }
-                />
-              )}
-              <p className={styles.note}>
-                {processId
-                  ? t("cockpitModelPanelAppliesNow")
-                  : t("cockpitModelPanelAppliesNext")}
+            )}
+            <p className={styles.note}>
+              {processId
+                ? t("cockpitModelPanelAppliesNow")
+                : t("cockpitModelPanelAppliesNext")}
+            </p>
+            {error && (
+              <p className={styles.error} role="alert">
+                {error}
               </p>
-              {error && (
-                <p className={styles.error} role="alert">
-                  {error}
-                </p>
-              )}
-              <div className={styles.actions}>
-                <button
-                  className={styles.secondary}
-                  onClick={() => {
-                    setOpen(false);
-                    triggerRef.current?.focus();
-                  }}
-                  type="button"
-                >
-                  {t("cockpitNewSessionCancel")}
-                </button>
-                <button
-                  className={styles.primary}
-                  disabled={!dirty || applying}
-                  onClick={() => void apply()}
-                  type="button"
-                >
-                  {t("cockpitModelPanelApply")}
-                </button>
-              </div>
-            </>
-          )}
-        </div>
-      )}
+            )}
+            <div className={styles.actions}>
+              <Button
+                variant="outline"
+                size="large"
+                touchTarget="large"
+                onClick={() => {
+                  setOpen(false);
+                  triggerRef.current?.focus();
+                }}
+                type="button"
+              >
+                {t("cockpitNewSessionCancel")}
+              </Button>
+              <Button
+                variant="primary"
+                size="large"
+                touchTarget="large"
+                disabled={!dirty || applying}
+                onClick={() => void apply()}
+                type="button"
+              >
+                {t("cockpitModelPanelApply")}
+              </Button>
+            </div>
+          </>
+        )}
+      </Popover>
 
       {guard.warning && (
         <LongContextEffortWarningModal

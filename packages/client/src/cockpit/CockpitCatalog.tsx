@@ -1,5 +1,7 @@
 import { useMemo } from "react";
 import { useParams } from "react-router-dom";
+import { Button, IconButton } from "../components/ui/Button";
+import { TextInput } from "../components/ui/Field";
 import { useI18n } from "../i18n";
 import { CockpitSessionRow } from "./CockpitSessionRow";
 import { filterCockpitCatalog, type CockpitCatalogView } from "./core/catalog";
@@ -24,7 +26,7 @@ export interface CockpitCatalogProps {
 
 function SearchIcon() {
   return (
-    <svg viewBox="0 0 24 24" aria-hidden="true">
+    <svg className={styles.searchIcon} viewBox="0 0 24 24" aria-hidden="true">
       <circle cx="10.5" cy="10.5" r="6" />
       <path d="m15 15 4.5 4.5" />
     </svg>
@@ -69,36 +71,39 @@ export function CockpitCatalog({
 
   return (
     <section className={styles.root} aria-label={t("cockpitCatalogAria")}>
-      <label className={styles.search}>
-        <span className={styles.searchLabel}>{t("cockpitSearchLabel")}</span>
-        <span className={styles.searchField}>
-          <SearchIcon />
-          <input
-            aria-label={t("cockpitSearchLabel")}
-            onChange={(event) => onQueryChange(event.currentTarget.value)}
-            onKeyDown={(event) => {
-              // Escape belongs to the filter here, never to the page's Stop
-              // shortcut for the session open beside the list: it clears the
-              // filter, then leaves the field (a drawer closes on the next).
-              if (!containCockpitLocalEscape(event)) return;
-              if (query) onQueryChange("");
-              else event.currentTarget.blur();
-            }}
-            placeholder={t("cockpitSearchPlaceholder")}
-            type="search"
-            value={query}
-          />
-          {query && (
-            <button
-              aria-label={t("cockpitClearSearch")}
-              onClick={() => onQueryChange("")}
-              type="button"
-            >
-              ×
-            </button>
-          )}
-        </span>
-      </label>
+      <div className={styles.search}>
+        <TextInput
+          aria-label={t("cockpitSearchLabel")}
+          className={styles.searchField}
+          hideNativeSearchClear
+          leading={<SearchIcon />}
+          onChange={(event) => onQueryChange(event.currentTarget.value)}
+          onKeyDown={(event) => {
+            // Escape belongs to the filter here, never to the page's Stop
+            // shortcut for the session open beside the list: it clears the
+            // filter, then leaves the field (a drawer closes on the next).
+            if (!containCockpitLocalEscape(event)) return;
+            if (query) onQueryChange("");
+            else event.currentTarget.blur();
+          }}
+          placeholder={t("cockpitSearchPlaceholder")}
+          touchTarget="large"
+          trailing={
+            query ? (
+              <IconButton
+                label={t("cockpitClearSearch")}
+                onClick={() => onQueryChange("")}
+                size="small"
+                touchTarget="large"
+              >
+                ×
+              </IconButton>
+            ) : null
+          }
+          type="search"
+          value={query}
+        />
+      </div>
 
       {organization.pinError && (
         <p className={styles.catalogError} role="status">
@@ -173,13 +178,16 @@ export function CockpitCatalog({
                 { count: catalog.sessionCount },
               )}
             </p>
-            <button
+            <Button
+              className={styles.loadMore}
               disabled={loading}
               onClick={() => void onLoadMore()}
-              type="button"
+              size="small"
+              touchTarget="large"
+              variant="outline"
             >
               {t("cockpitCatalogLoadMore")}
-            </button>
+            </Button>
           </div>
         )}
       </div>

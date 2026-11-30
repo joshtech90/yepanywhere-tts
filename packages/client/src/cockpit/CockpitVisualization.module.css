@@ -1,0 +1,29 @@
+.markdownParts {
+  display: flex;
+  flex-direction: column;
+  gap: 0.8rem;
+}
+
+.visualization {
+  min-width: 0;
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-md);
+  overflow: hidden;
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 0.75rem;
+  align-items: center;
+  padding: 0.25rem 0.5rem;
+  overflow-wrap: anywhere;
+}
+
+.actions a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  color: var(--link-color);
+  font-size: var(--font-size-sm);
+}

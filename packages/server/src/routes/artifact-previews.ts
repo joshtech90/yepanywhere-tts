@@ -6,11 +6,14 @@ import {
 import { randomUUID } from "node:crypto";
 import { realpath } from "node:fs/promises";
 import { basename, dirname, extname, isAbsolute, resolve } from "node:path";
+import type { HttpBindings } from "@hono/node-server";
 import { type Context, Hono } from "hono";
 import { getMimeType } from "hono/utils/mime";
 import { type Principal, PRINCIPAL_VARIABLE } from "../auth/principal.js";
 import { fileBytesResponse } from "../artifacts/fileResponse.js";
 import type { ProjectScanner } from "../projects/scanner.js";
+import type { ServerSettingsService } from "../services/ServerSettingsService.js";
+import type { EventBus } from "../watcher/EventBus.js";
 import { expandHomePath } from "../utils/expandHomePath.js";
 import {
   createLocalResourcePathPolicy,
@@ -21,6 +24,8 @@ import type { SessionPathScopeResolver } from "./session-path-scope.js";
 import { createUntrustedFileResponseHeaders } from "./untrusted-file-response.js";
 
 const LIFETIME_MS = 30 * 60_000;
+const INLINE_LIFETIME_MS = 60_000;
+const MAX_INLINE_BYTES = 2 * 1024 * 1024;
 const MAX_LEASES = 128;
 
 interface PreviewLease {
@@ -30,10 +35,46 @@ interface PreviewLease {
   requestedPath: string;
   root: string;
   entry: string;
+  inline: boolean;
   expiresAt: number;
   bytes: number;
   files: Set<string>;
   readers: Set<() => void>;
+}
+
+export function mountArtifactPreviewRoutes(
+  app: Hono<{ Bindings: HttpBindings }>,
+  deps: Parameters<typeof createArtifactPreviewRoutes>[0] & {
+    settings?: Pick<ServerSettingsService, "getSetting" | "onSettingsChanged">;
+    events?: Pick<EventBus, "emit">;
+  },
+) {
+  const previews = createArtifactPreviewRoutes({
+    ...deps,
+    inlineEnabled: () =>
+      deps.settings?.getSetting("agentContextHints")?.cockpitVisualizations ===
+      true,
+  });
+  const unsubscribe = deps.settings?.onSettingsChanged((next, previous) => {
+    const enabled = next.agentContextHints?.cockpitVisualizations === true;
+    if (!enabled) previews.revokeInline();
+    if (
+      enabled !==
+      (previous.agentContextHints?.cockpitVisualizations === true)
+    ) {
+      deps.events?.emit({
+        type: "cockpit-visualizations-changed",
+        timestamp: new Date().toISOString(),
+      });
+    }
+  });
+  app.route("/api", previews.routes);
+  return {
+    close() {
+      unsubscribe?.();
+      previews.close();
+    },
+  };
 }
 
 /** Authenticated read-only viewer leases; never public links or file ownership. */
@@ -41,6 +82,7 @@ export function createArtifactPreviewRoutes(deps: {
   policy: ReturnType<typeof createLocalResourcePathPolicy>;
   scope: SessionPathScopeResolver;
   scanner: Pick<ProjectScanner, "getProject" | "listProjects">;
+  inlineEnabled?: () => boolean;
   now?: () => number;
   /** Tests may lower, never widen, the production delivered-byte budget. */
   maxViewerBytes?: number;
@@ -105,16 +147,19 @@ export function createArtifactPreviewRoutes(deps: {
     const body = await c.req.json<unknown>().catch(() => null);
     if (!body || typeof body !== "object")
       return c.json({ error: "Expected entry path" }, 400);
-    const { path, projectId } = body as Record<string, unknown>;
+    const { path, projectId, inline } = body as Record<string, unknown>;
     if (
       typeof path !== "string" ||
       path.length > 4096 ||
-      (projectId !== undefined && typeof projectId !== "string")
+      (projectId !== undefined && typeof projectId !== "string") ||
+      (inline !== undefined && (inline !== true || !c.req.param("sessionId")))
     )
       return c.json(
         { error: "Expected entry path and optional projectId" },
         400,
       );
+    if (inline && !deps.inlineEnabled?.())
+      return c.json({ error: "Cockpit visualizations are disabled" }, 403);
     let requestedPath = expandHomePath(path);
     if (!c.req.param("sessionId") && projectId) {
       const project = await deps.scanner.getProject(projectId);
@@ -140,7 +185,8 @@ export function createArtifactPreviewRoutes(deps: {
       requestedPath,
       root: dirname(allowed.file.resolvedPath),
       entry: basename(allowed.file.resolvedPath),
-      expiresAt: now() + LIFETIME_MS,
+      inline: inline === true,
+      expiresAt: now() + (inline ? INLINE_LIFETIME_MS : LIFETIME_MS),
       bytes: 0,
       files: new Set(),
       readers: new Set(),
@@ -152,11 +198,14 @@ export function createArtifactPreviewRoutes(deps: {
       [...leases.values()].filter((v) => v.owner === lease.owner).length >= 16
     )
       return c.json({ error: "Too many open previews" }, 429);
+    if (lease.inline && !deps.inlineEnabled?.())
+      return c.json({ error: "Cockpit visualizations are disabled" }, 403);
     leases.set(lease.id, lease);
     return c.json({
       id: lease.id,
       entry: lease.entry,
       expiresAt: lease.expiresAt,
+      ...(lease.inline && { inline: true }),
     });
   };
   const revoke = (c: Context) => {
@@ -183,6 +232,8 @@ export function createArtifactPreviewRoutes(deps: {
         404,
       );
     const path = c.req.query("path");
+    if (lease.inline && (!deps.inlineEnabled?.() || path !== lease.entry))
+      return c.json({ error: "Inline visualization unavailable" }, 403);
     if (
       !path ||
       path.length > 4096 ||
@@ -273,7 +324,11 @@ export function createArtifactPreviewRoutes(deps: {
           404,
         );
       }
-      if (stats.size > MAX_FILE_BYTES) {
+      if (lease.inline && !deps.inlineEnabled?.()) {
+        await handle.close();
+        return c.json({ error: "Cockpit visualizations are disabled" }, 403);
+      }
+      if (stats.size > (lease.inline ? MAX_INLINE_BYTES : MAX_FILE_BYTES)) {
         await handle.close();
         return c.json({ error: "Preview file too large" }, 413);
       }
@@ -378,6 +433,9 @@ export function createArtifactPreviewRoutes(deps: {
   routes.get("/sessions/:sessionId/artifact-previews/:id/file", read);
   return {
     routes,
+    revokeInline() {
+      for (const lease of leases.values()) if (lease.inline) release(lease);
+    },
     close() {
       closed = true;
       for (const lease of [...leases.values()]) release(lease);

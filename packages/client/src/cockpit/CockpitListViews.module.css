@@ -25,13 +25,13 @@
 
 .headingGroup h2 {
   margin: 0;
-  font-size: var(--cockpit-text-xl);
+  font-size: calc(var(--font-size-2xl) * 1.22);
   letter-spacing: var(--cockpit-tracking-tight);
 }
 
 .crumb {
   color: var(--cockpit-muted);
-  font-size: var(--cockpit-text-sm);
+  font-size: var(--font-size-lg);
   font-weight: var(--cockpit-weight-medium);
   text-decoration: none;
 }
@@ -48,7 +48,7 @@
   overflow: hidden;
   margin: 0.15rem 0 0;
   color: var(--cockpit-faint);
-  font-size: var(--cockpit-text-xs);
+  font-size: var(--font-size-base);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -61,24 +61,6 @@
 
 .filter {
   width: 14rem;
-  min-height: 2.45rem;
-  padding: 0 0.75rem;
-  border: 1px solid var(--cockpit-border);
-  border-radius: var(--cockpit-radius-md);
-  color: var(--cockpit-text);
-  background: var(--cockpit-surface);
-  font: inherit;
-  font-size: var(--cockpit-text-sm);
-}
-
-.filter:focus {
-  border-color: var(--cockpit-accent);
-  outline: 0;
-  box-shadow: 0 0 0 3px var(--cockpit-accent-ring);
-}
-
-.filter::-webkit-search-cancel-button {
-  appearance: none;
 }
 
 .primaryAction {
@@ -86,10 +68,10 @@
   min-height: 2.45rem;
   padding: 0 0.9rem;
   align-items: center;
-  border-radius: var(--cockpit-radius-md);
+  border-radius: calc(var(--radius-lg) * 1.5);
   color: var(--cockpit-on-accent);
   background: var(--cockpit-accent);
-  font-size: var(--cockpit-text-sm);
+  font-size: var(--font-size-lg);
   font-weight: var(--cockpit-weight-medium);
   text-decoration: none;
   white-space: nowrap;
@@ -119,7 +101,7 @@
   column-gap: 0.4rem;
   border: 1px solid transparent;
   color: var(--cockpit-muted);
-  font-size: var(--cockpit-text-2xs);
+  font-size: var(--font-size-caption);
   font-weight: var(--cockpit-weight-strong);
   letter-spacing: var(--cockpit-tracking-caps);
   text-transform: uppercase;
@@ -140,33 +122,15 @@
   margin: 0;
   padding: 1rem;
   border: 1px dashed var(--cockpit-border-strong);
-  border-radius: var(--cockpit-radius-md);
+  border-radius: calc(var(--radius-lg) * 1.5);
   color: var(--cockpit-muted);
-  font-size: var(--cockpit-text-sm);
+  font-size: var(--font-size-lg);
   text-align: center;
 }
 
 .more {
   display: flex;
   justify-content: center;
-}
-
-.more button {
-  min-height: 2.6rem;
-  padding: 0 1rem;
-  border: 1px solid var(--cockpit-border-strong);
-  border-radius: var(--cockpit-radius-md);
-  color: var(--cockpit-text);
-  background: var(--cockpit-surface);
-  font: inherit;
-  font-size: var(--cockpit-text-sm);
-  font-weight: var(--cockpit-weight-medium);
-  cursor: pointer;
-}
-
-.more button:disabled {
-  cursor: default;
-  opacity: 0.6;
 }
 
 .projectRow {
@@ -184,7 +148,7 @@
   flex: 1;
   gap: 0.3rem;
   border: 1px solid transparent;
-  border-radius: var(--cockpit-radius-md);
+  border-radius: calc(var(--radius-lg) * 1.5);
   color: var(--cockpit-text);
   text-decoration: none;
 }
@@ -204,7 +168,7 @@
 
 .projectTitle strong {
   overflow: hidden;
-  font-size: var(--cockpit-text-md);
+  font-size: var(--font-size-xl);
   text-overflow: ellipsis;
   white-space: nowrap;
   font-weight: var(--cockpit-weight-medium);
@@ -213,7 +177,7 @@
 .projectMeta {
   padding-left: 1.05rem;
   color: var(--cockpit-faint);
-  font-size: var(--cockpit-text-xs);
+  font-size: var(--font-size-base);
 }
 
 .projectMeta > * {
@@ -232,26 +196,7 @@
 }
 
 .restoreButton {
-  min-height: 2.3rem;
-  padding: 0 0.8rem;
   flex: none;
-  border: 1px solid var(--cockpit-border-strong);
-  border-radius: var(--cockpit-radius-sm);
-  color: var(--cockpit-text);
-  background: var(--cockpit-surface);
-  font: inherit;
-  font-size: var(--cockpit-text-xs);
-  font-weight: var(--cockpit-weight-medium);
-  cursor: pointer;
-}
-
-.restoreButton:hover {
-  color: var(--cockpit-accent);
-}
-
-.restoreButton:focus-visible {
-  outline: 3px solid var(--cockpit-accent-ring);
-  outline-offset: 2px;
 }
 
 .iconAction {
@@ -260,7 +205,7 @@
   height: 2.6rem;
   flex: none;
   place-items: center;
-  border-radius: var(--cockpit-radius-md);
+  border-radius: calc(var(--radius-lg) * 1.5);
   color: var(--cockpit-muted);
 }
 
@@ -281,8 +226,7 @@
 .crumb:focus-visible,
 .primaryAction:focus-visible,
 .projectLink:focus-visible,
-.iconAction:focus-visible,
-.more button:focus-visible {
+.iconAction:focus-visible {
   outline: 3px solid var(--cockpit-accent-ring);
   outline-offset: 2px;
 }
@@ -302,9 +246,7 @@
   .filter {
     width: auto;
     min-width: 0;
-    min-height: 2.75rem;
     flex: 1;
-    font-size: var(--cockpit-text-md);
   }
 
   .primaryAction {

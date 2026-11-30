@@ -1,5 +1,6 @@
 import { dirname, join } from "node:path";
 import type { ProviderName, UrlProjectId } from "@yep-anywhere/shared";
+import { splitCockpitVisualizationHint } from "@yep-anywhere/shared/agent-context";
 import type { StartSessionOptions } from "../sdk/providers/types.js";
 import {
   type BootInstructionsLaunch,
@@ -83,8 +84,12 @@ export async function instructionLaunchOptions(
     throw new Error(
       "Boot instructions unavailable for a sandboxed session: start it without a sandbox",
     );
+  const context = modelSettings?.globalInstructions;
   const launch = {
-    globalInstructions: modelSettings?.globalInstructions,
+    globalInstructions:
+      provider === "claude" || provider === "codex"
+        ? context
+        : splitCockpitVisualizationHint(context).remaining,
     ...(bootInstructions ? { bootInstructions } : {}),
   };
   const settings = deps.getInstructionRestorationSettings?.();

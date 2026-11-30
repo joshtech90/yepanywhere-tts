@@ -33,6 +33,7 @@ import {
   type SubagentMaxDepth,
 } from "@yep-anywhere/shared";
 import { log } from "./codex-log.js";
+import { needsCockpitVisualizationOptOut } from "./codex-launch-instructions.js";
 import { formatExecutableInvocation } from "../../utils/executableInvocation.js";
 import {
   CODEX_INSTALLATION_FAMILY,
@@ -800,12 +801,15 @@ export class CodexProvider implements AgentProvider {
       await this.installationCoordinator.acquireRuntimeLease(
         CODEX_INSTALLATION_FAMILY,
       );
-    let launchPath: string;
-    try {
-      launchPath = await verifiedCodexLaunchPath(
+    const applyOptOut = needsCockpitVisualizationOptOut(options);
+    const verifyLaunchPath = () =>
+      verifiedCodexLaunchPath(
         this.config.codexPath,
         this.installationCoordinator,
       );
+    let launchPath: string | undefined;
+    try {
+      if (!applyOptOut) launchPath = await verifyLaunchPath();
     } catch (error) {
       await installationLease.release();
       throw error;
@@ -813,13 +817,14 @@ export class CodexProvider implements AgentProvider {
     const session = new CodexSession({
       host: {
         ...this.sessionHost,
-        resolveCodexCommand: async () => launchPath,
+        resolveCodexCommand: async () => launchPath ?? verifyLaunchPath(),
       },
       options,
       steeringMode,
       mcpAppViews: this.getMcpAppViews(),
       installationLease,
     });
+    if (applyOptOut) await session.applyCockpitVisualizationOptOut();
     return session.toAgentSession();
   }
 

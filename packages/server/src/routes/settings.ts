@@ -789,14 +789,15 @@ export function createSettingsRoutes(deps: SettingsRoutesDeps) {
       }
 
       if ("agentContextHints" in body) {
-        const parsedHints = parseAgentContextHints(
-          body.agentContextHints,
-          serverSettingsService.getSetting("agentContextHints"),
-        );
-        if (parsedHints === null) {
-          return c.json({ error: "Invalid agentContextHints setting" }, 400);
+        if (body.agentContextHints == null) {
+          updates.agentContextHints = undefined;
+        } else {
+          const parsedHints = parseAgentContextHints(body.agentContextHints);
+          if (parsedHints === null) {
+            return c.json({ error: "Invalid agentContextHints setting" }, 400);
+          }
+          updates.agentContextHints = parsedHints;
         }
-        updates.agentContextHints = parsedHints;
       }
 
       if ("wakeTurnsEnabled" in body) {

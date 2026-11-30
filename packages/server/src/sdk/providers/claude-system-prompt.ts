@@ -1,3 +1,4 @@
+import { splitCockpitVisualizationHint } from "@yep-anywhere/shared/agent-context";
 import { findAgentApiBootstrapInstructions } from "@yep-anywhere/shared/agent-api-bootstrap";
 import { findMachineControlInstructions } from "@yep-anywhere/shared/machine-control-instructions";
 import type { Options } from "@anthropic-ai/claude-agent-sdk";
@@ -23,7 +24,8 @@ export function claudeSessionSystemPrompt(
   const refreshInstructions = Boolean(
     globalInstructions &&
       (findAgentApiBootstrapInstructions(globalInstructions) ||
-        findMachineControlInstructions(globalInstructions)),
+        findMachineControlInstructions(globalInstructions) ||
+        splitCockpitVisualizationHint(globalInstructions).hint),
   );
   const instructions = sandbox?.instructions;
   if (instructions && !instructions.startFromDefault) {

@@ -255,6 +255,8 @@ export function TextInput(props: TextInputProps) {
 export interface TextareaProps
   extends TextareaHTMLAttributes<HTMLTextAreaElement>,
     SharedProps {
+  /** The text box belongs to a message composer with its own surrounding frame. */
+  variant?: "standalone" | "composer";
   ref?: Ref<HTMLTextAreaElement>;
 }
 
@@ -265,6 +267,7 @@ export function Textarea({
   invalid,
   className,
   rows = 3,
+  variant = "standalone",
   ref,
   ...rest
 }: TextareaProps) {
@@ -277,6 +280,7 @@ export function Textarea({
       ref={ref}
       className={
         classes(styles.textarea, size, mono, className) +
+        (variant === "composer" ? ` ${styles.composer}` : "") +
         (touchTarget ? ` ${styles.largeTouch}` : "")
       }
     />

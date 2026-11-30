@@ -10,6 +10,7 @@ import {
   stopReadAloud,
   subscribeReadAloud,
 } from "../lib/readAloud";
+import { IconButton } from "../components/ui/Button";
 import styles from "./CockpitReadAloudButton.module.css";
 
 export interface CockpitReadAloudButtonProps {
@@ -85,10 +86,13 @@ export function CockpitReadAloudButton({
   }, [id, loading, paused, playing, text]);
 
   return (
-    <button
-      aria-label={actionLabel}
+    <IconButton
+      label={actionLabel}
+      variant={failed ? "danger-outline" : active ? "success-outline" : "ghost"}
+      size="small"
+      touchTarget="large"
       aria-pressed={active}
-      className={styles.button}
+      className={styles.action}
       data-state={
         loading
           ? "loading"
@@ -109,7 +113,9 @@ export function CockpitReadAloudButton({
           playing ? "pause" : paused ? "resume" : loading ? "stop" : "speaker"
         }
       />
-      <span aria-live="polite">{visibleLabel}</span>
-    </button>
+      <span className={styles.feedback} aria-live="polite">
+        {visibleLabel}
+      </span>
+    </IconButton>
   );
 }

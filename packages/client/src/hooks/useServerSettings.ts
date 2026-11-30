@@ -5,8 +5,7 @@ import {
   SERVER_SETTINGS_QUERY_KEY,
   subscribeServerSettingsSnapshots,
   getServerSettingsSnapshot,
-  acceptServerSettingsSnapshot,
-  nextMutationObservedAt,
+  invalidateServerVisualizationSettings,
   applySettingsQuerySnapshot,
 } from "../lib/serverSettingsQuery";
 import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
@@ -19,6 +18,9 @@ import type { NewSessionDefaults } from "@yep-anywhere/shared";
 import { useOptionalRemoteConnection } from "../contexts/RemoteConnectionContext";
 import {
   ensureClientQuery,
+  getClientQueryState,
+  invalidateClientQuery,
+  subscribeClientQueries,
   type ClientQueryRequestContext,
 } from "../lib/clientQueryController";
 import {
@@ -35,10 +37,11 @@ import { useRetainedClientQuery } from "./useRetainedClientQuery";
 interface UseServerSettingsResult {
   settings: ServerSettings | null;
   displayDefaults: NewSessionDefaults | undefined;
+  visualizationSettingsStale: boolean;
   isLoading: boolean;
   error: string | null;
   /**
-   * Resolves with the settings the server accepted, once they are applied.
+   * Resolves with the settings the server accepted for this write.
    * `confirmedConnectionImpact` repeats a write the server refused as
    * disconnecting this client (topics/connection-safe-settings.md).
    */
@@ -53,7 +56,11 @@ interface UseServerSettingsResult {
   refetch: () => Promise<void>;
 }
 
-const SERVER_SETTINGS_REVALIDATE_EVENTS = ["refresh", "reconnect"] as const;
+const SERVER_SETTINGS_REVALIDATE_EVENTS = [
+  "refresh",
+  "reconnect",
+  "cockpit-visualizations-changed",
+] as const;
 
 function getSourceTransport(sourceKey: ClientSummarySourceKey) {
   return getSourceRuntimeRegistry().getOrCreateSourceRuntime(sourceKey)
@@ -135,6 +142,11 @@ export function useServerSettings(): UseServerSettingsResult {
       remoteConnection.connection !== null &&
       hasResolvedRemoteSource);
   const snapshot = useServerSettingsSnapshot(sourceKey);
+  const settingsReadError = useSyncExternalStore(
+    subscribeClientQueries,
+    () => getClientQueryState(sourceKey, SERVER_SETTINGS_QUERY_KEY)?.error,
+    () => undefined,
+  );
   const [mutationError, setMutationError] = useState<string | null>(null);
 
   const {
@@ -171,11 +183,22 @@ export function useServerSettings(): UseServerSettingsResult {
           updates,
           options?.confirmedConnectionImpact === true,
         );
-        acceptServerSettingsSnapshot(
-          requestSourceKey,
-          response.settings,
-          nextMutationObservedAt(requestSourceKey),
-        );
+        const changesVisualizations =
+          "agentContextHints" in updates &&
+          (updates.agentContextHints == null ||
+            "cockpitVisualizations" in updates.agentContextHints);
+        if (changesVisualizations)
+          invalidateServerVisualizationSettings(requestSourceKey);
+        // Only a read started after the write can reconcile a full snapshot.
+        invalidateClientQuery(requestSourceKey, SERVER_SETTINGS_QUERY_KEY);
+        const refresh = ensureClientQuery({
+          sourceKey: requestSourceKey,
+          key: SERVER_SETTINGS_QUERY_KEY,
+          fetcher: fetchSettingsQuery,
+          applySnapshot: applySettingsQuerySnapshot,
+          force: true,
+        }).catch(() => {});
+        if (options?.confirmedConnectionImpact !== true) await refresh;
         return response.settings;
       } catch (err) {
         // A disconnect refusal awaits the user's confirmation, not an error.
@@ -200,15 +223,19 @@ export function useServerSettings(): UseServerSettingsResult {
     [updateSettings],
   );
 
-  const queryErrorMessage = queryError?.message ?? null;
+  const readError = queryError ?? settingsReadError;
+  const readErrorMessage = readError?.message ?? null;
 
   return {
     settings: snapshot.settings,
     displayDefaults: snapshot.displayDefaults,
+    visualizationSettingsStale:
+      snapshot.visualizationsPending === true ||
+      settingsReadError !== undefined,
     isLoading: loading,
     error:
       mutationError ??
-      (isConnectionReconnectingError(queryError) ? null : queryErrorMessage),
+      (isConnectionReconnectingError(readError) ? null : readErrorMessage),
     updateSettings,
     updateSetting,
     refetch: async () => {

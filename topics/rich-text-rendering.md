@@ -78,11 +78,23 @@ These run unconditionally and are not user-configurable:
   marker in rendered prose becomes a filename link to YA's existing file
   viewer. POSIX and Windows absolute HTML paths retain their exact spelling;
   the viewer applies its existing file-access checks and isolated HTML preview
-  policy when clicked. The marker does not mint a grant, load an iframe inline
-  in the transcript, or change file authority. Presentation hints such as
+  policy when clicked. In Cockpit, a standalone paragraph can also offer the
+  private inline preview below. Presentation hints such as
   `mode` are ignored. Incomplete/malformed markers, non-local or non-HTML paths,
   code examples, existing link labels, and public-share output are not
   converted into artifact links.
+- **Cockpit inline visualizations** — an assistant can place a standalone
+  `[Hardware comparison](</absolute/path/chart.html> "yep-visualize")`
+  paragraph or a native Visualize marker anywhere in its reply. With Cockpit
+  visualizations enabled in Agent Context, each paragraph offers an independent
+  run control and a link to the existing file viewer. An
+  ordinary HTML link, a reference mixed with prose, or a client without the
+  required session and preview capabilities keeps its normal link behavior.
+  Cockpit uses completed Markdown the same way during live display and replay.
+  Reload shows collapsed previews. Opening one requires current session join
+  access and the existing HTML preview file checks. A missing, denied or
+  oversized file leaves the file link and a local unavailable status.
+  See [active content security](active-content-security.md#cockpit-inline-visualizations).
 - **Wrapped lines stay separated** — Appearance line spacing may tighten prose,
   but rendered markdown must never overlap its own wrapped lines. Body prose in
   assistant text, streaming blocks, thinking blocks, and document previews keeps

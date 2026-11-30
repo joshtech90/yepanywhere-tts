@@ -289,6 +289,7 @@ export interface ActivityEventMap {
   "projects-changed": ProjectsChangedEvent;
   "session-queue-persistence-changed": SessionQueuePersistenceChangedEvent;
   "session-metadata-changed": SessionMetadataChangedEvent;
+  "cockpit-visualizations-changed": { timestamp: string };
   // Connection events
   "browser-tab-connected": BrowserTabConnectedEvent;
   "browser-tab-disconnected": BrowserTabDisconnectedEvent;
@@ -705,6 +706,7 @@ class ActivityBus {
       "projects-changed",
       "session-queue-persistence-changed",
       "session-metadata-changed",
+      "cockpit-visualizations-changed",
       "browser-tab-connected",
       "browser-tab-disconnected",
       "cache-miss-billing",

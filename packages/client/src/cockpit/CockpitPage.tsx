@@ -1,3 +1,4 @@
+import { Button, IconButton } from "../components/ui/Button";
 import {
   useCallback,
   useEffect,
@@ -35,7 +36,11 @@ import {
 } from "./CockpitMobileDrawer";
 import { CockpitNewSession } from "./CockpitNewSession";
 import { CockpitQuote } from "./CockpitQuote";
+import { Spinner } from "../components/ui/Spinner";
+import themeStyles from "./CockpitTheme.module.css";
 import styles from "./CockpitPage.module.css";
+import drawerStyles from "./CockpitPageDrawer.module.css";
+import stateStyles from "./CockpitPageState.module.css";
 import { CockpitSearchPanel } from "./CockpitSearchPanel";
 import { CockpitSessionDetail } from "./CockpitSessionDetail";
 import {
@@ -129,7 +134,7 @@ function HiddenIcon() {
 
 function StateIcon({ kind }: { kind: CockpitShellState["kind"] }) {
   if (kind === "loading") {
-    return <span className={styles.loadingSpinner} aria-hidden="true" />;
+    return <Spinner className={stateStyles.loadingSpinner} />;
   }
   if (kind === "offline") {
     return (
@@ -375,7 +380,7 @@ export function CockpitShell({
 
   return (
     <main
-      className={styles.root}
+      className={`${themeStyles.root} ${styles.root}`}
       data-accent={accent}
       data-session-drawer={sessionDrawer ? "true" : undefined}
       data-keyboard={viewport.keyboardOpen ? "open" : "closed"}
@@ -435,10 +440,12 @@ export function CockpitShell({
         )}
 
         <nav className={styles.navigation}>
-          <button
+          <Button
+            variant="ghost"
+            touchTarget="large"
             aria-keyshortcuts="/"
             aria-pressed={searchOpen}
-            className={styles.navigationItem}
+            className={styles.searchNavigationItem}
             onClick={() => openSearch(false, searchTriggerRef.current)}
             ref={searchTriggerRef}
             type="button"
@@ -447,7 +454,7 @@ export function CockpitShell({
               <SearchIcon />
             </span>
             <span>{t("cockpitGlobalSearchNav")}</span>
-          </button>
+          </Button>
           {destinations.map((destination) => (
             <Link
               aria-keyshortcuts={
@@ -494,7 +501,7 @@ export function CockpitShell({
             aria-label={t("cockpitAppearanceLabel")}
             className={styles.desktopAppearance}
           >
-            <summary>
+            <summary className={styles.desktopAppearanceTrigger}>
               <span className={styles.icon}>
                 <AppearanceIcon />
               </span>
@@ -538,13 +545,16 @@ export function CockpitShell({
         onClose={closeDrawer}
         open={drawerOpen && sessionDrawer}
       >
-        <div className={styles.drawerHeader}>
-          <Link className={styles.drawerTitle} to={navigation.cockpit}>
+        <div className={drawerStyles.drawerHeader}>
+          <Link className={drawerStyles.drawerTitle} to={navigation.cockpit}>
             Cockpit
           </Link>
-          <button
-            aria-label={t("cockpitGlobalSearchNav")}
-            className={styles.drawerIconButton}
+          <IconButton
+            variant="ghost"
+            size="large"
+            touchTarget="large"
+            label={t("cockpitGlobalSearchNav")}
+            className={drawerStyles.drawerIconButton}
             onClick={() => {
               setDrawerOpen(false);
               openSearch(true, null);
@@ -553,15 +563,15 @@ export function CockpitShell({
             type="button"
           >
             <SearchIcon />
-          </button>
+          </IconButton>
         </div>
         <nav
           aria-label={t("cockpitNavigationAria")}
-          className={styles.drawerNav}
+          className={drawerStyles.drawerNav}
         >
           {destinations.map((destination) => (
             <Link
-              className={styles.drawerItem}
+              className={drawerStyles.drawerItem}
               key={destination.href}
               onClick={destination.leaves ? leaveCockpit : undefined}
               to={destination.href}
@@ -570,14 +580,14 @@ export function CockpitShell({
               <span>{destination.label}</span>
             </Link>
           ))}
-          <Link className={styles.drawerItem} to={navigation.hidden}>
+          <Link className={drawerStyles.drawerItem} to={navigation.hidden}>
             <span className={styles.icon}>
               <HiddenIcon />
             </span>
             <span>{t("cockpitHiddenNav")}</span>
           </Link>
         </nav>
-        <div className={styles.drawerCatalog}>
+        <div className={drawerStyles.drawerCatalog}>
           <CockpitCatalog
             basePath={basePath}
             catalog={catalogData.catalog}
@@ -620,7 +630,10 @@ export function CockpitShell({
               <HiddenIcon />
             </Link>
             <details className={styles.mobileAppearance}>
-              <summary aria-label={t("cockpitAppearanceLabel")}>
+              <summary
+                className={styles.mobileAppearanceTrigger}
+                aria-label={t("cockpitAppearanceLabel")}
+              >
                 <AppearanceIcon />
               </summary>
               <div className={styles.mobileAppearancePanel}>
@@ -682,7 +695,7 @@ export function CockpitShell({
                 </div>
               )}
               <section
-                className={styles.statePanel}
+                className={stateStyles.statePanel}
                 data-catalog={hasCatalog ? "true" : "false"}
                 data-state={shellState.kind}
               >
@@ -692,7 +705,7 @@ export function CockpitShell({
                   <CockpitQuote />
                 ) : (
                   <>
-                    <span className={styles.stateIcon}>
+                    <span className={stateStyles.stateIcon}>
                       <StateIcon kind={shellState.kind} />
                     </span>
                     <div
@@ -701,7 +714,7 @@ export function CockpitShell({
                     >
                       <p className={styles.stateKicker}>{stateCopy.status}</p>
                       <h2>{stateCopy.title}</h2>
-                      <p className={styles.stateBody}>{stateCopy.body}</p>
+                      <p className={stateStyles.stateBody}>{stateCopy.body}</p>
                     </div>
                   </>
                 )}

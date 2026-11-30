@@ -105,6 +105,34 @@ presentation behavior does not remove the wrapper from provider history or
 raise its authority. The current placement discrepancy and Settings wording
 remain tracked in [`gaps/sketches/confusing-settings.md`](../gaps/sketches/confusing-settings.md).
 
+### Cockpit visualization hint
+
+The default-off **Cockpit visualizations** agent-context hint teaches Claude
+Code and Codex to create a self-contained HTML file and place a standalone
+Markdown link with the title `"yep-visualize"` in a reply. The saved choice is
+read at launch and cold resume. Claude Code appends it to the native system
+prompt and requests a fresh prompt on resume. Codex uses the existing native
+developer-instructions channel, with a developer history insertion on cold
+resume. If the optional hint's native configuration or insertion is unavailable,
+the turn can still run. Disabling the setting sends a superseding native
+directive on the next launch or cold resume so earlier Codex history does
+not keep the hint active. If Codex cannot confirm supersession after an
+explicit opt-out, the resume fails with a message and can be retried.
+Cockpit uses the saved setting for its controls and the server enforces it
+on inline preview admission and reads. A visualization setting change closes
+existing inline previews while the client refreshes the saved value. A routine
+settings refresh preserves an open preview while the saved choice is enabled.
+If the refresh fails, inline previews stay unavailable until a settings read
+succeeds.
+After a save, the client refreshes the settings from the server. An older
+read or save response cannot replace settings confirmed by this refresh.
+An ordinary save of this pane changes only the fields edited in that pane.
+Pane Undo discards an unsaved visualization edit. Changing a saved visualization
+choice requires an explicit save of the toggle.
+Neither directive is added to the user message. An
+operator-supplied sandbox prompt that replaces the default stays in charge.
+See [rich text rendering](rich-text-rendering.md#always-on-transforms).
+
 ## Provider compaction contracts
 
 ### Codex

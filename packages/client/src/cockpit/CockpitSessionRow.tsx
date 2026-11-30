@@ -1,5 +1,6 @@
 import { type MouseEvent, memo } from "react";
 import { Link } from "react-router-dom";
+import type { PopoverPoint } from "../components/ui/Popover";
 import { useI18n, type TranslationFn } from "../i18n";
 import {
   CockpitProviderLogo,
@@ -16,10 +17,7 @@ import { cockpitLedToneForStatus } from "./core/statusLed";
 import styles from "./CockpitSessionRow.module.css";
 import { useCockpitLongPress } from "./useCockpitLongPress";
 
-export interface CockpitSessionMenuAnchor {
-  x: number;
-  y: number;
-}
+export type CockpitSessionMenuAnchor = PopoverPoint;
 
 export interface CockpitSessionRowProps {
   /** The session open on screen, marked like a hovered row. */
@@ -83,7 +81,11 @@ export const CockpitSessionRow = memo(function CockpitSessionRow({
     // A keyboard-invoked context menu reports no pointer position.
     if (event.clientX === 0 && event.clientY === 0) {
       const rect = event.currentTarget.getBoundingClientRect();
-      onOpenMenu(session, { x: rect.left + 12, y: rect.bottom });
+      onOpenMenu(session, {
+        x: rect.left + 12,
+        y: rect.bottom,
+        origin: event.currentTarget,
+      });
       return;
     }
     onOpenMenu(session, { x: event.clientX, y: event.clientY });

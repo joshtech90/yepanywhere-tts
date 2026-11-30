@@ -413,33 +413,3 @@
     display: none;
   }
 }
-
-/* Fork: auto-read (TTS) toggle in the session header */
-.auto-read-toggle {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  width: 30px;
-  height: 30px;
-  padding: 0;
-  background: transparent;
-  border: 1px solid transparent;
-  border-radius: 8px;
-  color: var(--text-muted);
-  cursor: pointer;
-  transition:
-    background 0.15s,
-    color 0.15s,
-    border-color 0.15s;
-}
-
-.auto-read-toggle:hover {
-  color: var(--text-primary);
-  background: var(--bg-secondary);
-}
-
-.auto-read-toggle[aria-pressed="true"] {
-  color: var(--text-primary);
-  border-color: color-mix(in srgb, var(--app-yep-green) 50%, transparent);
-  background: color-mix(in srgb, var(--app-yep-green) 16%, transparent);
-}

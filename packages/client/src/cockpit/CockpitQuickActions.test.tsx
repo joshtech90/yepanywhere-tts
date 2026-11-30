@@ -1,4 +1,4 @@
-import "./testActWarnings";
+import "../../test/cockpitActWarnings";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -118,9 +118,7 @@ describe("Cockpit quick actions", () => {
         screen.getByRole("menuitem", { name: /Open in a terminal/ }),
       );
       await vi.waitFor(() =>
-        expect(
-          screen.getByRole("button", { name: "Quick actions" }).title,
-        ).toBe("Terminal opened"),
+        expect(screen.getByText("Terminal opened")).toBeTruthy(),
       );
       expect(postMessage).toHaveBeenCalledWith({
         provider: "claude",
@@ -140,7 +138,7 @@ describe("Cockpit quick actions", () => {
     const handoff = screen.getByRole("menuitem", {
       name: /New session with handoff/,
     }) as HTMLButtonElement;
-    expect(handoff.disabled).toBe(true);
+    expect(handoff.getAttribute("aria-disabled")).toBe("true");
     expect(handoff.textContent).toContain("no longer working");
   });
 

@@ -1,3 +1,4 @@
+import { Button, IconButton } from "../components/ui/Button";
 import { useI18n } from "../i18n";
 import styles from "./CockpitAppearanceControls.module.css";
 import {
@@ -41,15 +42,16 @@ export function CockpitAppearanceControls({
         </legend>
         <div className={styles.segmentedControl}>
           {COCKPIT_THEMES.map((choice) => (
-            <button
+            <Button
+              variant="ghost"
+              touchTarget="large"
               aria-pressed={theme === choice}
-              className={styles.segmentButton}
               key={choice}
               onClick={() => onThemeChange(choice)}
               type="button"
             >
               {themeLabels[choice]}
-            </button>
+            </Button>
           ))}
         </div>
       </fieldset>
@@ -59,18 +61,25 @@ export function CockpitAppearanceControls({
         </legend>
         <div className={styles.accentChoices}>
           {COCKPIT_ACCENTS.map((choice) => (
-            <button
-              aria-label={t("cockpitAccentAria", {
+            <IconButton
+              label={t("cockpitAccentAria", {
                 accent: accentLabels[choice],
               })}
               aria-pressed={accent === choice}
               className={styles.accentButton}
-              data-accent-choice={choice}
               key={choice}
               onClick={() => onAccentChange(choice)}
               title={accentLabels[choice]}
-              type="button"
-            />
+              variant="ghost"
+              size="large"
+              touchTarget="large"
+            >
+              <span
+                aria-hidden="true"
+                className={styles.accentSwatch}
+                data-accent-choice={choice}
+              />
+            </IconButton>
           ))}
         </div>
       </fieldset>

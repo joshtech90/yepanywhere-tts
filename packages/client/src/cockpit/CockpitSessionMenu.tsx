@@ -1,17 +1,20 @@
 import {
   type FormEvent,
-  type KeyboardEvent,
   useEffect,
   useLayoutEffect,
   useRef,
   useState,
 } from "react";
+import { Button } from "../components/ui/Button";
+import { TextInput } from "../components/ui/Field";
+import { Menu, MenuItem } from "../components/ui/Menu";
+import { Popover, type PopoverPoint } from "../components/ui/Popover";
 import { useI18n } from "../i18n";
 import styles from "./CockpitSessionMenu.module.css";
 
 export interface CockpitSessionMenuProps {
   open: boolean;
-  anchor: { x: number; y: number } | null;
+  anchor: PopoverPoint | null;
   sessionTitle: string;
   pinned: boolean;
   busy: boolean;
@@ -61,13 +64,7 @@ export function CockpitSessionMenu({
   const [isRenaming, setIsRenaming] = useState(false);
   const [archiveError, setArchiveError] = useState<string | null>(null);
   const [isArchiving, setIsArchiving] = useState(false);
-  const [coords, setCoords] = useState<{ x: number; y: number }>({
-    x: anchor ? Math.max(8, anchor.x) : 8,
-    y: anchor ? Math.max(8, anchor.y) : 8,
-  });
-
   const generationRef = useRef(0);
-  const menuRef = useRef<HTMLDivElement>(null);
   const renameInputRef = useRef<HTMLInputElement>(null);
   const archiveCancelButtonRef = useRef<HTMLButtonElement>(null);
   const prevActiveElementRef = useRef<HTMLElement | null>(null);
@@ -95,29 +92,13 @@ export function CockpitSessionMenu({
     };
   }, [open]);
 
-  // Capture active element before shifting focus, restore focus when closed
   useLayoutEffect(() => {
-    if (open) {
-      if (
-        !prevActiveElementRef.current &&
-        document.activeElement instanceof HTMLElement
-      ) {
-        prevActiveElementRef.current = document.activeElement;
-      }
-
-      if (view === "menu") {
-        const firstItem = menuRef.current?.querySelector<HTMLButtonElement>(
-          'button[role="menuitem"]:not(:disabled)',
-        );
-        firstItem?.focus();
-      } else if (view === "rename") {
-        if (renameInputRef.current) {
-          renameInputRef.current.focus();
-          renameInputRef.current.select();
-        }
-      } else if (view === "archive") {
-        archiveCancelButtonRef.current?.focus();
-      }
+    if (!open) return;
+    if (view === "rename") {
+      renameInputRef.current?.focus({ preventScroll: true });
+      renameInputRef.current?.select();
+    } else if (view === "archive") {
+      archiveCancelButtonRef.current?.focus({ preventScroll: true });
     }
   }, [open, view]);
 
@@ -139,123 +120,8 @@ export function CockpitSessionMenu({
     };
   }, []);
 
-  // Measure popover rect and clamp coordinates inside viewport with 8px margin
-  useLayoutEffect(() => {
-    // The rename and archive panels differ in size; measure each one.
-    void view;
-    if (!open || !anchor || !menuRef.current) {
-      return;
-    }
-    const rect = menuRef.current.getBoundingClientRect();
-    const margin = 8;
-    const viewportWidth =
-      window.innerWidth || document.documentElement.clientWidth || 0;
-    const viewportHeight =
-      window.innerHeight || document.documentElement.clientHeight || 0;
-
-    const maxX = Math.max(margin, viewportWidth - rect.width - margin);
-    const maxY = Math.max(margin, viewportHeight - rect.height - margin);
-
-    const clampedX = Math.min(Math.max(margin, anchor.x), maxX);
-    const clampedY = Math.min(Math.max(margin, anchor.y), maxY);
-
-    setCoords({ x: clampedX, y: clampedY });
-  }, [open, anchor, view]);
-
-  // Outside pointer down closes the popover in capture phase
-  useEffect(() => {
-    if (!open) {
-      return;
-    }
-    const onPointerDownOutside = (event: globalThis.PointerEvent) => {
-      const target = event.target as Node | null;
-      if (menuRef.current && target && !menuRef.current.contains(target)) {
-        onClose();
-      }
-    };
-    document.addEventListener("pointerdown", onPointerDownOutside, true);
-    return () => {
-      document.removeEventListener("pointerdown", onPointerDownOutside, true);
-    };
-  }, [open, onClose]);
-
-  const moveFocus = (delta: number) => {
-    if (!menuRef.current) {
-      return;
-    }
-    const items = Array.from(
-      menuRef.current.querySelectorAll<HTMLButtonElement>(
-        'button[role="menuitem"]:not(:disabled)',
-      ),
-    );
-    if (items.length === 0) {
-      return;
-    }
-    const activeIndex = items.indexOf(
-      document.activeElement as HTMLButtonElement,
-    );
-    if (activeIndex === -1) {
-      items[0]?.focus();
-      return;
-    }
-    const nextIndex = (activeIndex + delta + items.length) % items.length;
-    items[nextIndex]?.focus();
-  };
-
-  const focusFirst = () => {
-    if (!menuRef.current) {
-      return;
-    }
-    const items = menuRef.current.querySelectorAll<HTMLButtonElement>(
-      'button[role="menuitem"]:not(:disabled)',
-    );
-    items[0]?.focus();
-  };
-
-  const focusLast = () => {
-    if (!menuRef.current) {
-      return;
-    }
-    const items = menuRef.current.querySelectorAll<HTMLButtonElement>(
-      'button[role="menuitem"]:not(:disabled)',
-    );
-    items[items.length - 1]?.focus();
-  };
-
-  const handleKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
-    if (event.key === "Escape") {
-      event.preventDefault();
-      event.stopPropagation();
-      event.nativeEvent.stopImmediatePropagation?.();
-      onClose();
-      return;
-    }
-
-    if (view === "menu") {
-      if (event.key === "Tab") {
-        event.preventDefault();
-        onClose();
-        return;
-      }
-      if (event.key === "ArrowDown") {
-        event.preventDefault();
-        moveFocus(1);
-      } else if (event.key === "ArrowUp") {
-        event.preventDefault();
-        moveFocus(-1);
-      } else if (event.key === "Home") {
-        event.preventDefault();
-        focusFirst();
-      } else if (event.key === "End") {
-        event.preventDefault();
-        focusLast();
-      }
-    }
-  };
-
   const handleTogglePin = () => {
     onTogglePin();
-    onClose();
   };
 
   const handleRenameSubmit = async (event: FormEvent) => {
@@ -316,70 +182,72 @@ export function CockpitSessionMenu({
 
   const isSaveDisabled = renameTitle.trim().length === 0 || busy || isRenaming;
 
-  return (
-    // biome-ignore lint/a11y/noStaticElementInteractions: the role is menu or dialog, chosen per panel below
-    // biome-ignore lint/a11y/useAriaPropsSupportedByRole: both roles support aria-label
-    <div
-      ref={menuRef}
-      role={view === "menu" ? "menu" : "dialog"}
-      aria-label={
-        copy?.ariaLabel ??
-        t("cockpitSessionMenuAriaLabel", { name: sessionTitle })
-      }
-      className={styles.popover}
-      style={{
-        left: `${coords.x}px`,
-        top: `${coords.y}px`,
-      }}
-      onKeyDown={handleKeyDown}
-    >
-      {view === "menu" && (
-        <div className={styles.menuList}>
-          {archiveError && (
-            <div role="status" className={styles.error}>
-              {archiveError}
-            </div>
-          )}
-          {showPin && (
-            <button
-              type="button"
-              role="menuitem"
-              className={styles.item}
-              onClick={handleTogglePin}
-              disabled={busy}
-            >
-              {t(pinned ? "cockpitSessionMenuUnpin" : "cockpitSessionMenuPin")}
-            </button>
-          )}
-          <button
-            type="button"
-            role="menuitem"
-            className={styles.item}
-            onClick={() => setView("rename")}
-            disabled={busy}
-          >
-            {t("cockpitSessionMenuRename")}
-          </button>
-          <button
-            type="button"
-            role="menuitem"
-            className={`${styles.item} ${styles.destructive}`}
-            onClick={() =>
-              confirmArchive ? setView("archive") : void handleArchiveConfirm()
-            }
-            disabled={busy}
-          >
-            {copy?.archive ?? t("cockpitSessionMenuArchive")}
-          </button>
-        </div>
-      )}
+  const label =
+    copy?.ariaLabel ?? t("cockpitSessionMenuAriaLabel", { name: sessionTitle });
+  if (view === "menu") {
+    return (
+      <Menu
+        open
+        autoFocus="always"
+        aria-label={label}
+        anchorPoint={anchor}
+        offset={0}
+        onClose={onClose}
+        onFocus={(event) => {
+          if (
+            !prevActiveElementRef.current &&
+            event.relatedTarget instanceof HTMLElement &&
+            !event.currentTarget.contains(event.relatedTarget)
+          ) {
+            prevActiveElementRef.current = event.relatedTarget;
+          }
+        }}
+        className={styles.menu}
+      >
+        {archiveError && (
+          <div role="status" className={styles.error}>
+            {archiveError}
+          </div>
+        )}
+        {showPin && (
+          <MenuItem onSelect={handleTogglePin} disabled={busy}>
+            {t(pinned ? "cockpitSessionMenuUnpin" : "cockpitSessionMenuPin")}
+          </MenuItem>
+        )}
+        <MenuItem keepOpen onSelect={() => setView("rename")} disabled={busy}>
+          {t("cockpitSessionMenuRename")}
+        </MenuItem>
+        <MenuItem
+          keepOpen
+          tone="danger"
+          onSelect={() =>
+            confirmArchive ? setView("archive") : void handleArchiveConfirm()
+          }
+          disabled={busy}
+        >
+          {copy?.archive ?? t("cockpitSessionMenuArchive")}
+        </MenuItem>
+      </Menu>
+    );
+  }
 
+  return (
+    <Popover
+      open
+      anchorPoint={anchor}
+      offset={0}
+      role="dialog"
+      aria-label={label}
+      className={styles.menu}
+      surface="card"
+      onClose={onClose}
+    >
       {view === "rename" && (
         <form className={styles.renameForm} onSubmit={handleRenameSubmit}>
-          <input
+          <TextInput
+            touchTarget="large"
             ref={renameInputRef}
             type="text"
-            className={styles.input}
             value={renameTitle}
             onChange={(event) => {
               setRenameTitle(event.target.value);
@@ -396,21 +264,25 @@ export function CockpitSessionMenu({
             </div>
           )}
           <div className={styles.buttonRow}>
-            <button
+            <Button
+              size="large"
+              touchTarget="large"
               type="button"
-              className={styles.buttonSecondary}
+              variant="outline"
               onClick={onClose}
               disabled={busy || isRenaming}
             >
               {t("cockpitSessionMenuCancel")}
-            </button>
-            <button
+            </Button>
+            <Button
+              size="large"
+              touchTarget="large"
               type="submit"
-              className={styles.buttonPrimary}
+              variant="primary"
               disabled={isSaveDisabled}
             >
               {t("cockpitSessionMenuSave")}
-            </button>
+            </Button>
           </div>
         </form>
       )}
@@ -426,26 +298,30 @@ export function CockpitSessionMenu({
             </div>
           )}
           <div className={styles.buttonRow}>
-            <button
+            <Button
+              size="large"
+              touchTarget="large"
               ref={archiveCancelButtonRef}
               type="button"
-              className={styles.buttonSecondary}
+              variant="outline"
               onClick={onClose}
               disabled={busy || isArchiving}
             >
               {t("cockpitSessionMenuCancel")}
-            </button>
-            <button
+            </Button>
+            <Button
+              size="large"
+              touchTarget="large"
               type="button"
-              className={`${styles.buttonPrimary} ${styles.destructiveButton}`}
+              variant="danger"
               onClick={handleArchiveConfirm}
               disabled={busy || isArchiving}
             >
               {t("cockpitSessionMenuArchiveConfirmAction")}
-            </button>
+            </Button>
           </div>
         </div>
       )}
-    </div>
+    </Popover>
   );
 }

@@ -53,6 +53,8 @@ export type PopoverCloseReason =
 export interface PopoverPoint {
   x: number;
   y: number;
+  /** The element that opened a context menu, even when its point is clipped. */
+  origin?: HTMLElement;
 }
 
 export interface PopoverProps
@@ -150,7 +152,10 @@ function swallowNextClick(
 
 /** A dialog the anchor sits in: the popover portals inside it, or assistive technology would treat it as outside the modal dialog. */
 function portalContainer(anchor: Element | null): HTMLElement {
-  return anchor?.closest<HTMLElement>('[aria-modal="true"]') ?? document.body;
+  return (
+    anchor?.closest<HTMLElement>('dialog[open], [aria-modal="true"]') ??
+    document.body
+  );
 }
 
 function anchorIsHidden(anchor: HTMLElement): boolean {
@@ -359,6 +364,7 @@ export function Popover({
   if (open && !containerRef.current && typeof document !== "undefined") {
     const anchorElement =
       anchorRef?.current ??
+      anchorPoint?.origin ??
       (typeof document.elementFromPoint !== "function"
         ? null
         : anchorPoint

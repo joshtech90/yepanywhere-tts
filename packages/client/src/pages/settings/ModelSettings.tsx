@@ -83,7 +83,7 @@ import {
 import { ProviderBadge } from "../../components/ProviderBadge";
 import { ModelSubscriptionUsage } from "../../components/ModelSubscriptionUsage";
 import { RecapAfterSecondsControl } from "../../components/RecapAfterSecondsControl";
-import { TextInput } from "../../components/ui/Field";
+import { Select, TextInput } from "../../components/ui/Field";
 import { SegmentedControl } from "../../components/ui/SegmentedControl";
 import { Switch } from "../../components/ui/Switch";
 import {
@@ -642,7 +642,8 @@ export function ModelSettings() {
               keywords={["fixed", "last used", "remember", "defaults"]}
               valueText={savedDefaults?.selectionMode ?? "last-used"}
             >
-              <select
+              <Select
+                size="small"
                 aria-label={t("newSessionSelectionModeTitle")}
                 value={savedDefaults?.selectionMode ?? "last-used"}
                 disabled={settingsLoading}
@@ -661,7 +662,7 @@ export function ModelSettings() {
                 <option value="fixed">
                   {t("newSessionSelectionModeFixed")}
                 </option>
-              </select>
+              </Select>
             </SettingsItem>
           )}
 
@@ -1200,16 +1201,19 @@ export function ModelSettings() {
           <p className={rowsStyles.sectionDescription}>
             {t("autoSessionTitleDescription")}
           </p>
-          <label className={rowsStyles.item}>
+          <label
+            className={rowsStyles.item}
+            htmlFor="auto-session-title-enabled"
+          >
             <div className={rowsStyles.itemInfo}>
               <strong>{t("autoSessionTitleEnabledLabel")}</strong>
             </div>
-            <input
-              type="checkbox"
+            <Switch
+              id="auto-session-title-enabled"
               checked={autoSessionTitle.enabled}
               disabled={settingsLoading}
-              onChange={(e) =>
-                void updateAutoSessionTitle({ enabled: e.target.checked })
+              onCheckedChange={(enabled) =>
+                void updateAutoSessionTitle({ enabled })
               }
               aria-label={t("autoSessionTitleEnabledLabel")}
             />
@@ -1220,7 +1224,8 @@ export function ModelSettings() {
                 <div className={rowsStyles.itemInfo}>
                   <strong>{t("autoSessionTitleLanguageLabel")}</strong>
                 </div>
-                <select
+                <Select
+                  size="small"
                   value={autoSessionTitle.language}
                   disabled={settingsLoading}
                   onChange={(e) =>
@@ -1236,14 +1241,16 @@ export function ModelSettings() {
                   </option>
                   <option value="de">Deutsch</option>
                   <option value="en">English</option>
-                </select>
+                </Select>
               </label>
               <label className={rowsStyles.item}>
                 <div className={rowsStyles.itemInfo}>
                   <strong>{t("autoSessionTitleMaxLengthLabel")}</strong>
                 </div>
-                <input
+                <TextInput
                   type="number"
+                  size="small"
+                  className={rowsStyles.outputAppearanceNumber}
                   min={AUTO_SESSION_TITLE_MIN_LENGTH}
                   max={AUTO_SESSION_TITLE_MAX_LENGTH}
                   value={autoTitleLengthDraft ?? autoSessionTitle.maxLength}
@@ -1272,19 +1279,20 @@ export function ModelSettings() {
                   aria-label={t("autoSessionTitleMaxLengthLabel")}
                 />
               </label>
-              <label className={rowsStyles.item}>
+              <label
+                className={rowsStyles.item}
+                htmlFor="auto-session-title-backfill"
+              >
                 <div className={rowsStyles.itemInfo}>
                   <strong>{t("autoSessionTitleBackfillLabel")}</strong>
                   <p>{t("autoSessionTitleBackfillDescription")}</p>
                 </div>
-                <input
-                  type="checkbox"
+                <Switch
+                  id="auto-session-title-backfill"
                   checked={autoSessionTitle.backfillExisting}
                   disabled={settingsLoading}
-                  onChange={(e) =>
-                    void updateAutoSessionTitle({
-                      backfillExisting: e.target.checked,
-                    })
+                  onCheckedChange={(backfillExisting) =>
+                    void updateAutoSessionTitle({ backfillExisting })
                   }
                   aria-label={t("autoSessionTitleBackfillLabel")}
                 />

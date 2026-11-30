@@ -1,7 +1,7 @@
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { loadGroqApiKeys } from "../../src/services/voice/groqApiKeys.js";
 import {
   grokWebFallback,
@@ -36,8 +36,8 @@ function recordingFetch(statuses: Record<string, number[]>) {
 }
 
 describe("GroqSttBackend", () => {
-  it("hands a rate-limited or rejected key's request to the next key and rests it", async () => {
-    const { calls, impl } = recordingFetch({ a: [429], b: [401] });
+  it("tries the next key after rejection and skips rate-limited keys on later requests", async () => {
+    const { calls, impl } = recordingFetch({ a: [429], b: [401, 401] });
     const backend = new GroqSttBackend(
       ["a", "b", "c"],
       "de",
@@ -46,19 +46,20 @@ describe("GroqSttBackend", () => {
       notSilent,
     );
 
-    const texts = new Set<string>();
-    for (let i = 0; i < 6; i++) {
-      texts.add(
-        await backend.transcribe(Buffer.from("audio"), {
-          mimeType: "audio/mp4",
-        }),
-      );
+    const startingKey = vi.spyOn(Math, "random").mockReturnValue(0);
+    try {
+      for (let i = 0; i < 2; i++) {
+        expect(
+          await backend.transcribe(Buffer.from("audio"), {
+            mimeType: "audio/mp4",
+          }),
+        ).toBe("hallo von c");
+      }
+    } finally {
+      startingKey.mockRestore();
     }
 
-    // Every request ends on a working key, and the 429 key is not retried
-    // while it rests; the 401 key only failed once because its queue drained.
-    expect([...texts].every((text) => text.startsWith("hallo von"))).toBe(true);
-    expect(calls.filter((call) => call.key === "a")).toHaveLength(1);
+    expect(calls.map((call) => call.key)).toEqual(["a", "b", "c", "b", "c"]);
     const form = calls[0]!.form;
     expect(form.get("model")).toBe("whisper-large-v3-turbo");
     expect(form.get("language")).toBe("de");

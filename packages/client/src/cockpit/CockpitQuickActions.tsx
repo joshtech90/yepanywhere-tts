@@ -1,9 +1,19 @@
 import type { ProviderName } from "@yep-anywhere/shared";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Link } from "react-router-dom";
+import { useNavigate } from "react-router-dom";
+import { Button, IconButton } from "../components/ui/Button";
+import {
+  Menu,
+  MenuItem,
+  MenuLinkItem,
+  useMenuTrigger,
+} from "../components/ui/Menu";
+import { SegmentedControl } from "../components/ui/SegmentedControl";
+import { useMediaQuery } from "../hooks/useMediaQuery";
 import { useModelSettings } from "../hooks/useModelSettings";
 import { useProviders } from "../hooks/useProviders";
 import { useServerSettings } from "../hooks/useServerSettings";
+import { Spinner } from "../components/ui/Spinner";
 import { useI18n } from "../i18n";
 import { writeClipboardText } from "../lib/clipboard";
 import styles from "./CockpitQuickActions.module.css";
@@ -71,10 +81,11 @@ export function CockpitQuickActions({
   sessionTitle,
 }: CockpitQuickActionsProps) {
   const { t } = useI18n();
-  const [menuOpen, setMenuOpen] = useState(false);
+  const navigate = useNavigate();
+  const phoneLayout = useMediaQuery("(width <= 700px)");
+  const menu = useMenuTrigger();
   const [dialogOpen, setDialogOpen] = useState(false);
   const [notice, setNotice] = useState<QuickActionNotice>("idle");
-  const rootRef = useRef<HTMLDivElement>(null);
   const handoff = useCockpitHandoff({
     basePath,
     entries,
@@ -91,15 +102,6 @@ export function CockpitQuickActions({
   const command = buildCockpitResumeCommand(target);
 
   useEffect(() => {
-    if (!menuOpen) return;
-    const close = (event: PointerEvent) => {
-      if (!rootRef.current?.contains(event.target as Node)) setMenuOpen(false);
-    };
-    document.addEventListener("pointerdown", close, true);
-    return () => document.removeEventListener("pointerdown", close, true);
-  }, [menuOpen]);
-
-  useEffect(() => {
     if (notice === "idle") return;
     const timer = setTimeout(() => setNotice("idle"), 3500);
     return () => clearTimeout(timer);
@@ -108,7 +110,6 @@ export function CockpitQuickActions({
   // The Mac app opens Terminal itself; a browser can only copy the command.
   const openTerminal = async () => {
     if (!target || !command) return;
-    setMenuOpen(false);
     if (await openCockpitTerminal(target)) {
       setNotice("terminal-opened");
       return;
@@ -119,7 +120,6 @@ export function CockpitQuickActions({
   };
 
   const copySessionId = async () => {
-    setMenuOpen(false);
     setNotice(
       (await writeClipboardText(visibleSessionId)) ? "id-copied" : "error",
     );
@@ -137,18 +137,16 @@ export function CockpitQuickActions({
             : "";
 
   return (
-    <div className={styles.root} ref={rootRef}>
-      <button
-        aria-expanded={menuOpen}
-        aria-haspopup="menu"
-        aria-label={t("cockpitQuickActions")}
+    <div className={styles.root}>
+      <IconButton
+        {...menu.triggerProps}
+        label={t("cockpitQuickActions")}
+        variant="ghost"
+        size="large"
+        touchTarget="large"
         className={styles.trigger}
         data-auto-read={autoReadAloud?.enabled ? "on" : undefined}
-        data-state={
-          notice === "idle" ? "idle" : notice === "error" ? "error" : "copied"
-        }
-        onClick={() => setMenuOpen((open) => !open)}
-        title={
+        tooltip={
           noticeText
             ? noticeText
             : autoReadAloud?.enabled
@@ -164,93 +162,62 @@ export function CockpitQuickActions({
         <span aria-live="polite" className={styles.srOnly}>
           {noticeText}
         </span>
-      </button>
-      {menuOpen && (
-        <div
-          aria-label={t("cockpitQuickActions")}
-          className={styles.menu}
-          onKeyDown={(event) => {
-            if (event.key === "Escape") {
-              event.preventDefault();
-              event.stopPropagation();
-              setMenuOpen(false);
-            }
-          }}
-          role="menu"
+      </IconButton>
+      <Menu
+        open={menu.open}
+        anchorRef={menu.anchorRef}
+        onClose={menu.close}
+        aria-label={t("cockpitQuickActions")}
+        className={styles.menu}
+      >
+        <MenuItem
+          disabled={!command}
+          onSelect={() => void openTerminal()}
+          tooltip={command ?? t("cockpitQuickTerminalUnavailable")}
+          description={t("cockpitQuickTerminalHint")}
         >
-          <button
-            className={styles.item}
-            disabled={!command}
-            onClick={() => void openTerminal()}
-            role="menuitem"
-            title={command ?? t("cockpitQuickTerminalUnavailable")}
-            type="button"
+          {t("cockpitQuickTerminal")}
+        </MenuItem>
+        <MenuItem
+          onSelect={() => void copySessionId()}
+          tooltip={visibleSessionId}
+          description={t("cockpitQuickSessionIdHint")}
+        >
+          {t("cockpitQuickSessionId")}
+        </MenuItem>
+        <MenuItem
+          disabled={busy}
+          onSelect={() => {
+            handoff.reset();
+            setDialogOpen(true);
+          }}
+          description={t(
+            busy ? "cockpitQuickHandoffBusy" : "cockpitQuickHandoffHint",
+          )}
+        >
+          {t("cockpitQuickHandoff")}
+        </MenuItem>
+        {autoReadAloud && (
+          <MenuItem
+            checked={autoReadAloud.enabled}
+            onSelect={autoReadAloud.toggle}
+            description={t("cockpitQuickAutoReadHint")}
           >
-            <strong>{t("cockpitQuickTerminal")}</strong>
-            <small>{t("cockpitQuickTerminalHint")}</small>
-          </button>
-          <button
-            className={styles.item}
-            onClick={() => void copySessionId()}
-            role="menuitem"
-            title={visibleSessionId}
-            type="button"
-          >
-            <strong>{t("cockpitQuickSessionId")}</strong>
-            <small>{t("cockpitQuickSessionIdHint")}</small>
-          </button>
-          <button
-            className={styles.item}
-            disabled={busy}
-            onClick={() => {
-              setMenuOpen(false);
-              handoff.reset();
-              setDialogOpen(true);
+            {t("cockpitQuickAutoRead")}
+          </MenuItem>
+        )}
+        {classicHref && phoneLayout && (
+          <MenuLinkItem
+            href={classicHref}
+            onNavigate={(event) => {
+              event.preventDefault();
+              navigate(classicHref);
             }}
-            role="menuitem"
-            type="button"
           >
-            <strong>{t("cockpitQuickHandoff")}</strong>
-            <small>
-              {busy
-                ? t("cockpitQuickHandoffBusy")
-                : t("cockpitQuickHandoffHint")}
-            </small>
-          </button>
-          {autoReadAloud && (
-            <button
-              aria-checked={autoReadAloud.enabled}
-              className={styles.item}
-              onClick={() => {
-                autoReadAloud.toggle();
-                setMenuOpen(false);
-              }}
-              role="menuitemcheckbox"
-              type="button"
-            >
-              <strong className={styles.switchLabel}>
-                {t("cockpitQuickAutoRead")}
-                <span className={styles.switchState}>
-                  {autoReadAloud.enabled
-                    ? t("cockpitQuickAutoReadOn")
-                    : t("cockpitQuickAutoReadOff")}
-                </span>
-              </strong>
-              <small>{t("cockpitQuickAutoReadHint")}</small>
-            </button>
-          )}
-          {classicHref && (
-            <Link
-              className={`${styles.item} ${styles.phoneOnly}`}
-              onClick={() => setMenuOpen(false)}
-              role="menuitem"
-              to={classicHref}
-            >
-              <strong>{t("cockpitSessionClassic")}</strong>
-            </Link>
-          )}
-        </div>
-      )}
+            {t("cockpitSessionClassic")}
+          </MenuLinkItem>
+        )}
+      </Menu>
       {dialogOpen && (
         <HandoffDialog
           busy={busy}
@@ -381,25 +348,17 @@ function HandoffDialog({
       <p className={styles.explain}>{t("cockpitHandoffExplain")}</p>
 
       {launchable.length > 1 && selection && (
-        <div
+        <SegmentedControl
           aria-label={t("newSessionProviderTitle")}
           className={styles.providers}
-          role="radiogroup"
-        >
-          {launchable.map((provider) => (
-            <button
-              aria-checked={provider.name === selection.provider}
-              className={styles.provider}
-              disabled={running}
-              key={provider.name}
-              onClick={() => chooseProvider(provider.name)}
-              role="radio"
-              type="button"
-            >
-              {provider.displayName}
-            </button>
-          ))}
-        </div>
+          disabled={running}
+          options={launchable.map((provider) => ({
+            value: provider.name,
+            label: provider.displayName,
+          }))}
+          value={selection.provider}
+          onChange={chooseProvider}
+        />
       )}
 
       {choices && (
@@ -426,7 +385,7 @@ function HandoffDialog({
 
       {running && (
         <p className={styles.progress} role="status">
-          <span aria-hidden="true" className={styles.spinner} />
+          <Spinner className={styles.spinner} />
           {handoff.phase === "summarizing"
             ? waitingApproval
               ? t("cockpitHandoffWaitingApproval")
@@ -441,22 +400,26 @@ function HandoffDialog({
       )}
 
       <div className={styles.actions}>
-        <button
-          className={styles.secondary}
+        <Button
+          size="large"
+          touchTarget="large"
+          variant="outline"
           disabled={!canCancel}
           onClick={cancel}
           type="button"
         >
           {t("cockpitSessionMenuCancel")}
-        </button>
-        <button
-          className={styles.primary}
+        </Button>
+        <Button
+          size="large"
+          touchTarget="large"
+          variant="primary"
           disabled={!choices || running || busy}
           onClick={() => choices && void handoff.start(choices)}
           type="button"
         >
           {t("cockpitHandoffStart")}
-        </button>
+        </Button>
       </div>
     </dialog>
   );

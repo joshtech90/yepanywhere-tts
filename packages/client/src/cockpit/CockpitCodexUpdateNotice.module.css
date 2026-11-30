@@ -12,7 +12,7 @@
     var(--cockpit-surface-raised) 86%,
     transparent
   );
-  font-size: var(--cockpit-text-sm);
+  font-size: var(--font-size-lg);
 }
 
 .copy {
@@ -32,23 +32,19 @@
   gap: 0.45rem;
 }
 
-.actions a,
-.actions button {
+.actions a {
+  display: inline-flex;
+  align-items: center;
   min-height: 2.25rem;
   padding: 0 0.75rem;
   border: 1px solid var(--cockpit-border-strong);
-  border-radius: var(--cockpit-radius-sm);
+  border-radius: var(--radius-lg);
   color: var(--cockpit-text);
   background: var(--cockpit-surface);
   font: inherit;
   font-weight: var(--cockpit-weight-medium);
   text-decoration: none;
   cursor: pointer;
-}
-
-.actions a {
-  display: inline-flex;
-  align-items: center;
 }
 
 @media (width <= 700px) {
@@ -58,7 +54,7 @@
     min-height: 0;
     padding: 0.4rem 0.4rem 0.4rem 0.75rem;
     gap: 0.5rem;
-    font-size: var(--cockpit-text-xs);
+    font-size: var(--font-size-base);
   }
 
   .detail {
@@ -69,20 +65,17 @@
     gap: 0.3rem;
   }
 
-  .actions a,
-  .actions button {
+  .actions a {
     min-height: 2.3rem;
     padding: 0 0.6rem;
   }
 }
 
-.actions a:hover,
-.actions button:hover {
+.actions a:hover {
   background: var(--cockpit-hover);
 }
 
-.actions a:focus-visible,
-.actions button:focus-visible {
+.actions a:focus-visible {
   outline: 3px solid var(--cockpit-accent-ring);
   outline-offset: 2px;
   box-shadow: 0 0 0 1px var(--cockpit-accent);

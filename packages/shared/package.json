@@ -20,6 +20,11 @@
       "import": "./dist/server-runtime.js",
       "types": "./dist/server-runtime.d.ts"
     },
+    "./agent-context": {
+      "source": "./src/agent-context.ts",
+      "import": "./dist/agent-context.js",
+      "types": "./dist/agent-context.d.ts"
+    },
     "./agent-api-bootstrap": {
       "source": "./src/agent-api-bootstrap.ts",
       "import": "./dist/agent-api-bootstrap.js",

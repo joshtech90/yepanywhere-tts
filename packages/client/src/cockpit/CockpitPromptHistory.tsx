@@ -1,3 +1,7 @@
+import { Button, IconButton } from "../components/ui/Button";
+import { TextInput } from "../components/ui/Field";
+import { Popover } from "../components/ui/Popover";
+import { SelectableCard } from "../components/ui/SelectableCard";
 import {
   useEffect,
   useMemo,
@@ -36,33 +40,12 @@ export function CockpitPromptHistory({
   const [query, setQuery] = useState("");
   const inputRef = useRef<HTMLInputElement>(null);
   const recentPromptRefs = useRef(new Map<string, HTMLButtonElement>());
-  const panelRef = useRef<HTMLDivElement>(null);
-  const rootRef = useRef<HTMLDivElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
   const restoreFocusRef = useRef(false);
 
   useEffect(() => {
     if (!open || entries.length === 0) return;
     inputRef.current?.focus({ preventScroll: true });
-    const closeFromOutside = (event: PointerEvent) => {
-      const target = event.target;
-      if (target instanceof Node && rootRef.current?.contains(target)) return;
-      restoreFocusRef.current = false;
-      setOpen(false);
-    };
-    const closeFromEscape = (event: globalThis.KeyboardEvent) => {
-      if (event.key !== "Escape") return;
-      event.preventDefault();
-      event.stopPropagation();
-      restoreFocusRef.current = true;
-      setOpen(false);
-    };
-    document.addEventListener("pointerdown", closeFromOutside);
-    document.addEventListener("keydown", closeFromEscape, true);
-    return () => {
-      document.removeEventListener("pointerdown", closeFromOutside);
-      document.removeEventListener("keydown", closeFromEscape, true);
-    };
   }, [entries.length, open]);
 
   useEffect(() => {
@@ -131,102 +114,118 @@ export function CockpitPromptHistory({
     setOpen(false);
   };
   return (
-    <div className={styles.root} ref={rootRef}>
-      <button
+    <div className={styles.root}>
+      <IconButton
+        variant="outline"
+        touchTarget="large"
         aria-controls="cockpit-prompt-history-panel"
         aria-expanded={open}
         aria-haspopup="dialog"
-        aria-label={t("cockpitPromptHistoryOpen")}
+        label={t("cockpitPromptHistoryOpen")}
         className={styles.trigger}
         onClick={() => setOpen((current) => !current)}
         ref={triggerRef}
         type="button"
       >
         <HistoryIcon />
-      </button>
-      {open && (
-        <div
-          aria-labelledby="cockpit-recent-prompts"
-          className={styles.panel}
-          id="cockpit-prompt-history-panel"
-          ref={panelRef}
-          role="dialog"
-        >
-          <label className={styles.search}>
-            <span>{t("cockpitPromptHistoryFilter")}</span>
-            <input
-              aria-label={t("cockpitPromptHistoryFilter")}
-              onChange={(event) => setQuery(event.currentTarget.value)}
-              onKeyDown={handleFilterKeyDown}
-              placeholder={t("cockpitPromptHistoryFilter")}
-              ref={inputRef}
-              type="search"
-              value={query}
-            />
-          </label>
+      </IconButton>
+      <Popover
+        open={open}
+        anchorRef={triggerRef}
+        placement="top-end"
+        phoneSheet
+        surface="card"
+        maxHeight="min(28rem, 65dvh)"
+        onClose={(reason) => {
+          restoreFocusRef.current = reason === "escape";
+          setOpen(false);
+        }}
+        returnFocus={false}
+        aria-labelledby="cockpit-recent-prompts"
+        className={styles.panel}
+        id="cockpit-prompt-history-panel"
+        role="dialog"
+      >
+        <label className={styles.search}>
+          <span>{t("cockpitPromptHistoryFilter")}</span>
+          <TextInput
+            touchTarget="large"
+            aria-label={t("cockpitPromptHistoryFilter")}
+            onChange={(event) => setQuery(event.currentTarget.value)}
+            onKeyDown={handleFilterKeyDown}
+            placeholder={t("cockpitPromptHistoryFilter")}
+            ref={inputRef}
+            type="search"
+            value={query}
+          />
+        </label>
 
-          {visibleFrequent.length > 0 && (
-            <section aria-labelledby="cockpit-frequent-prompts">
-              <h2 id="cockpit-frequent-prompts">
-                {t("cockpitPromptFrequent")}
-              </h2>
-              <div className={styles.frequent}>
-                {visibleFrequent.map((entry) => (
-                  <button
-                    key={entry.text}
+        {visibleFrequent.length > 0 && (
+          <section aria-labelledby="cockpit-frequent-prompts">
+            <h2 id="cockpit-frequent-prompts">{t("cockpitPromptFrequent")}</h2>
+            <div className={styles.frequent}>
+              {visibleFrequent.map((entry) => (
+                <SelectableCard
+                  variant="quiet"
+                  className={styles.frequentEntry}
+                  key={entry.text}
+                  onClick={() => selectPrompt(entry.text)}
+                  title={entry.text}
+                  type="button"
+                >
+                  <span>{entry.text}</span>
+                  <small>
+                    {t("cockpitPromptUseCount", { count: entry.useCount })}
+                  </small>
+                </SelectableCard>
+              ))}
+            </div>
+          </section>
+        )}
+
+        <section aria-labelledby="cockpit-recent-prompts">
+          <h2 id="cockpit-recent-prompts">{t("cockpitPromptRecent")}</h2>
+          {visibleEntries.length > 0 ? (
+            <ul className={styles.recent}>
+              {visibleEntries.map((entry, index) => (
+                <li key={entry.text}>
+                  <Button
+                    variant="ghost"
+                    textFlow="truncate"
+                    touchTarget="large"
+                    className={styles.recentEntry}
                     onClick={() => selectPrompt(entry.text)}
+                    onKeyDown={(event) => handlePromptKeyDown(event, index)}
+                    ref={(node) => {
+                      if (node) recentPromptRefs.current.set(entry.text, node);
+                      else recentPromptRefs.current.delete(entry.text);
+                    }}
                     title={entry.text}
                     type="button"
                   >
-                    <span>{entry.text}</span>
-                    <small>
-                      {t("cockpitPromptUseCount", { count: entry.useCount })}
-                    </small>
-                  </button>
-                ))}
-              </div>
-            </section>
+                    {entry.text}
+                  </Button>
+                  <IconButton
+                    variant="ghost"
+                    touchTarget="large"
+                    label={t("cockpitPromptRemove", {
+                      prompt: entry.text,
+                    })}
+                    onClick={() => onRemove(entry.text)}
+                    type="button"
+                  >
+                    ×
+                  </IconButton>
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <p className={styles.empty} role="status">
+              {t("cockpitPromptHistoryNoMatches")}
+            </p>
           )}
-
-          <section aria-labelledby="cockpit-recent-prompts">
-            <h2 id="cockpit-recent-prompts">{t("cockpitPromptRecent")}</h2>
-            {visibleEntries.length > 0 ? (
-              <ul className={styles.recent}>
-                {visibleEntries.map((entry, index) => (
-                  <li key={entry.text}>
-                    <button
-                      onClick={() => selectPrompt(entry.text)}
-                      onKeyDown={(event) => handlePromptKeyDown(event, index)}
-                      ref={(node) => {
-                        if (node)
-                          recentPromptRefs.current.set(entry.text, node);
-                        else recentPromptRefs.current.delete(entry.text);
-                      }}
-                      title={entry.text}
-                      type="button"
-                    >
-                      {entry.text}
-                    </button>
-                    <button
-                      aria-label={t("cockpitPromptRemove", {
-                        prompt: entry.text,
-                      })}
-                      onClick={() => onRemove(entry.text)}
-                      type="button"
-                    >
-                      ×
-                    </button>
-                  </li>
-                ))}
-              </ul>
-            ) : (
-              <p className={styles.empty} role="status">
-                {t("cockpitPromptHistoryNoMatches")}
-              </p>
-            )}
-          </section>
-        </div>
-      )}
+        </section>
+      </Popover>
     </div>
   );
 }

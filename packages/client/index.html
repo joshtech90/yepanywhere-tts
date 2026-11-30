@@ -39,10 +39,10 @@
         if (path !== '/' && path !== '/cockpit' && path.indexOf('/cockpit/') !== 0) return;
         try {
           saved = JSON.parse(localStorage.getItem('yep-anywhere-cockpit-appearance') || 'null');
-        } catch (e) {}
+        } catch {}
         if (saved && (saved.theme === 'light' || saved.theme === 'dark')) cockpitTheme = saved.theme;
         if (cockpitTheme === 'auto') {
-          cockpitTheme = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+          cockpitTheme = window.matchMedia?.('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
         }
         document.documentElement.setAttribute('data-cockpit-theme', cockpitTheme);
       })();

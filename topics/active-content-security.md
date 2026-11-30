@@ -589,6 +589,33 @@ through the validated `yep-find/1` messages, and reports match counts plus
 the reader's selection when they press Ctrl+F. Downloads, top-level tabs,
 fetches, range reads and XHTML still receive the original bytes.
 
+### Cockpit inline visualizations
+
+Opening an inline visualization uses the existing authenticated, session-scoped
+preview lease and reads only the HTML entry, up to 2 MiB. The lease checks
+session join authority, the current Cockpit opt-in, the sandbox mapping and
+the file's allowed path. It can read only that entry and expires after one
+minute. Cockpit releases it after the streamed read and keeps the returned
+document in the current view only. The client requires explicit confirmation
+of inline lease mode before reading bytes. Disabling visualizations revokes
+active inline leases and refreshes connected clients' settings so they close
+their open frames. An older server without inline lease mode leaves the file
+viewer available. This path makes no transferable link and uses no artifact
+host.
+
+A client-owned frame loads a packaged shell which accepts HTML only from its
+same-origin parent. The shell applies a restrictive policy to its sandboxed
+`srcdoc` child, which can run inline scripts under an opaque origin. It has
+no access to the app DOM or storage, and cannot open popups, submit forms or
+navigate the parent. The document policy permits inline JavaScript and CSS
+and embedded media. Connections, network subresources, frames, workers and
+base changes are excluded. The shell permits only the inline child and blocks URL frame navigation. A chart must package its own CSS and JavaScript and can use
+data URLs for media. Browser features outside CSP, such as WebRTC's transport,
+are subject to the limits described under managed previews. Cockpit requires
+the user to enable visualizations and explicitly run each agent-authored file.
+The bundled iOS client keeps the session-scoped file viewer in the same tab
+and uses its existing isolated native preview.
+
 ### Configuration and delivery
 
 Settings → Apps owns artifact and static-vhost settings. Remote Access links

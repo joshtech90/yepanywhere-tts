@@ -339,17 +339,17 @@ export function parseFileAccess(
   });
 }
 
-export function parseAgentContextHints(
-  raw: unknown,
-  current: AgentContextHints | undefined,
-): AgentContextHints | null {
-  if (raw === undefined || raw === null) return {};
+export function parseAgentContextHints(raw: unknown): AgentContextHints | null {
   if (!isRecord(raw)) return null;
 
-  const parsed: AgentContextHints = { ...current };
+  const parsed: AgentContextHints = {};
   if ("latexMathRendering" in raw) {
     if (typeof raw.latexMathRendering !== "boolean") return null;
     parsed.latexMathRendering = raw.latexMathRendering;
+  }
+  if ("cockpitVisualizations" in raw) {
+    if (typeof raw.cockpitVisualizations !== "boolean") return null;
+    parsed.cockpitVisualizations = raw.cockpitVisualizations;
   }
 
   return parsed;

@@ -57,6 +57,9 @@ const mocks = vi.hoisted(() => {
       connection: null as { connection: object | null } | null,
     },
     activityBus: {
+      onSource(sourceKey: string, event: string, handler: () => void) {
+        return this.on(`${sourceKey}:${event}`, handler);
+      },
       on: vi.fn((event: string, handler: () => void) => {
         let set = handlers.get(event);
         if (!set) {
@@ -85,7 +88,7 @@ vi.mock("../../lib/sourceRuntime", () => ({
 }));
 
 vi.mock("../../lib/activityBus", () => ({
-  activityBus: { on: mocks.activityBus.on },
+  activityBus: mocks.activityBus,
 }));
 
 vi.mock("../../lib/connection", () => ({
@@ -309,6 +312,142 @@ describe("useServerSettings", () => {
     expect(second.result.current.settings?.publicSharesEnabled).toBe(true);
   });
 
+  it("revokes open visualizations before an older settings read can publish", async () => {
+    const enabled = settings({
+      agentContextHints: { cockpitVisualizations: true },
+    });
+    const disabled = settings({
+      agentContextHints: { cockpitVisualizations: false },
+    });
+    const old = deferred<{ settings: ServerSettings }>();
+    const fresh = deferred<{ settings: ServerSettings }>();
+    mocks.getServerSettings
+      .mockResolvedValueOnce({ settings: enabled })
+      .mockReturnValueOnce(old.promise)
+      .mockReturnValueOnce(fresh.promise);
+    const hook = renderHook(() => useServerSettings());
+    await settle();
+    expect(hook.result.current.visualizationSettingsStale).toBe(false);
+
+    act(() => {
+      void hook.result.current.refetch();
+    });
+    await settle();
+    expect(mocks.getServerSettings).toHaveBeenCalledTimes(2);
+    // A routine background read keeps an already-open visualization alive.
+    expect(hook.result.current.visualizationSettingsStale).toBe(false);
+    act(() => {
+      mocks.activityBus.emit(
+        `${LOCAL_CLIENT_SUMMARY_SOURCE_KEY}:cockpit-visualizations-changed`,
+      );
+    });
+    expect(hook.result.current.visualizationSettingsStale).toBe(true);
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(500);
+    });
+    expect(mocks.getServerSettings).toHaveBeenCalledTimes(3);
+    fresh.resolve({ settings: disabled });
+    await settle();
+    old.resolve({ settings: enabled });
+    await settle();
+    expect(hook.result.current.visualizationSettingsStale).toBe(false);
+    expect(hook.result.current.settings).toEqual(disabled);
+  });
+
+  it.each(["reconnect", "cockpit-visualizations-changed"])(
+    "keeps newer instructions and opt-out when a PUT responds after %s",
+    async (event) => {
+      const enabled = settings({
+        globalInstructions: "Original instructions",
+        agentContextHints: { cockpitVisualizations: true },
+      });
+      const disabled = settings({
+        globalInstructions: "Newer instructions",
+        agentContextHints: { cockpitVisualizations: false },
+      });
+      const lateWrite = deferred<{ settings: ServerSettings }>();
+      const confirmation = deferred<{ settings: ServerSettings }>();
+      mocks.getServerSettings.mockResolvedValueOnce({ settings: enabled });
+      mocks.updateServerSettings.mockReturnValueOnce(lateWrite.promise);
+      const hook = renderHook(() => useServerSettings());
+      await settle();
+      act(() => {
+        void hook.result.current.updateSettings({ publicSharesEnabled: true });
+      });
+      expect(mocks.updateServerSettings).toHaveBeenCalledTimes(1);
+
+      mocks.getServerSettings.mockResolvedValueOnce({ settings: disabled });
+      await act(async () => {
+        mocks.activityBus.emit(
+          event === "reconnect"
+            ? event
+            : `${LOCAL_CLIENT_SUMMARY_SOURCE_KEY}:${event}`,
+        );
+        await vi.advanceTimersByTimeAsync(500);
+      });
+      expect(hook.result.current.settings).toEqual(disabled);
+      mocks.getServerSettings.mockReturnValueOnce(confirmation.promise);
+      lateWrite.resolve({
+        settings: { ...enabled, publicSharesEnabled: true },
+      });
+      await settle();
+      expect(hook.result.current.settings).toEqual(disabled);
+
+      const confirmed = { ...disabled, publicSharesEnabled: true };
+      confirmation.resolve({ settings: confirmed });
+      await settle();
+      expect(hook.result.current.settings).toEqual(confirmed);
+      expect(hook.result.current.visualizationSettingsStale).toBe(false);
+    },
+  );
+
+  it("confirms opt-in when an unrelated write finishes during a settings read", async () => {
+    const disabled = settings({
+      agentContextHints: { cockpitVisualizations: false },
+    });
+    const enabled = settings({
+      agentContextHints: { cockpitVisualizations: true },
+    });
+    const read = deferred<{ settings: ServerSettings }>();
+    const confirmation = deferred<{ settings: ServerSettings }>();
+    mocks.getServerSettings
+      .mockResolvedValueOnce({ settings: disabled })
+      .mockReturnValueOnce(read.promise)
+      .mockReturnValueOnce(confirmation.promise);
+    const hook = renderHook(() => useServerSettings());
+    await settle();
+    await act(async () => {
+      mocks.activityBus.emit(
+        `${LOCAL_CLIENT_SUMMARY_SOURCE_KEY}:cockpit-visualizations-changed`,
+      );
+      await vi.advanceTimersByTimeAsync(500);
+    });
+    mocks.updateServerSettings.mockResolvedValueOnce({
+      settings: { ...enabled, publicSharesEnabled: true },
+    });
+    act(() => {
+      void hook.result.current.updateSettings({ publicSharesEnabled: true });
+    });
+    await settle();
+    expect(hook.result.current.visualizationSettingsStale).toBe(true);
+    expect(
+      hook.result.current.settings?.agentContextHints?.cockpitVisualizations,
+    ).toBe(false);
+    read.resolve({ settings: enabled });
+    await settle();
+    expect(hook.result.current.visualizationSettingsStale).toBe(true);
+    confirmation.resolve({
+      settings: { ...enabled, publicSharesEnabled: true },
+    });
+    await settle();
+    expect(hook.result.current.visualizationSettingsStale).toBe(false);
+    expect(hook.result.current.settings).toEqual({
+      ...enabled,
+      publicSharesEnabled: true,
+    });
+  });
+
   it("coalesces refresh and reconnect across mounted consumers", async () => {
     const revalidation = deferred<{ settings: ServerSettings }>();
     mocks.getServerSettings
@@ -414,18 +553,17 @@ describe("useServerSettings", () => {
     );
   });
 
-  it("writes mutation responses into the shared settings snapshot", async () => {
-    mocks.getServerSettings.mockResolvedValue({
-      settings: settings({ publicSharesEnabled: false }),
-    });
+  it("confirms a successful write in the shared settings snapshot", async () => {
+    const confirmed = settings({ publicSharesEnabled: true });
     mocks.updateServerSettings.mockResolvedValue({
-      settings: settings({ publicSharesEnabled: true }),
+      settings: confirmed,
     });
 
     const first = renderHook(() => useServerSettings());
     const second = renderHook(() => useServerSettings());
     await settle();
 
+    mocks.getServerSettings.mockResolvedValueOnce({ settings: confirmed });
     await act(async () => {
       await first.result.current.updateSettings({ publicSharesEnabled: true });
     });
@@ -437,11 +575,14 @@ describe("useServerSettings", () => {
     expect(second.result.current.settings?.publicSharesEnabled).toBe(true);
   });
 
-  it("does not let an older GET overwrite a newer mutation response", async () => {
+  it("does not let an older GET overwrite settings confirmed after a save", async () => {
     const initialRequest = deferred<{ settings: ServerSettings }>();
-    mocks.getServerSettings.mockReturnValueOnce(initialRequest.promise);
+    const confirmed = settings({ publicSharesEnabled: true });
+    mocks.getServerSettings
+      .mockReturnValueOnce(initialRequest.promise)
+      .mockResolvedValueOnce({ settings: confirmed });
     mocks.updateServerSettings.mockResolvedValue({
-      settings: settings({ publicSharesEnabled: true }),
+      settings: confirmed,
     });
 
     const hook = renderHook(() => useServerSettings());
@@ -462,5 +603,73 @@ describe("useServerSettings", () => {
     await settle();
 
     expect(hook.result.current.settings?.publicSharesEnabled).toBe(true);
+  });
+
+  it("keeps the full newer snapshot when a stale save finishes during reconnect", async () => {
+    const old = settings({
+      globalInstructions: "Original instructions",
+      agentContextHints: { cockpitVisualizations: true },
+    });
+    const latest = settings({
+      globalInstructions: "Newer instructions",
+      agentContextHints: { cockpitVisualizations: false },
+      publicSharesEnabled: true,
+    });
+    const write = deferred<{ settings: ServerSettings }>();
+    const reconnect = deferred<{ settings: ServerSettings }>();
+    mocks.getServerSettings
+      .mockResolvedValueOnce({ settings: old })
+      .mockReturnValueOnce(reconnect.promise)
+      .mockResolvedValueOnce({ settings: latest });
+    mocks.updateServerSettings.mockReturnValueOnce(write.promise);
+    const hook = renderHook(() => useServerSettings());
+    await settle();
+    act(() => {
+      void hook.result.current.updateSettings({ publicSharesEnabled: true });
+    });
+    await act(async () => {
+      mocks.activityBus.emit("reconnect");
+      await vi.advanceTimersByTimeAsync(500);
+    });
+    write.resolve({ settings: { ...old, publicSharesEnabled: true } });
+    await settle();
+    reconnect.resolve({ settings: latest });
+    await settle();
+
+    expect(hook.result.current.settings).toEqual(latest);
+  });
+
+  it("suspends charts when a write supersedes a reconnect read and confirmation fails", async () => {
+    const enabled = settings({
+      agentContextHints: { cockpitVisualizations: true },
+    });
+    const disabled = settings({
+      agentContextHints: { cockpitVisualizations: false },
+    });
+    const reconnect = deferred<{ settings: ServerSettings }>();
+    mocks.getServerSettings
+      .mockResolvedValueOnce({ settings: enabled })
+      .mockReturnValueOnce(reconnect.promise)
+      .mockRejectedValueOnce(new ConnectionReconnectingError())
+      .mockResolvedValueOnce({ settings: disabled });
+    const hook = renderHook(() => useServerSettings());
+    await settle();
+    await act(async () => {
+      mocks.activityBus.emit("reconnect");
+      await vi.advanceTimersByTimeAsync(500);
+    });
+    expect(hook.result.current.visualizationSettingsStale).toBe(false);
+    await act(async () => {
+      await hook.result.current.updateSettings({ publicSharesEnabled: true });
+    });
+    reconnect.resolve({ settings: disabled });
+    await settle();
+    expect(hook.result.current.visualizationSettingsStale).toBe(true);
+
+    await act(async () => {
+      await hook.result.current.refetch();
+    });
+    expect(hook.result.current.visualizationSettingsStale).toBe(false);
+    expect(hook.result.current.settings).toEqual(disabled);
   });
 });

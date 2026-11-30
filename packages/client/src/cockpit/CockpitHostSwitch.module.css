@@ -8,11 +8,11 @@
   align-items: center;
   gap: 0.45rem;
   border: 1px solid var(--cockpit-border-strong);
-  border-radius: var(--cockpit-radius-md);
+  border-radius: calc(var(--radius-lg) * 1.5);
   color: var(--cockpit-text);
   background: var(--cockpit-surface);
   box-shadow: var(--cockpit-elevation-low);
-  font-size: var(--cockpit-text-xs);
+  font-size: var(--font-size-base);
   font-weight: var(--cockpit-weight-strong);
   text-decoration: none;
   transition:
@@ -48,7 +48,7 @@
   width: 1.3rem;
   height: 1.3rem;
   flex: none;
-  border-radius: 0.3rem;
+  border-radius: var(--radius-md);
   object-fit: contain;
 }
 
@@ -97,7 +97,7 @@
   height: 1rem;
   padding: 0.12rem;
   border: 1px solid var(--cockpit-border);
-  border-radius: 50%;
+  border-radius: var(--radius-full);
   color: var(--cockpit-muted);
   background: var(--cockpit-surface);
 }

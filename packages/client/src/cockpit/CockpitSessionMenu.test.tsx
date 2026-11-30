@@ -1,4 +1,4 @@
-import "./testActWarnings";
+import "../../test/cockpitActWarnings";
 import {
   act,
   cleanup,
@@ -246,11 +246,11 @@ describe("CockpitSessionMenu", () => {
     expect(screen.getByRole("status")).toBeTruthy();
   });
 
-  it("outside pointerdown closes", () => {
+  it("outside press closes", () => {
     const onClose = vi.fn();
     renderMenu({ onClose });
 
-    fireEvent.pointerDown(document.body);
+    fireEvent.mouseDown(document.body);
     expect(onClose).toHaveBeenCalledTimes(1);
   });
 

@@ -1,3 +1,5 @@
+import { Button } from "../components/ui/Button";
+import { TextInput } from "../components/ui/Field";
 import { projectDisplayName } from "@yep-anywhere/shared";
 import { useDeferredValue, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
@@ -34,7 +36,9 @@ function FilterField({
   onChange: (value: string) => void;
 }) {
   return (
-    <input
+    <TextInput
+      touchTarget="large"
+      hideNativeSearchClear
       aria-label={label}
       className={styles.filter}
       onChange={(event) => onChange(event.currentTarget.value)}
@@ -189,7 +193,10 @@ export function CockpitSessionsView({
       )}
       {(sessionsFeed.hasMore || sessionsFeed.loading) && (
         <div className={styles.more}>
-          <button
+          <Button
+            variant="outline"
+            size="large"
+            touchTarget="large"
             disabled={sessionsFeed.loading}
             onClick={() => void sessionsFeed.loadMore()}
             type="button"
@@ -197,7 +204,7 @@ export function CockpitSessionsView({
             {sessionsFeed.loading
               ? t("cockpitCatalogLoading")
               : t("cockpitCatalogLoadMore")}
-          </button>
+          </Button>
         </div>
       )}
       {menu.element}
@@ -410,7 +417,10 @@ export function CockpitHiddenView({
                   session={session}
                 />
               </div>
-              <button
+              <Button
+                variant="outline"
+                size="large"
+                touchTarget="large"
                 aria-label={t("cockpitHiddenRestoreLabel", { name: title })}
                 className={styles.restoreButton}
                 onClick={() => {
@@ -422,14 +432,17 @@ export function CockpitHiddenView({
                 type="button"
               >
                 {t("cockpitHiddenRestore")}
-              </button>
+              </Button>
             </li>
           );
         })}
       </ul>
       {(sessionsFeed.hasMore || sessionsFeed.loading) && (
         <div className={styles.more}>
-          <button
+          <Button
+            variant="outline"
+            size="large"
+            touchTarget="large"
             disabled={sessionsFeed.loading}
             onClick={() => void sessionsFeed.loadMore()}
             type="button"
@@ -437,7 +450,7 @@ export function CockpitHiddenView({
             {sessionsFeed.loading
               ? t("cockpitCatalogLoading")
               : t("cockpitCatalogLoadMore")}
-          </button>
+          </Button>
         </div>
       )}
       {menu.element}

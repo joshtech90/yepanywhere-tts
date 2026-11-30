@@ -1,3 +1,4 @@
+import { Button, ButtonBase, IconButton } from "../components/ui/Button";
 import {
   memo,
   useCallback,
@@ -12,6 +13,7 @@ import { isSessionCreationPending } from "@yep-anywhere/shared";
 import { Link, useLocation, useNavigate } from "react-router-dom";
 import { SessionCreationNotice } from "../components/SessionCreationNotice";
 import { CockpitMarkdown } from "./CockpitMarkdown";
+import { useServerSettings } from "../hooks/useServerSettings";
 import { useCurrentSourceRuntime } from "../contexts/SourceRuntimeContext";
 import { useI18n, type TranslationFn } from "../i18n";
 import {
@@ -30,6 +32,7 @@ import { CockpitStopButton } from "./CockpitStopButton";
 import { CockpitTranscriptWindow } from "./CockpitTranscriptWindow";
 import contentStyles from "./CockpitSessionContent.module.css";
 import styles from "./CockpitSessionDetail.module.css";
+import entryStyles from "./CockpitTranscriptEntry.module.css";
 import { CockpitToolCall } from "./CockpitToolCall";
 import { createCockpitNavigation } from "./core/navigation";
 import { countEntriesBeforeCockpitScrollAnchor } from "./core/scrollAnchor";
@@ -128,10 +131,16 @@ function AssistantContent({
   entry,
   basePath,
   projectId,
+  sessionId,
+  onVisualizationToggle,
+  visualizationsEnabled,
 }: {
   entry: CockpitAssistantEntry;
   basePath: string;
   projectId: string;
+  sessionId: string;
+  onVisualizationToggle: () => void;
+  visualizationsEnabled: boolean;
 }) {
   const { t } = useI18n();
   return (
@@ -141,7 +150,7 @@ function AssistantContent({
           <summary>
             <span>{t("cockpitSessionThinking")}</span>
             {thinking.status === "streaming" && (
-              <span className={styles.streamingLabel}>
+              <span className={entryStyles.streamingLabel}>
                 {t("cockpitSessionThinkingStreaming")}
               </span>
             )}
@@ -157,6 +166,9 @@ function AssistantContent({
               html={segment.augmentHtml}
               basePath={basePath}
               projectId={projectId}
+              sessionId={sessionId}
+              onVisualizationToggle={onVisualizationToggle}
+              visualizationsEnabled={visualizationsEnabled}
             />
           ) : (
             <div className={contentStyles.plainText}>{segment.text}</div>
@@ -211,22 +223,22 @@ function OutgoingEntry({
   const time = entryTime(entry.timestamp, locale);
   return (
     <article
-      className={`${styles.userEntry} ${styles.outgoingEntry}`}
+      className={`${entryStyles.userEntry} ${entryStyles.outgoingEntry}`}
       data-entry-kind="outgoing"
       data-outgoing-status={entry.status}
     >
-      <header className={styles.entryHeader}>
+      <header className={entryStyles.entryHeader}>
         <strong>{t("cockpitSessionUser")}</strong>
-        <span className={styles.outgoingStatus}>
+        <span className={entryStyles.outgoingStatus}>
           {outgoingStatusLabel(entry, t)}
           {time && <time dateTime={entry.timestamp}>{time}</time>}
         </span>
       </header>
-      {entry.text && <div className={styles.userText}>{entry.text}</div>}
+      {entry.text && <div className={entryStyles.userText}>{entry.text}</div>}
       {entry.attachments.length > 0 && (
         <ul
           aria-label={t("cockpitSessionAttachments")}
-          className={styles.userAttachments}
+          className={entryStyles.userAttachments}
         >
           {entry.attachments.map((file, index) => (
             <li key={`${file.name}\0${index}`}>
@@ -237,7 +249,7 @@ function OutgoingEntry({
         </ul>
       )}
       {entry.attachmentCount !== undefined && (
-        <p className={styles.outgoingAttachmentCount}>
+        <p className={entryStyles.outgoingAttachmentCount}>
           {t("cockpitSessionOutgoingAttachmentCount", {
             count: entry.attachmentCount,
           })}
@@ -286,7 +298,7 @@ function FoldRow({
       data-cockpit-entry-key={entry.key}
       data-entry-kind="fold"
     >
-      <button
+      <ButtonBase
         aria-expanded={entry.expanded}
         className={styles.foldToggle}
         onClick={() => onToggle(entry.key)}
@@ -295,7 +307,7 @@ function FoldRow({
       >
         <ArrowIcon direction="down" />
         <span>{foldLabel(entry, t)}</span>
-      </button>
+      </ButtonBase>
     </div>
   );
 }
@@ -307,6 +319,9 @@ const TranscriptEntry = memo(function TranscriptEntry({
   sessionWorking,
   basePath,
   projectId,
+  sessionId,
+  onVisualizationToggle,
+  visualizationsEnabled,
 }: {
   entry: CockpitDisplayEntry;
   locale: string;
@@ -314,6 +329,9 @@ const TranscriptEntry = memo(function TranscriptEntry({
   sessionWorking: boolean;
   basePath: string;
   projectId: string;
+  sessionId: string;
+  onVisualizationToggle: () => void;
+  visualizationsEnabled: boolean;
 }) {
   const { t } = useI18n();
   if (entry.kind === "fold") {
@@ -333,7 +351,7 @@ const TranscriptEntry = memo(function TranscriptEntry({
       );
     }
     return (
-      <div className={styles.boundary} data-cockpit-entry-key={entry.key}>
+      <div className={entryStyles.boundary} data-cockpit-entry-key={entry.key}>
         <span aria-hidden="true" />
         <span>
           {entry.subtype === "compact_boundary"
@@ -348,19 +366,19 @@ const TranscriptEntry = memo(function TranscriptEntry({
   if (entry.kind === "user") {
     return (
       <article
-        className={styles.userEntry}
+        className={entryStyles.userEntry}
         data-cockpit-entry-key={entry.key}
         data-entry-kind="user"
       >
-        <header className={styles.entryHeader}>
+        <header className={entryStyles.entryHeader}>
           <strong>{t("cockpitSessionUser")}</strong>
           {time && <time dateTime={entry.timestamp}>{time}</time>}
         </header>
-        {entry.text && <div className={styles.userText}>{entry.text}</div>}
+        {entry.text && <div className={entryStyles.userText}>{entry.text}</div>}
         {entry.attachments && entry.attachments.length > 0 && (
           <ul
             aria-label={t("cockpitSessionAttachments")}
-            className={styles.userAttachments}
+            className={entryStyles.userAttachments}
           >
             {entry.attachments.map((file, index) => (
               <li key={`${file.name}\0${index}`}>
@@ -371,7 +389,7 @@ const TranscriptEntry = memo(function TranscriptEntry({
           </ul>
         )}
         {entry.text && (
-          <footer className={styles.entryFooter}>
+          <footer className={entryStyles.entryFooter}>
             <CockpitCopyResponseButton text={entry.text} target="prompt" />
           </footer>
         )}
@@ -395,19 +413,21 @@ const TranscriptEntry = memo(function TranscriptEntry({
   const thinkingOnly = entry.text.length === 0 && entry.thinking.length > 0;
   return (
     <article
-      className={thinkingOnly ? styles.thinkingEntry : styles.assistantEntry}
+      className={
+        thinkingOnly ? entryStyles.thinkingEntry : entryStyles.assistantEntry
+      }
       data-cockpit-entry-key={entry.key}
       data-entry-kind="assistant"
     >
       {!thinkingOnly && (
-        <header className={styles.entryHeader}>
-          <span className={styles.assistantIdentity}>
-            <span className={styles.assistantMark} aria-hidden="true">
+        <header className={entryStyles.entryHeader}>
+          <span className={entryStyles.assistantIdentity}>
+            <span className={entryStyles.assistantMark} aria-hidden="true">
               AI
             </span>
             <strong>{t("cockpitSessionAssistant")}</strong>
             {entry.isStreaming && (
-              <span className={styles.streamingLabel}>
+              <span className={entryStyles.streamingLabel}>
                 {t("cockpitSessionStreaming")}
               </span>
             )}
@@ -415,15 +435,18 @@ const TranscriptEntry = memo(function TranscriptEntry({
           {time && <time dateTime={entry.timestamp}>{time}</time>}
         </header>
       )}
-      <div className={thinkingOnly ? undefined : styles.assistantBody}>
+      <div className={thinkingOnly ? undefined : entryStyles.assistantBody}>
         <AssistantContent
           entry={entry}
           basePath={basePath}
           projectId={projectId}
+          sessionId={sessionId}
+          onVisualizationToggle={onVisualizationToggle}
+          visualizationsEnabled={visualizationsEnabled}
         />
       </div>
       {entry.spokenText && !entry.isStreaming && (
-        <footer className={styles.entryFooter} data-align="start">
+        <footer className={entryStyles.entryFooter} data-align="start">
           <CockpitCopyResponseButton text={entry.spokenText} />
           <CockpitReadAloudButton id={entry.key} text={entry.spokenText} />
         </footer>
@@ -441,6 +464,10 @@ export function CockpitSessionDetail({
 }: CockpitSessionDetailProps) {
   const { locale, t } = useI18n();
   const runtime = useCurrentSourceRuntime();
+  const { settings, visualizationSettingsStale } = useServerSettings();
+  const visualizationsEnabled =
+    !visualizationSettingsStale &&
+    settings?.agentContextHints?.cockpitVisualizations === true;
   const openDrawer = useCockpitDrawerOpener();
   // Files dropped anywhere on the session go to the composer, not only on
   // the input itself (Joscha 26.09.2026).
@@ -570,32 +597,41 @@ export function CockpitSessionDetail({
     [expandedFoldKeys, holdFinishedTurn, sessionWorking, transcriptEntries],
   );
 
+  const holdTranscriptPosition = useCallback(() => {
+    followingRef.current = false;
+    setFollowing(false);
+  }, []);
+
   // Opening or closing a fold keeps that row where it is instead of
   // following the end; scrolling back down resumes following. Closing one
   // can leave the reader at the end without any scroll event, so the end is
   // checked once the change has painted.
-  const toggleFold = useCallback((key: string) => {
-    followingRef.current = false;
-    setFollowing(false);
-    setExpandedFoldKeys((previous) => {
-      const next = new Set(previous);
-      if (!next.delete(key)) next.add(key);
-      return next;
-    });
-    if (typeof requestAnimationFrame !== "function") return;
-    requestAnimationFrame(() => {
-      const container = scrollRef.current;
-      if (
-        !container ||
-        container.scrollHeight - container.scrollTop - container.clientHeight >=
-          72
-      ) {
-        return;
-      }
-      followingRef.current = true;
-      setFollowing(true);
-    });
-  }, []);
+  const toggleFold = useCallback(
+    (key: string) => {
+      holdTranscriptPosition();
+      setExpandedFoldKeys((previous) => {
+        const next = new Set(previous);
+        if (!next.delete(key)) next.add(key);
+        return next;
+      });
+      if (typeof requestAnimationFrame !== "function") return;
+      requestAnimationFrame(() => {
+        const container = scrollRef.current;
+        if (
+          !container ||
+          container.scrollHeight -
+            container.scrollTop -
+            container.clientHeight >=
+            72
+        ) {
+          return;
+        }
+        followingRef.current = true;
+        setFollowing(true);
+      });
+    },
+    [holdTranscriptPosition],
+  );
 
   const renderTranscriptEntry = useCallback(
     (entry: CockpitDisplayEntry) => (
@@ -606,9 +642,22 @@ export function CockpitSessionDetail({
         sessionWorking={sessionWorking}
         basePath={basePath}
         projectId={projectId}
+        sessionId={actualSessionId ?? sessionId}
+        onVisualizationToggle={holdTranscriptPosition}
+        visualizationsEnabled={visualizationsEnabled}
       />
     ),
-    [locale, sessionWorking, toggleFold, basePath, projectId],
+    [
+      locale,
+      sessionWorking,
+      toggleFold,
+      basePath,
+      projectId,
+      actualSessionId,
+      sessionId,
+      holdTranscriptPosition,
+      visualizationsEnabled,
+    ],
   );
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: A source/session identity change resets local interaction state.
@@ -818,16 +867,18 @@ export function CockpitSessionDetail({
     >
       <header className={styles.sessionHeader}>
         {openDrawer ? (
-          <button
+          <IconButton
+            variant="ghost"
+            size="large"
+            touchTarget="large"
             aria-haspopup="dialog"
-            aria-label={t("cockpitMenuOpen")}
+            label={t("cockpitMenuOpen")}
             data-cockpit-drawer-opener=""
-            className={styles.backLink}
             onClick={openDrawer}
             type="button"
           >
             <MenuIcon />
-          </button>
+          </IconButton>
         ) : (
           <Link
             aria-label={t("cockpitSessionBack")}
@@ -928,9 +979,15 @@ export function CockpitSessionDetail({
       {detail.error && hasEntries && (
         <div className={styles.inlineError} role="status">
           <span>{t("cockpitSessionLoadErrorRetained")}</span>
-          <button onClick={detail.reloadSession} type="button">
+          <Button
+            variant="outline"
+            size="large"
+            touchTarget="large"
+            onClick={detail.reloadSession}
+            type="button"
+          >
             {t("cockpitSessionRetry")}
-          </button>
+          </Button>
         </div>
       )}
 
@@ -965,7 +1022,10 @@ export function CockpitSessionDetail({
           beforeRows={
             <>
               {detail.hasOlderMessages && (
-                <button
+                <Button
+                  variant="outline"
+                  size="large"
+                  touchTarget="large"
                   className={styles.loadOlder}
                   disabled={detail.loadingOlder}
                   onClick={() => void loadOlder()}
@@ -975,7 +1035,7 @@ export function CockpitSessionDetail({
                   {detail.loadingOlder
                     ? t("cockpitSessionLoadingOlder")
                     : t("cockpitSessionLoadOlder")}
-                </button>
+                </Button>
               )}
 
               {detail.loading && !hasEntries && (
@@ -991,9 +1051,15 @@ export function CockpitSessionDetail({
                 <section className={styles.emptyState} role="alert">
                   <h3>{t("cockpitSessionLoadErrorTitle")}</h3>
                   <p>{t("cockpitSessionLoadErrorBody")}</p>
-                  <button onClick={detail.reloadSession} type="button">
+                  <Button
+                    variant="outline"
+                    size="large"
+                    touchTarget="large"
+                    onClick={detail.reloadSession}
+                    type="button"
+                  >
                     {t("cockpitSessionRetry")}
-                  </button>
+                  </Button>
                 </section>
               )}
 
@@ -1049,14 +1115,17 @@ export function CockpitSessionDetail({
       />
 
       {!following && hasEntries && (
-        <button
+        <Button
+          variant="outline"
+          size="large"
+          touchTarget="large"
           className={styles.followButton}
           onClick={followLatest}
           type="button"
         >
           <ArrowIcon direction="down" />
           {t("cockpitSessionGoLatest")}
-        </button>
+        </Button>
       )}
     </article>
   );

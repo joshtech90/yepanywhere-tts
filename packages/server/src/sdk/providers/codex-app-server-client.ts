@@ -459,28 +459,32 @@ export class CodexAppServerClient {
       });
   }
 
-  async request<T>(method: string, params?: unknown): Promise<T> {
+  async request<T>(
+    method: string,
+    params?: unknown,
+    signal?: AbortSignal,
+  ): Promise<T> {
     if (this.closed) {
       throw new Error("Codex app-server client is closed");
     }
-
+    signal?.throwIfAborted();
     const id = this.nextRequestId++;
-
+    const abort = () => this.pendingRequests.get(id)?.reject(signal?.reason);
     const resultPromise = new Promise<T>((resolve, reject) => {
       this.pendingRequests.set(id, {
         resolve: (result) => resolve(result as T),
         reject,
       });
+      signal?.addEventListener("abort", abort, { once: true });
     });
 
-    this.sendRaw({
-      jsonrpc: "2.0",
-      id,
-      method,
-      params,
-    });
-
-    return await resultPromise;
+    try {
+      this.sendRaw({ jsonrpc: "2.0", id, method, params });
+      return await resultPromise;
+    } finally {
+      signal?.removeEventListener("abort", abort);
+      this.pendingRequests.delete(id);
+    }
   }
 
   notify(method: string, params?: unknown): void {

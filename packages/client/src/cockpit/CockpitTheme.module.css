@@ -1,0 +1,206 @@
+.root {
+  --cockpit-sidebar-width: 17rem;
+  --cockpit-viewport-height: 100dvh;
+  --cockpit-viewport-offset-top: 0px;
+  --cockpit-bg: #f6f7fb;
+  --cockpit-surface: #ffffff;
+  --cockpit-surface-raised: #ffffff;
+  --cockpit-sidebar: rgb(250 251 253 / 94%);
+  --cockpit-hover: #edf0f6;
+  --cockpit-text: #172033;
+  --cockpit-muted: #5d687b;
+  --cockpit-faint: #8791a2;
+  --cockpit-border: #dfe3eb;
+  --cockpit-border-strong: #c9d0dc;
+  --cockpit-shadow: rgb(19 27 43 / 10%);
+  --cockpit-on-accent: #ffffff;
+  --cockpit-danger: #c74855;
+  --cockpit-warning: #bd7719;
+  --cockpit-working: #1f9d55;
+  --cockpit-choice-blue: #356ae6;
+  --cockpit-choice-violet: #7656e8;
+  --cockpit-choice-teal: #087f78;
+  --cockpit-choice-coral: #b8473d;
+  --cockpit-accent: var(--cockpit-choice-blue);
+  --cockpit-accent-soft: color-mix(in srgb, var(--cockpit-accent) 11%, #ffffff);
+  --cockpit-accent-ring: color-mix(
+    in srgb,
+    var(--cockpit-accent) 28%,
+    transparent
+  );
+  /* Shared type and corner tokens supply font sizes and radii; weights,
+     tracking and elevation stay scoped to Cockpit. */
+  --cockpit-weight-medium: 500;
+  --cockpit-weight-strong: 600;
+  --cockpit-weight-bold: 700;
+  --cockpit-tracking-caps: 0.08em;
+  --cockpit-tracking-tight: -0.02em;
+  --cockpit-elevation-low: 0 1px 2px
+    color-mix(in srgb, var(--cockpit-shadow) 60%, transparent);
+  --cockpit-elevation-float: 0 12px 32px var(--cockpit-shadow);
+  --cockpit-elevation-dialog: 0 24px 64px var(--cockpit-shadow);
+  /* The conversation column: transcript, questions and composer share its
+     edges, and the side gutter around it. */
+  --cockpit-column: 47rem;
+  --cockpit-gutter: clamp(1rem, 4vw, 2.8rem);
+  --bg-surface: var(--cockpit-surface-raised);
+  --bg-secondary: var(--cockpit-sidebar);
+  --bg-hover: var(--cockpit-hover);
+  --bg-selected: var(--cockpit-accent-soft);
+  --bg-input: var(--cockpit-surface);
+  --border-color: var(--cockpit-border);
+  --border-input: var(--cockpit-border-strong);
+  --text-primary: var(--cockpit-text);
+  --text-secondary: var(--cockpit-muted);
+  --text-muted: var(--cockpit-muted);
+  --accent-color: var(--cockpit-accent);
+  --link-color: var(--cockpit-accent);
+  --focus-border: var(--cockpit-accent);
+  --error-color: var(--cockpit-danger);
+  --warning-color: var(--cockpit-warning);
+  --success-color: var(--cockpit-working);
+  --app-yep-green: var(--cockpit-accent);
+  --app-yep-green-dark: var(--cockpit-accent);
+  display: grid;
+  min-height: var(--cockpit-viewport-height);
+  grid-template-columns: var(--cockpit-sidebar-width) minmax(0, 1fr);
+  color: var(--cockpit-text);
+  color-scheme: light;
+  background:
+    radial-gradient(
+      circle at 78% 0%,
+      color-mix(in srgb, var(--cockpit-accent) 9%, transparent),
+      transparent 36rem
+    ),
+    var(--cockpit-bg);
+  font-family: var(--font-ui);
+}
+
+/* The Cockpit is a fixed app shell; the document itself never scrolls. In
+   the Mac app (WKWebView) a trackpad overscroll outside a scroller
+   rubber-banded the whole page and it could stay shifted down until a
+   restart (Joscha 19.10.2026). Touch screens keep pull-to-refresh. */
+@media (hover: hover) and (pointer: fine) {
+  html:has(.root),
+  body:has(.root) {
+    overscroll-behavior: none;
+  }
+}
+
+/* One slim, quiet scrollbar everywhere in the Cockpit. Chromium draws
+   arrow buttons for standard scrollbars on Linux, so it gets the WebKit
+   pseudo-elements (which it ignores once scrollbar-color is set); other
+   engines get the standard properties. */
+.root :where(div, section, aside, ul, ol, pre, article)::-webkit-scrollbar {
+  width: 12px;
+  height: 12px;
+}
+
+.root
+  :where(div, section, aside, ul, ol, pre, article)::-webkit-scrollbar-thumb {
+  border: 3px solid transparent;
+  border-radius: var(--radius-full);
+  background: color-mix(
+      in srgb,
+      var(--cockpit-border-strong) 50%,
+      var(--cockpit-faint)
+    )
+    padding-box;
+}
+
+.root
+  :where(
+    div,
+    section,
+    aside,
+    ul,
+    ol,
+    pre,
+    article
+  )::-webkit-scrollbar-thumb:hover {
+  background-color: var(--cockpit-faint);
+}
+
+.root
+  :where(div, section, aside, ul, ol, pre, article)::-webkit-scrollbar-track,
+.root
+  :where(div, section, aside, ul, ol, pre, article)::-webkit-scrollbar-corner {
+  background: transparent;
+}
+
+.root
+  :where(div, section, aside, ul, ol, pre, article)::-webkit-scrollbar-button {
+  display: none;
+}
+
+@supports not selector(::-webkit-scrollbar) {
+  .root :where(div, section, aside, ul, ol, pre, article) {
+    scrollbar-color: var(--cockpit-border-strong) transparent;
+    scrollbar-width: thin;
+  }
+}
+
+.root[data-theme="dark"] {
+  --cockpit-bg: #10141d;
+  --cockpit-surface: #171c27;
+  --cockpit-surface-raised: #1c2230;
+  --cockpit-sidebar: rgb(20 25 35 / 94%);
+  --cockpit-hover: #222938;
+  --cockpit-text: #edf1f7;
+  --cockpit-muted: #a7b0c0;
+  --cockpit-faint: #778196;
+  --cockpit-border: #2a3242;
+  --cockpit-border-strong: #3a4558;
+  --cockpit-shadow: rgb(0 0 0 / 32%);
+  --cockpit-choice-blue: #83a5ff;
+  --cockpit-choice-violet: #b49dff;
+  --cockpit-choice-teal: #5fc9bf;
+  --cockpit-choice-coral: #ff978f;
+  --cockpit-accent: var(--cockpit-choice-blue);
+  --cockpit-on-accent: #111827;
+  --cockpit-danger: #ff8b97;
+  --cockpit-warning: #f2b65c;
+  --cockpit-working: #4ade80;
+  --cockpit-accent-soft: color-mix(
+    in srgb,
+    var(--cockpit-accent) 18%,
+    transparent
+  );
+  --cockpit-accent-ring: color-mix(
+    in srgb,
+    var(--cockpit-accent) 34%,
+    transparent
+  );
+  --app-yep-green: color-mix(in srgb, var(--cockpit-accent) 69%, #000);
+  --app-yep-green-dark: color-mix(in srgb, var(--cockpit-accent) 60%, #000);
+  color-scheme: dark;
+}
+
+.root[data-accent="violet"] {
+  --cockpit-accent: var(--cockpit-choice-violet);
+}
+
+.root[data-accent="teal"] {
+  --cockpit-accent: var(--cockpit-choice-teal);
+}
+
+.root[data-accent="coral"] {
+  --cockpit-accent: var(--cockpit-choice-coral);
+}
+
+@media (width <= 700px) {
+  .root {
+    position: fixed;
+    top: var(--cockpit-viewport-offset-top);
+    right: 0;
+    bottom: auto;
+    left: 0;
+    display: block;
+    width: 100%;
+    height: var(--cockpit-viewport-height);
+    min-height: 0;
+    overflow: hidden;
+    /* iOS zooms text entry below 16 px. */
+    --font-size-sm: var(--font-size-xl);
+  }
+}

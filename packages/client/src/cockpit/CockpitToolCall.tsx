@@ -1,3 +1,4 @@
+import { Button } from "../components/ui/Button";
 import { useState } from "react";
 import { useI18n, type TranslationFn } from "../i18n";
 import type { CockpitToolEntry } from "./core/sessionDetail";
@@ -184,15 +185,17 @@ function FilesDetail({ entry }: { entry: CockpitToolEntry }) {
           {entry.tool.files.map((file) => {
             const active = file.path === selected.path;
             return (
-              <button
+              <Button
+                variant="outline"
+                size="large"
+                touchTarget="large"
                 aria-pressed={active}
-                className={active ? styles.activeFile : undefined}
                 key={file.path}
                 onClick={() => setSelectedPath(file.path)}
                 type="button"
               >
                 {file.path}
-              </button>
+              </Button>
             );
           })}
         </div>
@@ -208,7 +211,9 @@ function FilesDetail({ entry }: { entry: CockpitToolEntry }) {
               })}
             </span>
             <b aria-hidden="true">+{selected.additions}</b>
-            <i aria-hidden="true">−{selected.deletions}</i>
+            <i className={styles.fileDeletions} aria-hidden="true">
+              −{selected.deletions}
+            </i>
           </span>
           {selected.lines.length > 0 && (
             <CockpitToolCopyButton

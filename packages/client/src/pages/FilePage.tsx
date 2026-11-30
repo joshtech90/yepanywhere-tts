@@ -1,5 +1,10 @@
 import filePageStyles from "./FilePageLayout.module.css";
-import { Link, useParams, useSearchParams } from "react-router-dom";
+import {
+  Link,
+  useNavigate,
+  useParams,
+  useSearchParams,
+} from "react-router-dom";
 import { BackArrowIcon } from "../components/BackArrowIcon";
 import { FileViewer } from "../components/FileViewer";
 import { SidebarLauncher } from "../components/SidebarLauncher";
@@ -7,6 +12,11 @@ import { buttonClassName } from "../components/ui/Button";
 import { GlossaryProjectBoundary } from "../contexts/GlossaryContext";
 import { useRemoteBasePath } from "../hooks/useRemoteBasePath";
 import { useI18n } from "../i18n";
+import { LocalFileModal } from "../components/LocalMediaModal";
+import { SessionMetadataProvider } from "../contexts/SessionMetadataContext";
+import { useLocalFileScope } from "../hooks/useLocalFileScope";
+import { useCurrentSourceRuntime } from "../contexts/SourceRuntimeContext";
+import { useRetainedVersionInfo } from "../hooks/useVersion";
 import { useNavigationLayout } from "../layouts";
 
 /**
@@ -20,6 +30,7 @@ export function FilePage() {
   const { projectId } = useParams<{ projectId: string }>();
   const [searchParams, setSearchParams] = useSearchParams();
   const filePath = searchParams.get("path");
+  const sessionId = searchParams.get("sessionId");
   const lineNumber = parsePositiveInteger(searchParams.get("line"));
   const lineEnd = parsePositiveInteger(searchParams.get("lineEnd"));
   const diffMode = parseFileDiffMode(searchParams.get("diff"));
@@ -64,6 +75,21 @@ export function FilePage() {
     );
   }
 
+  if (sessionId) {
+    return (
+      <SessionMetadataProvider
+        projectId={projectId}
+        projectPath={null}
+        sessionId={sessionId}
+      >
+        <ScopedFileViewer
+          path={filePath}
+          back={`${basePath}/projects/${projectId}`}
+        />
+      </SessionMetadataProvider>
+    );
+  }
+
   return (
     <GlossaryProjectBoundary projectId={projectId}>
       <div data-file-page className={filePageStyles.root}>
@@ -102,6 +128,25 @@ export function FilePage() {
         </div>
       </div>
     </GlossaryProjectBoundary>
+  );
+}
+
+function ScopedFileViewer({ path, back }: { path: string; back: string }) {
+  const scope = useLocalFileScope();
+  const version = useRetainedVersionInfo(useCurrentSourceRuntime().sourceKey);
+  const navigate = useNavigate();
+  const { t } = useI18n();
+  if (!scope)
+    return (
+      <p role="status">
+        {t(version ? "cockpitVisualizationUnavailable" : "artifactChecking")}
+      </p>
+    );
+  return (
+    <LocalFileModal
+      resource={{ kind: "local-file", path }}
+      onClose={() => navigate(back, { replace: true })}
+    />
   );
 }
 

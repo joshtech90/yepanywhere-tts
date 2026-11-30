@@ -3,7 +3,7 @@
   width: 0.55rem;
   height: 0.55rem;
   flex: 0 0 auto;
-  border-radius: 50%;
+  border-radius: var(--radius-full);
   background: var(--cockpit-faint);
 }
 

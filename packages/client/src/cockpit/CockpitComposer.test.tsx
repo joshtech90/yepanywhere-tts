@@ -1,4 +1,4 @@
-import "./testActWarnings";
+import "../../test/cockpitActWarnings";
 import {
   act,
   cleanup,
@@ -881,7 +881,7 @@ describe("Cockpit composer", () => {
       name: "Recent prompts",
     });
     input.focus();
-    fireEvent.pointerDown(input);
+    fireEvent.mouseDown(input);
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(document.activeElement).toBe(input);
     expect(dialog.isConnected).toBe(false);

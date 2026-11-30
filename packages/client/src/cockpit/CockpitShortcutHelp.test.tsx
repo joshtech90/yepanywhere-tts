@@ -44,7 +44,7 @@ describe("Cockpit shortcut help", () => {
     expect(screen.getByText("Stop the running response")).toBeTruthy();
 
     const close = screen
-      .getAllByRole("button", { name: "Close shortcuts" })
+      .getAllByRole("button", { name: "Close" })
       .find((button) => dialog.contains(button));
     if (!close) throw new Error("shortcut close button missing");
     expect(document.activeElement).toBe(close);
@@ -63,13 +63,12 @@ describe("Cockpit shortcut help", () => {
     const trigger = screen.getByRole("button", { name: "Keyboard shortcuts" });
     fireEvent.click(trigger);
     const dialog = screen.getByRole("dialog");
-    const backdropDismiss = screen
-      .getAllByRole("button", { name: "Close shortcuts" })
-      .find((button) => !dialog.contains(button));
-    if (!backdropDismiss) throw new Error("shortcut backdrop action missing");
+    const backdropDismiss = dialog.closest("[data-modal-overlay]");
+    if (!backdropDismiss) throw new Error("shortcut backdrop missing");
 
     fireEvent.click(dialog);
     expect(screen.getByRole("dialog")).toBeTruthy();
+    fireEvent.mouseDown(backdropDismiss);
     fireEvent.click(backdropDismiss);
 
     expect(screen.queryByRole("dialog")).toBeNull();

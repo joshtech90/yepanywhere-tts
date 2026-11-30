@@ -8,6 +8,7 @@ import {
   writeSeenCodexUpdateTag,
 } from "../lib/codexUpdateSeen";
 import { createCockpitNavigation } from "./core/navigation";
+import { Button } from "../components/ui/Button";
 import styles from "./CockpitCodexUpdateNotice.module.css";
 
 export interface CockpitCodexUpdateNoticeProps {
@@ -55,9 +56,9 @@ export function CockpitCodexUpdateNotice({
         </span>
       </p>
       <div className={styles.actions}>
-        <button onClick={dismiss} type="button">
+        <Button onClick={dismiss} size="small" variant="outline">
           {t("cockpitCodexUpdateLater")}
-        </button>
+        </Button>
         <Link to={navigation.settings}>{t("cockpitCodexUpdateReview")}</Link>
       </div>
     </aside>

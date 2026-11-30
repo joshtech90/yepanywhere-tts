@@ -103,6 +103,7 @@ owns these decisions; the rows only name what departs from the usual rule.
 | Artifact frames allow downloads | Maintainer decision 2026-10-09: an artifact may save a file it builds. | A download confers no YA origin, opener or navigation. |
 | Running project- and session-app frames also allow forms, popups that escape the sandbox, and the microphone (`SERVED_APP_SANDBOX`, `SERVED_APP_FRAME_ALLOW` in `packages/shared`) | Maintainer decision 2026-11-19: a running app is the operator's own and should work in the pane as in its own tab, including recording audio (read-me) and "open in a new tab" links. | Same isolated origin as above; the app's own `Permissions-Policy` still governs the microphone. Accepted cost: a popup the app opens keeps an opener and could navigate the YA tab, the reverse tabnabbing that artifact frames refuse. |
 | The scriptless HTML preview is `allow-same-origin` | The trusted viewer searches the previewed document. | It never also allows scripts, and its own policy denies them. |
+| The Cockpit inline visualization iframe allows inline scripts | Self-contained charts need event handlers without a separate artifact host. | A trusted shell confines the file to an opaque-origin child and blocks network subresources and URL frame navigation. |
 | The MCP app proxy frame is `allow-scripts allow-same-origin` | It relays messages using the artifact origin's script authority. Owner: [MCP apps](mcp-apps.md). | The view inside it has an opaque origin. |
 
 ## Departures from web-platform guidance

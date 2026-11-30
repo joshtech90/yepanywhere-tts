@@ -504,22 +504,16 @@ export const TextBlock = memo(function TextBlock({
           {copied ? <CheckIcon /> : <CopyIcon />}
         </IconButton>
         <IconButton
-          variant="outline"
+          variant={speakState !== "idle" ? "success-outline" : "outline"}
           size="dense"
           className={styles.textBlockSpeak}
           data-text-block-speak
           data-speak-active={speakState !== "idle" || undefined}
           onClick={handleSpeak}
-          disabled={speakState === "loading"}
+          busy={speakState === "loading"}
           label={speakState === "idle" ? "Vorlesen" : "Stopp"}
         >
-          {speakState === "playing" ? (
-            <StopIcon />
-          ) : speakState === "loading" ? (
-            <SpinnerIcon />
-          ) : (
-            <SpeakIcon />
-          )}
+          {speakState === "playing" ? <StopIcon /> : <SpeakIcon />}
         </IconButton>
       </div>
 
@@ -729,24 +723,6 @@ function StopIcon() {
       aria-hidden="true"
     >
       <rect x="3.5" y="3.5" width="9" height="9" rx="1.5" />
-    </svg>
-  );
-}
-
-function SpinnerIcon() {
-  return (
-    <svg
-      width="14"
-      height="14"
-      viewBox="0 0 16 16"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="1.8"
-      strokeLinecap="round"
-      aria-hidden="true"
-      className={styles.textBlockSpeakSpinner}
-    >
-      <path d="M8 1.5a6.5 6.5 0 1 1-6.5 6.5" />
     </svg>
   );
 }

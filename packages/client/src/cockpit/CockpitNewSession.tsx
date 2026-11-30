@@ -1,3 +1,6 @@
+import { Button, IconButton } from "../components/ui/Button";
+import { Select, Textarea, TextInput } from "../components/ui/Field";
+import { SegmentedControl } from "../components/ui/SegmentedControl";
 import type {
   ImagePreparationProfile,
   ProviderName,
@@ -601,7 +604,8 @@ export function CockpitNewSession({
               {t("newSessionProjectPathLabel")}
             </label>
             <div className={styles.folderRow}>
-              <select
+              <Select
+                touchTarget="large"
                 className={styles.select}
                 id={projectFieldId}
                 onChange={(event) => {
@@ -622,18 +626,23 @@ export function CockpitNewSession({
                 <option value={OTHER_FOLDER}>
                   {t("cockpitNewSessionOtherFolder")}
                 </option>
-              </select>
-              <button
-                aria-label={t("cockpitFolderPickerOpen")}
+              </Select>
+              <IconButton
+                size="large"
+                variant="outline"
+                touchTarget="large"
+                label={t("cockpitFolderPickerOpen")}
                 className={styles.iconButton}
                 onClick={() => setPickerOpen(true)}
-                title={t("cockpitFolderPickerOpen")}
                 type="button"
               >
                 <FolderIcon />
-              </button>
-              <button
-                aria-label={t(
+              </IconButton>
+              <IconButton
+                size="large"
+                variant="outline"
+                touchTarget="large"
+                label={t(
                   currentFavorite
                     ? "cockpitProjectFavoriteRemove"
                     : "cockpitProjectFavoriteAdd",
@@ -651,17 +660,17 @@ export function CockpitNewSession({
                 type="button"
               >
                 <StarIcon />
-              </button>
+              </IconButton>
             </div>
             {customFolder && (
               <>
                 <label className={styles.srOnly} htmlFor={folderFieldId}>
                   {t("newSessionProjectPathLabel")}
                 </label>
-                <input
+                <TextInput
+                  touchTarget="large"
                   autoCapitalize="off"
                   autoCorrect="off"
-                  className={styles.input}
                   id={folderFieldId}
                   onChange={(event) => {
                     setPickedFolder(null);
@@ -688,29 +697,19 @@ export function CockpitNewSession({
               <span className={styles.label}>
                 {t("newSessionProviderTitle")}
               </span>
-              <div
+              <SegmentedControl
                 aria-label={t("newSessionProviderTitle")}
                 className={styles.providers}
-                role="radiogroup"
-              >
-                {launchable.map((provider) => (
-                  <button
-                    aria-checked={provider.name === selection.provider}
-                    className={styles.provider}
-                    key={provider.name}
-                    onClick={() => chooseProvider(provider.name)}
-                    role="radio"
-                    title={
-                      provider.authenticated
-                        ? undefined
-                        : t("newSessionProviderStatusNotAuthenticated")
-                    }
-                    type="button"
-                  >
-                    {provider.displayName}
-                  </button>
-                ))}
-              </div>
+                options={launchable.map((provider) => ({
+                  value: provider.name,
+                  label: provider.displayName,
+                  tooltip: provider.authenticated
+                    ? undefined
+                    : t("newSessionProviderStatusNotAuthenticated"),
+                }))}
+                value={selection.provider}
+                onChange={chooseProvider}
+              />
             </div>
           )}
 
@@ -752,8 +751,8 @@ export function CockpitNewSession({
           <label className={styles.label} htmlFor={messageFieldId}>
             {t("cockpitNewSessionMessageLabel")}
           </label>
-          <textarea
-            className={styles.message}
+          <Textarea
+            touchTarget="large"
             id={messageFieldId}
             onChange={(event) => setMessage(event.target.value)}
             onKeyDown={onMessageKeyDown}
@@ -780,8 +779,10 @@ export function CockpitNewSession({
               tabIndex={-1}
               type="file"
             />
-            <button
-              className={styles.attachButton}
+            <Button
+              variant="outline"
+              size="large"
+              touchTarget="large"
               disabled={starting}
               onClick={() => fileInputRef.current?.click()}
               title={t("cockpitComposerAttachmentHint")}
@@ -789,11 +790,8 @@ export function CockpitNewSession({
             >
               <PaperClipIcon />
               {t("toolbarAttachFiles")}
-            </button>
-            <CockpitDictationButton
-              className={styles.dictationButton}
-              dictation={dictation}
-            />
+            </Button>
+            <CockpitDictationButton dictation={dictation} />
             {files.length > 0 && (
               <ul
                 aria-label={t("toolbarAttachFiles")}
@@ -809,8 +807,10 @@ export function CockpitNewSession({
                         {uploadProgress[item.id]}%
                       </span>
                     )}
-                    <button
-                      aria-label={t("attachmentRemove", {
+                    <IconButton
+                      variant="ghost"
+                      touchTarget="large"
+                      label={t("attachmentRemove", {
                         name: item.file.name,
                       })}
                       disabled={starting}
@@ -824,7 +824,7 @@ export function CockpitNewSession({
                       type="button"
                     >
                       ×
-                    </button>
+                    </IconButton>
                   </li>
                 ))}
               </ul>
@@ -841,31 +841,39 @@ export function CockpitNewSession({
               {dictation.canRetry && (
                 <>
                   {" "}
-                  <button type="button" onClick={dictation.retry}>
+                  <Button
+                    size="small"
+                    variant="outline"
+                    onClick={dictation.retry}
+                  >
                     {t("cockpitDictationRetry")}
-                  </button>
+                  </Button>
                 </>
               )}
             </p>
           )}
           <div className={styles.actions}>
-            <button
-              className={styles.secondary}
+            <Button
+              variant="outline"
+              size="large"
+              touchTarget="large"
               disabled={starting}
               onClick={cancel}
               type="button"
             >
               {t("cockpitNewSessionCancel")}
-            </button>
-            <button
-              className={styles.primary}
+            </Button>
+            <Button
+              variant="primary"
+              size="large"
+              touchTarget="large"
               disabled={!canStart}
               type="submit"
             >
               {starting
                 ? t("cockpitNewSessionStarting")
                 : t("newSessionStartAction")}
-            </button>
+            </Button>
           </div>
         </section>
         <CockpitAttachmentDropCue

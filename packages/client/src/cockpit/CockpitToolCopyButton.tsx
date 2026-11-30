@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { writeClipboardText } from "../lib/clipboard";
+import { IconButton } from "../components/ui/Button";
 import styles from "./CockpitToolCopyButton.module.css";
 
 export interface CockpitToolCopyButtonProps {
@@ -71,9 +72,18 @@ export function CockpitToolCopyButton({
         : label;
 
   return (
-    <button
-      aria-label={currentLabel}
-      className={styles.button}
+    <IconButton
+      label={currentLabel}
+      variant={
+        status === "error"
+          ? "danger-outline"
+          : status === "copied"
+            ? "success-outline"
+            : "outline"
+      }
+      size="small"
+      touchTarget="large"
+      className={styles.action}
       data-state={status}
       disabled={copying}
       onClick={() => void handleCopy()}
@@ -81,7 +91,9 @@ export function CockpitToolCopyButton({
       type="button"
     >
       <CopyIcon status={status} />
-      <span aria-live="polite">{currentLabel}</span>
-    </button>
+      <span className={styles.feedback} aria-live="polite">
+        {currentLabel}
+      </span>
+    </IconButton>
   );
 }

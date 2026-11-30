@@ -5,7 +5,7 @@
 .plainText,
 .renderedMarkdown {
   color: var(--cockpit-text);
-  font-size: clamp(0.86rem, 1.3vw, 0.93rem);
+  font-size: var(--font-size-xl);
   line-height: 1.68;
   /* A long link or path wraps instead of widening the transcript, which on
      a phone made the whole conversation pan sideways (Joscha 19.10.2026). */
@@ -67,7 +67,7 @@
   padding: 0.85rem;
   overflow: auto;
   border: 1px solid var(--cockpit-border);
-  border-radius: var(--cockpit-radius-md);
+  border-radius: calc(var(--radius-lg) * 1.5);
   background: color-mix(in srgb, var(--cockpit-bg) 76%, transparent);
   font-size: 0.82em;
   line-height: 1.55;
@@ -75,7 +75,7 @@
 
 .renderedMarkdown :not(pre) > code {
   padding: 0.12em 0.32em;
-  border-radius: var(--cockpit-radius-xs);
+  border-radius: var(--radius-md);
   background: var(--cockpit-hover);
   font-size: 0.88em;
 }
@@ -113,8 +113,8 @@
   padding: 0 0.3rem;
   align-items: center;
   gap: 0.4rem;
-  border-radius: var(--cockpit-radius-xs);
-  font-size: var(--cockpit-text-xs);
+  border-radius: var(--radius-md);
+  font-size: var(--font-size-base);
   font-weight: var(--cockpit-weight-medium);
   cursor: pointer;
   list-style: none;
@@ -152,14 +152,14 @@
   padding: 0.1rem 0 0.1rem 0.85rem;
   border-left: 2px solid var(--cockpit-border);
   color: var(--cockpit-muted);
-  font-size: var(--cockpit-text-sm);
+  font-size: var(--font-size-lg);
   line-height: 1.58;
 }
 
 .interrupted {
   margin: 0.85rem 0 0;
   color: var(--cockpit-warning);
-  font-size: var(--cockpit-text-xs);
+  font-size: var(--font-size-base);
   font-weight: var(--cockpit-weight-medium);
 }
 
@@ -167,7 +167,7 @@
   padding: 0.8rem;
   margin: 0 0 1rem;
   border: 1px solid currentColor;
-  border-radius: var(--cockpit-radius-sm);
+  border-radius: var(--radius-lg);
   color: var(--cockpit-warning);
   overflow-wrap: anywhere;
   white-space: pre-wrap;

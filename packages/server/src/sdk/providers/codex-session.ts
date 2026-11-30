@@ -5,6 +5,7 @@
  * `codex-turn-start.ts`.
  */
 
+import { splitCockpitVisualizationHint } from "@yep-anywhere/shared/agent-context";
 import { readFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
@@ -48,8 +49,11 @@ import {
 } from "./codex-live-event-conversion.js";
 import { log } from "./codex-log.js";
 import {
+  CockpitVisualizationOptOutError,
   configureCodexLaunchInstructions,
   injectResumedCodexLaunchInstructions,
+  prefetchCodexStartup,
+  replayCodexStartup,
 } from "./codex-launch-instructions.js";
 import { asCodexTurnCompletedNotification } from "./codex-notification-guards.js";
 import type {
@@ -174,6 +178,7 @@ export class CodexSession {
   private readonly abortController: AbortController;
   private readonly providerWork: CodexProviderWorkTracker;
   private readonly iterator: AsyncIterableIterator<SDKMessage>;
+  private prefetchedStartup?: SDKMessage;
   /**
    * The spawned app-server, published before it connects: abort closes it,
    * and liveness, pid and provider work read it.
@@ -261,11 +266,24 @@ export class CodexSession {
     return this.client;
   }
 
+  async applyCockpitVisualizationOptOut(): Promise<void> {
+    try {
+      this.prefetchedStartup = await prefetchCodexStartup(this.iterator);
+    } catch (error) {
+      await this.abort();
+      // The generator may still be waiting for a startup file read.
+      void this.iterator.return?.().catch(() => {});
+      throw error;
+    }
+  }
+
   /** The `AgentSession` the provider returns for this session. */
   toAgentSession(): AgentSession {
     const session = this;
     return {
-      iterator: this.iterator,
+      iterator: this.prefetchedStartup
+        ? replayCodexStartup(this.prefetchedStartup, this.iterator)
+        : this.iterator,
       queue: this.queue,
       abort: () => this.abort(),
       isProcessAlive: () => this.isProcessAlive(),
@@ -340,120 +358,128 @@ export class CodexSession {
     const { options, runtimeState } = this;
     const signal = this.abortController.signal;
     const codexCommand = await this.host.resolveCodexCommand();
-    const {
-      bridge: agentctlSessionEnvBridge,
-      // Spawns must use this runtime: it also mounts the bridge directory.
-      sessionSandbox,
-    } = createLaunchAgentctlSessionEnvBridge({
-      initialSessionId: options.publicSessionId ?? options.resumeSessionId,
-      getSessionEnv: options.getSessionChildEnv,
-      sessionSandbox: options.sessionSandbox,
-    });
-    this.agentctlSessionEnvBridge = agentctlSessionEnvBridge;
-    const codexEnv = agentctlSessionEnvBridge.extendEnv({
+    signal.throwIfAborted();
+    const baseEnv = {
       ...this.host.getCodexEnv(),
       ...options.agentEnvironment,
       // Never minted for a sandboxed launch; refuse here too.
       ...agentServerEnvironmentFor(options),
       ...agentApiEnvironmentFor(options),
-    });
+    };
     if (options.bootInstructions)
-      codexEnv.CODEX_HOME = await prepareCodexBootHome(
+      baseEnv.CODEX_HOME = await prepareCodexBootHome(
         options.bootInstructions,
-        codexEnv.CODEX_HOME,
+        baseEnv.CODEX_HOME,
       );
+    signal.throwIfAborted();
     const publicSessionId = options.publicSessionId ?? options.resumeSessionId;
-    if (publicSessionId) {
-      // The bridge only reaches bash tool shells that source BASH_ENV, which
-      // codex's sandbox may strip. For resume the id is known at spawn, so set
-      // it directly in the app-server env too; every shell codex launches
-      // inherits it regardless of BASH_ENV. New sessions (id unknown until
-      // thread/start) stay on the bridge alone.
-      codexEnv.AGENTCTL_SESSION_ID = publicSessionId;
-      Object.assign(codexEnv, options.getSessionChildEnv?.(publicSessionId));
-    }
+    const sessionChildEnv = publicSessionId
+      ? options.getSessionChildEnv?.(publicSessionId)
+      : undefined;
     const steering = await resolveCodexSteering(
-      codexEnv,
+      { ...baseEnv, ...sessionChildEnv },
       runtimeState.steeringMode,
     );
-    const appServer = new CodexAppServerClient(
-      codexCommand,
-      options.cwd,
-      options.routerLaunch
-        ? codexRouterEnvironment(codexEnv, options.routerLaunch)
-        : codexEnv,
-      (notification) =>
-        shouldSuppressLiveDeltaNotification(notification, options),
+    signal.throwIfAborted();
+
+    const {
+      bridge: agentctlSessionEnvBridge,
+      // Spawns must mount the bridge directory.
       sessionSandbox,
-      [
-        ...(options.routerLaunch
-          ? codexRouterArguments(options.routerLaunch)
-          : []),
-        ...steering.args,
-      ],
-    );
-    this.publishAppServer(appServer);
-
-    const connection: CodexSessionConnection = {
-      appServer,
-      agentctlSessionEnvBridge,
-      steering,
-      sessionId: options.resumeSessionId ?? "",
-      failureTrace: {
-        sessionId: options.resumeSessionId || undefined,
-        activeTurnId: null,
-        recentNotifications: [],
-      },
-    };
-
-    appServer.setServerRequestHandler(async (request) => {
-      return await handleServerRequestApproval(
-        request,
-        options,
-        signal,
-        runtimeState.activePermissionMode,
-      );
+    } = createLaunchAgentctlSessionEnvBridge({
+      initialSessionId: publicSessionId,
+      getSessionEnv: options.getSessionChildEnv,
+      sessionSandbox: options.sessionSandbox,
     });
-
+    this.agentctlSessionEnvBridge = agentctlSessionEnvBridge;
+    let sessionId = options.resumeSessionId ?? "";
     try {
-      const threadResult = yield* this.connect(connection);
-      yield* this.runMessageLoop(connection, threadResult);
-    } catch (error) {
-      const codexFailureTrace = snapshotCodexFailureTrace(
-        connection.failureTrace,
+      const codexEnv = agentctlSessionEnvBridge.extendEnv(baseEnv);
+      if (publicSessionId) {
+        // The bridge only reaches bash tool shells that source BASH_ENV, which
+        // codex's sandbox may strip. For resume the id is known at spawn, so set
+        // it directly in the app-server env too; every shell codex launches
+        // inherits it regardless of BASH_ENV. New sessions (id unknown until
+        // thread/start) stay on the bridge alone.
+        codexEnv.AGENTCTL_SESSION_ID = publicSessionId;
+        Object.assign(codexEnv, sessionChildEnv);
+      }
+      const appServer = new CodexAppServerClient(
+        codexCommand,
+        options.cwd,
+        options.routerLaunch
+          ? codexRouterEnvironment(codexEnv, options.routerLaunch)
+          : codexEnv,
+        (notification) =>
+          shouldSuppressLiveDeltaNotification(notification, options),
+        sessionSandbox,
+        [
+          ...(options.routerLaunch
+            ? codexRouterArguments(options.routerLaunch)
+            : []),
+          ...steering.args,
+        ],
       );
-      if (!signal.aborted) {
-        log.error(
-          { error, codexFailureTrace },
-          "Error in codex app-server session",
-        );
-        yield {
-          type: "error",
-          // This catch exits the session loop and closes app-server below,
-          // including a rejected thread/start while the RPC process is alive.
-          uuid: `codex-error-${connection.sessionId || "unknown"}-process-exit`,
-          codexWillRetry: false,
-          codexErrorScope: "app_server_process",
-          session_id: connection.sessionId,
-          error: error instanceof Error ? error.message : String(error),
-          codexFailureTrace,
-          codexFailureSummary: formatCodexFailureTrace(codexFailureTrace),
-        } as SDKMessage;
-      }
-    } finally {
-      runtimeState.activeTurnId = null;
-      try {
-        await appServer.close();
-      } finally {
-        agentctlSessionEnvBridge.cleanup();
-        this.agentctlSessionEnvBridge = null;
-      }
-    }
+      this.publishAppServer(appServer);
 
-    yield {
-      type: "result",
-      session_id: connection.sessionId,
-    } as SDKMessage;
+      const connection: CodexSessionConnection = {
+        appServer,
+        agentctlSessionEnvBridge,
+        steering,
+        sessionId,
+        failureTrace: {
+          sessionId: options.resumeSessionId || undefined,
+          activeTurnId: null,
+          recentNotifications: [],
+        },
+      };
+
+      appServer.setServerRequestHandler(async (request) => {
+        return await handleServerRequestApproval(
+          request,
+          options,
+          signal,
+          runtimeState.activePermissionMode,
+        );
+      });
+
+      try {
+        const threadResult = yield* this.connect(connection);
+        yield* this.runMessageLoop(connection, threadResult);
+      } catch (error) {
+        if (error instanceof CockpitVisualizationOptOutError) throw error;
+        const codexFailureTrace = snapshotCodexFailureTrace(
+          connection.failureTrace,
+        );
+        if (!signal.aborted) {
+          log.error(
+            { error, codexFailureTrace },
+            "Error in codex app-server session",
+          );
+          yield {
+            type: "error",
+            // This catch exits the session loop and closes app-server below,
+            // including a rejected thread/start while the RPC process is alive.
+            uuid: `codex-error-${connection.sessionId || "unknown"}-process-exit`,
+            codexWillRetry: false,
+            codexErrorScope: "app_server_process",
+            session_id: connection.sessionId,
+            error: error instanceof Error ? error.message : String(error),
+            codexFailureTrace,
+            codexFailureSummary: formatCodexFailureTrace(codexFailureTrace),
+          } as SDKMessage;
+        }
+      } finally {
+        runtimeState.activeTurnId = null;
+        await appServer.close();
+      }
+
+      sessionId = connection.sessionId;
+    } finally {
+      agentctlSessionEnvBridge.cleanup();
+      this.agentctlSessionEnvBridge = null;
+    }
+    yield { type: "result", session_id: sessionId } as SDKMessage;
   }
 
   /**
@@ -696,7 +722,7 @@ export class CodexSession {
       globalContext: withSessionSandboxAgentContext(
         options.sessionSandbox?.instructions?.startFromDefault === false
           ? undefined
-          : options.globalInstructions,
+          : splitCockpitVisualizationHint(options.globalInstructions).remaining,
         options.sessionSandbox,
       ),
     };
@@ -842,6 +868,10 @@ export class CodexSession {
     }
     this.abortController.abort();
     await this.appServer?.close();
+    if (this.prefetchedStartup) {
+      this.prefetchedStartup = undefined;
+      await this.iterator.return?.();
+    }
     await this.installationLease.release();
   }
 

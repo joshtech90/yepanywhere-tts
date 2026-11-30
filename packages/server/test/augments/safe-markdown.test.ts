@@ -577,6 +577,31 @@ describe("renderSafeMarkdown — visualize artifacts", () => {
     );
   });
 
+  it("marks only explicit, local HTML references without losing ordinary link targets", () => {
+    const html = renderSafeMarkdown(
+      [
+        '[Chart](</tmp/weighted%20comparison.html> "yep-visualize")',
+        "[Ordinary](/tmp/weighted%20comparison.html)",
+        '[Remote](https://example.test/chart.html "yep-visualize")',
+        '[Anchor](/tmp/chart.html#section "yep-visualize")',
+        '[Other file](/tmp/chart.md "yep-visualize")',
+      ].join("\n\n"),
+    );
+    expect(html.match(/data-ya-visualization/g)).toHaveLength(1);
+    expect(html).toContain('data-ya-visualization="true">Chart</a>');
+    expect(html).toContain('data-ya-path="/tmp/weighted comparison.html"');
+    expect(html).toContain('href="https://example.test/chart.html"');
+    expect(
+      renderSafeMarkdown('[Chart](/tmp/chart.html "yep-visualize")', {
+        projectFileLinks: {
+          projectId: "project",
+          projectPath: "/tmp",
+          publicShare: true,
+        },
+      }),
+    ).not.toContain("data-ya-visualization");
+  });
+
   it("keeps code, invalid destinations, incomplete markers and share output inert", () => {
     for (const source of [
       `\`${marker("/tmp/report.html")}\``,

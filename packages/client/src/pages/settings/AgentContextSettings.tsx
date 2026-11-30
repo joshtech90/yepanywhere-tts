@@ -1,7 +1,7 @@
 import commandStyles from "./SettingsCommand.module.css";
 import rowsStyles from "./SettingsRows.module.css";
 import agentStyles from "./AgentContextSettings.module.css";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useMemo, useState } from "react";
 import {
   LATEX_MATH_RENDERING_CLIENT_CAPABILITY,
   buildEffectiveAgentContext,
@@ -11,6 +11,7 @@ import { Button } from "../../components/ui/Button";
 import { Checkbox } from "../../components/ui/Checkbox";
 import { Textarea } from "../../components/ui/Field";
 import { useServerSettings } from "../../hooks/useServerSettings";
+import type { ServerSettings } from "../../api/client";
 import { useI18n } from "../../i18n";
 import { SettingsItem } from "./SettingsItem";
 import { useSettingsPaneTitle } from "./SettingsPaneTitleContext";
@@ -24,94 +25,96 @@ export function AgentContextSettings() {
   const { t } = useI18n();
   useSettingsPaneTitle(t("agentContextTitle"));
   const { settings, isLoading, error, updateSettings } = useServerSettings();
-  const [instructions, setInstructions] = useState("");
-  const [latexMathRendering, setLatexMathRendering] = useState(false);
-  const [isSaving, setIsSaving] = useState(false);
-  const [hasChanges, setHasChanges] = useState(false);
-  const [saveError, setSaveError] = useState<string | null>(null);
-  // True once the form mirrors loaded settings; gates the undo baseline so
-  // it snapshots the open-time values, not the pre-load defaults.
-  const [formSynced, setFormSynced] = useState(false);
-
-  useEffect(() => {
-    if (settings) {
-      setInstructions(settings.globalInstructions ?? "");
-      setLatexMathRendering(
-        settings.agentContextHints?.latexMathRendering ?? false,
-      );
-      setFormSynced(true);
-    }
-  }, [settings]);
-
   const serverInstructions = settings?.globalInstructions ?? "";
   const serverLatexMathRendering =
     settings?.agentContextHints?.latexMathRendering ?? false;
+  const serverVisualization =
+    settings?.agentContextHints?.cockpitVisualizations ?? null;
+  const [instructionsDraft, setInstructionsDraft] = useState<string>();
+  const [latexDraft, setLatexDraft] = useState<boolean>();
+  const [visualizationDraft, setVisualizationDraft] = useState<boolean>();
+  const instructions = instructionsDraft ?? serverInstructions;
+  const latexMathRendering = latexDraft ?? serverLatexMathRendering;
+  const cockpitVisualizations = visualizationDraft ?? serverVisualization;
+  const [isSaving, setIsSaving] = useState(false);
+  const [saveError, setSaveError] = useState<string | null>(null);
+
+  const canConfigureVisualizations =
+    settings?.agentContextHints?.cockpitVisualizations !== undefined;
+  const instructionsChanged = instructions !== serverInstructions;
+  const latexChanged = latexMathRendering !== serverLatexMathRendering;
+  const visualizationChanged =
+    visualizationDraft !== undefined &&
+    visualizationDraft !== serverVisualization;
+  const hasChanges =
+    instructionsChanged || latexChanged || visualizationChanged;
   const effectiveAgentContext = useMemo(
     () =>
       buildEffectiveAgentContext({
         globalInstructions: instructions,
-        hints: { latexMathRendering },
+        hints: { latexMathRendering, cockpitVisualizations },
       }),
-    [instructions, latexMathRendering],
+    [instructions, latexMathRendering, cockpitVisualizations],
   );
 
   // Header undo covers shown form values (saved or not), back to open-time.
   const undoState = useMemo(
     () =>
-      formSynced
+      settings
         ? {
             instructions,
             latexMathRendering,
+            visualizationDraft,
           }
         : null,
-    [formSynced, instructions, latexMathRendering],
+    [settings, instructions, latexMathRendering, visualizationDraft],
   );
   const restoreUndoState = useCallback(
     (snapshot: NonNullable<typeof undoState>) => {
-      setInstructions(snapshot.instructions);
-      setLatexMathRendering(snapshot.latexMathRendering);
-      setHasChanges(false);
+      setIsSaving(true);
+      setInstructionsDraft(snapshot.instructions);
+      setLatexDraft(snapshot.latexMathRendering);
+      setVisualizationDraft(undefined);
       setSaveError(null);
       void updateSettings({
         globalInstructions: snapshot.instructions.trim() || undefined,
         agentContextHints: {
           latexMathRendering: snapshot.latexMathRendering,
         },
-      }).catch(() => {
-        // surfaced via the hook's error state
-      });
+      })
+        .then(() => {
+          setInstructionsDraft(undefined);
+          setLatexDraft(undefined);
+          setVisualizationDraft(undefined);
+        })
+        .catch(() => {
+          // surfaced via the hook's error state
+        })
+        .finally(() => setIsSaving(false));
     },
     [updateSettings],
   );
   useSettingsUndoBaseline(undoState, restoreUndoState);
 
-  const recomputeHasChanges = useCallback(
-    (next: { instructions?: string; latexMathRendering?: boolean }) => {
-      const nextInstructions = next.instructions ?? instructions;
-      const nextLatexMathRendering =
-        next.latexMathRendering ?? latexMathRendering;
-      setHasChanges(
-        nextInstructions !== serverInstructions ||
-          nextLatexMathRendering !== serverLatexMathRendering,
-      );
-    },
-    [
-      instructions,
-      latexMathRendering,
-      serverInstructions,
-      serverLatexMathRendering,
-    ],
-  );
-
   const handleSave = useCallback(async () => {
     setIsSaving(true);
     setSaveError(null);
     try {
-      await updateSettings({
-        globalInstructions: instructions.trim() || undefined,
-        agentContextHints: { latexMathRendering },
-      });
-      setHasChanges(false);
+      const updates: Partial<ServerSettings> = {};
+      if (instructionsChanged)
+        updates.globalInstructions = instructions.trim() || undefined;
+      if (latexChanged || visualizationChanged) {
+        updates.agentContextHints = {
+          ...(latexChanged && { latexMathRendering }),
+          ...(visualizationChanged && {
+            cockpitVisualizations: visualizationDraft,
+          }),
+        };
+      }
+      await updateSettings(updates);
+      setInstructionsDraft(undefined);
+      setLatexDraft(undefined);
+      setVisualizationDraft(undefined);
     } catch (err) {
       setSaveError(
         err instanceof Error ? err.message : t("agentContextSaveFailed"),
@@ -119,7 +122,16 @@ export function AgentContextSettings() {
     } finally {
       setIsSaving(false);
     }
-  }, [instructions, latexMathRendering, t, updateSettings]);
+  }, [
+    instructions,
+    instructionsChanged,
+    latexChanged,
+    latexMathRendering,
+    visualizationChanged,
+    visualizationDraft,
+    t,
+    updateSettings,
+  ]);
 
   if (isLoading) {
     return <SettingsSection description={t("agentContextLoading")} />;
@@ -138,6 +150,8 @@ export function AgentContextSettings() {
         t("agentContextGlobalInstructionsDescription"),
         t("agentContextSuggestedLatexTitle"),
         t("agentContextSuggestedLatexDescription"),
+        t("agentContextCockpitVisualizationsTitle"),
+        t("agentContextCockpitVisualizationsDescription"),
       ]}
     >
       <div className={rowsStyles.group} data-settings-group>
@@ -155,12 +169,12 @@ export function AgentContextSettings() {
           </div>
           <Textarea
             mono
+            disabled={isSaving}
             aria-label={t("agentContextGlobalInstructions")}
             value={instructions}
             onChange={(e) => {
               const value = e.target.value.slice(0, MAX_LENGTH);
-              setInstructions(value);
-              recomputeHasChanges({ instructions: value });
+              setInstructionsDraft(value);
               setSaveError(null);
             }}
             rows={10}
@@ -201,16 +215,37 @@ export function AgentContextSettings() {
           </div>
           <Checkbox
             checked={latexMathRendering}
+            disabled={isSaving}
             onCheckedChange={(nextLatexMathRendering) => {
-              setLatexMathRendering(nextLatexMathRendering);
-              recomputeHasChanges({
-                latexMathRendering: nextLatexMathRendering,
-              });
+              setLatexDraft(nextLatexMathRendering);
               setSaveError(null);
             }}
             aria-label={t("agentContextSuggestedLatexTitle")}
           />
         </SettingsItem>
+
+        {canConfigureVisualizations && (
+          <SettingsItem
+            as="label"
+            label={t("agentContextCockpitVisualizationsTitle")}
+            description={t("agentContextCockpitVisualizationsDescription")}
+            layout="custom"
+          >
+            <div className={rowsStyles.itemInfo} data-settings-info>
+              <strong>{t("agentContextCockpitVisualizationsTitle")}</strong>
+              <p>{t("agentContextCockpitVisualizationsDescription")}</p>
+            </div>
+            <Checkbox
+              checked={cockpitVisualizations === true}
+              disabled={isSaving}
+              onCheckedChange={(value) => {
+                setVisualizationDraft(value);
+                setSaveError(null);
+              }}
+              aria-label={t("agentContextCockpitVisualizationsTitle")}
+            />
+          </SettingsItem>
+        )}
 
         <HideInSettingsSearch>
           <div

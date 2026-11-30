@@ -1,3 +1,6 @@
+import { Button } from "../components/ui/Button";
+import { TextInput } from "../components/ui/Field";
+import { SelectableCard } from "../components/ui/SelectableCard";
 import { useMemo, useRef, useState } from "react";
 import type { InputRequest } from "../types";
 import { useI18n, type TranslationFn } from "../i18n";
@@ -120,8 +123,8 @@ export function CockpitAttentionCard({
                       {question.options.map((option) => {
                         const pressed = selected.includes(option.value);
                         return (
-                          <button
-                            aria-pressed={pressed}
+                          <SelectableCard
+                            selected={pressed}
                             className={styles.option}
                             disabled={pending || settled}
                             key={option.value}
@@ -160,7 +163,7 @@ export function CockpitAttentionCard({
                               aria-hidden="true"
                               className={styles.optionMark}
                             />
-                          </button>
+                          </SelectableCard>
                         );
                       })}
                     </div>
@@ -168,7 +171,8 @@ export function CockpitAttentionCard({
                   {question.allowsOther && (
                     <label className={styles.otherLabel}>
                       <span>{t("cockpitAttentionOtherAnswer")}</span>
-                      <input
+                      <TextInput
+                        touchTarget="large"
                         aria-label={`${question.header}: ${t("cockpitAttentionOtherAnswer")}`}
                         disabled={pending || settled}
                         onChange={(event) => {
@@ -205,8 +209,10 @@ export function CockpitAttentionCard({
           )}
 
         <div className={styles.actions}>
-          <button
-            className={styles.secondaryAction}
+          <Button
+            variant="danger-outline"
+            size="large"
+            touchTarget="large"
             disabled={pending || settled}
             onClick={() => void submit("deny")}
             type="button"
@@ -214,9 +220,11 @@ export function CockpitAttentionCard({
             {display.kind === "question"
               ? t("cockpitAttentionCancel")
               : t("cockpitAttentionReject")}
-          </button>
-          <button
-            className={styles.primaryAction}
+          </Button>
+          <Button
+            variant="primary"
+            size="large"
+            touchTarget="large"
             disabled={
               pending ||
               settled ||
@@ -230,7 +238,7 @@ export function CockpitAttentionCard({
               : display.kind === "question"
                 ? t("cockpitAttentionAnswer")
                 : t("cockpitAttentionApprove")}
-          </button>
+          </Button>
         </div>
 
         {result && (

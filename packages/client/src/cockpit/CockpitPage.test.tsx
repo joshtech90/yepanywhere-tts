@@ -1,4 +1,4 @@
-import "./testActWarnings";
+import "../../test/cockpitActWarnings";
 import {
   cleanup,
   fireEvent,
@@ -505,7 +505,7 @@ describe("Cockpit shell", () => {
     expect(workspace.hasAttribute("inert")).toBe(true);
     const dialog = screen.getByRole("dialog");
     const close = screen
-      .getAllByRole("button", { name: "Close shortcuts" })
+      .getAllByRole("button", { name: "Close" })
       .find((button) => dialog.contains(button));
     if (!close) throw new Error("shortcut close button missing");
     fireEvent.click(close);
@@ -523,7 +523,7 @@ describe("Cockpit shell", () => {
     fireEvent.keyDown(origin, { key: "?" });
     const dialog = screen.getByRole("dialog");
     const close = screen
-      .getAllByRole("button", { name: "Close shortcuts" })
+      .getAllByRole("button", { name: "Close" })
       .find((button) => dialog.contains(button));
     if (!close) throw new Error("shortcut close button missing");
     expect(document.activeElement).toBe(close);

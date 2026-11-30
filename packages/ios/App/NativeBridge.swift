@@ -527,13 +527,19 @@ final class NativeBridge: NSObject, WKScriptMessageHandler, WKNavigationDelegate
     return HostTab.savedPath(url.path)
   }
 
+  private func newTabPath(_ url: URL?) -> String? {
+    // Tabs persist a pathname. A scoped file viewer needs its query.
+    if let url, HostTab.isFileViewerRoute(url.path) { return nil }
+    return tabPath(url)
+  }
+
   func webView(
     _ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration,
     for action: WKNavigationAction, windowFeatures: WKWindowFeatures
   ) -> WKWebView? {
     guard !closed, action.sourceFrame.isMainFrame, tabPath(action.sourceFrame.request.url) != nil
     else { return nil }
-    if let path = tabPath(action.request.url) {
+    if let path = newTabPath(action.request.url) {
       openTab(path, true)
     } else if action.navigationType == .linkActivated, let url = action.request.url,
       url.scheme == "https", url.user == nil, url.password == nil
@@ -547,7 +553,9 @@ final class NativeBridge: NSObject, WKScriptMessageHandler, WKNavigationDelegate
     _ webView: WKWebView, contextMenuConfigurationForElement elementInfo: WKContextMenuElementInfo,
     completionHandler: @escaping (UIContextMenuConfiguration?) -> Void
   ) {
-    guard !closed, let path = tabPath(elementInfo.linkURL) else { completionHandler(nil); return }
+    guard !closed, let path = newTabPath(elementInfo.linkURL) else {
+      completionHandler(nil); return
+    }
     completionHandler(
       UIContextMenuConfiguration(actionProvider: { [weak self] _ in
         UIMenu(children: [

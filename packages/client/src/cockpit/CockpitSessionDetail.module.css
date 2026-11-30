@@ -23,11 +23,7 @@
 }
 
 .backLink,
-.classicLink,
-.loadOlder,
-.emptyState button,
-.inlineError button,
-.followButton {
+.classicLink {
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -50,7 +46,7 @@
 .backLink {
   width: 2.45rem;
   height: 2.45rem;
-  border-radius: var(--cockpit-radius-md);
+  border-radius: calc(var(--radius-lg) * 1.5);
   color: var(--cockpit-muted);
 }
 
@@ -75,7 +71,7 @@
   margin: 0 0 0.18rem;
   overflow: hidden;
   color: var(--cockpit-faint);
-  font-size: var(--cockpit-text-2xs);
+  font-size: var(--font-size-caption);
   font-weight: var(--cockpit-weight-strong);
   letter-spacing: var(--cockpit-tracking-caps);
   text-overflow: ellipsis;
@@ -86,7 +82,7 @@
 .titleGroup h2 {
   margin: 0;
   overflow: hidden;
-  font-size: clamp(1rem, 2vw, 1.25rem);
+  font-size: calc(var(--font-size-2xl) * 1.15);
   line-height: 1.18;
   letter-spacing: var(--cockpit-tracking-tight);
   text-overflow: ellipsis;
@@ -106,10 +102,10 @@
   max-width: 13rem;
   padding: 0.14rem 0.42rem;
   overflow: hidden;
-  border-radius: 999px;
+  border-radius: var(--radius-full);
   color: var(--cockpit-muted);
   background: var(--cockpit-hover);
-  font-size: var(--cockpit-text-2xs);
+  font-size: var(--font-size-caption);
   font-weight: var(--cockpit-weight-medium);
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -128,17 +124,17 @@
   align-items: center;
   gap: 0.42rem;
   border: 1px solid var(--cockpit-border);
-  border-radius: 999px;
+  border-radius: var(--radius-full);
   color: var(--cockpit-muted);
   background: var(--cockpit-surface);
-  font-size: var(--cockpit-text-xs);
+  font-size: var(--font-size-base);
   font-weight: var(--cockpit-weight-medium);
 }
 
 /* Context use is reference information: small, grey, never a badge. */
 .contextUsage {
   color: var(--cockpit-faint);
-  font-size: var(--cockpit-text-xs);
+  font-size: var(--font-size-base);
   font-variant-numeric: tabular-nums;
   font-weight: var(--cockpit-weight-medium);
   white-space: nowrap;
@@ -158,7 +154,7 @@
   align-items: center;
   gap: 0.55rem;
   color: var(--cockpit-muted);
-  font-size: var(--cockpit-text-md);
+  font-size: var(--font-size-xl);
 }
 
 .workingDots {
@@ -169,7 +165,7 @@
 .workingDots > i {
   width: 0.36rem;
   height: 0.36rem;
-  border-radius: 50%;
+  border-radius: var(--radius-full);
   background: var(--cockpit-working);
   opacity: 0.35;
   animation: working-dot 1.2s ease-in-out infinite;
@@ -202,7 +198,7 @@
   position: relative;
   width: 2.45rem;
   height: 2.45rem;
-  border-radius: var(--cockpit-radius-md);
+  border-radius: calc(var(--radius-lg) * 1.5);
   color: var(--cockpit-muted);
 }
 
@@ -226,15 +222,8 @@
     color-mix(in srgb, var(--cockpit-danger) 24%, var(--cockpit-border));
   color: var(--cockpit-danger);
   background: color-mix(in srgb, var(--cockpit-danger) 8%, transparent);
-  font-size: var(--cockpit-text-xs);
+  font-size: var(--font-size-base);
   font-weight: var(--cockpit-weight-medium);
-}
-
-.inlineError button {
-  min-height: 2rem;
-  padding: 0 0.65rem;
-  border-radius: var(--cockpit-radius-sm);
-  font-size: var(--cockpit-text-xs);
 }
 
 .transcript {
@@ -275,195 +264,7 @@
 }
 
 .loadOlder {
-  min-height: 2.6rem;
-  padding: 0 0.85rem;
   margin: 0 auto 1.4rem;
-  gap: 0.45rem;
-  border-radius: 999px;
-  font-size: var(--cockpit-text-xs);
-}
-
-.loadOlder:disabled {
-  cursor: default;
-  opacity: 0.58;
-}
-
-.userEntry,
-.assistantEntry {
-  width: 100%;
-}
-
-/* The own message hugs its text on the right, like a chat bubble. */
-.userEntry {
-  width: fit-content;
-  min-width: min(100%, 12rem);
-  max-width: min(88%, var(--cockpit-column));
-  padding: 0.8rem 1rem;
-  margin: 0 0 1.15rem auto;
-  border: 1px solid
-    color-mix(in srgb, var(--cockpit-accent) 24%, var(--cockpit-border));
-  border-radius: var(--cockpit-radius-lg) var(--cockpit-radius-lg)
-    var(--cockpit-radius-xs) var(--cockpit-radius-lg);
-  background: var(--cockpit-accent-soft);
-}
-
-.assistantEntry {
-  margin: 0 auto 1.35rem 0;
-}
-
-.userAttachments {
-  display: flex;
-  flex-wrap: wrap;
-  margin: 0.6rem 0 0;
-  padding: 0;
-  gap: 0.35rem;
-  list-style: none;
-}
-
-.userAttachments li {
-  display: inline-flex;
-  max-width: 100%;
-  padding: 0.28rem 0.6rem;
-  align-items: baseline;
-  gap: 0.4rem;
-  border: 1px solid var(--cockpit-border);
-  border-radius: 999px;
-  color: var(--cockpit-text);
-  background: var(--cockpit-surface);
-  font-size: var(--cockpit-text-xs);
-}
-
-.userAttachments span {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.userAttachments small {
-  color: var(--cockpit-faint);
-  font-size: var(--cockpit-text-2xs);
-}
-
-.thinkingEntry {
-  width: min(100%, 47rem);
-  margin: -0.4rem auto 0.9rem 0;
-}
-
-.entryHeader {
-  display: flex;
-  min-height: 1.6rem;
-  margin-bottom: 0.55rem;
-  align-items: center;
-  justify-content: space-between;
-  gap: 0.7rem;
-  color: var(--cockpit-faint);
-  font-size: var(--cockpit-text-xs);
-}
-
-.entryHeader strong {
-  color: var(--cockpit-muted);
-  font-size: var(--cockpit-text-xs);
-  font-weight: var(--cockpit-weight-medium);
-}
-
-.assistantIdentity {
-  display: flex;
-  align-items: center;
-  gap: 0.48rem;
-}
-
-/* Message actions sit quietly under the message they act on. */
-.entryFooter {
-  display: flex;
-  margin: 0.35rem -0.45rem -0.4rem 0;
-  justify-content: flex-end;
-  gap: 0.1rem;
-}
-
-.entryFooter[data-align="start"] {
-  margin: 0.25rem 0 0 0.2rem;
-  justify-content: flex-start;
-}
-
-.assistantMark {
-  display: grid;
-  width: 1.65rem;
-  height: 1.65rem;
-  place-items: center;
-  border-radius: var(--cockpit-radius-sm);
-  color: var(--cockpit-on-accent);
-  background: var(--cockpit-accent);
-  font-size: var(--cockpit-text-2xs);
-  font-weight: var(--cockpit-weight-bold);
-  letter-spacing: var(--cockpit-tracking-tight);
-}
-
-.streamingLabel {
-  display: inline-flex;
-  padding: 0.14rem 0.42rem;
-  border-radius: 999px;
-  color: var(--cockpit-accent);
-  background: var(--cockpit-accent-soft);
-  font-size: var(--cockpit-text-2xs);
-  font-weight: var(--cockpit-weight-medium);
-}
-
-.assistantBody {
-  padding: clamp(1rem, 2.6vw, 1.45rem);
-  border: 1px solid var(--cockpit-border);
-  border-radius: var(--cockpit-radius-xs) var(--cockpit-radius-lg)
-    var(--cockpit-radius-lg);
-  background: color-mix(
-    in srgb,
-    var(--cockpit-surface-raised) 94%,
-    transparent
-  );
-  box-shadow: var(--cockpit-elevation-low);
-}
-
-.userText {
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-  font-size: var(--cockpit-text-md);
-  line-height: 1.55;
-}
-
-/* Sent but not yet taken: the same bubble, faded until its turn comes. */
-.outgoingEntry {
-  border-style: dashed;
-  opacity: 0.62;
-}
-
-.outgoingStatus {
-  display: inline-flex;
-  align-items: baseline;
-  gap: 0.5rem;
-  font-style: italic;
-}
-
-.outgoingAttachmentCount {
-  margin: 0.4rem 0 0;
-  color: var(--cockpit-muted);
-  font-size: var(--cockpit-text-xs);
-}
-
-.boundary {
-  display: grid;
-  width: min(100%, 47rem);
-  margin: 1.1rem auto;
-  grid-template-columns: minmax(1rem, 1fr) auto minmax(1rem, 1fr);
-  align-items: center;
-  gap: 0.7rem;
-  color: var(--cockpit-faint);
-  font-size: var(--cockpit-text-2xs);
-  font-weight: var(--cockpit-weight-strong);
-  text-align: center;
-}
-
-.boundary > span:first-child,
-.boundary > span:last-child {
-  height: 1px;
-  background: var(--cockpit-border);
 }
 
 .emptyState {
@@ -471,7 +272,7 @@
   padding: 1.6rem;
   margin: 12vh auto 0;
   border: 1px dashed var(--cockpit-border-strong);
-  border-radius: var(--cockpit-radius-lg);
+  border-radius: calc(var(--radius-lg) * 2.25);
   color: var(--cockpit-muted);
   text-align: center;
 }
@@ -479,21 +280,13 @@
 .emptyState h3 {
   margin: 0;
   color: var(--cockpit-text);
-  font-size: var(--cockpit-text-lg);
+  font-size: var(--font-size-2xl);
 }
 
 .emptyState p {
   margin: 0.65rem 0 0;
-  font-size: var(--cockpit-text-sm);
+  font-size: var(--font-size-lg);
   line-height: 1.55;
-}
-
-.emptyState button {
-  min-height: 2.55rem;
-  padding: 0 0.85rem;
-  margin-top: 1rem;
-  border-radius: var(--cockpit-radius-md);
-  font-size: var(--cockpit-text-xs);
 }
 
 .skeleton {
@@ -502,7 +295,7 @@
   margin: 8vh auto 0;
   gap: 0.75rem;
   color: var(--cockpit-muted);
-  font-size: var(--cockpit-text-sm);
+  font-size: var(--font-size-lg);
   font-weight: var(--cockpit-weight-medium);
 }
 
@@ -510,7 +303,7 @@
   display: block;
   height: 4.5rem;
   border: 1px solid var(--cockpit-border);
-  border-radius: var(--cockpit-radius-lg);
+  border-radius: calc(var(--radius-lg) * 2.25);
   background: linear-gradient(
     105deg,
     var(--cockpit-surface) 35%,
@@ -531,23 +324,13 @@
   position: absolute;
   bottom: 8rem;
   left: 50%;
+  z-index: 3;
   transform: translateX(-50%);
   white-space: nowrap;
-  z-index: 2;
-  min-height: 2.75rem;
-  padding: 0 0.85rem;
-  gap: 0.45rem;
-  border-radius: 999px;
-  box-shadow: var(--cockpit-elevation-float);
-  font-size: var(--cockpit-text-xs);
 }
 
 .backLink:hover,
-.classicLink:hover,
-.loadOlder:hover,
-.emptyState button:hover,
-.inlineError button:hover,
-.followButton:hover {
+.classicLink:hover {
   border-color: color-mix(
     in srgb,
     var(--cockpit-accent) 42%,
@@ -558,11 +341,7 @@
 }
 
 .backLink:focus-visible,
-.classicLink:focus-visible,
-.loadOlder:focus-visible,
-.emptyState button:focus-visible,
-.inlineError button:focus-visible,
-.followButton:focus-visible {
+.classicLink:focus-visible {
   outline: 3px solid var(--cockpit-accent-ring);
   outline-offset: 2px;
   box-shadow: 0 0 0 1px var(--cockpit-accent);
@@ -606,12 +385,12 @@
 
   .titleGroup > p {
     margin: 0;
-    font-size: var(--cockpit-text-2xs);
+    font-size: var(--font-size-caption);
     letter-spacing: var(--cockpit-tracking-caps);
   }
 
   .titleGroup h2 {
-    font-size: var(--cockpit-text-sm);
+    font-size: var(--font-size-lg);
     letter-spacing: -0.01em;
   }
 
@@ -631,7 +410,7 @@
   }
 
   .contextUsage {
-    font-size: var(--cockpit-text-2xs);
+    font-size: var(--font-size-caption);
   }
 
   /* The existing view stays reachable through the quick actions menu. */
@@ -647,21 +426,8 @@
     padding: 0.7rem 0.6rem 0.5rem;
   }
 
-  .userEntry {
-    max-width: 91%;
-  }
-
-  .assistantBody {
-    padding: 0.8rem;
-  }
-
-  .entryHeader {
-    align-items: flex-start;
-  }
-
   .followButton {
     bottom: 8rem;
-    min-height: 2.2rem;
   }
 
   .inlineError {
@@ -673,9 +439,6 @@
 @media (prefers-reduced-motion: reduce) {
   .backLink,
   .classicLink,
-  .loadOlder,
-  .emptyState button,
-  .inlineError button,
   .followButton {
     transition: none;
   }
@@ -698,11 +461,11 @@
   align-items: center;
   gap: 0.35rem;
   border: 1px solid var(--cockpit-border);
-  border-radius: 999px;
+  border-radius: var(--radius-full);
   color: var(--cockpit-muted);
   background: transparent;
   font: inherit;
-  font-size: var(--cockpit-text-xs);
+  font-size: var(--font-size-base);
   cursor: pointer;
   transition:
     color 140ms ease,

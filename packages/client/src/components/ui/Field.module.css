@@ -248,6 +248,30 @@
   outline: none;
 }
 
+.textarea.composer {
+  display: block;
+  min-height: 3.5rem;
+  max-height: 11rem;
+  padding: 0.82rem 0.95rem 0.4rem;
+  resize: none;
+  border: 0;
+  background: transparent;
+  font-size: var(--font-size-xl);
+}
+
+.textarea.composer:focus {
+  box-shadow: none;
+}
+
+@media (width <= 700px) {
+  .textarea.composer {
+    min-height: 2.3rem;
+    max-height: 9rem;
+    padding: 0.5rem 0.65rem 0.1rem;
+    field-sizing: content;
+  }
+}
+
 .input[aria-invalid="true"],
 .textarea[aria-invalid="true"],
 .select[aria-invalid="true"] {

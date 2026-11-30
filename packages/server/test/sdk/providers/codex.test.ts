@@ -1,4 +1,5 @@
 import {
+  buildEffectiveAgentContext,
   parseNativeSessionId,
   parseYaSessionId,
   nativeSessionRef,
@@ -47,6 +48,8 @@ import {
   formatCodexLoginCommand,
 } from "../../../src/sdk/providers/codex.js";
 import { machineControlInstructions } from "@yep-anywhere/shared/machine-control-instructions";
+import { verifiedCodexLaunchPath } from "../../../src/sdk/cli-installation-runtime.js";
+import { ProviderInstallationCoordinator } from "../../../src/services/ProviderInstallationCoordinator.js";
 import * as codexApprovals from "../../../src/sdk/providers/codex-approvals.js";
 import * as codexItemConversion from "../../../src/sdk/providers/codex-item-conversion.js";
 import * as codexLiveEventConversion from "../../../src/sdk/providers/codex-live-event-conversion.js";
@@ -71,6 +74,8 @@ import {
 import { codexConfigBuilders } from "./codex-config-source.js";
 
 const { isCodexCyberAccessDenial } = codexTurnConsumer;
+
+vi.mock("../../../src/sdk/cli-installation-runtime.js", { spy: true });
 
 vi.mock("../../../src/sdk/messageLogger.js", () => ({
   logSDKMessage: vi.fn(),
@@ -2193,6 +2198,106 @@ describe("CodexProvider app-server lifecycle", () => {
       }
     },
   );
+
+  it("passes a refused Cockpit opt-out through startup before a hosted worker can publish itself", async () => {
+    const tempDir = mkdtempSync(join(tmpdir(), "codex-opt-out-"));
+    const logPath = join(tempDir, "requests.jsonl");
+    const source = buildFakeCodexPermissionAppServer(logPath).replace(
+      "  switch (message.method) {",
+      `  if (message.method === "thread/inject_items") {
+    write({ id: message.id, error: { code: -32000, message: "Opt-out unsupported" } });
+    return;
+  }
+  switch (message.method) {`,
+    );
+    const codexPath = createFakeCodexCommand(
+      tempDir,
+      "fake-codex-opt-out",
+      source,
+    );
+    try {
+      await expect(
+        new CodexProvider({ codexPath }).startSession({
+          cwd: tempDir,
+          permissionMode: "default",
+          resumeSessionId: "thread-policy",
+          agentSelf: false,
+          globalInstructions: buildEffectiveAgentContext({
+            hints: { cockpitVisualizations: false },
+          }),
+          initialMessage: { text: "NEVER_SUBMITTED" },
+        }),
+      ).rejects.toThrow(
+        "Codex could not apply the disabled Cockpit visualization setting",
+      );
+      const methods = readFakeCodexRequests(logPath).map(
+        (request) => request.method,
+      );
+      expect(methods).toContain("thread/inject_items");
+      expect(methods).not.toContain("turn/start");
+    } finally {
+      rmSync(tempDir, { recursive: true, force: true });
+    }
+  });
+
+  it("enforces the opt-out startup deadline while verifying the Codex executable", async () => {
+    const directory = mkdtempSync(join(tmpdir(), "codex-slow-verification-"));
+    const logPath = join(directory, "requests.jsonl");
+    const codexPath = createFakeCodexCommand(
+      directory,
+      "fake-codex-slow-verify",
+      buildFakeCodexPermissionAppServer(logPath),
+    );
+    const coordinator = new ProviderInstallationCoordinator({
+      rootDir: directory,
+    });
+    const release = vi.fn(async () => {});
+    vi.spyOn(coordinator, "acquireRuntimeLease").mockResolvedValue({
+      family: "codex-cli",
+      kind: "runtime",
+      release,
+    });
+    const verified = Promise.withResolvers<string>();
+    const verification = vi
+      .mocked(verifiedCodexLaunchPath)
+      .mockReturnValueOnce(verified.promise);
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      const provider = new CodexProvider({
+        codexPath,
+        installationCoordinator: coordinator,
+      });
+      const result = provider
+        .startSession({
+          cwd: directory,
+          permissionMode: "default",
+          resumeSessionId: "thread-policy",
+          agentSelf: false,
+          globalInstructions: buildEffectiveAgentContext({
+            hints: { cockpitVisualizations: false },
+          }),
+        })
+        .catch((error: unknown) => error);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(verification).toHaveBeenCalledWith(codexPath, coordinator);
+      await vi.advanceTimersByTimeAsync(20_000);
+      expect(await result).toHaveProperty(
+        "message",
+        expect.stringContaining("timed out"),
+      );
+      expect(release).toHaveBeenCalled();
+
+      verified.resolve(codexPath);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(existsSync(join(directory, "fake-codex-timeline.jsonl"))).toBe(
+        false,
+      );
+    } finally {
+      verified.resolve(codexPath);
+      vi.useRealTimers();
+      rmSync(directory, { recursive: true, force: true });
+    }
+  });
 
   it("switches complete turn policies without restarting app-server", async () => {
     const tempDir = mkdtempSync(join(tmpdir(), "codex-provider-policy-"));

@@ -71,6 +71,8 @@ the unchanged capability-gated server contract and native transport context.
 
 A selected host resumes automatically at launch. Each profile has its own
 persistent WebKit store and saved application route; React owns draft storage.
+A scoped file viewer keeps the last restorable route for the tab. Its file
+path and session query stay in the foreground document.
 Backgrounding immediately retires all foreground native owners and flushes the document's
 existing pagehide draft handler before reconstruction. Foreground activation
 resumes and checks continuity before handing a fresh document its source.

@@ -11,14 +11,14 @@
 .header h2 {
   margin: 0.2rem 0 0;
   color: var(--cockpit-text);
-  font-size: clamp(1.35rem, 3vw, 1.75rem);
+  font-size: calc(var(--font-size-2xl) * 1.6);
   letter-spacing: var(--cockpit-tracking-tight);
 }
 
 .eyebrow {
   margin: 0;
   color: var(--cockpit-accent);
-  font-size: var(--cockpit-text-2xs);
+  font-size: var(--font-size-caption);
   font-weight: var(--cockpit-weight-strong);
   letter-spacing: var(--cockpit-tracking-caps);
   text-transform: uppercase;
@@ -30,7 +30,7 @@
   padding: clamp(0.95rem, 3vw, 1.35rem);
   gap: 1.1rem;
   border: 1px solid var(--cockpit-border);
-  border-radius: var(--cockpit-radius-lg);
+  border-radius: calc(var(--radius-lg) * 2.25);
   background: var(--cockpit-surface);
   box-shadow: var(--cockpit-elevation-low);
 }
@@ -43,30 +43,10 @@
 
 .label {
   color: var(--cockpit-muted);
-  font-size: var(--cockpit-text-2xs);
+  font-size: var(--font-size-caption);
   font-weight: var(--cockpit-weight-strong);
   letter-spacing: var(--cockpit-tracking-caps);
   text-transform: uppercase;
-}
-
-.select,
-.input {
-  width: 100%;
-  min-height: 2.6rem;
-  padding: 0 0.7rem;
-  border: 1px solid var(--cockpit-border-strong);
-  border-radius: var(--cockpit-radius-md);
-  color: var(--cockpit-text);
-  background: var(--cockpit-surface);
-  font: inherit;
-  font-size: var(--cockpit-text-sm);
-}
-
-.select:focus-visible,
-.input:focus-visible,
-.message:focus-visible {
-  outline: 3px solid var(--cockpit-accent-ring);
-  outline-offset: 2px;
 }
 
 .folderRow {
@@ -81,68 +61,6 @@
   flex: 1;
 }
 
-.dictationButton {
-  display: inline-grid;
-  width: 2.35rem;
-  min-height: 2.25rem;
-  padding: 0;
-  place-items: center;
-  border: 1px solid var(--cockpit-border);
-  border-radius: var(--cockpit-radius-md);
-  color: var(--cockpit-muted);
-  background: var(--cockpit-surface);
-  cursor: pointer;
-}
-
-.dictationButton svg {
-  width: 1.05rem;
-  height: 1.05rem;
-  fill: none;
-  stroke: currentColor;
-  stroke-linecap: round;
-  stroke-linejoin: round;
-  stroke-width: 1.7;
-}
-
-.dictationButton:focus-visible {
-  outline: 3px solid var(--cockpit-accent-ring);
-  outline-offset: 2px;
-}
-
-.dictationButton[data-state="recording"] {
-  border-color: var(--cockpit-danger);
-  color: var(--cockpit-danger);
-}
-
-.dictationButton[data-state="transcribing"] {
-  cursor: progress;
-  opacity: 0.6;
-}
-
-.iconButton {
-  display: grid;
-  width: 2.6rem;
-  height: 2.6rem;
-  flex: none;
-  padding: 0;
-  place-items: center;
-  border: 1px solid var(--cockpit-border-strong);
-  border-radius: var(--cockpit-radius-md);
-  color: var(--cockpit-muted);
-  background: var(--cockpit-surface);
-  cursor: pointer;
-}
-
-.iconButton:hover:not(:disabled) {
-  border-color: var(--cockpit-accent);
-  color: var(--cockpit-text);
-}
-
-.iconButton:disabled {
-  cursor: default;
-  opacity: 0.45;
-}
-
 .iconButton svg {
   width: 1.1rem;
   height: 1.1rem;
@@ -154,19 +72,8 @@
 }
 
 /* A favourite folder: a filled star in the accent colour. */
-.iconButton[data-favorite="true"] {
-  border-color: var(--cockpit-accent);
-  color: var(--cockpit-accent);
-  background: var(--cockpit-accent-soft);
-}
-
 .iconButton[data-favorite="true"] svg {
   fill: currentColor;
-}
-
-.iconButton:focus-visible {
-  outline: 3px solid var(--cockpit-accent-ring);
-  outline-offset: 2px;
 }
 
 .providers {
@@ -175,104 +82,25 @@
   gap: 0.4rem;
 }
 
-.provider {
-  min-height: 2.35rem;
-  padding: 0 1rem;
-  border: 1px solid var(--cockpit-border);
-  border-radius: 999px;
-  color: var(--cockpit-muted);
-  background: var(--cockpit-surface);
-  font: inherit;
-  font-size: var(--cockpit-text-sm);
-  font-weight: var(--cockpit-weight-medium);
-  cursor: pointer;
-}
-
-.provider:hover {
-  border-color: var(--cockpit-accent);
-  color: var(--cockpit-text);
-}
-
-.provider[aria-checked="true"] {
-  border-color: var(--cockpit-accent);
-  color: var(--cockpit-accent);
-  background: var(--cockpit-accent-soft);
-}
-
-.provider:focus-visible,
-.primary:focus-visible,
-.secondary:focus-visible {
-  outline: 3px solid var(--cockpit-accent-ring);
-  outline-offset: 2px;
-}
-
-.message {
-  display: block;
-  width: 100%;
-  min-height: 7rem;
-  padding: 0.75rem 0.85rem;
-  resize: vertical;
-  border: 1px solid var(--cockpit-border-strong);
-  border-radius: var(--cockpit-radius-md);
-  color: var(--cockpit-text);
-  background: var(--cockpit-bg);
-  font: inherit;
-  font-size: var(--cockpit-text-md);
-  line-height: 1.5;
-}
-
-.message::placeholder {
-  color: var(--cockpit-faint);
-}
-
 .loading {
   margin: 0;
   color: var(--cockpit-muted);
-  font-size: var(--cockpit-text-sm);
+  font-size: var(--font-size-lg);
 }
 
 .error {
   margin: 0;
   padding: 0.6rem 0.75rem;
-  border-radius: var(--cockpit-radius-md);
+  border-radius: calc(var(--radius-lg) * 1.5);
   color: var(--cockpit-danger);
   background: color-mix(in srgb, var(--cockpit-danger) 10%, transparent);
-  font-size: var(--cockpit-text-sm);
+  font-size: var(--font-size-lg);
 }
 
 .actions {
   display: flex;
   justify-content: flex-end;
   gap: 0.5rem;
-}
-
-.primary,
-.secondary {
-  min-height: 2.6rem;
-  padding: 0 1.1rem;
-  border: 1px solid var(--cockpit-border);
-  border-radius: var(--cockpit-radius-md);
-  font: inherit;
-  font-size: var(--cockpit-text-sm);
-  font-weight: var(--cockpit-weight-medium);
-  cursor: pointer;
-}
-
-.secondary {
-  color: var(--cockpit-text);
-  background: var(--cockpit-surface);
-}
-
-.primary {
-  border-color: var(--cockpit-accent);
-  color: var(--cockpit-on-accent);
-  background: var(--cockpit-accent);
-}
-
-.primary:disabled,
-.secondary:disabled {
-  cursor: default;
-  opacity: 0.5;
 }
 
 .fileInput {
@@ -287,42 +115,6 @@
   align-items: flex-start;
   flex-wrap: wrap;
   gap: 0.4rem;
-}
-
-.attachButton {
-  display: inline-flex;
-  min-height: 2.25rem;
-  padding: 0 0.7rem;
-  align-items: center;
-  gap: 0.4rem;
-  border: 1px solid var(--cockpit-border);
-  border-radius: var(--cockpit-radius-md);
-  color: var(--cockpit-muted);
-  background: var(--cockpit-surface);
-  font: inherit;
-  font-size: var(--cockpit-text-xs);
-  font-weight: var(--cockpit-weight-medium);
-  cursor: pointer;
-}
-
-.attachButton:hover:not(:disabled) {
-  border-color: var(--cockpit-accent);
-  color: var(--cockpit-accent);
-  background: var(--cockpit-accent-soft);
-}
-
-.attachButton:disabled {
-  cursor: default;
-  opacity: 0.5;
-}
-
-.attachButton:focus-visible {
-  outline: 3px solid var(--cockpit-accent-ring);
-  outline-offset: 2px;
-}
-
-.dictationButton[data-state="recording"] svg {
-  fill: currentColor;
 }
 
 .attachIcon {
@@ -357,7 +149,7 @@
   align-items: center;
   gap: 0.38rem;
   border: 1px solid var(--cockpit-border);
-  border-radius: var(--cockpit-radius-md);
+  border-radius: calc(var(--radius-lg) * 1.5);
   background: var(--cockpit-surface);
 }
 
@@ -365,7 +157,7 @@
   min-width: 0;
   overflow: hidden;
   color: var(--cockpit-muted);
-  font-size: var(--cockpit-text-xs);
+  font-size: var(--font-size-base);
   font-weight: var(--cockpit-weight-medium);
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -373,30 +165,7 @@
 
 .fileStatus {
   color: var(--cockpit-faint);
-  font-size: var(--cockpit-text-2xs);
-}
-
-.attachments button {
-  min-width: 1.75rem;
-  min-height: 1.75rem;
-  padding: 0 0.45rem;
-  border: 1px solid var(--cockpit-border);
-  border-radius: var(--cockpit-radius-sm);
-  color: var(--cockpit-text);
-  background: var(--cockpit-surface-raised);
-  font: inherit;
-  font-size: var(--cockpit-text-xs);
-  cursor: pointer;
-}
-
-.attachments button:disabled {
-  cursor: default;
-  opacity: 0.5;
-}
-
-.attachments button:focus-visible {
-  outline: 3px solid var(--cockpit-accent-ring);
-  outline-offset: 2px;
+  font-size: var(--font-size-caption);
 }
 
 .srOnly {
@@ -409,41 +178,7 @@
 }
 
 @media (width <= 700px) {
-  .select,
-  .input,
-  .provider,
-  .primary,
-  .secondary {
-    min-height: 2.9rem;
-  }
-
-  .iconButton {
-    width: 2.9rem;
-    height: 2.9rem;
-  }
-
-  .select,
-  .input,
-  .message {
-    font-size: var(--cockpit-text-lg);
-  }
-
   .actions > * {
     flex: 1;
-  }
-
-  .attachButton {
-    min-height: 2.9rem;
-  }
-
-  .dictationButton {
-    width: 2.9rem;
-    min-height: 2.9rem;
-  }
-
-  /* Phones get a full-size tap target to remove a file. */
-  .attachments button {
-    min-width: 2.4rem;
-    min-height: 2.4rem;
   }
 }

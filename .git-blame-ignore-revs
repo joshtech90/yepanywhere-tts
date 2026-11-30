@@ -9,3 +9,6 @@ b49db1915a5fc393d77c2dbeac1e22e1650da0c5
 
 # Repository-wide Biome formatting pass (2026-08-07)
 bb47864205b53717123972d393fb9c3cd6a6cd10
+
+# Fork formatting after the November upstream merge (2026-11-30)
+c34a246c8eecda402781551a649a552488e561db

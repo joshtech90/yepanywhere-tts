@@ -1,3 +1,5 @@
+import { Button, IconButton } from "../components/ui/Button";
+import { TextInput } from "../components/ui/Field";
 import {
   useCallback,
   useDeferredValue,
@@ -156,39 +158,43 @@ export function CockpitFolderPicker({
             {t("cockpitFolderPickerTitle")}
           </h2>
           <div className={styles.toolbar}>
-            <button
-              aria-label={t("cockpitFolderPickerUp")}
+            <IconButton
+              label={t("cockpitFolderPickerUp")}
+              variant="outline"
+              size="large"
+              touchTarget="large"
               className={styles.toolButton}
               disabled={!listing?.parent || loading}
               onClick={() =>
                 listing?.parent && void load(listing.parent, false)
               }
-              title={t("cockpitFolderPickerUp")}
               type="button"
             >
               <svg viewBox="0 0 24 24" aria-hidden="true">
                 <path d="M12 19V5M5.5 11.5 12 5l6.5 6.5" />
               </svg>
-            </button>
-            <button
-              aria-label={t("cockpitFolderPickerHome")}
+            </IconButton>
+            <IconButton
+              label={t("cockpitFolderPickerHome")}
+              variant="outline"
+              size="large"
+              touchTarget="large"
               className={styles.toolButton}
               disabled={loading}
               onClick={() => void load(undefined, false)}
-              title={t("cockpitFolderPickerHome")}
               type="button"
             >
               <svg viewBox="0 0 24 24" aria-hidden="true">
                 <path d="M4 11 12 4.5l8 6.5M6.5 9.5V19.5h11V9.5" />
               </svg>
-            </button>
+            </IconButton>
             <p className={styles.path} title={listing?.path}>
               {listing ? shortPath(listing.path, listing.home) : "…"}
             </p>
           </div>
-          <input
+          <TextInput
+            touchTarget="large"
             aria-label={t("cockpitFolderPickerFilter")}
-            className={styles.filter}
             onChange={(event) => setFilter(event.currentTarget.value)}
             placeholder={t("cockpitFolderPickerFilter")}
             type="search"
@@ -212,7 +218,11 @@ export function CockpitFolderPicker({
           )}
           {entries.map((entry) => (
             <li key={entry.path}>
-              <button
+              <Button
+                variant="ghost"
+                size="large"
+                touchTarget="large"
+                textFlow="truncate"
                 className={styles.entry}
                 disabled={loading}
                 onClick={() => void load(entry.path, false)}
@@ -220,7 +230,7 @@ export function CockpitFolderPicker({
               >
                 <FolderIcon />
                 <span>{entry.name}</span>
-              </button>
+              </Button>
             </li>
           ))}
           {listing?.truncated && (
@@ -231,17 +241,25 @@ export function CockpitFolderPicker({
         </ul>
 
         <footer className={styles.actions}>
-          <button className={styles.secondary} onClick={onClose} type="button">
+          <Button
+            variant="outline"
+            size="large"
+            touchTarget="large"
+            onClick={onClose}
+            type="button"
+          >
             {t("cockpitNewSessionCancel")}
-          </button>
-          <button
-            className={styles.primary}
+          </Button>
+          <Button
+            variant="primary"
+            size="large"
+            touchTarget="large"
             disabled={!listing || loading}
             onClick={() => listing && onPick(listing.path)}
             type="button"
           >
             {t("cockpitFolderPickerChoose")}
-          </button>
+          </Button>
         </footer>
       </div>
     </dialog>

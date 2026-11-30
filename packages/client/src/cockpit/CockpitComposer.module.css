@@ -22,9 +22,13 @@
 
 .composerBox {
   position: relative;
+  display: flex;
+  padding: 0.55rem 0.55rem 0.45rem;
   overflow: visible;
+  flex-direction: column;
+  gap: 0.45rem;
   border: 1px solid var(--cockpit-border-strong);
-  border-radius: var(--cockpit-radius-lg);
+  border-radius: calc(var(--radius-lg) * 2.25);
   background: var(--cockpit-surface);
   box-shadow: var(--cockpit-elevation-low);
 }
@@ -38,30 +42,9 @@
   box-shadow: 0 0 0 3px var(--cockpit-accent-soft);
 }
 
-.composerBox textarea {
-  display: block;
-  width: 100%;
-  min-height: 3.5rem;
-  max-height: 11rem;
-  padding: 0.82rem 0.95rem 0.4rem;
-  resize: none;
-  border: 0;
-  outline: 0;
-  color: var(--cockpit-text);
-  background: transparent;
-  font: inherit;
-  font-size: var(--cockpit-text-md);
-  line-height: 1.5;
-}
-
-.composerBox textarea::placeholder {
-  color: var(--cockpit-faint);
-}
-
 .actions {
   display: flex;
-  min-height: 2.8rem;
-  padding: 0.35rem 0.45rem 0.45rem;
+  min-height: 2.5rem;
   align-items: center;
   gap: 0.45rem;
 }
@@ -70,32 +53,8 @@
   display: none;
 }
 
-.attachButton,
-.dictationButton,
-.secondaryAction,
-.primaryAction,
-.attachments button {
-  min-height: 2.25rem;
-  border: 1px solid var(--cockpit-border);
-  border-radius: var(--cockpit-radius-sm);
-  color: var(--cockpit-text);
-  background: var(--cockpit-surface-raised);
-  font: inherit;
-  font-size: var(--cockpit-text-xs);
-  font-weight: var(--cockpit-weight-medium);
-  cursor: pointer;
-}
-
-.attachButton,
-.dictationButton {
-  display: grid;
-  width: 2.35rem;
-  padding: 0;
-  place-items: center;
-  color: var(--cockpit-muted);
-}
-
-.dictationButton svg {
+.toolIcon,
+.dictationIcon {
   width: 1.05rem;
   height: 1.05rem;
   fill: none;
@@ -105,19 +64,16 @@
   stroke-width: 1.7;
 }
 
-.dictationButton[data-state="recording"] {
-  border-color: var(--cockpit-danger);
-  color: var(--cockpit-danger);
-  animation: dictation-pulse 1.4s ease-in-out infinite;
+.dictationIconRecording {
+  fill: currentColor;
 }
 
-.dictationButton[data-state="recording"] svg {
-  fill: currentColor;
+.dictationButton[data-state="recording"] {
+  animation: dictation-pulse 1.4s ease-in-out infinite;
 }
 
 .dictationButton[data-state="transcribing"] {
   cursor: progress;
-  opacity: 0.6;
 }
 
 @keyframes dictation-pulse {
@@ -133,27 +89,15 @@
   }
 }
 
-.attachButton svg {
-  width: 1.05rem;
-  height: 1.05rem;
-  fill: none;
-  stroke: currentColor;
-  stroke-linecap: round;
-  stroke-linejoin: round;
-  stroke-width: 1.7;
-}
-
 .hint {
   flex: 1;
   color: var(--cockpit-faint);
-  font-size: var(--cockpit-text-2xs);
+  font-size: var(--font-size-caption);
 }
 
 .secondaryAction,
 .primaryAction {
-  display: inline-grid;
-  padding: 0 0.8rem;
-  place-items: center;
+  flex: none;
 }
 
 .actionIcon {
@@ -165,37 +109,6 @@
   stroke-linecap: round;
   stroke-linejoin: round;
   stroke-width: 2;
-}
-
-.primaryAction {
-  border-color: transparent;
-  color: var(--cockpit-on-accent);
-  background: var(--cockpit-accent);
-}
-
-.attachButton:hover,
-.secondaryAction:hover {
-  border-color: var(--cockpit-accent);
-  color: var(--cockpit-accent);
-  background: var(--cockpit-accent-soft);
-}
-
-.primaryAction:hover {
-  filter: brightness(1.06);
-}
-
-.attachButton:focus-visible,
-.secondaryAction:focus-visible,
-.primaryAction:focus-visible,
-.attachments button:focus-visible {
-  outline: 3px solid var(--cockpit-accent-ring);
-  outline-offset: 2px;
-}
-
-.secondaryAction:disabled,
-.primaryAction:disabled {
-  cursor: default;
-  opacity: 0.48;
 }
 
 .attachments {
@@ -215,7 +128,7 @@
   align-items: center;
   gap: 0.38rem;
   border: 1px solid var(--cockpit-border);
-  border-radius: var(--cockpit-radius-md);
+  border-radius: calc(var(--radius-lg) * 1.5);
   background: var(--cockpit-surface);
 }
 
@@ -236,7 +149,7 @@
   min-width: 0;
   overflow: hidden;
   color: var(--cockpit-muted);
-  font-size: var(--cockpit-text-xs);
+  font-size: var(--font-size-base);
   font-weight: var(--cockpit-weight-medium);
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -245,7 +158,7 @@
 .fileStatus,
 .fileError {
   color: var(--cockpit-faint);
-  font-size: var(--cockpit-text-2xs);
+  font-size: var(--font-size-caption);
 }
 
 .fileError {
@@ -256,16 +169,11 @@
   white-space: nowrap;
 }
 
-.attachments button {
-  min-height: 1.75rem;
-  padding: 0 0.45rem;
-}
-
 .error {
   margin-top: 0.42rem;
   margin-bottom: 0;
   color: var(--cockpit-danger);
-  font-size: var(--cockpit-text-xs);
+  font-size: var(--font-size-base);
 }
 
 @media (width <= 700px) {
@@ -276,22 +184,15 @@
   }
 
   .composerBox {
-    border-radius: var(--cockpit-radius-md);
+    padding: 0.35rem 0.35rem 0.25rem;
+    gap: 0.25rem;
+    border-radius: calc(var(--radius-lg) * 1.5);
     box-shadow: none;
-  }
-
-  /* Grows with the text instead of reserving two empty lines. */
-  .composerBox textarea {
-    min-height: 2.3rem;
-    max-height: 9rem;
-    padding: 0.5rem 0.65rem 0.1rem;
-    field-sizing: content;
   }
 
   .actions {
     min-height: 0;
-    padding: 0 0.25rem 0.25rem;
-    gap: 0.1rem;
+    gap: 0.2rem;
   }
 
   /* Hidden but still taking the free space, so the actions stay right-aligned. */
@@ -302,22 +203,6 @@
     white-space: nowrap;
   }
 
-  .attachButton {
-    width: 1.8rem;
-    min-height: 1.8rem;
-    border-color: transparent;
-    background: transparent;
-  }
-
-  .secondaryAction,
-  .primaryAction {
-    width: 2rem;
-    min-height: 2rem;
-    padding: 0;
-    flex: none;
-    border-radius: var(--cockpit-radius-sm);
-  }
-
   .actionText {
     display: none;
   }
@@ -325,17 +210,10 @@
   .actionIcon {
     display: block;
   }
-
-  .attachments button {
-    min-height: 2.2rem;
-  }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .composerBox,
-  .attachButton,
-  .secondaryAction,
-  .primaryAction {
+  .composerBox {
     transition: none;
   }
 }
