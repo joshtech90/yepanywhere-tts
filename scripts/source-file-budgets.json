@@ -1,9 +1,9 @@
 {
   "$comment": "Line budgets for production source files over the threshold fixed in scripts/check-source-file-budgets.mjs. Owned by topics/typescript-module-boundary-refactor.md#growth-guard. Lower with `pnpm source:budgets --record`; never raise without maintainer approval and a raise record.",
-  "updated": "2026-11-26",
+  "updated": "2026-11-30",
   "files": {
     "packages/client/src/api/client.ts": {
-      "maxLines": 1876
+      "maxLines": 1848
     },
     "packages/client/src/components/blocks/ToolCallRow.tsx": {
       "maxLines": 1693
@@ -18,7 +18,7 @@
       "maxLines": 3176
     },
     "packages/client/src/components/MessageInputToolbar.tsx": {
-      "maxLines": 3776
+      "maxLines": 3771
     },
     "packages/client/src/components/MessageList.tsx": {
       "maxLines": 5537,
@@ -31,16 +31,16 @@
       "maxLines": 2661
     },
     "packages/client/src/components/Sidebar.tsx": {
-      "maxLines": 1535
+      "maxLines": 1530
     },
     "packages/client/src/components/UserTurnNavigator.tsx": {
       "maxLines": 1562
     },
     "packages/client/src/hooks/useSession.ts": {
-      "maxLines": 2803
+      "maxLines": 2756
     },
     "packages/client/src/hooks/useSessionMessages.ts": {
-      "maxLines": 1769
+      "maxLines": 1735
     },
     "packages/client/src/lib/clientSummaryState.ts": {
       "maxLines": 2070
@@ -61,28 +61,28 @@
       "maxLines": 1642
     },
     "packages/client/src/pages/SessionPage.tsx": {
-      "maxLines": 3599
+      "maxLines": 3575
     },
     "packages/client/src/pages/settings/AppearanceSettings.tsx": {
       "maxLines": 1807
     },
     "packages/server/src/app.ts": {
-      "maxLines": 4341
+      "maxLines": 4312
     },
     "packages/server/src/augments/safe-markdown.ts": {
       "maxLines": 1948
     },
     "packages/server/src/indexes/SessionIndexService.ts": {
-      "maxLines": 2396
+      "maxLines": 2368
     },
     "packages/server/src/projects/projectWorktreeSubscriptionManager.ts": {
       "maxLines": 1741
     },
     "packages/server/src/projects/scanner.ts": {
-      "maxLines": 1564
+      "maxLines": 1563
     },
     "packages/server/src/review/ReviewCommentService.ts": {
-      "maxLines": 1665
+      "maxLines": 1660
     },
     "packages/server/src/routes/public-shares.ts": {
       "maxLines": 1891
@@ -94,7 +94,7 @@
       "maxLines": 3066
     },
     "packages/server/src/sdk/providers/claude.ts": {
-      "maxLines": 2440
+      "maxLines": 2358
     },
     "packages/server/src/sdk/providers/grok-acp.ts": {
       "maxLines": 1853
@@ -106,10 +106,10 @@
       "maxLines": 1520
     },
     "packages/server/src/sdk/providers/provider-runtime-host.ts": {
-      "maxLines": 1966
+      "maxLines": 1922
     },
     "packages/server/src/server-main.ts": {
-      "maxLines": 1744
+      "maxLines": 1729
     },
     "packages/server/src/services/ProjectQueueService.ts": {
       "maxLines": 1532
@@ -130,13 +130,13 @@
       "maxLines": 1877
     },
     "packages/server/src/supervisor/Process.ts": {
-      "maxLines": 6555
+      "maxLines": 6253
     },
     "packages/server/src/supervisor/Supervisor.ts": {
-      "maxLines": 6855
+      "maxLines": 6797
     },
     "packages/shared/src/index.ts": {
-      "maxLines": 1906,
+      "maxLines": 1905,
       "raise": {
         "from": 1721,
         "reason": "The export-star ban expands the package barrel's 16 star re-exports into 187 explicit names; the package's export surface is unchanged. Maintainer-approved 2026-11-06."

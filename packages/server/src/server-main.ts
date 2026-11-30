@@ -4,7 +4,6 @@ import { PeerAccessManager } from "./peer-api/manager.js";
 import { readServerIdentity } from "./core-api/server-identity.js";
 import { revokeHostedPeerAgentApiAccess } from "./sdk/providers/provider-runtime-host.js";
 import "./startupEnv.js";
-import { execFile } from "node:child_process";
 import * as fs from "node:fs";
 import { createServer as createHttpsServer } from "node:https";
 import * as os from "node:os";
@@ -22,6 +21,7 @@ import {
   unionSpeechVoiceBackends,
 } from "@yep-anywhere/shared";
 import { createApp } from "./app.js";
+import { openServerUrlInBrowser } from "./server-open-browser.js";
 import { reattachProviderRuntimes } from "./server-provider-reattach.js";
 import {
   shutdownProviderSessions,
@@ -1628,37 +1628,7 @@ async function startServer() {
     startSpeechBackendInitialization();
 
     if (config.openBrowser) {
-      const platform = os.platform();
-      let cmd: string;
-      let args: string[];
-      if (platform === "darwin") {
-        cmd = "open";
-        args = [serverUrl];
-      } else if (platform === "win32") {
-        cmd = "cmd";
-        args = ["/c", "start", "", serverUrl];
-      } else {
-        // Detect WSL: use cmd.exe to open in Windows browser
-        let isWsl = false;
-        try {
-          isWsl = fs
-            .readFileSync("/proc/version", "utf-8")
-            .toLowerCase()
-            .includes("microsoft");
-        } catch {}
-        if (isWsl) {
-          cmd = "cmd.exe";
-          args = ["/c", "start", "", serverUrl];
-        } else {
-          cmd = "xdg-open";
-          args = [serverUrl];
-        }
-      }
-      execFile(cmd, args, (err) => {
-        if (err) {
-          console.warn(`Could not open browser: ${err.message}`);
-        }
-      });
+      openServerUrlInBrowser(serverUrl);
     }
 
     // Notify all connected clients that the backend has restarted

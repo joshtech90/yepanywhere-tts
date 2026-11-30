@@ -20,6 +20,12 @@ import {
 } from "@yep-anywhere/shared";
 import { createLruMap, refreshLruMap } from "../lib/lruCollections.js";
 import { getLogger } from "../logging/logger.js";
+import {
+  isLegacyScopeFileName,
+  isLegacyScopeLockName,
+  isLegacyScopeTempFileName,
+  isLegacySummaryScope,
+} from "./legacySummaryScope.js";
 import { getProjectIdentityKey } from "../projects/paths.js";
 import {
   type CodexRolloutDiscoveryMetadata,
@@ -139,48 +145,6 @@ function migrateCachedForkLineage(summary: CachedSessionSummary): boolean {
   summary.forkedFromSessionId ??= summary.parentSessionId;
   delete summary.parentSessionId;
   return true;
-}
-
-const PROJECT_SCANNER_CACHE_FILE = "project-scanner-cache.json";
-
-/** A top-level `indexes/` name the pre-SQLite JSON writer could have used. */
-function isLegacyScopeFileName(name: string): boolean {
-  return name.endsWith(".json") && name !== PROJECT_SCANNER_CACHE_FILE;
-}
-
-/** `<scope>.json.tmp-<pid>-<time>-<random>` left by an interrupted write. */
-function isLegacyScopeTempFileName(name: string): boolean {
-  const marker = name.lastIndexOf(".json.tmp-");
-  return (
-    marker > 0 && isLegacyScopeFileName(name.slice(0, marker + ".json".length))
-  );
-}
-
-/** `<scope>.json.lock` directory left by a crashed writer. */
-function isLegacyScopeLockName(name: string): boolean {
-  return (
-    name.endsWith(".json.lock") &&
-    isLegacyScopeFileName(name.slice(0, -".lock".length))
-  );
-}
-
-function isLegacySummaryScope(content: Buffer): boolean {
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(content.toString("utf-8"));
-  } catch {
-    return false;
-  }
-  if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed))
-    return false;
-  const scope = parsed as Record<string, unknown>;
-  return (
-    typeof scope.version === "number" &&
-    typeof scope.projectId === "string" &&
-    typeof scope.sessions === "object" &&
-    scope.sessions !== null &&
-    !Array.isArray(scope.sessions)
-  );
 }
 
 interface SessionIndexLargestCacheMiss {

@@ -116,7 +116,10 @@ import { useToastContext } from "../contexts/ToastContext";
 import { useActivityBusState } from "../hooks/useActivityBusState";
 import { useAttachmentUploadQuality } from "../hooks/useAttachmentUploadQuality";
 import { useDeveloperMode } from "../hooks/useDeveloperMode";
-import { useAutoReadAloud } from "../hooks/useAutoReadAloud";
+import {
+  getLatestAssistantTextFromMessages,
+  useAutoReadAloud,
+} from "../hooks/useAutoReadAloud";
 import { useDocumentTitle } from "../hooks/useDocumentTitle";
 import { useComposerBeacon } from "../hooks/useComposerBeacon";
 import { useTranscriptComposerFocus } from "../hooks/useTranscriptComposerFocus";
@@ -224,7 +227,6 @@ import {
   insertComposerTransferText,
   materializeComposerAttachmentsForSubmission,
 } from "../lib/sessionComposerSubmission";
-import { getMessageId } from "@yep-anywhere/shared/transcript/message";
 import { createSessionComposerSend } from "../lib/sessionComposerSend";
 import {
   resolveSessionProviderCapabilities,
@@ -250,27 +252,7 @@ import {
   resolveComposerDoneTarget,
   resolveComposerSessionOperation,
 } from "../lib/slashCommands";
-import { messageContentToPlainText } from "../lib/sessionMessageText";
-import type { Message } from "../types";
 import { loadMessageListModule } from "../lib/sessionRouteModules";
-
-// Helpers for auto read-aloud: pull the plain text out of the last assistant
-// message when a turn finishes. Kept local to this page (upstream moved a copy
-// of these into useBtwAsides for its own use).
-function getMessagePlainText(message: Message | undefined): string {
-  return (
-    messageContentToPlainText(message?.content) ||
-    messageContentToPlainText(message?.message?.content)
-  );
-}
-
-function isAssistantRole(message: Message | undefined): message is Message {
-  return (
-    message?.type === "assistant" ||
-    message?.role === "assistant" ||
-    message?.message?.role === "assistant"
-  );
-}
 
 const LazyMessageList = lazy(() =>
   loadMessageListModule().then(({ MessageList }) => ({
@@ -739,16 +721,7 @@ function SessionPageContent({
   // Auto read-aloud: speak the last assistant message when a turn finishes.
   const { enabled: autoReadEnabled, toggle: toggleAutoRead } = useAutoReadAloud(
     processState,
-    useCallback(() => {
-      for (let i = messages.length - 1; i >= 0; i -= 1) {
-        const m = messages[i];
-        if (isAssistantRole(m)) {
-          const text = getMessagePlainText(m);
-          if (text.trim()) return { key: getMessageId(m) || text, text };
-        }
-      }
-      return null;
-    }, [messages]),
+    useCallback(() => getLatestAssistantTextFromMessages(messages), [messages]),
   );
 
   // Developer mode settings

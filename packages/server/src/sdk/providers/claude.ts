@@ -48,7 +48,6 @@ import {
   DEFAULT_PROMPT_CACHE_KEEPALIVE_INACTIVITY_MINUTES,
   DEFAULT_SUBAGENT_MAX_DEPTH,
   GOAL_COMMAND_NAME,
-  HELPER_SIDE_MODEL_CHEAPEST,
   type ClaudeAdditionalModelSelection,
   type EffortLevel,
   type ModelCatalogStatus,
@@ -59,10 +58,6 @@ import {
   type SubagentMaxDepth,
 } from "@yep-anywhere/shared";
 import { getLogger } from "../../logging/logger.js";
-import {
-  boundAutoTitleExcerpt,
-  createAutoTitlePrompt,
-} from "./auto-title-prompt.js";
 import { logSDKMessage } from "../messageLogger.js";
 import { MessageQueue } from "../messageQueue.js";
 import { ClaudeTurnEffort } from "./claude-turn-effort.js";
@@ -144,6 +139,7 @@ import {
   resolveProviderSessionOptions,
 } from "./types.js";
 import type { SessionSandboxRuntime } from "../../session-sandbox.js";
+import { generateClaudeSideSessionSummary } from "./claude-side-session-summary.js";
 import { claudeSessionSystemPrompt } from "./claude-system-prompt.js";
 
 /**
@@ -155,9 +151,6 @@ import { claudeSessionSystemPrompt } from "./claude-system-prompt.js";
 const USE_SPAWN_WRAPPER = true;
 const CLAUDE_LIVENESS_PROBE_TIMEOUT_MS = 5000;
 const CLAUDE_LIVENESS_PROBE_SOURCE = "claude:control/mcp_status";
-/** One-shot helper query budgets. Both are non-persisted, single-turn calls. */
-const SIDE_SESSION_RECAP_TIMEOUT_MS = 20_000;
-const SIDE_SESSION_TITLE_TIMEOUT_MS = 30_000;
 const CLAUDE_PROMPT_CACHE_KEEPALIVE_TIMEOUT_MS = 60_000;
 const CLAUDE_PROMPT_CACHE_KEEPALIVE_MAX_BUDGET_USD = 0.02;
 const PROVIDER_MANAGED_SESSION_TITLE = "Yep Anywhere Session";
@@ -1149,202 +1142,16 @@ export class ClaudeProvider implements AgentProvider {
   ): Promise<SummaryGenerationResult> {
     switch (request.strategy) {
       case "side-session":
-        if (request.purpose === "session-retitle") {
-          return { text: await this.generateSideSessionTitle(request) };
-        }
-        return {
-          text: await this.generateSideSessionRecap(
-            request.recentAssistantText,
-            request.model,
-          ),
-        };
+        return await generateClaudeSideSessionSummary(request, {
+          baseOptions: DEFAULT_CLAUDE_PROVIDER_GENERATION_OPTIONS,
+          extractAssistantText: extractClaudeAssistantText,
+          getEnv: (model) => this.getEnv(model),
+          getSettings: (model) => this.getSettings(model),
+          getDisallowedToolOptions: (model) =>
+            this.getDisallowedToolOptions(model),
+        });
       case "fork":
         return await this.generateForkBackedSummary(request);
-    }
-  }
-
-  /**
-   * Name a session from its opening turns. Runs the same non-persisted helper
-   * query as the recap path — nothing lands in the source session's JSONL and
-   * no fork is created, so a stopped session stays stopped.
-   * See topics/auto-session-title.md.
-   */
-  private async generateSideSessionTitle(
-    request: Extract<
-      SummaryGenerationRequest,
-      { purpose: "session-retitle"; strategy: "side-session" }
-    >,
-  ): Promise<string> {
-    const excerpt = boundAutoTitleExcerpt(request.transcriptExcerpt);
-    if (!excerpt) {
-      throw new Error("No transcript excerpt to title");
-    }
-
-    const text = await this.runSideSessionHelper({
-      userPrompt: createAutoTitlePrompt({
-        transcriptExcerpt: excerpt,
-        currentTitle: request.currentTitle,
-        lengthTarget: request.lengthTarget,
-        language: request.language,
-      }),
-      systemPrompt:
-        "You name conversations. Reply with the title only, no preamble.",
-      model: request.model,
-      timeoutMs: SIDE_SESSION_TITLE_TIMEOUT_MS,
-      signal: request.signal,
-    });
-
-    const cleaned = text.trim();
-    if (!cleaned) {
-      throw new Error("Title generation returned empty text");
-    }
-    return cleaned;
-  }
-
-  private async generateSideSessionRecap(
-    recentAssistantText: string[],
-    model?: string,
-  ): Promise<string> {
-    const trimmed = recentAssistantText
-      .map((text) => text.trim())
-      .filter((text) => text.length > 0);
-    if (trimmed.length === 0) {
-      throw new Error("No recent assistant text to summarize");
-    }
-
-    // Bound the input. The recent buffer is already small per entry, but
-    // cap total to keep the ephemeral query cheap and well within the
-    // helper context window even on long sessions.
-    const MAX_TOTAL_CHARS = 6000;
-    let total = 0;
-    const tail: string[] = [];
-    for (let i = trimmed.length - 1; i >= 0; i--) {
-      const entry = trimmed[i] ?? "";
-      if (total + entry.length > MAX_TOTAL_CHARS) {
-        break;
-      }
-      tail.unshift(entry);
-      total += entry.length;
-    }
-    if (tail.length === 0) {
-      // The most recent entry alone exceeded the cap; take its tail.
-      const last = trimmed[trimmed.length - 1] ?? "";
-      tail.push(last.slice(-MAX_TOTAL_CHARS));
-    }
-
-    const transcript = tail
-      .map((text, idx) => `--- Assistant turn ${idx + 1} ---\n${text}`)
-      .join("\n\n");
-    const userPrompt = [
-      "The user stepped away and is coming back. Recap in under 40 words,",
-      "1-2 plain sentences, no markdown. Lead with the overall thrust of what",
-      "the assistant did or is doing; mention any pending next action.",
-      "Do not greet, do not ask a question, do not add a sign-off.",
-      "",
-      "Recent assistant output:",
-      transcript,
-    ].join("\n");
-
-    const text = await this.runSideSessionHelper({
-      userPrompt,
-      systemPrompt:
-        "You are a recap helper. Reply with the recap text only, no preamble.",
-      model,
-      timeoutMs: SIDE_SESSION_RECAP_TIMEOUT_MS,
-    });
-
-    const cleaned = text
-      .replace(/\s*\(disable recaps in \/config\)\s*$/u, "")
-      .trim();
-    if (!cleaned) {
-      throw new Error("Recap generation returned empty text");
-    }
-    return cleaned;
-  }
-
-  /**
-   * Run a one-shot, non-persisted helper query and return its assistant text.
-   *
-   * `persistSession: false` keeps the helper turn out of every transcript, and
-   * `maxTurns: 1` keeps it to a single reply. The `cheapest` helper token maps
-   * to Haiku for Claude. It only ever answers with text, so it gets no
-   * built-in tools and no MCP servers: its prompt carries transcript text, and
-   * it runs outside any session sandbox.
-   */
-  private async runSideSessionHelper(args: {
-    userPrompt: string;
-    systemPrompt: string;
-    model?: string;
-    timeoutMs: number;
-    signal?: AbortSignal;
-  }): Promise<string> {
-    const abortController = new AbortController();
-    const abortFromCaller = () => abortController.abort();
-    if (args.signal?.aborted) {
-      abortController.abort();
-    } else {
-      args.signal?.addEventListener("abort", abortFromCaller, { once: true });
-    }
-    const timeout = setTimeout(() => abortController.abort(), args.timeoutMs);
-    timeout.unref?.();
-
-    const userPrompt = args.userPrompt;
-    async function* singlePrompt(): AsyncGenerator<{
-      type: "user";
-      message: { role: "user"; content: string };
-      parent_tool_use_id: null;
-      session_id: string;
-    }> {
-      yield {
-        type: "user",
-        message: { role: "user", content: userPrompt },
-        parent_tool_use_id: null,
-        session_id: "",
-      };
-    }
-
-    const helperModel =
-      args.model === HELPER_SIDE_MODEL_CHEAPEST ? "haiku" : args.model;
-
-    try {
-      const sdkQuery = query({
-        prompt: singlePrompt(),
-        options: {
-          ...DEFAULT_CLAUDE_PROVIDER_GENERATION_OPTIONS,
-          cwd: homedir(),
-          abortController,
-          permissionMode: "default",
-          persistSession: false,
-          pathToClaudeCodeExecutable: resolveLocalClaudeCodeExecutable(),
-          env: this.getEnv(helperModel),
-          settings: this.getSettings(helperModel),
-          ...this.getDisallowedToolOptions(helperModel),
-          tools: [],
-          mcpServers: {},
-          strictMcpConfig: true,
-          model: helperModel,
-          maxTurns: 1,
-          systemPrompt: args.systemPrompt,
-        },
-      });
-
-      let text = "";
-      for await (const message of sdkQuery as AsyncIterable<AgentSDKMessage>) {
-        if (
-          message.type === "assistant" &&
-          typeof message.message?.content !== "undefined"
-        ) {
-          text += extractClaudeAssistantText(message.message.content);
-        }
-        if (message.type === "result") {
-          break;
-        }
-      }
-      return text;
-    } finally {
-      clearTimeout(timeout);
-      abortController.abort();
-      args.signal?.removeEventListener("abort", abortFromCaller);
     }
   }
 

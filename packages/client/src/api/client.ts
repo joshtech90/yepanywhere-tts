@@ -34,7 +34,6 @@ import type {
   CreateProjectQueueItemRequest,
   CreatePublicSessionShareRequest,
   CreatePublicSessionShareResponse,
-  DeviceInfo,
   DurableSyntheticDoneMessage,
   FreezePublicSharesResponse,
   FreezePublicSessionLiveSharesResponse,
@@ -110,7 +109,10 @@ import { projectsApi } from "./projectsClient";
 import { serverMetadataApi } from "./serverMetadataClient";
 import { networkBindingApi } from "./networkBindingClient";
 import { fetchJSON } from "./sourceApiFetch";
+import { createDevicesApi } from "./devicesClient";
+import { createDirectoriesApi } from "./directoriesClient";
 import { createSessionApi } from "./sessionClient";
+import { createTtsApi } from "./ttsClient";
 
 /** Pagination metadata for compact-boundary-based session loading */
 export interface PaginationInfo {
@@ -360,21 +362,7 @@ function getGlobalSessionsRequest(
 }
 
 export const api = {
-  // Text-to-speech (read aloud). Audio is returned as base64 so it travels
-  // through the same (possibly encrypted relay) JSON channel as everything else.
-  ttsStatus: () =>
-    fetchJSON<{ enabled: boolean; error?: string }>("/tts/status"),
-  // Split a message into ordered chunks for fast-start playback.
-  ttsPlan: (text: string) =>
-    fetchJSON<{ chunks: string[] }>("/tts/plan", {
-      method: "POST",
-      body: JSON.stringify({ text }),
-    }),
-  ttsSynthesize: (text: string, preCleaned = false) =>
-    fetchJSON<{ audioBase64: string; mimeType?: string }>("/tts/synthesize", {
-      method: "POST",
-      body: JSON.stringify({ text, format: "base64", preCleaned }),
-    }),
+  ...createTtsApi(fetchJSON),
 
   ...createSessionApi(fetchJSON),
   routerSelection: (provider: string) =>
@@ -530,15 +518,7 @@ export const api = {
 
   getProjects: projectsApi.getProjects,
 
-  /** Subfolders of a folder on the server host, for the Cockpit's picker. */
-  browseDirectories: (path?: string) =>
-    fetchJSON<{
-      path: string;
-      parent: string | null;
-      home: string;
-      entries: Array<{ name: string; path: string }>;
-      truncated: boolean;
-    }>(`/directories${path ? `?path=${encodeURIComponent(path)}` : ""}`),
+  ...createDirectoriesApi(fetchJSON),
 
   /**
    * Add a project by file path.
@@ -1655,49 +1635,7 @@ export const api = {
       { method: "DELETE" },
     ),
 
-  // Device bridge API
-  getDevices: () => fetchJSON<DeviceInfo[]>("/devices"),
-
-  startDevice: (id: string) =>
-    fetchJSON<{ ok: boolean }>(`/devices/${encodeURIComponent(id)}/start`, {
-      method: "POST",
-    }),
-
-  stopDevice: (id: string) =>
-    fetchJSON<{ ok: boolean }>(`/devices/${encodeURIComponent(id)}/stop`, {
-      method: "POST",
-    }),
-
-  downloadDeviceBridge: () =>
-    fetchJSON<{
-      ok: boolean;
-      path?: string;
-      binaryPath?: string;
-      apkPath?: string;
-      error?: string;
-    }>("/devices/bridge/download", { method: "POST" }),
-
-  // Legacy aliases (kept while UI naming is still emulator-centric)
-  getEmulators: () => fetchJSON<DeviceInfo[]>("/devices"),
-
-  startEmulator: (id: string) =>
-    fetchJSON<{ ok: boolean }>(`/devices/${encodeURIComponent(id)}/start`, {
-      method: "POST",
-    }),
-
-  stopEmulator: (id: string) =>
-    fetchJSON<{ ok: boolean }>(`/devices/${encodeURIComponent(id)}/stop`, {
-      method: "POST",
-    }),
-
-  downloadEmulatorBridge: () =>
-    fetchJSON<{
-      ok: boolean;
-      path?: string;
-      binaryPath?: string;
-      apkPath?: string;
-      error?: string;
-    }>("/devices/bridge/download", { method: "POST" }),
+  ...createDevicesApi(fetchJSON),
 };
 
 /** Server-wide settings that persist across restarts */

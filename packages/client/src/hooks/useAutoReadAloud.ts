@@ -1,5 +1,8 @@
+import { getMessageId } from "@yep-anywhere/shared/transcript/message";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { playReadAloud, stopReadAloud } from "../lib/readAloud";
+import { messageContentToPlainText } from "../lib/sessionMessageText";
+import type { Message } from "../types";
 
 const STORAGE_KEY = "yep-tts-autoread";
 
@@ -18,6 +21,36 @@ function readStored(): boolean {
 export interface LatestAssistantText {
   key: string;
   text: string;
+}
+
+function getMessagePlainText(message: Message | undefined): string {
+  return (
+    messageContentToPlainText(message?.content) ||
+    messageContentToPlainText(message?.message?.content)
+  );
+}
+
+function isAssistantRole(message: Message | undefined): message is Message {
+  return (
+    message?.type === "assistant" ||
+    message?.role === "assistant" ||
+    message?.message?.role === "assistant"
+  );
+}
+
+export function getLatestAssistantTextFromMessages(
+  messages: Message[],
+): LatestAssistantText | null {
+  for (let i = messages.length - 1; i >= 0; i -= 1) {
+    const message = messages[i];
+    if (isAssistantRole(message)) {
+      const text = getMessagePlainText(message);
+      if (text.trim()) {
+        return { key: getMessageId(message) || text, text };
+      }
+    }
+  }
+  return null;
 }
 
 function isBusy(processState: string): boolean {

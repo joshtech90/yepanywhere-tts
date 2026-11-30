@@ -322,12 +322,12 @@ export {
   type SecurityEventType,
 } from "./security-clients.js";
 
-export type { AgentContextHints } from "./agent-context.js";
 export {
   AGENT_API_BOOTSTRAP_ENV,
   agentApiBootstrapInstructions,
 } from "./agent-api-bootstrap.js";
 export {
+  type AgentContextHints,
   buildEffectiveAgentContext,
   LATEX_MATH_RENDERING_CLIENT_CAPABILITY,
 } from "./agent-context.js";
@@ -506,8 +506,8 @@ export {
   type ReviewSubmissionResponseOutcome,
 } from "./review-comments.js";
 
-export type { HostIdentity } from "./host-identity.js";
 export {
+  type HostIdentity,
   MAX_HOST_IDENTITY_ICON_CODE_UNITS,
   normalizeHostIdentityIcon,
 } from "./host-identity.js";
@@ -518,8 +518,9 @@ export type {
 } from "./host-agent-processes.js";
 
 // File path detection (shared between server and client)
-export type { DetectedFilePath, TextSegment } from "./filePathDetection.js";
 export {
+  type DetectedFilePath,
+  type TextSegment,
   isLikelyFilePath,
   parseLineColumn,
   detectFilePaths,
@@ -533,15 +534,13 @@ export {
   MARKDOWN_LIKE_FILE_EXTENSIONS,
 } from "./markdown-files.js";
 
-export type {
-  LocalResourceAttributes,
-  LocalResourceKind,
-  LocalResourceMediaType,
-  LocalResourceRef,
-  ParseLocalResourceOptions,
-  ProjectFileViewerTarget,
-} from "./local-resource.js";
 export {
+  type LocalResourceAttributes,
+  type LocalResourceKind,
+  type LocalResourceMediaType,
+  type LocalResourceRef,
+  type ParseLocalResourceOptions,
+  type ProjectFileViewerTarget,
   buildProjectFileViewerHref,
   normalizeWindowsDrivePathname,
   parseLocalResourceAttributes,
@@ -809,15 +808,13 @@ export {
   isSessionUnreadEvent,
 } from "./session-seen.js";
 
-export type {
-  UserMessageCompositionMetadata,
-  NonHumanUserTurn,
-  PatientQueueSource,
-  UserMessageDeliveryIntent,
-  UserMessageMetadata,
-  UserMessageSpeechMetadata,
-} from "./user-message-metadata.js";
 export {
+  type UserMessageCompositionMetadata,
+  type NonHumanUserTurn,
+  type PatientQueueSource,
+  type UserMessageDeliveryIntent,
+  type UserMessageMetadata,
+  type UserMessageSpeechMetadata,
   DEFAULT_PATIENT_QUEUE_PATIENCE_SECONDS,
   MAX_PATIENT_QUEUE_PATIENCE_SECONDS,
   PATIENT_QUEUE_PREFIX,
@@ -1280,11 +1277,9 @@ export type {
   CodexWebRunPage,
   CodexWebRunResult,
 } from "./codex-web-run.js";
-export type {
-  CodexToolCorrelationMetadata,
-  CodexToolCorrelationOrigin,
-} from "./codex-tool-correlation.js";
 export {
+  type CodexToolCorrelationMetadata,
+  type CodexToolCorrelationOrigin,
   CODEX_TOOL_CORRELATION_FIELD,
   createCodexToolCorrelation,
   getCodexResponseItemTurnId,
@@ -1312,12 +1307,9 @@ export {
   SESSION_TITLE_MAX_LENGTH,
   sanitizeSessionTitle,
   truncateSessionTitle,
-} from "./session/index.js";
-
-export type {
-  UnifiedSession,
-  ClaudeSessionFile,
-  CodexSessionContent,
+  type UnifiedSession,
+  type ClaudeSessionFile,
+  type CodexSessionContent,
 } from "./session/index.js";
 
 export {
@@ -1343,32 +1335,28 @@ export {
   SESSION_VIEW_LIMITS,
   isSessionClientView,
   parseSessionViewPublication,
-} from "./session-view.js";
-export type {
-  SessionClientView,
-  SessionViewKind,
-  SessionViewPublication,
-  SessionViewViewer,
+  type SessionClientView,
+  type SessionViewKind,
+  type SessionViewPublication,
+  type SessionViewViewer,
 } from "./session-view.js";
 export {
   findHtmlRootAssetReferences,
   PUBLIC_SHARE_MEDIA_ASSET_EXTENSIONS,
   resolveHtmlRootAssetPath,
+  type HtmlRootAssetReference,
 } from "./html-root-assets.js";
-export type { HtmlRootAssetReference } from "./html-root-assets.js";
 export {
   findLinkedReferences,
   LINKED_SITE_LIMITS,
   linkedDocumentKind,
   resolveLinkedReference,
   walkLinkedSite,
-} from "./linked-site.js";
-export type {
-  LinkedDocumentKind,
-  LinkedSite,
-  LinkedSiteFile,
-  LinkedSiteInspector,
-  LinkedSiteLimits,
+  type LinkedDocumentKind,
+  type LinkedSite,
+  type LinkedSiteFile,
+  type LinkedSiteInspector,
+  type LinkedSiteLimits,
 } from "./linked-site.js";
 
 export type {
@@ -1675,28 +1663,25 @@ export {
 } from "./compression.js";
 
 // Relay server routing protocol (for relay server <-> yepanywhere/phone)
-export type {
-  RelayChannel,
-  RelayNonDefaultChannel,
-  RelayServerCompatibilityMetadata,
-  RelayServerRegister,
-  RelayServerChannelRegister,
-  RelayServerRegistered,
-  RelayServerRejectedReason,
-  RelayServerRejected,
-  RelayClientConnect,
-  RelayClientChannelConnect,
-  RelayClientConnected,
-  RelayClientErrorReason,
-  RelayClientError,
-  RelayServerMessage,
-  RelayServerResponse,
-  RelayClientMessage,
-  RelayClientResponse,
-  RelayRoutingMessage,
-} from "./relay-protocol.js";
-
 export {
+  type RelayChannel,
+  type RelayNonDefaultChannel,
+  type RelayServerCompatibilityMetadata,
+  type RelayServerRegister,
+  type RelayServerChannelRegister,
+  type RelayServerRegistered,
+  type RelayServerRejectedReason,
+  type RelayServerRejected,
+  type RelayClientConnect,
+  type RelayClientChannelConnect,
+  type RelayClientConnected,
+  type RelayClientErrorReason,
+  type RelayClientError,
+  type RelayServerMessage,
+  type RelayServerResponse,
+  type RelayClientMessage,
+  type RelayClientResponse,
+  type RelayRoutingMessage,
   DEFAULT_RELAY_CHANNEL,
   SPEECH_RELAY_CHANNEL,
   isRelayServerRegister,
@@ -1711,21 +1696,18 @@ export {
   isValidRelayUsername,
 } from "./relay-protocol.js";
 
-export type {
-  RelayMuxReady,
-  RelayMuxOpen,
-  RelayMuxOpened,
-  RelayMuxErrorReason,
-  RelayMuxError,
-  RelayMuxClose,
-  RelayMuxClosedReason,
-  RelayMuxClosed,
-  RelayMuxClientControl,
-  RelayMuxServerControl,
-  RelayMuxDataFrame,
-} from "./relay-mux.js";
-
 export {
+  type RelayMuxReady,
+  type RelayMuxOpen,
+  type RelayMuxOpened,
+  type RelayMuxErrorReason,
+  type RelayMuxError,
+  type RelayMuxClose,
+  type RelayMuxClosedReason,
+  type RelayMuxClosed,
+  type RelayMuxClientControl,
+  type RelayMuxServerControl,
+  type RelayMuxDataFrame,
   RELAY_CLIENT_MUX_V1_CAPABILITY,
   RELAY_MUX_PROTOCOL_VERSION,
   RELAY_MUX_HEADER_BYTES,
@@ -1791,11 +1773,9 @@ export {
   type SpeechBackendSetupStatus,
   unionSpeechVoiceBackends,
 } from "./speech-backend-setup.js";
-export type {
-  SpeechVocabularyOccurrence,
-  VocabularyCaseForms,
-} from "./speech-vocabulary.js";
 export {
+  type SpeechVocabularyOccurrence,
+  type VocabularyCaseForms,
   parseVocabularyBaseline,
   rankVocabulary,
   VOCABULARY_BASELINE_URL,
@@ -1822,25 +1802,23 @@ export {
   DEFAULT_JIRA_KEY_BLOCKLIST,
   issueLookupUrl,
   issueUrl,
-} from "./issues.js";
-export type {
-  IssueSettings,
-  IssueConfirmationSettings,
-  IssueCredentialProvider,
-  IssueCredentialSource,
-  IssueCredentialStatus,
-  IssueCredentialsResult,
-  IssueItem,
-  IssueSort,
-  IssueTrackerStatus,
-  IssueEvidence,
-  IssueCoverage,
-  IssueSearchResult,
-  IssueEvidenceResult,
-  IssueSession,
-  IssueSessionsResult,
-  KnownJiraProject,
-  IssueUrlReference,
+  type IssueSettings,
+  type IssueConfirmationSettings,
+  type IssueCredentialProvider,
+  type IssueCredentialSource,
+  type IssueCredentialStatus,
+  type IssueCredentialsResult,
+  type IssueItem,
+  type IssueSort,
+  type IssueTrackerStatus,
+  type IssueEvidence,
+  type IssueCoverage,
+  type IssueSearchResult,
+  type IssueEvidenceResult,
+  type IssueSession,
+  type IssueSessionsResult,
+  type KnownJiraProject,
+  type IssueUrlReference,
 } from "./issues.js";
 
 export {
@@ -1870,22 +1848,16 @@ export {
   EMPTY_DRAFT,
   mergeDrafts,
 } from "./drafts.js";
-export type {
-  AgentAuthRouterStatus,
-  AgentAuthRouterIssueCode,
-  AgentAuthRouterAccount,
-  AgentAuthRouterRecovery,
-} from "./agent-auth-router.js";
-
-export type {
-  AgentAuthRouterPoolPolicy,
-  AgentAuthRouterPool,
-  AgentAuthRouterPoolInput,
-  AgentAuthRouterOverview,
-  AgentAuthRouterCliModel,
-} from "./agent-auth-router.js";
-
 export {
+  type AgentAuthRouterStatus,
+  type AgentAuthRouterIssueCode,
+  type AgentAuthRouterAccount,
+  type AgentAuthRouterRecovery,
+  type AgentAuthRouterPoolPolicy,
+  type AgentAuthRouterPool,
+  type AgentAuthRouterPoolInput,
+  type AgentAuthRouterOverview,
+  type AgentAuthRouterCliModel,
   routerModelSupportsThinking,
   routerModelSupportsServiceTier,
   resolveRouterModel,

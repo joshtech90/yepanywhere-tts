@@ -60,7 +60,8 @@ import {
   clearDefaultSessionDetailMemoryCache,
   type SessionDetailEntryKeyInput,
 } from "../lib/sessionDetail/sessionDetailStore";
-import type { GetSessionInput, GetSessionResult } from "../lib/sourceRuntime";
+import { buildInitialHistoryRequest } from "../lib/sessionDetail/initialHistoryRequest";
+import type { GetSessionResult } from "../lib/sourceRuntime";
 import type {
   AgentContent,
   AgentContentMap,
@@ -88,44 +89,6 @@ const DEFAULT_INITIAL_TAIL_TURNS = 20;
 const INCREMENTAL_REFRESH_DIAGNOSTIC_INTERVAL_MS = 30_000;
 const OLDER_USER_TURN_LOAD_PAGE_LIMIT = 8;
 const SAME_ID_STREAM_REPLACEMENT_DELAY_MS = 100;
-const INITIAL_HISTORY_FULL_REASON = "browser initial history preference";
-
-function buildInitialHistoryRequest(options: {
-  projectId: string;
-  sessionId: string;
-  compactBoundaries: number | null;
-  afterMessageId?: string;
-  tailTurns?: number;
-  tailFrom?: string;
-}): GetSessionInput {
-  const {
-    projectId,
-    sessionId,
-    compactBoundaries,
-    afterMessageId,
-    tailTurns,
-    tailFrom,
-  } = options;
-  if (compactBoundaries === null) {
-    return {
-      projectId,
-      sessionId,
-      fullHistory: true,
-      fullHistoryReason: INITIAL_HISTORY_FULL_REASON,
-      ...(tailTurns !== undefined ? { tailTurns } : {}),
-      ...(tailFrom ? { tailFrom } : {}),
-    };
-  }
-  return {
-    projectId,
-    sessionId,
-    tailCompactions: compactBoundaries,
-    ...(afterMessageId ? { afterMessageId } : {}),
-    ...(tailTurns !== undefined ? { tailTurns } : {}),
-    ...(tailFrom ? { tailFrom } : {}),
-  };
-}
-
 function isDocumentVisibleForScrollMemory(): boolean {
   return (
     typeof document !== "undefined" && document.visibilityState === "visible"

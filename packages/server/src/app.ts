@@ -125,7 +125,6 @@ import {
 } from "@yep-anywhere/shared";
 import {
   DEFAULT_PROJECT_QUEUE_QUIET_SECONDS,
-  DEFAULT_PROVIDER,
   clampProjectQueueQuietSeconds,
   DEFAULT_ISSUE_SETTINGS,
   DEFAULT_PROMPT_CACHE_KEEPALIVE_INACTIVITY_MINUTES,
@@ -133,7 +132,6 @@ import {
   idleReapHoursToMs,
   idleReapMsToHours,
   isClaudeProviderName,
-  normalizeAutoSessionTitleSettings,
   withPathGrantProjects,
 } from "@yep-anywhere/shared";
 import { Hono } from "hono";
@@ -248,28 +246,14 @@ import { createDebugStreamingRoutes } from "./routes/debug-streaming.js";
 import { createDevRoutes } from "./routes/dev.js";
 import { createDesktopBootstrapRoutes } from "./routes/desktop-bootstrap.js";
 import { createDeviceRoutes } from "./routes/devices.js";
-import { createFilesRoutes } from "./routes/files.js";
 import { createBangCommandsRoutes } from "./routes/bang-commands.js";
 import { BangCommandService } from "./services/BangCommandService.js";
 import {
   type ClearloopBadgeResolver,
   ClearloopService,
 } from "./services/ClearloopService.js";
-import { createGitBrowseRoutes } from "./routes/git-browse.js";
-import { createGitFileRevisionRoutes } from "./routes/git-file-revision.js";
-import { createGitFileProjectionRoutes } from "./routes/git-file-projections.js";
-import { createGitInclusiveToHeadRoutes } from "./routes/git-inclusive-to-head.js";
-import { createGitIncomingCommitsRoutes } from "./routes/git-incoming-commits.js";
-import { createGitProjectionRoutes } from "./routes/git-projections.js";
-import { createGitStatusRoutes } from "./routes/git-status.js";
-import { createGitWorkingTreeFilesRoutes } from "./routes/git-working-tree-files.js";
-import { createFileOwnerRoutes } from "./routes/file-owner.js";
-import { createProjectFileCompletionRoutes } from "./routes/project-file-completion.js";
-import { createProjectFileViewSearchRoutes } from "./routes/project-file-view-search.js";
-import { createToolCommentaryRoutes } from "./routes/tool-commentary.js";
+import { mountProjectFileAndGitRoutes } from "./routes/project-file-git-mounting.js";
 import { ProjectFileCompletion } from "./services/projectFileCompletion.js";
-import { createConversationContextRoutes } from "./routes/conversation-context.js";
-import { createGlossaryArtifactRoutes } from "./routes/glossary-artifacts.js";
 import { createGlobalSessionsRoutes } from "./routes/global-sessions.js";
 import {
   getActiveSessionIndexOptions,
@@ -386,8 +370,8 @@ import type { DirtyFileEditorService } from "./services/DirtyFileEditorService.j
 import type { HostAwakeService } from "./services/host-awake/HostAwakeService.js";
 import type { ModelInfoService } from "./services/ModelInfoService.js";
 import type { NetworkBindingService } from "./services/NetworkBindingService.js";
-import { buildProviderProjectCatalog } from "./routes/provider-catalog.js";
-import { AutoSessionTitleService } from "./services/AutoSessionTitleService.js";
+import type { AutoSessionTitleService } from "./services/AutoSessionTitleService.js";
+import { createAutoSessionTitleRuntime } from "./services/autoSessionTitleRuntime.js";
 import { PdfjsAssetCache } from "./services/PdfjsAssetCache.js";
 import { ProjectQueueScheduler } from "./services/ProjectQueueScheduler.js";
 import type { ProjectQueueService } from "./services/ProjectQueueService.js";
@@ -441,7 +425,6 @@ import {
   findSessionListSummaryAcrossProviders,
   findSessionSummaryAcrossProviders,
   getSessionSourceForProvider,
-  listSessionsAcrossProviders,
 } from "./sessions/provider-resolution.js";
 import { applyRecapOverlayToSummary } from "./sessions/recap-overlays.js";
 import { normalizeSession } from "./sessions/normalization.js";
@@ -2763,101 +2746,27 @@ export function createApp(options: AppOptions): AppResult {
   // Name new sessions with Claude's cheap helper model (Haiku) so every
   // provider gets consistent titles instead of truncated first messages. Off
   // unless enabled in settings. See topics/auto-session-title.md.
-  let autoSessionTitleService: AutoSessionTitleService | undefined;
-  if (options.eventBus && options.sessionMetadataService) {
-    const metadataService = options.sessionMetadataService;
-    autoSessionTitleService = new AutoSessionTitleService({
+  const autoSessionTitleService: AutoSessionTitleService | undefined =
+    createAutoSessionTitleRuntime({
       eventBus: options.eventBus,
-      getSettings: () =>
-        normalizeAutoSessionTitleSettings(
-          options.serverSettingsService?.getSetting("autoSessionTitle"),
-        ),
-      getCustomTitle: (sessionId) =>
-        metadataService.getMetadata?.(sessionId)?.customTitle,
-      setTitle: async (sessionId, title) => {
-        await metadataService.setTitle(sessionId, title);
-      },
-      loadContext: async (sessionId, projectId) => {
-        const summary = await getSessionSummary(sessionId, projectId);
-        if (!summary) return null;
-        return {
-          provider: summary.provider ?? DEFAULT_PROVIDER,
-          fullTitle: summary.fullTitle ?? summary.title ?? null,
-          lastAgentText: summary.lastAgentText,
-          messageCount: summary.messageCount,
-        };
-      },
-      generateTitle: async (provider, request) =>
-        supervisor.generateSummary(provider, {
-          purpose: "session-retitle",
-          strategy: "side-session",
-          transcriptExcerpt: request.transcriptExcerpt,
-          currentTitle: request.currentTitle,
-          lengthTarget: request.lengthTarget,
-          language: request.language,
-          model: request.model,
-          signal: request.signal,
-        }),
+      sessionMetadataService: options.sessionMetadataService,
+      serverSettingsService: options.serverSettingsService,
+      sessionIndexService: options.sessionIndexService,
+      supervisor,
+      scanner,
+      codexScanner,
+      geminiScanner,
+      readerFactory,
+      codexSessionsDir,
+      codexReaderFactory,
+      geminiSessionsDir,
+      geminiReaderFactory,
+      grokSessionsDir,
+      grokReaderFactory,
+      piSessionsDir,
+      piReaderFactory,
+      getSessionSummary,
     });
-    autoSessionTitleService.start();
-    const titleSettings = normalizeAutoSessionTitleSettings(
-      options.serverSettingsService?.getSetting("autoSessionTitle"),
-    );
-    if (titleSettings.enabled && titleSettings.backfillExisting) {
-      const titles = autoSessionTitleService;
-      // The persisted index does not re-announce old sessions, so hand the
-      // known ones over once; the service still titles them one at a time.
-      void (async () => {
-        const projects = await scanner.listProjects();
-        const catalog = await buildProviderProjectCatalog({
-          projects,
-          codexScanner,
-          geminiScanner,
-        });
-        for (const project of projects) {
-          // One unreadable project must not cost every later project its turn.
-          try {
-            const sessions = await listSessionsAcrossProviders(
-              project,
-              {
-                // Public YA ids, which getSessionSummary resolves later.
-                identities: options.sessionMetadataService?.identities,
-                readerFactory,
-                sessionIndexService: options.sessionIndexService,
-                codexSessionsDir,
-                codexReaderFactory,
-                geminiSessionsDir,
-                geminiReaderFactory,
-                geminiHashToCwd: catalog.geminiHashToCwd,
-                grokSessionsDir,
-                grokReaderFactory,
-                piSessionsDir,
-                piReaderFactory,
-              },
-              catalog,
-            );
-            titles.backfill(
-              sessions.map((session) => ({
-                sessionId: session.id,
-                projectId: project.id,
-                activityAt: session.updatedAt,
-              })),
-            );
-          } catch (error) {
-            console.warn(
-              `[AutoSessionTitle] Backfill skipped project ${project.id}:`,
-              error,
-            );
-          }
-        }
-      })().catch((error: unknown) => {
-        console.warn(
-          "[AutoSessionTitle] Backfill could not list sessions:",
-          error,
-        );
-      });
-    }
-  }
 
   let projectQueueScheduler: ProjectQueueScheduler | undefined;
   if (options.eventBus && options.projectQueueService) {
@@ -3897,90 +3806,18 @@ export function createApp(options: AppOptions): AppResult {
     }),
   );
 
-  // Files routes (file browser). Absolute/`~` paths go through the shared
-  // file-access allow-set (same as the media doors below).
-  app.route(
-    "/api/projects",
-    createFilesRoutes({
-      scanner,
-      allowedPaths: getAllowedFilePaths,
-      includeProjects: shouldIncludeProjects,
-    }),
-  );
-
-  app.route(
-    "/api/projects",
-    createGlossaryArtifactRoutes({ scanner, service: glossaryIndexService }),
-  );
-
-  // Git status routes
-  app.route(
-    "/api/projects",
-    createGitStatusRoutes({
-      scanner,
-      dirtyFileEditorService: options.dirtyFileEditorService,
-    }),
-  );
-
-  // Read-only git browse routes (commit list/diff, blame, search — stage 3)
-  app.route(
-    "/api/projects",
-    createGitBrowseRoutes({ scanner, storagePolicy: projectStoragePolicy }),
-  );
-  app.route("/api/projects", createGitFileRevisionRoutes({ scanner }));
-  app.route("/api/projects", createConversationContextRoutes({ supervisor }));
-  app.route(
-    "/api/projects",
-    createToolCommentaryRoutes({
-      scanner,
-      resolveAbsoluteFilePaths: localResourcePathPolicy.findAllowedFilePaths,
-    }),
-  );
-
-  // Current-content inventory and last-fetched incoming history.
-  app.route(
-    "/api/projects",
-    createProjectFileCompletionRoutes({
-      scanner,
-      dataDir: effectiveDataDir,
-      service: projectFileCompletion,
-    }),
-  );
-  app.route(
-    "/api/projects",
-    createProjectFileViewSearchRoutes({
-      scanner,
-      service: projectFileCompletion,
-      allowedPaths: getAllowedFilePaths,
-      includeProjects: shouldIncludeProjects,
-    }),
-  );
-  app.route(
-    "/api/projects",
-    createGitWorkingTreeFilesRoutes({
-      scanner,
-      dataDir: effectiveDataDir,
-      dirtyFileEditorService: options.dirtyFileEditorService,
-      allowedPaths: getAllowedFilePaths,
-      includeProjects: shouldIncludeProjects,
-    }),
-  );
-  app.route(
-    "/api/projects",
-    createFileOwnerRoutes({
-      scanner,
-      allowedPaths: getAllowedFilePaths,
-      includeProjects: shouldIncludeProjects,
-    }),
-  );
-  app.route("/api/projects", createGitIncomingCommitsRoutes({ scanner }));
-
-  // Optional Source Control diff projections.
-  app.route("/api/projects", createGitProjectionRoutes({ scanner }));
-  app.route("/api/projects", createGitInclusiveToHeadRoutes({ scanner }));
-
-  // Exact worktree projections shared by file links and file viewers.
-  app.route("/api/projects", createGitFileProjectionRoutes({ scanner }));
+  mountProjectFileAndGitRoutes(app, {
+    scanner,
+    effectiveDataDir,
+    glossaryIndexService,
+    dirtyFileEditorService: options.dirtyFileEditorService,
+    projectStoragePolicy,
+    supervisor,
+    localResourcePathPolicy,
+    projectFileCompletion,
+    getAllowedFilePaths,
+    shouldIncludeProjects,
+  });
 
   // Source-review draft comments (topic: source-review-to-session)
   const reviewCaptureService = new ReviewCaptureService({
