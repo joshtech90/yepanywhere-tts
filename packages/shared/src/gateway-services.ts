@@ -111,6 +111,8 @@ export interface GatewayService {
   defaultEffortLevel?: EffortLevel;
   /** Whether CodexOSS may launch against this service. */
   codexEnabled: boolean;
+  /** Total wall-clock budget per CodexOSS turn, in whole seconds. */
+  codexTurnTimeoutSeconds?: number;
   /** Codex wire API for this endpoint when CodexOSS uses it. */
   codexWireApi: GatewayServiceCodexWireApi;
 }
@@ -207,7 +209,10 @@ export function isValidGatewayServiceCommand(command: string): boolean {
   );
 }
 
-function positiveTokenCount(value: unknown, max: number): number | undefined {
+function boundedPositiveInteger(
+  value: unknown,
+  max: number,
+): number | undefined {
   return typeof value === "number" &&
     Number.isInteger(value) &&
     value > 0 &&
@@ -534,7 +539,7 @@ export function parseGatewayServices(value: unknown): GatewayService[] | null {
 
     if (
       record.contextWindowTokens !== undefined &&
-      positiveTokenCount(
+      boundedPositiveInteger(
         record.contextWindowTokens,
         MAX_GATEWAY_SERVICE_CONTEXT_TOKENS,
       ) === undefined
@@ -543,7 +548,7 @@ export function parseGatewayServices(value: unknown): GatewayService[] | null {
     }
     if (
       record.maxOutputTokens !== undefined &&
-      positiveTokenCount(
+      boundedPositiveInteger(
         record.maxOutputTokens,
         MAX_GATEWAY_SERVICE_OUTPUT_TOKENS,
       ) === undefined
@@ -552,8 +557,20 @@ export function parseGatewayServices(value: unknown): GatewayService[] | null {
     }
     if (
       record.maxModels !== undefined &&
-      positiveTokenCount(record.maxModels, MAX_GATEWAY_SERVICE_MODEL_LIMIT) ===
-        undefined
+      boundedPositiveInteger(
+        record.maxModels,
+        MAX_GATEWAY_SERVICE_MODEL_LIMIT,
+      ) === undefined
+    ) {
+      return null;
+    }
+    const codexTurnTimeoutSeconds = boundedPositiveInteger(
+      record.codexTurnTimeoutSeconds,
+      3600,
+    );
+    if (
+      record.codexTurnTimeoutSeconds !== undefined &&
+      codexTurnTimeoutSeconds === undefined
     ) {
       return null;
     }
@@ -608,6 +625,9 @@ export function parseGatewayServices(value: unknown): GatewayService[] | null {
         ? {}
         : { defaultEffortLevel: record.defaultEffortLevel as EffortLevel }),
       codexEnabled: record.codexEnabled ?? false,
+      ...(codexTurnTimeoutSeconds === undefined
+        ? {}
+        : { codexTurnTimeoutSeconds }),
       codexWireApi:
         record.codexWireApi ?? DEFAULT_GATEWAY_SERVICE_CODEX_WIRE_API,
     });

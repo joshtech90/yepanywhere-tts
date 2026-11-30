@@ -17,6 +17,7 @@ import { type ChildProcess, exec, spawn } from "node:child_process";
 import { realpath } from "node:fs/promises";
 import { homedir, userInfo } from "node:os";
 import { join, resolve } from "node:path";
+import type { Readable } from "node:stream";
 import { promisify } from "node:util";
 import { iterateJsonlRecords } from "@yep-anywhere/shared/jsonl";
 import {
@@ -56,6 +57,11 @@ import type {
   StartSessionOptions,
 } from "./types.js";
 import { inactiveProviderSessionOptionsResult } from "./types.js";
+import {
+  processTreeExists,
+  processTreeSpawnOptions,
+  signalProcessTree,
+} from "../../utils/processTree.js";
 
 const log = getLogger().child({ component: "codex-oss-provider" });
 
@@ -64,6 +70,70 @@ type CodexModelRoute = Omit<CodexOssGatewayRoute, "serviceId"> & {
   serviceId?: string;
 };
 const execAsync = promisify(exec);
+const TURN_SHUTDOWN_GRACE_MS = 2_000;
+
+type CodexOssRuntime = {
+  process?: ChildProcess;
+  stop?: () => void;
+  exit: Promise<number | null>;
+};
+
+function watchTurn(
+  child: ChildProcess,
+  timeoutMs: number,
+  onTimeout: () => void,
+) {
+  let closed = false;
+  let stopping = false;
+  let escalation: ReturnType<typeof setTimeout> | undefined;
+  let finishShutdown: () => void = () => {};
+  const shutdown = new Promise<void>((resolveShutdown) => {
+    finishShutdown = resolveShutdown;
+  });
+  const stop = () => {
+    if (closed || stopping) return;
+    stopping = true;
+    clearTimeout(deadline);
+    signalProcessTree(child, "SIGTERM");
+    escalation = setTimeout(() => {
+      signalProcessTree(child, "SIGKILL");
+      // A descendant can start a new process group and retain the pipe.
+      child.stdout?.destroy();
+      child.stderr?.destroy();
+      finishShutdown();
+    }, TURN_SHUTDOWN_GRACE_MS);
+  };
+  const deadline = setTimeout(() => {
+    if (closed || stopping) return;
+    onTimeout();
+    stop();
+  }, timeoutMs);
+  const exit = new Promise<number | null>((resolveExit) => {
+    child.once("close", (code) => {
+      closed = true;
+      clearTimeout(deadline);
+      if (!stopping || !processTreeExists(child)) {
+        clearTimeout(escalation);
+        finishShutdown();
+      }
+      void shutdown.then(() => resolveExit(code));
+    });
+  });
+  return { stop, exit, isStopping: () => stopping };
+}
+
+async function* readTurnOutput(stdout: Readable, isStopping: () => boolean) {
+  try {
+    yield* iterateJsonlRecords(stdout.setEncoding("utf8"));
+  } catch (error) {
+    if (
+      !isStopping() ||
+      (error as NodeJS.ErrnoException).code !== "ERR_STREAM_PREMATURE_CLOSE"
+    ) {
+      throw error;
+    }
+  }
+}
 
 /**
  * Configuration for CodexOSS provider.
@@ -478,7 +548,7 @@ export class CodexOSSProvider implements AgentProvider {
       );
     const queue = new MessageQueue();
     const abortController = new AbortController();
-    const runtime: { process?: ChildProcess; exit: Promise<number | null> } = {
+    const runtime: CodexOssRuntime = {
       exit: Promise.resolve(null),
     };
     const input = queue[Symbol.asyncIterator]();
@@ -500,11 +570,7 @@ export class CodexOSSProvider implements AgentProvider {
         yield* sessionIterator;
       } finally {
         await input.return();
-        if (
-          runtime.process?.exitCode === null &&
-          runtime.process.signalCode === null
-        )
-          runtime.process.kill("SIGTERM");
+        runtime.stop?.();
         await runtime.exit;
         await installationLease.release();
       }
@@ -516,11 +582,7 @@ export class CodexOSSProvider implements AgentProvider {
       abort: async () => {
         abortController.abort();
         await input.return();
-        if (
-          runtime.process?.exitCode === null &&
-          runtime.process.signalCode === null
-        )
-          runtime.process.kill("SIGTERM");
+        runtime.stop?.();
         await runtime.exit;
         await installationLease.release();
       },
@@ -585,7 +647,7 @@ export class CodexOSSProvider implements AgentProvider {
     catalogKey: string,
     input: AsyncIterable<QueuedSDKUserMessage>,
     signal: AbortSignal,
-    runtime: { process?: ChildProcess; exit: Promise<number | null> },
+    runtime: CodexOssRuntime,
   ): AsyncIterableIterator<SDKMessage> {
     if (signal.aborted) return;
     const codexPath = await this.findCodexPath(true);
@@ -691,6 +753,13 @@ export class CodexOSSProvider implements AgentProvider {
       // Spawn codex process
       let codexProcess: ChildProcess;
       let processError: Error | undefined;
+      let lifecycle: ReturnType<typeof watchTurn>;
+      let timeoutError: string | undefined;
+      const serviceTimeout = this.serviceById(
+        route.serviceId,
+      )?.codexTurnTimeoutSeconds;
+      const timeoutMs =
+        serviceTimeout === undefined ? this.timeout : serviceTimeout * 1000;
       try {
         log.debug(
           {
@@ -714,17 +783,20 @@ export class CodexOSSProvider implements AgentProvider {
             CODEX_INTERNAL_ORIGINATOR_OVERRIDE: "yep-anywhere",
           },
           shell: process.platform === "win32",
+          ...processTreeSpawnOptions,
+        });
+        lifecycle = watchTurn(codexProcess, timeoutMs, () => {
+          timeoutError = `Codex OSS turn timed out after ${timeoutMs / 1000} seconds`;
         });
         runtime.process = codexProcess;
-        runtime.exit = new Promise((resolve) =>
-          codexProcess.once("close", resolve),
-        );
+        runtime.stop = lifecycle.stop;
+        runtime.exit = lifecycle.exit;
         codexProcess.once("error", (error) => {
           processError = error;
         });
         codexProcess.stdin?.on("error", (error) => {
           processError = error;
-          codexProcess.kill("SIGTERM");
+          lifecycle.stop();
         });
 
         // For first turn, send prompt via stdin
@@ -744,13 +816,7 @@ export class CodexOSSProvider implements AgentProvider {
         return;
       }
 
-      // Handle abort
-      const abortHandler = () => codexProcess.kill("SIGTERM");
-      signal.addEventListener("abort", abortHandler);
-
-      const timeoutId = setTimeout(() => {
-        codexProcess.kill("SIGTERM");
-      }, this.timeout);
+      signal.addEventListener("abort", lifecycle.stop);
 
       try {
         if (!codexProcess.stdout) {
@@ -762,9 +828,7 @@ export class CodexOSSProvider implements AgentProvider {
           return;
         }
 
-        const lines = iterateJsonlRecords(
-          codexProcess.stdout.setEncoding("utf8"),
-        );
+        const lines = readTurnOutput(codexProcess.stdout, lifecycle.isStopping);
 
         // Collect stderr for debugging
         let stderr = "";
@@ -887,7 +951,14 @@ export class CodexOSSProvider implements AgentProvider {
         // Wait for exit
         const exitCode = await runtime.exit;
 
-        if (exitCode !== 0 && stderr) {
+        if (timeoutError) {
+          log.warn({ timeoutMs }, timeoutError);
+          yield {
+            type: "error",
+            session_id: currentSessionId,
+            error: timeoutError,
+          } as SDKMessage;
+        } else if (exitCode !== 0 && stderr) {
           log.warn(
             { exitCode, stderr: stderr.slice(0, 500) },
             "Codex exited with error",
@@ -898,9 +969,10 @@ export class CodexOSSProvider implements AgentProvider {
         yield {
           type: "result",
           session_id: currentSessionId,
-          ...(exitCode !== 0 || processError
+          ...(timeoutError || exitCode !== 0 || processError
             ? {
                 error:
+                  timeoutError ??
                   processError?.message ??
                   (stderr.trim().slice(0, 2000) ||
                     `Codex exited with status ${exitCode}`),
@@ -908,11 +980,8 @@ export class CodexOSSProvider implements AgentProvider {
             : {}),
         } as SDKMessage;
       } finally {
-        clearTimeout(timeoutId);
-        signal.removeEventListener("abort", abortHandler);
-        if (!codexProcess.killed) {
-          codexProcess.kill("SIGTERM");
-        }
+        signal.removeEventListener("abort", lifecycle.stop);
+        lifecycle.stop();
       }
     }
   }

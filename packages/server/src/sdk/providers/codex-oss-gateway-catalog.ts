@@ -498,6 +498,12 @@ export function buildCodexOssServiceLaunchArgs(
     `model_providers.${key}.base_url=${tomlString(`${service.url}/v1`)}`,
     "-c",
     `model_providers.${key}.wire_api=${tomlString(service.codexWireApi)}`,
+    ...(service.codexTurnTimeoutSeconds === undefined
+      ? []
+      : [
+          "-c",
+          `model_providers.${key}.stream_idle_timeout_ms=${service.codexTurnTimeoutSeconds * 1000}`,
+        ]),
     "-c",
     `model_provider=${tomlString(key)}`,
   ];

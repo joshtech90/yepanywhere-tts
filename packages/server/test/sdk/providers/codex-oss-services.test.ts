@@ -1,8 +1,11 @@
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { spawnSync } from "node:child_process";
 import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
+import { parseGatewayServices } from "@yep-anywhere/shared";
 import type { GatewayService } from "@yep-anywhere/shared";
+import { projectTranscriptMessages } from "@yep-anywhere/shared/transcript/messageProjection";
 import { SessionMetadataService } from "../../../src/metadata/SessionMetadataService.js";
 import { encodeProjectId } from "../../../src/projects/paths.js";
 import { ProjectScanner } from "../../../src/projects/scanner.js";
@@ -255,6 +258,102 @@ describe("CodexOSS gateway services", () => {
     // answer about 127.0.0.1:8001 would otherwise stand in for the next's.
     gatewayEffortProbeCache.forget();
   });
+
+  it.skipIf(process.platform === "win32").each([
+    {
+      budget: undefined,
+      stubbornChild: false,
+      error: "Codex OSS turn timed out after 0.5 seconds",
+    },
+    {
+      budget: undefined,
+      stubbornChild: true,
+      error: "Codex OSS turn timed out after 0.5 seconds",
+    },
+    { budget: 2, stubbornChild: false, error: undefined },
+  ])(
+    "applies the service turn budget ($budget, child $stubbornChild)",
+    async ({ budget, stubbornChild, error }) => {
+      const cwd = await mkdtemp(join(tmpdir(), "codex-oss-timeout-"));
+      onTestFinished(() => rm(cwd, { recursive: true, force: true }));
+      const codexPath = join(cwd, "codex-cli");
+      const childPidFile = join(cwd, "child-pid");
+      await writeFile(
+        codexPath,
+        `#!${process.execPath}
+if (process.argv.includes("--version")) {
+  console.log("codex-cli 0.166.0");
+} else if (${budget === undefined}) {
+  if (${stubbornChild}) {
+    const child = require("node:child_process").spawn(
+      process.execPath, ["-e", ${JSON.stringify(
+        `process.on("SIGTERM", () => {});
+         require("node:fs").writeFileSync(${JSON.stringify(childPidFile)}, String(process.pid));
+         setTimeout(() => {}, 6000);`,
+      )}], {stdio: "ignore"});
+    child.unref();
+  } else {
+    process.on("SIGTERM", () => {});
+  }
+  console.log(JSON.stringify({type: "thread.started", thread_id: "timeout-test"}));
+  setInterval(() => {}, 1000);
+} else {
+  setTimeout(() => console.log(JSON.stringify({
+    type: "item.completed",
+    item: {type: "agent_message", id: "answer", text: "The answer is four."},
+  })), 700);
+}
+`,
+        { mode: 0o755 },
+      );
+      const provider = new CodexOSSProvider({
+        codexPath,
+        timeout: 500,
+        installationCoordinator: noInstallation,
+      });
+      const services = parseGatewayServices([
+        service({ codexTurnTimeoutSeconds: budget }),
+      ]);
+      expect(services).not.toBeNull();
+      provider.setGatewayServices(services ?? []);
+      const session = await provider.startSession({
+        cwd,
+        gatewayRoute: { serviceId: "vllm", modelId: "deepseek-v4-flash" },
+        initialMessage: { text: "What is two plus two?" },
+      });
+
+      let answer: unknown;
+      let started = false;
+      const errors: Array<{ type: string; error: unknown }> = [];
+      for await (const event of session.iterator) {
+        if (event.type === "system" && event.subtype === "init") started = true;
+        if (event.type === "assistant") answer = event.message?.content;
+        if (event.type === "error")
+          errors.push({ type: event.type, error: event.error });
+        if (event.type === "result") {
+          expect(event.error).toBe(error);
+          break;
+        }
+      }
+      if (error) expect(started).toBe(true);
+      expect(projectTranscriptMessages(errors)).toMatchObject(
+        error ? [{ type: "system", subtype: "error", content: error }] : [],
+      );
+      expect(answer).toBe(error ? undefined : "The answer is four.");
+      if (stubbornChild) {
+        const pid = Number(await readFile(childPidFile, "utf8"));
+        await vi.waitFor(() => {
+          const status = spawnSync("ps", ["-o", "stat=", "-p", String(pid)], {
+            encoding: "utf8",
+          });
+          expect(status.error).toBeUndefined();
+          const state = status.stdout.trim();
+          // An already killed orphan may still be waiting to be reaped.
+          expect(state === "" || state.startsWith("Z")).toBe(true);
+        });
+      }
+    },
+  );
 
   it("lists models from a configured endpoint instead of ollama", async () => {
     const fetchMock = vi.fn(async () =>

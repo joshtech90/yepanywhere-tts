@@ -17,6 +17,21 @@ export const processTreeSpawnOptions = {
 
 const TASKKILL_TIMEOUT_MS = 1000;
 
+/** A POSIX group can outlive its leader. */
+export function processTreeExists(child: ChildProcess): boolean {
+  const pid = child.pid;
+  if (!pid) return false;
+  if (process.platform === "win32") {
+    return child.exitCode === null && child.signalCode === null;
+  }
+  try {
+    process.kill(-pid, 0);
+    return true;
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code !== "ESRCH";
+  }
+}
+
 /** Signal a command spawned with {@link processTreeSpawnOptions} and its descendants. */
 export function signalProcessTree(
   child: ChildProcess,

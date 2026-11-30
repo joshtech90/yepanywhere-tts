@@ -41,7 +41,14 @@ editor, so late metadata cannot replace an editor while input is underway.
   `serviceCommand`, `autoStop` with `autoStopAfterSeconds`, `contextWindowTokens`
   and `maxOutputTokens`, `maxModels`, `effortLevels` with `defaultEffortLevel`,
   `disableAgent` / `disablePlanMode` overrides, `codexEnabled`, and
-  `codexWireApi`.
+  `codexWireApi`. Operators can set `codexTurnTimeoutSeconds` through the
+  settings API to give a slow service more time per CodexOSS turn.
+- A CodexOSS turn has five minutes by default. A configured turn budget is
+  bounded to whole seconds from 1 to 3600 and includes all tool calls in that
+  turn. For this service, Codex's stream inactivity timeout is also set to
+  the configured budget so the CLI can use the time available to the turn.
+  On expiry Yep stops the CLI and its subprocesses, allows a short shutdown
+  grace period, and reports the timeout in the live conversation.
 - `codexWireApi` defaults to `responses`. Current Codex refuses to load a
   provider that says `chat` ("`wire_api = \"chat\"` is no longer supported",
   codex-cli 0.154.0); the value stays selectable only for an older CLI, and an
