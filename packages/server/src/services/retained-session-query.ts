@@ -1,3 +1,9 @@
+import { getLogger } from "../logging/logger.js";
+import {
+  projectCardMembership,
+  type ProjectCardGroup,
+  savedProjectCardGroups,
+} from "./project-card-counts.js";
 import {
   SIDEBAR_SESSION_FEEDS,
   type SidebarSessionLimits,
@@ -10,10 +16,11 @@ import { SessionQueryCheckpoint } from "./session-query-checkpoint.js";
 import type { SessionMetadata } from "../metadata/SessionMetadataService.js";
 import {
   isYaSessionId,
+  truncateSessionTitle,
   type NativeSessionRef,
   type ProviderChildSessionSummary,
 } from "@yep-anywhere/shared";
-import { getProjectName } from "../projects/paths.js";
+import { getProjectName, isDetachedProjectPath } from "../projects/paths.js";
 import {
   projectCatalogIdentities,
   projectCatalogIdentityResult,
@@ -25,6 +32,7 @@ import {
   type SessionCatalogRow,
 } from "../sessions/catalog-types.js";
 import { mergeCreationGlobalItems } from "../routes/creation-session-collections.js";
+import { NAMED_SIDEBAR_SESSION_RULE } from "./sidebar-named-section.js";
 import {
   compareProjectOptions,
   retainedNativeItem,
@@ -44,6 +52,12 @@ import {
   type CollectionStoredRow,
 } from "./session-collection-sql.js";
 import { sessionOwnershipFromProcess } from "../sessions/session-runtime-overlay.js";
+import type { ApiSession } from "../core-api/contracts.js";
+import {
+  apiTimestamp,
+  type SessionApiIndexRow,
+  type SessionApiPageQuery,
+} from "./session-api-collection.js";
 
 /** A single weakly owned query projection per retained collection, never per tab.
  * Different dependency owners replace the projection, rather than sharing facts.
@@ -73,6 +87,24 @@ export function retainedSessionQuery(
   const index = new RetainedSessionQuery(service, deps);
   owners.set(service, { deps, index });
   return index;
+}
+
+export async function readProjectCardGroups(
+  service: RetainedSessionCollections | undefined,
+  deps: RetainedItemsDeps,
+  projectId?: string,
+): Promise<Map<string, ProjectCardGroup>> {
+  const metadata = deps.sessionMetadataService;
+  if (!service || deps.signal?.aborted || !metadata?.creations)
+    return new Map();
+  try {
+    if (!metadata.creations.hasRecords) return new Map();
+    return await retainedSessionQuery(service, deps).projectCards(projectId);
+  } catch (err) {
+    if (deps.signal?.aborted || service.querySignal.aborted) return new Map();
+    getLogger().debug({ err }, "Project card index unavailable");
+    return savedProjectCardGroups(metadata, projectId);
+  }
 }
 
 /** Private projection data is stripped before ordinary session lists leave. */
@@ -127,6 +159,7 @@ export class RetainedSessionQuery {
         this.checkpointSignature = JSON.stringify([
           Boolean(metadata),
           Boolean(seen),
+          NAMED_SIDEBAR_SESSION_RULE,
         ]);
         this.checkpoint = new SessionQueryCheckpoint(
           this.sql.db,
@@ -193,7 +226,7 @@ export class RetainedSessionQuery {
     )?.activeAfterMs;
     return value !== undefined && Number.isFinite(value) ? value : undefined;
   }
-  private async synchronize(now: number) {
+  private async synchronize(now: number, scheduleDiscovery = true) {
     if (this.needsRestoreIndexes) {
       this.needsRestoreIndexes = false;
       await this.sql.finishReplacement(this.service.querySignal);
@@ -203,6 +236,7 @@ export class RetainedSessionQuery {
       this.deps.sessionMetadataService?.collectionState?.().overlayRevision;
     const changes = await this.service.readChanges(
       this.overflow ? undefined : this.token,
+      scheduleDiscovery,
     );
     this.service.querySignal.throwIfAborted();
     const full = changes.full;
@@ -274,6 +308,17 @@ export class RetainedSessionQuery {
           this.sql.putSource({
             key,
             public_id: publicRow?.sessionId ?? null,
+            recent_title_json:
+              publicRow?.title === undefined
+                ? null
+                : JSON.stringify(
+                    publicRow.title === null
+                      ? null
+                      : truncateSessionTitle(publicRow.title),
+                  ),
+            card_provider: publicRow
+              ? (publicRow.provider ?? publicRow.catalogFamily)
+              : null,
             project_id: publicRow?.projectId ?? null,
             project_path: publicRow?.projectPath ?? null,
             ordinal: previous?.ordinal ?? ++this.nextOrdinal,
@@ -317,6 +362,8 @@ export class RetainedSessionQuery {
           affected.add(sessionId);
     this.names = names;
     const updates: Array<{
+      cards: ReturnType<typeof projectCardMembership>;
+      api?: SessionApiIndexRow;
       item?: StoredCollectionItem;
       id: string;
       key: string | null;
@@ -343,40 +390,73 @@ export class RetainedSessionQuery {
       const stored = metadataBatch.has(id)
         ? metadataBatch.get(id)
         : metadata?.getMetadata(id);
-      const source = this.sql
+      const sources = this.sql
         .sourcesFor(id)
-        .sort((a, b) => this.service.compareRowOrder(a.key, b.key))[0];
+        .sort((a, b) => this.service.compareRowOrder(a.key, b.key));
+      const source = sources[0];
+      const readSource = async (key: string) => {
+        const projected = projectedByKey.get(key);
+        if (projected) return projected;
+        const original = native.get(key) ?? (await this.service.readRow(key));
+        if (original)
+          return (
+            await projectCatalogIdentities(
+              [original],
+              metadata,
+              this.service.querySignal,
+            )
+          )[0];
+      };
+      const row = source && (await readSource(source.key));
       const control = metadata?.creations?.projectionForSession(id);
       let item: StoredCollectionItem | undefined,
         parent: NativeSessionRef | undefined;
-      if (source) {
-        const original =
-          native.get(source.key) ?? (await this.service.readRow(source.key));
-        if (original) {
-          const row =
-            projectedByKey.get(source.key) ??
-            (
-              await projectCatalogIdentities(
-                [original],
-                metadata,
-                this.service.querySignal,
-              )
-            )[0];
-          if (row?.sessionId === id) {
-            item = retainedNativeItem(
-              row,
-              this.deps,
-              (projectId, path) =>
-                names.get(projectId) ??
-                (this.deps.projectDisplayName ?? getProjectName)(path),
-              cutoff,
-              stored,
-            );
-            parent = nativeCatalogSessionRef({
-              ...row,
-              sessionId: row.nativeSessionId,
-            });
-          }
+      if (row?.sessionId === id) {
+        item = retainedNativeItem(
+          row,
+          this.deps,
+          (projectId, path) =>
+            names.get(projectId) ??
+            (this.deps.projectDisplayName ?? getProjectName)(path),
+          cutoff,
+          stored,
+        );
+        parent = nativeCatalogSessionRef({
+          ...row,
+          sessionId: row.nativeSessionId,
+        });
+      }
+      let api: SessionApiIndexRow | undefined;
+      if (sources.some((other) => other.project_id !== source?.project_id)) {
+        api = {
+          id,
+          project_id: null,
+          native_key: null,
+          creator: null,
+          updated_ms: 0,
+        };
+      } else {
+        // V0 omits detached rows and chooses the last same-project source in
+        // catalog order. The browser projection above chooses the first.
+        const selected = sources
+          .filter(
+            (candidate) =>
+              candidate.project_path !== null &&
+              !isDetachedProjectPath(JSON.parse(candidate.project_path)),
+          )
+          .at(-1);
+        const apiRow =
+          selected?.key === source?.key
+            ? row
+            : selected && (await readSource(selected.key));
+        if (selected && apiRow?.sessionId === id) {
+          api = {
+            id,
+            project_id: stored?.workingProjectId ?? apiRow.projectId,
+            native_key: selected.key,
+            creator: stored?.createdByUser ?? null,
+            updated_ms: apiTimestamp(apiRow.updatedAt),
+          };
         }
       }
       if (metadata)
@@ -401,6 +481,12 @@ export class RetainedSessionQuery {
         };
       const old = this.sql.get(id);
       updates.push({
+        api,
+        cards: projectCardMembership(
+          sources,
+          control,
+          stored?.workingProjectId,
+        ),
         id,
         item,
         key: source?.key ?? null,
@@ -419,6 +505,9 @@ export class RetainedSessionQuery {
       this.service.querySignal.throwIfAborted();
       this.sql.db.transaction(() => {
         for (const update of updates.slice(offset, offset + 256)) {
+          this.sql.cards.replace(update.id, update.cards);
+          if (update.api) this.sql.api.set(update.api);
+          else this.sql.api.remove(update.id);
           if (update.item)
             this.sql.put(
               update.item,
@@ -448,7 +537,7 @@ export class RetainedSessionQuery {
     if (this.checkpoint && revision !== undefined)
       this.checkpoint.save(
         {
-          format: 3,
+          format: 6,
           signature: this.checkpointSignature,
           revision,
           token: this.token,
@@ -463,6 +552,24 @@ export class RetainedSessionQuery {
           !this.sql.hasDirty() &&
           !metadata?.collectionState?.().pending.size,
       );
+  }
+  projectCards(projectId?: string) {
+    return this.run(async () => {
+      // Card membership has no live-process, unread or archive-clock overlay.
+      const token = this.token;
+      if (
+        !token ||
+        this.needsRestoreIndexes ||
+        this.overflow ||
+        this.pendingIds.size ||
+        this.service.getVersion() !==
+          `${token.catalogEpoch}:${token.catalogGeneration}` ||
+        this.sql.hasDirty() ||
+        this.sql.hasUnstableSources()
+      )
+        await this.synchronize(Date.now(), false);
+      return this.sql.cards.read(projectId);
+    });
   }
   private hydrate(
     row: CollectionStoredRow,
@@ -503,15 +610,71 @@ export class RetainedSessionQuery {
     );
     return rows.map((row) => this.hydrate(row, children, forInbox));
   }
-  private catalog() {
+  private async synchronizeSources(includeMetadata = false) {
+    const state = await this.service.readState();
+    if (
+      !this.token ||
+      this.overflow ||
+      this.needsRestoreIndexes ||
+      state.catalogEpoch !== this.token.catalogEpoch ||
+      state.catalogGeneration !== this.token.catalogGeneration ||
+      this.sql.hasUnstableSources() ||
+      (includeMetadata &&
+        (this.pendingIds.size ||
+          this.sql.hasDirty() ||
+          this.deps.sessionMetadataService?.collectionState?.().pending.size))
+    ) {
+      await this.synchronize(Date.now());
+    }
+  }
+  recentVisits(ids: readonly string[]) {
+    return this.run(async () => {
+      // Visit metadata is read directly.
+      await this.synchronizeSources();
+      return {
+        sources: this.sql.recentSources(ids),
+        catalog: this.catalog(true),
+      };
+    });
+  }
+  apiStatus() {
+    return this.run(async () => {
+      await this.synchronizeSources();
+      return this.catalog(true);
+    });
+  }
+  apiPage(
+    query: SessionApiPageQuery,
+    owned: () => readonly ApiSession[],
+    signal?: AbortSignal,
+  ) {
+    return this.run(async () => {
+      signal?.throwIfAborted();
+      await this.synchronizeSources(true);
+      signal?.throwIfAborted();
+      const selected = this.sql.api.select(query, owned());
+      const native = await Promise.all(
+        selected.rows.map((entry) =>
+          entry.native_key ? this.service.readRow(entry.native_key) : undefined,
+        ),
+      );
+      return { ...selected, native, catalog: this.catalog(true) };
+    });
+  }
+  private catalog(includeDiscoveredEmpty = false) {
     const state = this.service.getState();
     return catalogWithIdentityConflicts(
       {
         ...state,
         ...this.token,
-        complete: !!this.token && this.token.catalogGeneration > 0,
+        complete:
+          !!this.token &&
+          (this.token.catalogGeneration > 0 ||
+            (includeDiscoveredEmpty &&
+              state.catalogGeneration === 0 &&
+              state.complete)),
       },
-      this.sql.unstableSources().some((source) => source.unstable === 2),
+      this.sql.hasIdentityConflicts(),
     );
   }
   private pageResult(

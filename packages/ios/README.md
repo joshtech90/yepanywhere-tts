@@ -1,6 +1,6 @@
 # Yep Anywhere iOS
 
-Consumer SwiftUI shell with native owner SRP login and protected saved hosts.
+The native shell opens with server name and password. Advanced connection exposes the direct endpoint and custom relay. The host and tab pickers restore each host’s selected page from protected storage. Only the active tab mounts a WebView.
 The foreground application is the existing bundled React UI in WKWebView.
 The shared [Rust core](../mobile-core/README.md) owns authentication, encryption,
 requests, subscriptions, uploads and reconnect. JavaScript receives a
@@ -36,17 +36,27 @@ in build/host-*.json; compilation does not overlap simulator measurement.
 Hosted native tests run first. UI acceptance then requires two consecutive
 host samples with at least 20% CPU idle and 1 GiB available memory. First-use
 simulator services have up to five minutes to settle; inadequate headroom
-fails readiness without skipping or relaxing the 100 ms input gate.
+fails readiness without skipping or relaxing the input gate.
+The input gate is 100 ms locally and on devices. When `CI` is set it is a
+250 ms regression ceiling, about 2.3 times the hosted maximum of 108 ms seen
+in roughly 40 hosted arm64 runs from November 1 to 26, following
+[sequential typing latency](../../topics/ui-testing.md#sequential-typing-latency).
+The test always prints its `QA typing report` and emits a `typing-target-miss`
+warning above 100 ms. Zero dropped keys and the exact draft remain mandatory.
 `build` links an unsigned Release device application;
 it does not install, sign for distribution or publish it. Generated projects,
 bindings, archives, fixture data and xcresults remain ignored under build/.
+
+A document retains its source across a foreground outage. Rust handles the bounded quick retries. After exhaustion the bundled web client schedules further probes, while native reports network availability and rechecks saved installation continuity before returning to connected. Simulator tests drive this path against real direct and mux servers, checking passive catch-up, route and draft retention through disconnect, refusal, silent sockets, relay restart, wake and offline relaunch.
+
+For an internal phone build see [TestFlight delivery](../../docs/distribution/mobile/README.md#ios-ci-internal-delivery).
 
 The [iOS CI workflow](../../.github/workflows/ios-app-ci.yml) runs Rust checks,
 direct/mux/legacy live probes, simulator acceptance and unsigned device linking.
 It pins XcodeGen by version and archive SHA-256, Cargo through its lockfile,
 libsodium by source hash/signature, and Firebase Messaging through the exact
 SPM version and checked-in Package.resolved. It uses the standard arm64
-[macOS 26 runner](https://docs.github.com/en/actions/reference/runners/github-hosted-runners);
+[macOS 15 runner](https://docs.github.com/en/actions/reference/runners/github-hosted-runners);
 the ambient Apple SDK/runtime is recorded by the build rather than bundled.
 
 ## Native storage and lifecycle
@@ -83,9 +93,7 @@ immediate. Upload acknowledgement follows native consumption. Replacement
 navigation, renderer termination and host changes retire the document lease.
 The privileged bundled document forbids embedded frames with a fail-closed
 CSP. Frame checks alone are not claimed to distinguish same-origin parent
-proxying. Embedded HTML/app frames therefore remain unavailable in this
-initial shell; a later unprivileged viewer needs its own boundary. Blob download
-navigation also needs a native download adapter before that action is supported.
+proxying. HTML previews open in a separate nonpersistent WKWebView with no app bridge. A private URL scheme can read sibling files through the current server-issued artifact grant. Closing the sheet releases the grant. Interactive previews require an explicit Run action. Blob exports use WKDownload and the system share sheet. Simulator tests verify exported bytes and load a sibling stylesheet, script and JSON file over a live authenticated source.
 Speech and device-stream transports retain the native adapter's existing unsupported
 fallback, shared with the current Android foreground contract.
 

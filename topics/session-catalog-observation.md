@@ -245,6 +245,14 @@ sending session/Inbox queries only. Canonical routes retain authentication,
 principal/grant filtering and underlying route availability. Project stream
 reads never ask for complete discovery. Neither stream adds launch authority.
 
+An open session uses the project row its picker already receives when the
+collection is complete and healthy. Activity, names and other project fields
+then follow the existing collection updates or event-driven reads. A missing
+row, incomplete collection or failed collection read uses project detail,
+including when an existing directory is accessible only by a direct link.
+Reconnect revalidates through the current owner. When the collection serves
+a warm session open, Git blame loads the author palette on first use.
+
 Project rows, queue items, recovered patient rows and scheduler-status records
 carry group-qualified identities. Queue statuses reconstruct their canonical
 project-keyed map, including authoritative removal and omitted optional fields.
@@ -354,6 +362,13 @@ directory cannot reappear from metadata. Metadata membership mutations/reload
 advance a local discovery revision. Complete reads validate registered-only
 directory existence in bounded batches; point reads check only the requested
 registration. Native points neither walk nor copy unrelated registrations.
+
+At startup, retained reads can return while the first complete discovery joins
+eligible project watchers. Watcher startup remains asynchronous after listen.
+The wait is finite and ends on app shutdown. Only an exact root epoch captured
+before enumeration certifies coverage. An unavailable watcher leaves ordinary
+discovery and subsequent repair intact. A changed epoch also repairs catalog
+membership when a forced project refresh is the first to notice the gap.
 
 `ProjectDiscoveryFacts` owns ordinary known Claude/Codex file modifications:
 indexed catalog location/version evidence, bounded native metadata and stable
@@ -615,7 +630,13 @@ scan own their paths, so a completed snapshot cannot overwrite newer state.
 Focused session targets in the same directory share one native watch while
 retaining per-target polling and trailing validation. Removing the final target
 closes that native watch, and an asynchronous file-resolution result arriving
-after the final unsubscribe must not recreate it. Stored Claude/Codex/OpenCode/Pi
+after the final unsubscribe must not recreate it. On macOS, focused-only
+directories use one worker for native attachment and teardown. The final
+lease immediately stops delivery; native registration holds its budget slot
+until close is confirmed. An attachment-ready hint rechecks live target files,
+and viewer polling covers delayed or failed attachment. Synchronous directory
+consumers retain their attach-before-read guarantee when sharing the same path.
+The idle sweep retires the empty, unreferenced worker. Stored Claude/Codex/OpenCode/Pi
 identities resolve the exact native root/id before legacy watch discovery;
 unbound or missing bound sources do not probe same-string ambient files.
 Subscription/event ids and effective project remain public YA facts, while
@@ -850,10 +871,8 @@ clock advances on any bus event not proven unable to change a rendered row.
 The conditional read only helps a client that already holds a generation, so
 the collection walk is also single-flighted by `(query, generation)` through
 `SourceVersionedSingleFlight`. That covers the cold herd — twenty tabs
-reconnecting at once, none holding a token — and it is what keeps the ungated
-fallback a performance floor rather than a penalty: a client without
-`progressive-session-catalog` cannot send a token, so its repeat reads land on
-the retained walk instead of running their own.
+reconnecting at once, none holding a token. Older clients that send no token
+also share the retained walk.
 
 `GET /api/inbox` shares that clock for its own walk, which is the same
 enumeration over every project. It has no conditional read — that would need
@@ -1047,8 +1066,9 @@ relocated session visibly grouped under its former project.
   rescans produce at most one trailing pass, and a stop during a scan publishes
   neither events nor completed-scan metrics.
 - Two focused sessions stored in one directory own one native directory watch;
-  removing both subscriptions closes it, including when file resolution
-  completes after the final unsubscribe.
+  removing both subscriptions ends delivery immediately. On macOS the worker
+  confirms native close before the slot is reusable. Resolution after the final
+  unsubscribe cannot reattach a watch.
 - A late computation for an obsolete source version cannot overwrite a newer
   row or mark the newer generation fresh.
 - Moving an active session from project A to B updates its sidebar project
@@ -1107,8 +1127,11 @@ Only changed rows/deletions advance a generation, in one transaction with the
 row count. A failed scan/write keeps the prior generation. Existing source
 version guards reject stale optional enrichment. New Claude files may join a
 store only when its direct-file rows agree on one canonical project; ambiguous,
-empty or unrecognized stores conservatively rediscover. Unknown Codex/Gemini
-files retain discovery until their membership can be established safely.
+empty or unrecognized stores conservatively rediscover. A new plain Codex
+rollout can join an existing Codex project when its canonical root, header,
+thread key, reader location and visible project election agree. Its date
+directory supplies no project identity. Replacement, competing rollouts and
+uncertain membership retain discovery. [Qualification](../docs/research/190-mixed-provider-navigation-audit.md#bounded-acceptance-of-a-new-codex-rollout)
 
 Known changed files do not read/yield unchanged native rows. The optional Codex
 question pass inspects changed rows; unarchiving explicitly reconsiders that

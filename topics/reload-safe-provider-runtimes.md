@@ -509,12 +509,13 @@ failed cleanup retains its registry/descriptor state. Original process groups
 remain cleanable after their leader exits because Unix retains the group ID
 while its descendants belong to it. Idle hosts add no identity polling loop.
 
-The default Mac directory is `/tmp/yep-anywhere-<uid>/provider-host`, avoiding
-macOS's long per-user temporary-directory names. An explicit
-`YEP_PROVIDER_HOST_RUNTIME_DIR` is authoritative. Control and worker socket
-paths exceeding 103 UTF-8 bytes fail with a short-directory instruction; they
-are never truncated or replaced with TCP. Private directory/file permissions,
-tokens, source fingerprints and exclusive launch reservations still apply.
+The [provider host directory](provider-host-api.md#current-topology-and-protocols)
+is shared by the wrapper, standalone host and local tools across profiles.
+The home default keeps live discovery files out of the system temp directory.
+Linux also protects the descriptor, token and locks in its XDG runtime
+directory from age-based cleanup. Set `YEP_PROVIDER_HOST_RUNTIME_DIR` to a
+short private directory on a local filesystem if the home is shared or a
+socket path exceeds the platform limit (103 UTF-8 bytes on macOS, 107 on Linux).
 
 A wrapper-owned host survives API reload and wrapper HUP. Terminal INT/TERM
 or wrapper IPC loss shuts it down. A separately foreground-owned host survives

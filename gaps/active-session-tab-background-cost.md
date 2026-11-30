@@ -138,12 +138,10 @@ removed work, not as a measured speedup.
 - **The stall recorder** costs most of the idle CPU and stalls the loop
   about 100 ms every 30 seconds:
   [gap](stall-recorder-idle-cost-and-rotation-stall.md).
-- **Every Codex write refetches its project.** Codex project activity is
-  the rollout's mtime, so each write advances `lastActivity`, commits it,
-  emits `projects-changed`, and the open tab's `useProject` requests
-  `GET /api/projects/:id` (120 requests in 120 writes; none for Claude,
-  whose activity is the project directory's mtime). About 2.6 ms of server
-  time per write plus the request.
+- **Resolved 2026-11-26.** The open session uses the project row already
+  supplied to its picker. The [cross-project streaming comparison](#codex-project-detail-during-streaming--2026-11-26)
+  verifies activity, renames and zero duplicate detail GETs. The original
+  survey observed 120 detail GETs across 120 Codex appends.
 - **Project names are recomputed for every project on every list read**
   (about 2.3 ms per write) because nothing signals that a chosen name
   changed. A revision counter on `ProjectMetadataService` would let the
@@ -156,6 +154,118 @@ removed work, not as a measured speedup.
 - **In the tab**, `getBoundingClientRect` forces layout for 2.4 ms per
   write from several callers, one of them `measurePromptBlockSize`; the rest
   of the 36 to 38 ms is React reconciliation, as before.
+
+## Project card counts with saved creations — 2026-11-26
+
+The synthetic survey above omitted YA-owned creations. A production project
+card request with any saved creation used to read the entire published native
+catalog, resolve its identities, fetch metadata once per native row, and read
+the creation list twice. Both the retained project list and individual project
+route did this on every refresh. The retained Inbox query itself was bounded.
+
+Project cards now consume grouped membership from the retained SQL query.
+An isolated comparison used the repository's Codex rollout generator, ten
+projects with one saved creation each, and fresh temporary profiles for each
+population. After discovery and Inbox warmed, each run interleaved ten
+retained project-list reads with twenty single-project reads. Every response
+was checked against the fixture's expected project and provider counts.
+
+| Generated rollouts | Count per project | Catalog rows fetched before | Catalog rows fetched after |
+|---:|---:|---:|---:|
+| 50 | 6 | 1,500 | 0 |
+| 500 | 51 | 15,000 | 0 |
+| 2,000 | 201 | 60,000 | 0 |
+| 8,370 | 838 | unmeasured | 0 |
+
+Each baseline run enumerated saved creations 60 times. All four updated
+runs made zero request-scoped creation enumerations and zero session metadata
+lookups. Additional runs at 0, 3, and 17 rollouts verified saved-only
+projects, the empty catalog's home card, and uneven distribution, with the
+same zero work counts. In one run the 0- and 3-rollout profiles still took
+25 ms and 15 ms at p95. When a detail lookup misses the scanner's project
+snapshot, `getOrCreateProject` probes the directory and provider scanners.
+The time attributable to those probes has not been measured separately.
+The route and query regressions cover saved/bound/native overlap,
+moves, deletion, checkpoint restore and unrelated history growth.
+Unknown-file discovery remains a separate consumer. These work counts cover
+warm project requests. Repeat the generated profile scenario from the repository
+root with the desired rollout populations:
+
+```sh
+node scripts/run-with-safe-home.js --temporary-home tsx --conditions=source scripts/perf-repro/project-card-counts.mjs 50 500 2000 8370
+```
+
+The runner checks both project routes, reports request-scoped work and timings,
+and removes its temporary profile and provider history after each run.
+
+
+## Session header issue reads during Inbox navigation — 2026-11-26
+
+Each cell used a new profile with ten Claude sessions and a separate project
+of generated Codex rollouts. Chromium clicked each session in Inbox, checked
+its latest answer in the viewport, returned to Inbox and let the last header
+recheck for 18 seconds. With Issues enabled each header had to show the
+newly discovered reference from its own transcript. The image fixture added
+four inline PNGs (1,163,340 decoded bytes) after a short first record.
+
+| Unrelated rollouts | Issues | Content | Browser API requests | Badge requests | Catalog rows for badge | First open ms | Median of ten opens ms |
+|---:|---|---|---:|---:|---:|---:|---:|
+| 50 | on | text | 244 | 23 | 13 | 848 | 320.5 |
+| 50 | on | images | 245 | 23 | 13 | 1,327 | 323 |
+| 50 | off | text | 184 | 0 | 0 | 1,327 | 314 |
+| 50 | off | images | 181 | 0 | 0 | 818 | 318.5 |
+| 8,370 | on | text | 251 | 23 | 13 | 1,335 | 317.5 |
+| 8,370 | on | images | 251 | 23 | 13 | 1,328 | 322 |
+| 8,370 | off | text | 186 | 0 | 0 | 3,358 | 321.5 |
+| 8,370 | off | images | 192 | 0 | 0 | 2,837 | 314 |
+
+Every enabled run made ten key-ordered requests and thirteen mention-ordered
+requests. Each mention-ordered request fetched the one matching catalog row.
+There were zero request-scoped full reads. The prior handler projected every
+row for each mention-ordered request. All 80 opens displayed the latest
+answer. Times include browser-driver action and viewport checks on shared
+macOS hardware; the slower first opens occurred even with Issues disabled.
+Total API requests include the whole browser, including activity during
+indexing and dwell. Only badge work is attributed to the badge.
+
+The [isolated runner](../scripts/perf-repro/issue-navigation.mjs) documents
+the build and invocation. A [separate Claude discovery gap](claude-discovery-large-first-record.md)
+covers an image-heavy first record before any short cwd-bearing record.
+
+## Codex project detail during streaming — 2026-11-26
+
+An isolated browser opened a Codex session in one project from Inbox, went
+back to Inbox, switched to another project and typed while twelve native
+appends arrived at 1.05-second intervals. The old and updated client bundles
+used the same source server and fresh profiles.
+
+| Browser requests | Previous client | Updated client |
+|---|---:|---:|
+| Detail GETs on the cross-project open | 1 | 0 |
+| Detail GETs during twelve appends | 8 | 0 |
+| Project list GETs during twelve appends | 8 | 5 |
+
+The localhost list still refreshes on activity events. Its debounce and
+watcher timing affect counts. A deterministic two-subscriber check verifies
+one shared list request per refresh and zero extra detail requests while the
+list covers the selected project. Both browser runs rendered the final native
+message and a project rename. The updated browser observed six distinct
+activity times, retained focus and all 26 typed prefixes, with a 16.8 ms
+maximum keydown-to-second-animation-frame interval. A second pair using the
+navigation assertions saw five list GETs on each build and five versus zero
+detail GETs during streaming. It again saw one versus zero on navigation.
+All 26 updated-client prefixes passed, peaking at 13.6 ms.
+
+The session falls back to project detail for an absent row, incomplete
+membership or a failed list fetch, including failure observed by another
+subscriber. Reconnect uses the existing collection or detail owner. Warm
+navigation covered by the list skips the direct route's speculative Git
+author-palette warm-up. The first blame request loads the palette on demand.
+[Browser reproduction](../scripts/perf-repro/codex-project-detail.mjs)
+
+## Mixed-provider Inbox navigation — 2026-11-27
+
+The [mixed-profile audit](../docs/research/190-mixed-provider-navigation-audit.md) reproduces a complete access-catalog rebuild for the next session draft after each unrelated Codex append. The access resolver now reads one native row after each of the three unrelated appends in the same 8,380-row browser case, down from 8,380 each. The audit also measures the empty review Inbox, symlink-dependent Codex header reads, retained recents and sandbox metadata hydration, with stable-generation and physical-path controls.
 
 ## Transcript fact follow-up — 2026-11-12
 
@@ -352,3 +462,13 @@ Safe derived query checkpoints avoid cold JS reconstruction when canonical state
 has not changed. See [catalog evidence](../docs/research/190-catalog-sql-ownership.md).
 Unrecognized new files still rediscover; full SQL restore, project aggregation,
 remaining complete consumers and the long-transcript/client costs remain open.
+
+The [macOS native close replay](../docs/research/190-mixed-provider-navigation-audit.md#a-native-directory-watcher-blocks-session-switching-on-macos)
+identifies synchronous final directory-watch teardown during ordinary session switches.
+In the warm 60-session control, keeping just the two active directory watches alive
+removed 16 native closes and reduced the maximum loop delay from 2,020 to 19 ms.
+The session subscriptions and latest-answer checks ran in both cells. The
+[off-thread fix](../docs/research/190-mixed-provider-navigation-audit.md#focused-watch-teardown-fix)
+now closes the handles on a bounded worker. Both unpinned profiles reached a
+13 ms warm-loop maximum, verified the latest visible answer and retired every
+registration. The separate new-Codex-file discovery cost remains open.

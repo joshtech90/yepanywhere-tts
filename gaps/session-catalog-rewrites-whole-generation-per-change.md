@@ -20,9 +20,7 @@ they do not certify all plan 190 targets. See
 
 Still open:
 
-- New Codex/Gemini files and Claude files in empty or ambiguous stores still
-  require discovery to establish membership. Classify a single new file from
-  verified native facts before removing that conservative fallback.
+- New Gemini files, Codex rollouts without proven membership, and Claude files in empty or ambiguous stores still require discovery. An ordinary new Codex rollout in an already cataloged Codex project now uses indexed point reads. Moves, competing thread files, subagents and the first Codex session in a project retain full discovery. The [mixed-provider replay](../docs/research/190-mixed-provider-navigation-audit.md#bounded-acceptance-of-a-new-codex-rollout) verifies the cross-project case and the independent indexless observer cost.
 - First-ever/invalidated list projection builds remain population-sized.
   SQL checkpoint import/index construction is also population-sized, although
   it avoids cold JavaScript catalog/metadata hydration. A canonical mutation
@@ -35,7 +33,9 @@ Still open:
   roots retain TTL reconciliation. Complete consumer/discovery reads explicitly
   materialize the requested corpus.
   Migrate consumers by their access pattern; moving a walk to SQL alone does
-  not make it bounded.
+  not make it bounded. The warm v0 list, miss and conversation source paths
+  now use indexed access. Session content search and other population
+  readers still request the corpus.
 - Bounded session/Inbox and project/ProjectQueue clients now receive shared
   authoritative query changes behind separate capabilities. Complete search,
   oversized views and transcript rendering retain their existing read paths;

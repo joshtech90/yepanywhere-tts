@@ -5,6 +5,7 @@ import { ClearloopRemainingBadge } from "./ClearloopRemainingBadge";
 import { ClientLogRecordingBadge } from "./ClientLogRecordingBadge";
 import { GoalFlag } from "./GoalNotice";
 import { HostIdentityMarker } from "./HostIdentityMarker";
+import type { SessionModelPanelTab } from "./ModelSwitchModal";
 import { ProjectAppIcon } from "./ProjectAppIcon";
 import { ProviderBadge } from "./ProviderBadge";
 import { ProviderChildSessionControl } from "./ProviderChildSessionControl";
@@ -22,11 +23,7 @@ import { SessionAppAction } from "./SessionRightPane";
 import { Badge } from "./ui/Badge";
 import { ButtonBase, IconButton } from "./ui/Button";
 import { Menu, MenuGroup, MenuItem } from "./ui/Menu";
-import {
-  SERVER_CAPABILITIES,
-  SIDEBAR_SESSION_RESUME_CAPABILITY,
-  serverHasCapability,
-} from "@yep-anywhere/shared";
+import { SERVER_CAPABILITIES, serverHasCapability } from "@yep-anywhere/shared";
 import { Link } from "react-router-dom";
 import type { DraftControls } from "../hooks/useDraftPersistence";
 import type { useGeneratedTitleEnabled } from "../hooks/useGeneratedTitleEnabled";
@@ -200,9 +197,7 @@ export interface SessionHeaderProps {
   saveTitleValue: ReturnType<typeof useSessionTitleEditing>["saveTitleValue"];
   session: ReturnType<typeof useSession>["session"];
   sessionId: string;
-  setModelPanelInitialTab: Dispatch<
-    SetStateAction<"model" | "account" | "info">
-  >;
+  setModelPanelInitialTab: Dispatch<SetStateAction<SessionModelPanelTab>>;
   setProjectAppFull: Dispatch<SetStateAction<boolean>>;
   setProjectAppOpen: Dispatch<SetStateAction<boolean>>;
   setProjectAppOpenedBy: Dispatch<SetStateAction<"session" | "user">>;
@@ -1001,14 +996,7 @@ export function SessionHeader({
               }
               compactDisabled={manualCompactBlocked}
               onTerminate={handleTerminate}
-              onRestartProvider={
-                serverHasCapability(
-                  versionInfo,
-                  SIDEBAR_SESSION_RESUME_CAPABILITY,
-                )
-                  ? handleRestartProvider
-                  : undefined
-              }
+              onRestartProvider={handleRestartProvider}
               onReload={() => window.location.reload()}
               onShare={publicShareActionAvailable ? handleShare : undefined}
               triggerClassName={sessionHeaderStyles.menuTrigger}

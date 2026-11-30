@@ -26,7 +26,7 @@ TEMP storage is unchanged (file-backed defaults in the checked Node 25/Bun 1.3.1
 builds). A derived durable checkpoint can restore the working tables; it has
 no authority over canonical facts.
 
-A WeakMap shares the owner across lists, Inbox and tabs. Replacing dependencies
+Lists, Inbox, project cards and retained recents share the same owner across tabs. Replacing dependencies
 retires it. Collection abort removes subscriptions, finalizes its bounded
 8-statement LRU and drops its tables. Reads serialize through one promise
 chain; a failed partial synchronization forces a full replacement next time.
@@ -60,7 +60,7 @@ them through triggers in the row-update transaction.
   completeness false until resolved or removed. This adds no per-session timer
   or process-lifetime diagnostic map. Catalogue warnings do not stop All Sessions
   pagination through the remaining healthy rows.
-  Checkpoint format 3 records this derived source meaning. Older checkpoints
+  Checkpoint format 3 introduced this derived source meaning. Older checkpoints
   rebuild once; an older server also rejects the newer format rather than
   treating a withheld source as a definite missing session after rollback.
 
@@ -80,6 +80,46 @@ Checkpoints from before this attention rule rebuild from canonical facts.
 Active and queued selections use separate bounded queries before merging. Archive expiry visits indexed rows crossing the cutoff, in chunks without decoding response JSON, including
 clock reversal or disabling automatic archive; explicit metadata wins.
 Recaps advance display time, never provider unread time.
+
+### Recent visits on New Session
+
+The settings bootstrap and subsequent retained recents requests resolve the
+saved visits in newest-first order. A visit needs exactly one public source
+matching its saved or current working project. Archived sessions can resolve.
+Missing and ambiguous visits remain in visit history. Current project names,
+working projects and provider overrides apply on each read. A source with an
+unknown title omits it, while a known null title remains null. Project grants
+and personal visibility apply to both the visits and their enriched entries.
+
+Once the shared index is current, a stable read selects sources by the saved
+public IDs. An empty visit list needs only catalog status. Changed or unstable
+identities synchronize through the ordinary query owner. An identity conflict
+anywhere in the catalog still marks the response incomplete, including for an
+empty list. Limited principals receive the completeness flag without error
+details. Checkpoint format 5 keeps the source display title alongside its
+identity and project so a concurrent publication cannot mix generations.
+A missing or outdated checkpoint can require one shared build on the first
+collection request, including when New Session opens first.
+
+### Project card counts
+
+The same query owner serves the project selector, project list and individual
+project cards. A saved creation can precede its transcript or outlive its
+publication. Each project counts their union by public ID, including archived
+sessions, and retains creation activity separately from native activity.
+An identity move updates both affected projects. Deleted creations contribute
+no member and still identify a project whose published counts govern the card.
+Detached and hidden projects retain the route's existing visibility rules.
+
+Checkpoint format 4 includes the native provider and compact membership facts.
+A valid restart restores the facts and derives grouped totals. Older checkpoints
+rebuild once. Repeated reads of stable, resolved identities fetch totals by
+project and provider. They do not enumerate creation records, load session
+metadata, or request provider discovery. Withheld and unstable identities
+retain the query owner's ordinary revalidation rule. A profile without creation
+records uses scanner counts immediately. If the count index is unavailable,
+cards use readable saved creation facts until the shared index recovers.
+Native membership is unknown for managed projects during this fallback.
 
 ## Bounded navigation enrichment
 
@@ -143,7 +183,14 @@ not close restart, all-consumer memory or transcript-rendering targets.
 ## Sidebar snapshots
 
 `GET /api/sessions/sidebar` returns bounded recent, starred and categorized
-windows from the same retained SQL owner. Each limit defaults to 50 and accepts
+windows from the same retained SQL owner. The categorized window, like
+`GET /api/sessions?categorized=true`, holds every session a named sidebar
+section lists: one with a sidebar category, an `apiClient`, or a limited-user
+creator. It is how a section lists sessions older than the loaded recent page.
+Servers before 2026-11-25 select only sessions with a category; a client
+against one shows creator sections from the recent pages alone. The retained
+query checkpoint carries the selection rule in its signature, so a checkpoint
+saved under an older rule is rebuilt rather than reused. Each limit defaults to 50 and accepts
 integers 1–500. One synchronization precedes all three canonical selections;
 project grants and archive filters apply before limits. Rows are hydrated only
 after selection in batches of at most 256 and deduplicated across windows.
@@ -230,6 +277,21 @@ Optional substring search scans normalized SQL text. To preserve existing
 timestamp, sorts those keys in JavaScript and hydrates only the selected page.
 A large equal-timestamp group therefore still costs proportional key work.
 Legacy unstable identity revalidation is another explicit bound exception.
+
+### HTTP v0 session pages
+
+The same owner checkpoints compact v0 ordering and access keys. It retains
+the last eligible native source per public ID in catalog order, and withholds
+cross-project collisions before applying the working-project overlay. The
+browser collection retains its own source precedence and effective timestamp.
+V0 merges live owners with the bounded SQL page selection, applies project
+grants, creator visibility and hidden-project policy before the offset, and
+hydrates selected native summaries by key. Path grants resolve against the
+project set. Binary SQL ordering selects the window, then boundary timestamp
+groups restore the existing locale-sensitive ID order. An offset can still
+cost index traversal. The same source token and indexed identity conflict
+status decide whether a miss represents absence. Checkpoint format 6 adds
+these derived keys and rebuilds an earlier format once.
 Do not claim that every possible query or restart is proportional to page size.
 
 [Plan190](../docs/tactical/190-active-session-cost-at-scale.md) and

@@ -353,6 +353,8 @@ While a lease exists, an unexpected disconnect gets three bounded retries
 after 250 ms, 1 second, and 3 seconds. The manager has no recurring retry or
 heartbeat of its own. A new explicit request after a terminal failure may
 start a new bounded cycle; no work restarts after the final lease is gone.
+A lease owner may instead ask an exhausted connection for a single attempt
+with no retries; it ends in the same recoverable failure or a connection.
 
 Routes are tried in deterministic order: the last successful/preferred route,
 then remaining direct routes, then remaining legacy relay routes. Every
@@ -387,7 +389,7 @@ the normalized lowercase username as both relay target and SRP identity. The
 username also becomes the local profile's display label; onboarding does not
 ask for a second name.
 
-An advanced disclosure permits an explicit custom relay WebSocket URL or an
+Connection options permits an explicit custom relay WebSocket URL or an
 exact direct WebSocket URL. Explicitly entered endpoints remain authoritative:
 onboarding does not probe or silently replace them. This default affects only
 new pairings and does not change any saved profile's route or preferred-route
@@ -396,7 +398,16 @@ cleared from Compose state on submission, and never placed in saved instance
 state, a ViewModel field, DataStore, or the web bridge. A profile is persisted
 only after the authenticated server proof succeeds.
 
-Native management selects, adds, reauthenticates and removes saved profiles.
+Native management lists saved hosts by route and tab count, and highlights a
+revoked device or required sign-in. Host details show the saved address and
+connection state and own reauthentication, notifications and removal. A
+failed Add host attempt stays on the form, retaining the server name and
+route while clearing the password. The host added by successful pairing
+opens Projects in a tab after the existing notification offer. If the tab
+limit is already reached, the host is saved and its details open instead.
+The bundled web recovery flow opens the affected host’s sign-in details.
+Back goes to Hosts so another saved host remains reachable during recovery.
+The web view does not interrupt an open native sheet or management screen.
 Removing a registered device first attempts server revocation and then local
 credential/key deletion; an explicit Forget anyway confirmation handles an
 unreachable server. A rejected or expired resume keeps the non-secret profile
@@ -405,8 +416,9 @@ app, with all ordinary session/settings actions using the borrowed native source
 
 Native management does not acquire summary/activity leases. The bundled
 WebView's document capability outlives its foreground transport lease:
-backgrounding and host management release transport demand, and foregrounding
-reacquires it without replacing the document. Document navigation/destruction
+backgrounding and the full Hosts, host details and Add host screens release
+transport demand, and returning to the tab reacquires it without replacing
+the document. Tabs and host picker sheets keep the selected page active. Document navigation/destruction
 retires both. Final-owner release stops the socket and retry work. This does
 not start or emulate the separately reviewed foreground activity service.
 
@@ -680,13 +692,22 @@ Persistent tab records contain identity, profile and route paths; they exclude
 credential-bearing queries/fragments and credentials. Forgotten profiles lose
 their tabs.
 
-A permanent 48dp native toolbar below system/cutout insets shows the host, a
-one-tap tab-count picker, and New tab. Picker rows show host, page, selection and
-close controls. Merely opening or dismissing the picker preserves the WebView.
-New tab chooses a saved host directly or opens native pairing. Ordinary host
-selection reuses an existing tab; explicit new tabs may share a profile while
-retaining independent navigation. The toolbar is an explicitly approved
-2026-10-04 default-visible mobile affordance.
+A permanent native toolbar below system/cutout insets shows the current
+host and the number of open tabs. The tab count opens a sheet with page-first
+rows, host labels, the current tab indicator and individual close actions.
+Closing a tab keeps the sheet open. Closing the final tab opens Hosts.
+The primary action opens Projects in a new tab on the current host. The
+secondary action opens a picker of other saved hosts with a direct Add host
+action. Cancelling Add host returns to the picker or Hosts that launched it.
+
+The host name opens Switch host. Choosing a host resumes the last selected
+tab on that host, or opens Projects if it has no tabs. If the last selected
+tab has closed, switching reuses another existing tab when available.
+Tab records retain the most recent selection per host across process loss
+and accept older records without that selection. Manage hosts opens the
+full Hosts screen. Opening or dismissing either picker preserves the
+selected document and its source lease. The toolbar is an explicitly
+approved default-visible mobile affordance.
 
 Only the selected tab retains a live WebView. Switching away saves in-memory
 navigation history and destroys that tab's document and transport lease; switching
@@ -712,9 +733,12 @@ The first successful activity subscription revalidates reads from cold entry.
 
 Android native reconnect retains lease owners and subscription intents, joins
 an existing acquisition/retry, and can replace a stale transport after network
-restoration. The WebView requests a new bounded native cycle on visible demand,
-network restoration or a visible 60-second backstop after exhaustion. There is
-no hidden retry timer. Android explicitly marks exhausted network failures as
+restoration. After exhaustion the WebView requests a new bounded native cycle
+on visible demand or network restoration, and a single native attempt on its
+visible timed backstop. That backstop waits 5, 10 and 15 seconds after
+successive failures, 30 seconds for the next five, and 60 seconds from then on
+([one exhausted-recovery scheduler](source-transport.md#one-exhausted-recovery-scheduler)).
+There is no hidden retry timer. Android explicitly marks exhausted network failures as
 recoverable; callers continue to see `reconnecting`, not terminal disconnect.
 Android manager state events include `recoverable`: on `FAILED`, true denotes
 network exhaustion and false denotes terminal failure. Its presence advertises
@@ -724,12 +748,17 @@ within its existing bound. Legacy native hosts without this field retain their
 existing mapping. An Android default-network-available callback joins the same WebView recovery
 scheduler as visibility, activity and online signals; it creates no second
 retry timer and does nothing for hidden or suspended documents. Service
-restoration without a network event can still wait for the 60-second backstop.
+restoration without a network event waits for the next backstop: at most 30
+seconds in the first three minutes of an outage, and 60 seconds after that.
 Authentication rejection/revocation, failed message/proof verification and a
 broken local bridge do not enter that recovery loop. Verification failure does
 not itself request sign-in. Native route fallback still tries another saved
 route, but an unverified response cannot become mere retry exhaustion when no
-route authenticates. These changes retain the existing owner identity,
+route authenticates. A relay's `server_offline` reply is not such a response:
+the host is registered but away from its relay, as it is for some seconds after
+a relay or server restart, so native retries it and reports exhaustion as
+recoverable, as the browser does. `unknown_username` stays terminal. These
+changes retain the existing owner identity,
 credentials and server authority; no new principal or grant is introduced.
 Recovery updates the mounted page without a document reload.
 For a retained session or Inbox view, recovery catches up messages and session

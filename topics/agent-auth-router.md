@@ -312,6 +312,100 @@ configuration files. Routed Claude spawn diagnostics omit arguments and stderr
 because SDK flag settings can contain the inference token. Control responses,
 REST payloads and public runtime metadata do not include tokens.
 
+### Binding transport (2026-11-25)
+
+A routed Claude or Codex launch takes its inference route from the binding,
+not from the provider name. AAR advertises `binding-transport-v1` and puts a
+`transport` on its prepare and commit responses
+([AAR control protocol](https://github.com/kzahel/agent-auth-router/blob/main/docs/control.md#binding-transport)).
+YA resolves the described paths against the validated inference origin and
+hands the native adapter a base URL, the usable auth methods and, when
+described, Codex's model catalog URL. The adapter still authors every
+executable, argument, environment value and header itself.
+
+- **What decides the launch.** The base URL and the catalog URL come from the
+  description. Codex gets a catalog URL only when one is described. Claude
+  uses the dedicated gateway header only when that binding lists
+  `aar-gateway-header`, the session opted in to connectors and a claude.ai
+  login exists. Discovery before a binding exists still reads the
+  `gateway-token-header-v1` capability.
+- **What YA refuses.** With `binding-transport-v1`, a prepare or commit
+  response must name this session's binding, router, account and provider, and
+  a commit response must report the binding committed. A described path must
+  be a plain absolute route whose first segment is the binding's provider, and
+  a catalog must lie below the base route. A hosted router sends only those
+  provider paths to inference, so this keeps a native request and its token
+  off the router's control API and dashboard and off another provider's
+  route. Any failure of these checks ends the launch with "The router returned
+  an invalid binding or inference transport". A transport kind YA does not
+  know, or one without `bearer`, ends it with "Update Yep Anywhere": the
+  router is the newer side. Unrecognized extra auth methods are ignored.
+- **When it is checked.** YA checks the prepared response before committing,
+  so an unusable fresh reservation is cancelled without taking its turn in the
+  pool, then checks the committed response it launches from and cancels a
+  fresh binding that fails there. A resumed session keeps its pin through
+  either refusal and launches again once the response is usable. An account
+  switch makes both checks before it installs the new pin, so a refusal
+  leaves the running process and its pin in place and cancels the
+  replacement. No refusal falls back to the direct login.
+- **Older routers.** For a router without `binding-transport-v1`, YA
+  synthesizes the description that router implies: `/<provider>` as the base,
+  the gateway header when `gateway-token-header-v1` is advertised, and Codex's
+  `/codex/models` catalog when `service-tiers-v1` is advertised. Routed
+  sessions therefore launch and resume in either upgrade order. This shim is
+  temporary; [its gap](../gaps/aar-legacy-transport-shim.md) holds the removal
+  condition, after which such a router gets an "Update AAR" launch error.
+- **Antigravity.** Its binding describes `/antigravity` with `bearer`, and
+  YA checks it like the others. `bearer` says how a request to the route
+  presents the token; `agy` itself may not hold the token, so its adapter
+  fronts the checked route with the
+  [loopback proxy](#antigravity-per-session-routing-2026-11-23). When an
+  Antigravity reply that otherwise checks out carries no `transport`, YA
+  assumes `/antigravity`, as it does for an older router. Unreleased AAR
+  commits `d5623a7` to `a1e96cc` advertise the capability and send such
+  replies. That allowance goes with the shim.
+
+AAR's [cross-repository suite](https://github.com/kzahel/agent-auth-router/tree/main/integration/yepanywhere)
+runs YA `9793c4832` against the describing router (AAR `d270e9c`) over the
+local control socket (2026-11-25). A session started while a relay hides the capability
+resumes on its pin through a described route YA could not have assembled.
+Both refusals start no provider and leave the router's binding cancelled. A
+resume whose commit reply is lost keeps its pin. One routed Antigravity
+session completes a turn through the loopback proxy on a described route,
+and a call outside AAR's registered routes passes the proxy and is refused
+by AAR. A [live run](../docs/tactical/198-aar-binding-transport.md#live-antigravity-run-2026-11-25)
+with the real `agy` and a personal subscription completed text and tool
+turns and a resume on 2026-11-25. The hosted origin is exercised
+only by each repository's own tests, and no released AAR carries the
+capability yet. A new session whose first commit reply is lost
+[leaves a committed binding behind](../gaps/new-routed-session-lost-commit-reply-orphans-binding.md).
+
+[Plan 198](../docs/tactical/198-aar-binding-transport.md) covers the remaining
+work: hosted and official-executable qualification and an AAR release.
+
+Antigravity routing is off in AAR until its owner turns it on in AAR
+Settings (AAR `819f342`, 2026-11-25). While it is off, selection lists no
+Antigravity account or pool, and YA names the refusal on launch and resume:
+"Antigravity routing is turned off in AAR…" (`routerProviderDisabled`, YA
+`b01a2335a`). A refused resume keeps its existing pin. An older YA quotes AAR's text
+inside its generic rejection. New Session
+[gives no reason](../gaps/router-disabled-provider-has-no-picker-hint.md)
+for the missing router choice.
+
+Routed `agy` must read its login from the routed profile's file, which holds
+the stand-in. Left to itself `agy` prefers the operating system's credential
+store, which holds the user's own Google login and is shared by every
+profile. Routed launches therefore set `AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1`
+(`buildAntigravityRoutedLaunch`), and `SSH_CONNECTION` for releases that
+chose file storage only for an SSH session. Since 1.5.16 `agy` uses the
+login Keychain for an SSH session on macOS when it is unlocked, which broke
+routed sessions until the first variable was added
+([record](../docs/tactical/198-aar-binding-transport.md#agy-1517-and-the-macos-keychain-2026-11-25)).
+An `agy` that takes the Keychain login also deletes the stand-in file.
+`prepareAntigravityRoutedProfile` writes a new one only into a profile whose
+`settings.json` is still byte for byte what it wrote, and refuses any other
+profile that has settings and no stand-in.
+
 Routed Claude sets `ENABLE_TOOL_SEARCH=true`. Claude Code otherwise disables
 tool search for any non-Anthropic `ANTHROPIC_BASE_URL` and sends every tool
 definition in full. AAR forwards the request body and `anthropic-*` headers, and
@@ -345,7 +439,8 @@ is still the pin. They can be different accounts.
   Continuation refuses it like the other router fields.
 - **Launch.** The allocation records the choice, so resume, restart and
   copies keep it, and the binding shows it in Process Info. At each launch,
-  if AAR still advertises the capability and a claude.ai login exists, the
+  if the [binding's transport](#binding-transport-2026-11-25) lists
+  `aar-gateway-header` and a claude.ai login exists, the
   gateway token travels in `ANTHROPIC_CUSTOM_HEADERS` as `x-aar-gateway-token`
   (after any custom headers the launch environment already sets),
   `ANTHROPIC_AUTH_TOKEN` is empty and the flag settings omit
@@ -824,17 +919,43 @@ server-wide `CLOUD_CODE_URL` or `GEMINI_HOME` environment variables
   (`v1internal:retrieveUserQuotaSummary`). Older routers without
   `antigravity-control-v1` return no Antigravity pools on discovery and fail
   closed on routed Antigravity launches with an upgrade message.
-- **Session-scoped loopback bridge.** `agy acp` cannot send a custom auth header
+- **Session-scoped loopback proxy.** `agy acp` cannot send a custom auth header
   and sends its own bearer token to Cloud Code and Google UserInfo. For each
   routed Antigravity session, YA prepares a private profile under
   `<dataDir>/agent-auth-router/antigravity-home` (`0700` dir, `0600` placeholder
   `aar_local_*` marker — refusing any real Google OAuth credential), starts a
-  session-scoped loopback HTTP bridge on `127.0.0.1:0` holding only that
+  session-scoped loopback HTTP proxy on `127.0.0.1:0` holding only that
   session's AAR gateway token in memory, and launches `agy acp` with
   `--cloud_code_endpoint http://127.0.0.1:<port>` and `--gemini-dir <profileDir>`.
-  The bridge enforces `Host`, constant-time marker verification, the 7-RPC
-  `/v1internal:*` POST allowlist, and request/response header filtering, and
-  closes when `agy acp` exits or aborts.
+- **The proxy is provider-neutral (2026-11-25).**
+  `sdk/providers/router-loopback-proxy.ts` knows a local token, the binding
+  token and the checked route, and names no Google endpoint.
+  - *Who may use it.* Every request needs the local token, compared in
+    constant time, which keeps out a web page and any program that cannot
+    read the profile. It also needs the proxy's exact `Host`, which keeps out
+    a page that reaches loopback through DNS rebinding. Connections are
+    capped at 64, and one that sends no request headers is dropped within
+    about 20 s.
+  - *Where a request can go.* The target is resolved to a path below the
+    route on the checked origin, and a request that would land anywhere else
+    is refused. So are encoded dots and slashes in the path, and a base URL
+    with no route. Other encodings pass to AAR, whose exact route match
+    refuses them.
+  - *What is forwarded.* The proxy replaces the credential and drops every
+    header AAR reads one from (`authorization`, `x-api-key`, `x-aar-*`),
+    cookies, forwarding headers a hosted router's reverse proxy sets, and
+    hop-by-hop headers including those `Connection` names. It relays plain
+    HTTP exchanges with any other method and path: no CONNECT, no upgrade,
+    and never a body on a method that defines none, which Node would forward
+    without framing. AAR decides which paths and methods its `/antigravity`
+    route serves, and refuses the rest before checking the token.
+  - *What stays with `agy`.* The profile and launch flags are in the
+    Antigravity adapter (`antigravity-routed-profile.ts`,
+    `antigravity-launch.ts`). The proxy closes when `agy` exits, when its
+    startup or a turn fails, and on abort.
+  - *Known limit.* All routed sessions share one profile, so
+    [one local token opens every running session's proxy](../gaps/routed-antigravity-sessions-share-one-local-token.md)
+    to a process of the same OS user.
 - **Dual-store native history (Plan 195).** Direct sessions keep `~/.gemini` and
   routed sessions use `<dataDir>/agent-auth-router/antigravity-home`. YA's
   catalog, watcher and merged reader observe both stores independently so direct

@@ -13,6 +13,12 @@ import { assertClaudeCopyRoot } from "../../sessions/fork.js";
 import { resolveNativeSessionRef } from "../../sessions/SessionIdentityStore.js";
 import { routerModelSupportsThinking } from "@yep-anywhere/shared";
 import { claudeRouterEnvironment } from "./router-transport.js";
+import {
+  type ClaudeBootLaunch,
+  claudeRouterSettings,
+  claudeSessionToolOptions,
+  claudeSettingSources,
+} from "./claude-session-settings.js";
 import { startAgentSelfSession } from "./agent-self.js";
 import {
   type ChildProcess,
@@ -1003,27 +1009,15 @@ export class ClaudeProvider implements AgentProvider {
 
   /** Apply at every confined query, including resumes and helper forks. */
   private getSessionToolOptions(
-    model: string | undefined,
+    launch: ClaudeBootLaunch,
     sandbox: SessionSandboxRuntime | undefined,
-  ): Pick<
-    Options,
-    "settings" | "disallowedTools" | "strictMcpConfig" | "mcpServers"
-  > {
-    const settings = this.getSettings(model);
-    if (!sandbox) {
-      return { settings, ...this.getDisallowedToolOptions(model) };
-    }
-    return {
-      settings: {
-        ...settings,
-        disableClaudeAiConnectors: true,
-        allowedMcpServers: [],
-        deniedMcpServers: [{ serverUrl: "*" }],
-      },
-      strictMcpConfig: true,
-      mcpServers: {},
-      disallowedTools: [...(this.getDisallowedTools(model) ?? []), "mcp__*"],
-    };
+  ): ReturnType<typeof claudeSessionToolOptions> {
+    return claudeSessionToolOptions(
+      this.getSettings(launch.model),
+      this.getDisallowedTools(launch.model),
+      sandbox,
+      launch.bootInstructions,
+    );
   }
 
   /**
@@ -1062,12 +1056,12 @@ export class ClaudeProvider implements AgentProvider {
   }
 
   private getSessionSystemPrompt(
-    globalInstructions: string | undefined,
-    sandbox: SessionSandboxRuntime | undefined,
+    launch: ClaudeBootLaunch,
+    sandbox = launch.sessionSandbox,
   ): Options["systemPrompt"] {
     return claudeSessionSystemPrompt(
       this.getSystemPrompt.bind(this),
-      globalInstructions,
+      launch,
       sandbox,
     );
   }
@@ -1476,7 +1470,7 @@ export class ClaudeProvider implements AgentProvider {
           permissionMode: "default",
           pathToClaudeCodeExecutable: resolveLocalClaudeCodeExecutable(),
           env: summaryEnv,
-          ...this.getSessionToolOptions(request.model, request.sessionSandbox),
+          ...this.getSessionToolOptions(request, request.sessionSandbox),
           model: normalizeClaudeLaunchModel(request.model),
           resume: request.generatorSessionId,
           maxTurns: 1,
@@ -1587,6 +1581,7 @@ export class ClaudeProvider implements AgentProvider {
     thinking?: StartSessionOptions["thinking"];
     effort?: StartSessionOptions["effort"];
     globalInstructions?: string;
+    bootInstructions?: StartSessionOptions["bootInstructions"];
     executor?: string;
     pathToClaudeCodeExecutable?: string;
     env: Record<string, string | undefined>;
@@ -1636,11 +1631,8 @@ export class ClaudeProvider implements AgentProvider {
             interrupt: true,
           }),
           // Must match the session's own system prompt to reuse its cache.
-          systemPrompt: this.getSessionSystemPrompt(
-            options.globalInstructions,
-            options.sessionSandbox,
-          ),
-          settingSources: ["user", "project", "local"],
+          systemPrompt: this.getSessionSystemPrompt(options),
+          settingSources: claudeSettingSources(options.bootInstructions),
           includePartialMessages: false,
           persistSession: false,
           maxTurns: 1,
@@ -1650,7 +1642,7 @@ export class ClaudeProvider implements AgentProvider {
           effort: options.effort,
           pathToClaudeCodeExecutable: options.pathToClaudeCodeExecutable,
           env: options.env,
-          ...this.getSessionToolOptions(options.model, options.sessionSandbox),
+          ...this.getSessionToolOptions(options, options.sessionSandbox),
           spawnClaudeCodeProcess,
         },
       });
@@ -2080,11 +2072,8 @@ export class ClaudeProvider implements AgentProvider {
               ? "default"
               : (options.permissionMode ?? "default"),
           canUseTool,
-          systemPrompt: this.getSessionSystemPrompt(
-            options.globalInstructions,
-            sessionSandbox,
-          ),
-          settingSources: ["user", "project", "local"],
+          systemPrompt: this.getSessionSystemPrompt(options, sessionSandbox),
+          settingSources: claudeSettingSources(options.bootInstructions),
           includePartialMessages: true,
           title: providerSessionOptions.sdk.title,
           promptSuggestions: providerSessionOptions.sdk.promptSuggestions,
@@ -2097,20 +2086,15 @@ export class ClaudeProvider implements AgentProvider {
           pathToClaudeCodeExecutable,
           // Filter env to exclude npm_*, yep-anywhere specific, and other irrelevant vars
           env: claudeEnv,
-          ...this.getSessionToolOptions(options.model, sessionSandbox),
+          ...this.getSessionToolOptions(options, sessionSandbox),
           ...(options.routerLaunch
             ? {
-                settings: {
-                  ...this.getSettings(options.model),
-                  apiKeyHelper: "",
-                  ...(options.routerLaunch.claudeAiConnectors
-                    ? {}
-                    : { disableClaudeAiConnectors: true }),
-                  env: claudeRouterEnvironment(
-                    options.routerLaunch,
-                    claudeEnv.ANTHROPIC_CUSTOM_HEADERS,
-                  ),
-                },
+                settings: claudeRouterSettings(
+                  this.getSettings(options.model),
+                  options.routerLaunch,
+                  claudeEnv.ANTHROPIC_CUSTOM_HEADERS,
+                  options.bootInstructions,
+                ),
               }
             : {}),
           hooks: {
@@ -2250,6 +2234,7 @@ export class ClaudeProvider implements AgentProvider {
           thinking: options.thinking,
           effort: options.effort,
           globalInstructions: options.globalInstructions,
+          bootInstructions: options.bootInstructions,
           pathToClaudeCodeExecutable,
           env: claudeEnv,
           sessionSandbox,

@@ -1,9 +1,9 @@
 {
   "$comment": "Line budgets for production source files over the threshold fixed in scripts/check-source-file-budgets.mjs. Owned by topics/typescript-module-boundary-refactor.md#growth-guard. Lower with `pnpm source:budgets --record`; never raise without maintainer approval and a raise record.",
-  "updated": "2026-11-24",
+  "updated": "2026-11-26",
   "files": {
     "packages/client/src/api/client.ts": {
-      "maxLines": 1913
+      "maxLines": 1876
     },
     "packages/client/src/components/blocks/ToolCallRow.tsx": {
       "maxLines": 1693
@@ -31,7 +31,7 @@
       "maxLines": 2661
     },
     "packages/client/src/components/Sidebar.tsx": {
-      "maxLines": 1590
+      "maxLines": 1535
     },
     "packages/client/src/components/UserTurnNavigator.tsx": {
       "maxLines": 1562
@@ -43,7 +43,7 @@
       "maxLines": 1769
     },
     "packages/client/src/lib/clientSummaryState.ts": {
-      "maxLines": 2198
+      "maxLines": 2070
     },
     "packages/client/src/lib/connection/RelayProtocol.ts": {
       "maxLines": 1620
@@ -52,7 +52,7 @@
       "maxLines": 2095
     },
     "packages/client/src/lib/draftSyncStorage.ts": {
-      "maxLines": 1740
+      "maxLines": 1729
     },
     "packages/client/src/lib/speechProviders/YaServerProvider.ts": {
       "maxLines": 1940
@@ -61,13 +61,13 @@
       "maxLines": 1642
     },
     "packages/client/src/pages/SessionPage.tsx": {
-      "maxLines": 3600
+      "maxLines": 3599
     },
     "packages/client/src/pages/settings/AppearanceSettings.tsx": {
       "maxLines": 1807
     },
     "packages/server/src/app.ts": {
-      "maxLines": 4392
+      "maxLines": 4341
     },
     "packages/server/src/augments/safe-markdown.ts": {
       "maxLines": 1948
@@ -94,7 +94,7 @@
       "maxLines": 3066
     },
     "packages/server/src/sdk/providers/claude.ts": {
-      "maxLines": 2455
+      "maxLines": 2440
     },
     "packages/server/src/sdk/providers/codex-oss.ts": {
       "maxLines": 1579
@@ -109,7 +109,7 @@
       "maxLines": 1520
     },
     "packages/server/src/sdk/providers/provider-runtime-host.ts": {
-      "maxLines": 1985
+      "maxLines": 1966
     },
     "packages/server/src/server-main.ts": {
       "maxLines": 1744
@@ -136,10 +136,10 @@
       "maxLines": 6555
     },
     "packages/server/src/supervisor/Supervisor.ts": {
-      "maxLines": 6882
+      "maxLines": 6855
     },
     "packages/shared/src/index.ts": {
-      "maxLines": 1918,
+      "maxLines": 1906,
       "raise": {
         "from": 1721,
         "reason": "The export-star ban expands the package barrel's 16 star re-exports into 187 explicit names; the package's export surface is unchanged. Maintainer-approved 2026-11-06."

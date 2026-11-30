@@ -26,7 +26,6 @@ Those shapes grew at different times, so consumers choose transport by reaching
 into different globals:
 
 - `api.fetchJSON` checks `getGlobalConnection()` and otherwise uses fetch;
-- `useConnection` returns a global secure connection or `directConnection`;
 - `useSessionStream`, `useSessionWatchStream`, and `activityBus` choose between
   `getGlobalConnection()` and `getWebSocketConnection()`;
 - reconnect/backoff/readiness are exposed through the singleton
@@ -76,8 +75,6 @@ WebSocket remains visible as a channel in status/debug snapshots.
   handles same-origin `fetch`/`fetchBlob` and upload helpers. Its subscription
   methods throw because default localhost subscriptions use the local
   `WebSocketConnection` path.
-- [`useConnection`](../packages/client/src/hooks/useConnection.ts) returns a
-  global secure connection when present, otherwise `directConnection`.
 - [`api.fetchJSON`](../packages/client/src/api/client.ts) routes through the
   global secure connection when present, otherwise same-origin fetch.
 - **`SecureConnection` instances are replaced, not reused, across auth
@@ -409,13 +406,68 @@ principal, credential, grant or server protocol.
 A retained source remains `reconnecting` after its ten-attempt rapid retry
 budget is exhausted. Budget exhaustion is not an authentication verdict and
 must not discard the context's connection or status subscription. While visible,
-the exhausted source probes every 60–78 seconds (jittered); hidden exhausted
-sources have no scheduled reconnect probe. Returning to visibility, focus,
+the exhausted source probes every 60 seconds, without jitter; hidden exhausted
+sources have no scheduled reconnect probe. A bundled native source, whose own
+retries end after about four seconds, first probes 5, 10 and 15 seconds after
+successive failures and then every 30 seconds for five more, before settling
+at 60 seconds. Its attempts then fall within five seconds of the browser's
+from the third on. Returning to visibility, focus,
 network-online, or keyboard/pointer/history-navigation activity may request one
-immediate probe. Signals coalesce with an in-flight attempt and are rate-limited
-to one signal-triggered probe per five seconds. A signal is a recovery opportunity,
+immediate probe. Signals coalesce with an in-flight attempt, and probe starts
+of any origin are at least five seconds apart. A signal inside that cooldown
+keeps one attempt for the cooldown's end rather than being lost until the slow
+probe. A signal is a recovery opportunity,
 not proof of network reachability. Healthy connections retain wake ping/pong;
 ordinary exponential backoff is not reset by every focus or key event.
+
+### One exhausted-recovery scheduler
+
+`RecoveryScheduler` (`packages/client/src/lib/connection/RecoveryScheduler.ts`)
+is the single implementation of the paragraph above. An owner arms it when its
+own retries are exhausted and disarms it when it retries on its own, fails
+terminally or is disposed. Starting a probe disarms it; the owner re-arms
+when that attempt fails. Arming an armed scheduler does not postpone its slow
+probe. It tells the owner whether a probe is its own timed backstop or the
+answer to a signal; a probe that ends a signal's cooldown answers that signal,
+whichever timer starts it. It has three owners, which differ only in these
+inputs:
+
+| | Browser source (`ConnectionManager`) | Bundled app (`NativeSourceTransport`) | First acquisition (`useResumeRecovery`) |
+| --- | --- | --- | --- |
+| Exhausted when | ten rapid attempts have failed | native reports a recoverable failure | a resume attempt failed retryably |
+| Waits before a backstop | 60 s | 5 s, 10 s, 15 s, five of 30 s, then 60 s | 60 s |
+| A backstop probe is | one reconnect | one native attempt | one resume attempt |
+| A signal probe is | one reconnect | one bounded native retry cycle | one resume attempt |
+| Signals | visibility, focus, online, history, pointer, key | the same, plus native network-available and demand reads | visibility, focus, online, history |
+| Probe left unanswered | bounded by the connection's own timeouts | abandoned by the bridge after 30 s, then re-armed | bounded by the connection's own timeouts |
+
+All three end on the one `RECOVERY_POLICY` in that file: a 60-second slow
+probe and a five-second cooldown. Change a number there, not in an owner. The
+slow probe is deliberately not jittered: it is the only passive recovery left
+once an owner is exhausted, so jitter there only delays it, and browser sources
+that failed together were already spread by their jittered rapid backoff.
+First acquisition omits pointer and key signals because its screen shows action
+buttons that a retry would unmount before their click fires.
+
+`NATIVE_RECOVERY_POLICY` adds the bundled app's shorter first waits. The
+browser's own retries run for three minutes before it is exhausted; native's
+run for four seconds, so without the ramp an outage of five seconds to a
+minute waited for the 60-second probe. Each wait runs from the failure before
+it, and the ramp advances with every failure of one outage, whatever started
+the probe. It starts over once the source is ready again or its document is
+suspended. A timed backstop asks native for a single attempt because nothing
+suggests the path changed, and because a relay admits six circuit opens a
+minute for one address and host, rejected ones included
+([relay limits](relay-client-mux.md)). The three resumes after a dropped
+connection and the first three backstops fill that minute exactly. A failed
+acquisition makes four quick attempts, so its third backstop, about 35
+seconds in, is one over when every earlier open reached the relay. That limit
+is not a failure: native answers a refused circuit open by connecting through
+a dedicated relay socket in the same attempt, as it does for a relay without
+the shared socket. A signal still gets native's quick retries, which exist for
+a path that has just changed, and can exceed the limit the same way. The
+conformance test holds the ramp to the browser's attempt times, to the limit
+after a dropped connection and to one open over it after a failed acquisition.
 
 The source transport remains the recovery owner after authentication. Before
 there is an attached connection, the context or relay route's failed acquisition
@@ -448,7 +500,7 @@ current unavailable operation against native state before retrying; delayed
 operation errors cannot regress a newer native observation. Exhausted recovery
 signals coalesce for five seconds, including native network-available events. A visible demand
 signal arriving within that cooldown retains one attempt for its boundary,
-rather than being lost until the 60-second backstop. Returning ready, beginning
+rather than being lost until the next backstop. Returning ready, beginning
 a retry, hiding, disposal and terminal failure cancel that deferred demand.
 
 Native bridge catch-up waits in a bounded event lane. Small lifecycle state and
@@ -785,6 +837,15 @@ runtime's transport until callers migrate.
 - Reproduce the 050 divergence in simulation (fetch-driven recovery during
   manager backoff) and assert the bar/state converges and no destructive
   reconnect fires.
+- `recoveryConformance.test.ts` enumerates every sequence of waits, signals,
+  visibility changes, probe outcomes, out-of-band recovery and renewed
+  exhaustion up to a depth. It checks the recovery contract on the scheduler,
+  then replays each sequence against all three owners in one page, each under
+  its own policy, and requires the scheduler's probe times, the native owner's
+  backstop and signal probes delivered as such, no recovery timer while hidden
+  and none after disposal. Ordinary runs use a small depth. For an exhaustive run:
+  `YA_RECOVERY_CONFORMANCE_DEPTH=5 pnpm --filter @yep-anywhere/client exec vitest run recoveryConformance`.
+  A new owner of exhausted recovery joins that file.
 - Add hook tests with two fake source runtimes: reconnect/status changes in
   one runtime must not resubscribe or clear subscriptions in the other.
 - Preserve teardown behavior: closing a tab/component releases the session or

@@ -19,11 +19,15 @@ export function ProviderSignIn({
   provider,
   displayName,
   supportsHostTerminal,
+  reauthenticate = false,
+  startLabel,
   onSignedIn,
 }: {
   provider: ProviderName;
   displayName: string;
   supportsHostTerminal: boolean;
+  reauthenticate?: boolean;
+  startLabel?: string;
   onSignedIn: () => void;
 }) {
   const { t } = useI18n();
@@ -256,7 +260,10 @@ export function ProviderSignIn({
         <Button onClick={() => void start()} disabled={busy}>
           {busy
             ? t("providersSignInStarting")
-            : t("providersSignIn", { provider: displayName })}
+            : (startLabel ??
+              t(reauthenticate ? "providersSignInAgain" : "providersSignIn", {
+                provider: displayName,
+              }))}
         </Button>
         {supportsHostTerminal && (
           <Button onClick={() => void openTerminal()} disabled={busy}>

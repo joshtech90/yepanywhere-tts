@@ -36,6 +36,9 @@
     "source:budgets": "node scripts/check-source-file-budgets.mjs",
     "timers:check": "node --test scripts/check-timer-ownership.test.mjs && node scripts/check-timer-ownership.mjs",
     "css:health": "tsx scripts/css-health.ts",
+    "dead-code": "knip",
+    "dead-code:prod": "knip --production",
+    "dead-code:check": "knip --no-config-hints --include files,dependencies,devDependencies && knip --production --include files,dependencies",
     "css:lint": "eslint --max-warnings 0 \"packages/client/src/**/*.css\" \"site/src/**/*.css\"",
     "css:modules:check": "tsx scripts/find-unused-css.ts --modules-check",
     "css:unused": "tsx scripts/find-unused-css.ts",
@@ -54,7 +57,7 @@
     "build": "pnpm -r build",
     "build:bundle": "tsx scripts/build-bundle.ts",
     "build:stable": "pnpm --filter client build:stable",
-    "typecheck": "pnpm --filter shared build && pnpm -r --filter=!@yep-anywhere/android --filter=!@yep-anywhere/browser-extension --filter=!@yep-anywhere/native-test-executables exec tsc --noEmit && pnpm tools:typecheck && pnpm e2e:typecheck",
+    "typecheck": "pnpm --filter shared build && pnpm -r --filter=!@yep-anywhere/android --filter=!@yep-anywhere/browser-extension --filter=!@yep-anywhere/native-test-executables exec tsc --noEmit && pnpm test:typecheck && pnpm tools:typecheck && pnpm e2e:typecheck",
     "test": "node --test scripts/perf-repro/active-session-metrics.test.mjs scripts/perf-repro/transcript-browser-metrics.test.mjs artifact-host/host.test.mjs packages/mobile-core/scripts/sodium.test.mjs packages/client/e2e/lifecycle-study/network-gate.checks.mjs packages/client/e2e/lifecycle-study/acceptance.checks.mjs packages/android-host/test/profile.test.mjs && pnpm -r --filter=!@yep-anywhere/android test",
     "test:providers": "pnpm --filter @yep-anywhere/server test test/native-provider",
     "test:package": "node scripts/agent-self-package-smoke.mjs --release --artifact-dir=dist/npm-release",
@@ -69,14 +72,16 @@
     "test:e2e:sdk:real": "pnpm --filter server test:e2e:real",
     "test:e2e:sdk:local": "pnpm --filter server test:e2e:local",
     "test:e2e:sdk:local:quality": "pnpm --filter server test:e2e:local:quality",
-    "lint": "node scripts/check-css-architecture.mjs && node scripts/check-css-attribute-hooks.mjs && node scripts/check-css-class-strings.mjs && node scripts/check-source-file-budgets.mjs && pnpm timers:check && node scripts/check-chromium-sandbox.mjs && pnpm css:unused && pnpm buttons:check && pnpm controls:check && pnpm tokens:check && pnpm css:lint && pnpm tools:check && node scripts/biome.cjs lint .",
+    "lint": "node scripts/check-css-architecture.mjs && node scripts/check-css-attribute-hooks.mjs && node scripts/check-css-class-strings.mjs && node scripts/check-source-file-budgets.mjs && pnpm timers:check && node scripts/check-chromium-sandbox.mjs && pnpm css:unused && pnpm buttons:check && pnpm controls:check && pnpm tokens:check && pnpm css:lint && pnpm tools:check && node scripts/biome.cjs lint . && pnpm dead-code:check",
     "format": "node scripts/biome.cjs format --write .",
     "format:check": "node scripts/biome.cjs format .",
     "prepare": "husky",
     "site:dev": "node scripts/run-site-npm.mjs dev",
     "site:build": "node scripts/run-site-npm.mjs build",
     "e2e:typecheck": "tsc -p packages/client/tsconfig.e2e.json --noEmit",
-    "tools:typecheck": "tsc -p packages/server/tsconfig.tool-display-tests.json --noEmit && tsc -p packages/server/tsconfig.agent-api-eval.json --noEmit && tsc -p packages/server/tsconfig.native-provider-tests.json --noEmit",
+    "test:typecheck": "node scripts/check-test-typecheck-coverage.mjs && pnpm -r --if-present run typecheck:test",
+    "tools:typecheck": "tsc -p packages/server/tsconfig.tool-display-tests.json --noEmit && tsc -p packages/server/tsconfig.agent-api-eval.json --noEmit && tsc -p scripts/tsconfig.ci.json && tsc -p packages/desktop/tsconfig.node.json",
+    "typecheck:sharing-worker": "tsc -p sharing-worker --noEmit",
     "tools:check": "node --test scripts/check-tool-display-boundaries.test.mjs && node scripts/check-tool-display-boundaries.mjs && pnpm simple-client:check && pnpm exec tsx --conditions source scripts/agent-api-eval/run.ts",
     "simple-client:generate": "node scripts/generate-simple-client.mjs",
     "simple-client:check": "node --test scripts/simple-client-schema.test.mjs && node scripts/generate-simple-client.mjs --check",
@@ -94,6 +99,7 @@
     "eslint": "^10.12.0",
     "eslint-cssicorn": "0.1.0",
     "husky": "^9.1.7",
+    "knip": "^6.49.0",
     "postcss": "^8.5.23",
     "postcss-selector-parser": "7.1.6",
     "tsx": "^4.19.2",
@@ -109,8 +115,8 @@
       "compatibleThroughVersion": "0.171.0"
     },
     "claudeCode": {
-      "compatibleThroughVersion": "2.1.330",
-      "claudeAgentSdkVersion": "0.3.330"
+      "compatibleThroughVersion": "2.1.332",
+      "claudeAgentSdkVersion": "0.3.332"
     },
     "piCli": {
       "compatibleThroughVersion": "1.6.0"
@@ -123,5 +129,5 @@
     "tssrp6a": "^3.0.0",
     "tweetnacl": "^1.0.3"
   },
-  "version": "0.14.0"
+  "version": "0.14.1"
 }

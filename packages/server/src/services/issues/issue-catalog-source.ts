@@ -4,8 +4,27 @@ import {
   type SessionCatalogRow,
   sessionCatalogRowKey,
 } from "../../sessions/catalog-types.js";
+import { readPublicSessionRows } from "../../sessions/public-session-catalog.js";
 import type { RetainedSessionCollections } from "../RetainedSessionCollections.js";
 import type { IssueCatalogRow, IssueIndexerDeps } from "./IssueIndexer.js";
+
+/** The session filter names a public id, while the catalog indexes native ids. */
+export function issueRouteCatalog(
+  catalog: Pick<RetainedSessionCollections, "read" | "readNativeRows">,
+  metadata?: SessionMetadataService,
+  signal?: AbortSignal,
+) {
+  return async (sessionId?: string) => {
+    if (!sessionId)
+      return projectCatalogIdentities(
+        (await catalog.read()).rows,
+        metadata,
+        signal,
+      );
+
+    return readPublicSessionRows(catalog, sessionId, metadata, signal);
+  };
+}
 
 /**
  * The issue indexer's view of the catalog (plan 189 step 4): the rows

@@ -3,6 +3,7 @@ import { agentApiEligible } from "../../agent-api/eligibility.js";
 import { agentSelfEnabled } from "./agent-self.js";
 import {
   agentCatalogRequest,
+  cancelAgentCatalogRequest,
   AGENT_CATALOG_MAX_BYTES,
 } from "../../agent-api/controller-protocol.js";
 import { CoreApiError } from "../../core-api/service.js";
@@ -51,7 +52,11 @@ import {
   type CreationRuntimeEvidence,
 } from "./creation-runtime-identity.js";
 import {
-  BOUND_RUNTIME_FEATURE,
+  assertHostBootSupport,
+  PROVIDER_HOST_FEATURE,
+  providerHostHasFeature,
+} from "./provider-host-features.js";
+import {
   BOUND_RUNTIME_PROTOCOL_VERSION,
   parseBoundRuntimeIdentity,
   sameBoundRuntimeIdentity,
@@ -609,31 +614,6 @@ export function getProviderHostStatus(): Promise<Record<string, unknown>> {
 }
 
 /**
- * Features the provider host process advertises in its `status` reply
- * (scripts/provider-runtime-host.mjs). These describe the running host
- * build, not server capabilities, though some names coincide.
- */
-const PROVIDER_HOST_FEATURE = {
-  creationOwner: "session-creation-owner-v1",
-  codexCreation: "session-creation-codex-v1",
-  opencodeCreation: "session-creation-opencode-v1",
-  piCreation: "session-creation-pi-v1",
-  adaptersCreation: "session-creation-adapters-v1",
-  sandboxCreation: "session-creation-sandbox-v1",
-  nativeBinding: BOUND_RUNTIME_FEATURE,
-  agentApiRevocation: "agent-api-revocation",
-  agentApiManagement: "agent-api-management",
-  agentApiPeers: "agent-api-peers",
-} as const;
-
-function providerHostHasFeature(
-  status: Record<string, unknown>,
-  feature: (typeof PROVIDER_HOST_FEATURE)[keyof typeof PROVIDER_HOST_FEATURE],
-): boolean {
-  return Array.isArray(status.features) && status.features.includes(feature);
-}
-
-/**
  * The running provider host predates a feature this server requires. The
  * dev wrapper keeps the host alive across backend reloads, so it can run
  * weeks-old code; only a host restart clears this.
@@ -909,6 +889,8 @@ export async function startHostedProviderSession(
       );
     options.assertResumeAdmission?.();
   }
+  if (options.bootInstructions)
+    await assertHostBootSupport(getProviderHostStatus);
   if (creation) {
     await assertHostedCreationSupport(providerName, {
       sandbox: options.sessionSandboxOptions?.level === "project-write",
@@ -1408,8 +1390,7 @@ class HostedAgentSession {
         void this.handleAgentApiRead(message);
         return;
       case "agentApiCancel":
-        this.agentApiControllers.get(String(message.requestId))?.abort();
-        this.agentApiControllers.delete(String(message.requestId));
+        cancelAgentCatalogRequest(this.agentApiControllers, message);
         return;
       case "approvalCancelled":
         this.cancelApproval(String(message.requestId));

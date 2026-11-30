@@ -126,7 +126,7 @@ switches accounts, or selects an API-billed method. A missing login fails with
 the native error; it does not start YA-managed sign-in.
 
 For per-session Agent Auth Router (AAR) routing without server-wide env vars,
-YA starts a session-scoped loopback bridge per routed `agy acp` process using a
+YA starts a session-scoped loopback proxy per routed `agy acp` process using a
 dedicated profile under `<dataDir>/agent-auth-router/antigravity-home` and
 passes `--cloud_code_endpoint` and `--gemini-dir` on that launch only; see
 [Agent Auth Router — Antigravity per-session routing](agent-auth-router.md#antigravity-per-session-routing-2026-11-23).
@@ -191,12 +191,25 @@ one fails explicitly before mutating active session state. A coalesced, short-li
 blank probe checks readiness without sending a model prompt, then removes only
 its proven scratch session files.
 
-YA default, accept-edits and auto select the native `default`, `accept-edits`
-and `auto` modes. A requested mode the runtime does not offer fails the start.
-Over ACP, `agy` 1.5.13 and 1.5.14 offer `default`, `accept-edits` and `plan`
-(observed 2026-11-22), so auto currently fails. `agy` offers no bypass mode, so
-bypass-permissions launches that session's server with
-`--dangerously-skip-permissions` and keeps the native `default` mode. YA's Plan permission mode is refused; use native `/plan`.
+YA's Ask, Edit, Auto and Plan select the native `default`, `accept-edits`,
+`auto` and `plan` modes. Over ACP, `agy` 1.5.13 and 1.5.14 offer `default`,
+`accept-edits` and `plan` (observed 2026-11-22); 1.5.18 adds `auto`, described
+as "Approve edits and safe commands; ask before irreversible actions"
+(observed 2026-11-26). The model catalog offers YA's Auto on every model
+exactly when the runtime's `session/new` offers `auto`. A launch in a mode the
+runtime does not offer fails the start. YA sets the native mode before every
+prompt from the mode that input carries, so a mode chosen mid-session,
+tighter or looser, applies from the next prompt; a mode the runtime does not
+offer runs that prompt as Ask, and steering joins the running prompt's mode.
+`agy` reports its mode on resume (1.5.18 resumes in `default`) and on each
+change. In native `plan` mode `agy` 1.5.18 still asks before each tool, writes
+its plan to `implementation_plan.md` in its own `brain/` directory, and asks
+for approval rather than changing the project; there is no plan-exit prompt,
+so the user leaves Plan by choosing another mode. `agy` offers no bypass mode,
+so bypass-permissions launches that session's server with
+`--dangerously-skip-permissions` and keeps the native `default` mode; a
+session launched that way cannot be tightened natively
+([gap](../gaps/antigravity-bypass-launch-cannot-tighten.md)).
 Permission replies use the actual offered option IDs and never promote Allow
 once to Allow always. Native fixed-choice questions require an offered answer.
 Missing handlers and interrupted requests cancel.
@@ -298,7 +311,18 @@ existing authority and receipt contracts. Eligible bypass-permissions CLI
 launches receive their own private v0 connection when Agent API discovery is
 enabled. See [HTTP API v0](http-api-v0.md#local-agent-bootstrap).
 The shared subscription usage surface can show quota buckets from the CLI
-status line on supported hosts. Rewind, fork and general YA instruction
+status line on supported hosts; a window with no usage yet shows no reset
+time (`agy` reports the Unix epoch for it). The context meter, which also
+opens those quota windows, follows ACP `usage_update`: each changed `used`
+of `size` reaches clients as a `system`/`token_usage` frame, is retained on
+the live owner (and published across the Provider Host boundary) for session
+detail reads and process summaries without scanning the log, and the turn's
+result reports `size` as the observed context window. A live read prefers the
+owner's observed `usage_update` once present and falls back to the latest
+pre-boundary logged model step before the first live update (or when stopped):
+its `input_tokens` plus `cache_read_tokens` against the model's default
+window; a step that logged no tokens leaves the one before it. Checked on
+`agy` 1.5.18 with Gemini 4 Neon. Rewind, fork and general YA instruction
 injection remain outside the current provider scope.
 Native skills, hooks, MCP configuration and provider-created workspace files
 remain Google's behavior; YA creates no project-local cache or Git exclusions.

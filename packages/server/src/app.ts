@@ -1,3 +1,7 @@
+import {
+  readProjectCardGroups,
+  retainedSessionQuery,
+} from "./services/retained-session-query.js";
 import { appProviderRuntime } from "./sdk/app-provider-runtime.js";
 import { ownedApiSessions } from "./core-api/owned-sessions.js";
 import type { ProviderObservationCallbacks } from "./watcher/ProviderSessionWatcherRegistry.js";
@@ -64,7 +68,10 @@ import { createExperimentalConversationRoutes } from "./routes/experimental-conv
 import { IssueStore } from "./services/issues/IssueStore.js";
 import { IssueContentRefresher } from "./services/issues/content.js";
 import { IssueIndexer } from "./services/issues/IssueIndexer.js";
-import { issueCatalogSource } from "./services/issues/issue-catalog-source.js";
+import {
+  issueCatalogSource,
+  issueRouteCatalog,
+} from "./services/issues/issue-catalog-source.js";
 import { createIssueRoutes } from "./routes/issues.js";
 import { IssueCredentials } from "./services/issues/credentials.js";
 import { IssueConfirmer } from "./services/issues/confirm.js";
@@ -141,6 +148,7 @@ import type { UserUsageService } from "./auth/UserUsageService.js";
 import type { LimitedUsersService } from "./auth/LimitedUsersService.js";
 import { limitedUserInstructionsForLaunch } from "./auth/limitedUserInstructions.js";
 import { limitedActivityEvent } from "./auth/activityEventAccess.js";
+import { readPublicSessionRows } from "./sessions/public-session-catalog.js";
 import { SessionAccessResolver } from "./auth/sessionAccess.js";
 import type { SubscriptionAccessTarget } from "./routes/ws-relay-handlers.js";
 import type { SrpLimitedUserLookup } from "./routes/ws-srp-handlers.js";
@@ -151,23 +159,15 @@ import { createProjectTemplateSourceRoutes } from "./routes/project-template-sou
 import { createProjectTemplateRoutes } from "./routes/project-templates.js";
 import { TemplateSourceService } from "./projects/TemplateSourceService.js";
 import { TemplateCreationService } from "./projects/TemplateCreationService.js";
-import { ProjectAppAutoStart } from "./projects/ProjectAppAutoStart.js";
 import { ProjectAppStore } from "./projects/ProjectAppStore.js";
-import {
-  ProjectServiceManager,
-  readProjectService,
-  readStaticAddressMode,
-  projectServiceStaticApp,
-} from "./projects/ProjectServiceManager.js";
-import { ProjectAppDelivery } from "./artifacts/ProjectAppDelivery.js";
+import { TailscaleFunnel } from "./projects/TailscaleFunnel.js";
+import { createProjectAppRuntime } from "./artifacts/projectAppRuntime.js";
 import { clientVhostSite } from "./artifacts/vhosts.js";
-import { HostedProjectServices } from "./projects/HostedProjectServices.js";
-import { projectAppPublicAllowed } from "./projects/projectAppPolicy.js";
 import { createProjectAccessRoutes } from "./routes/project-access.js";
 import { createProjectAppRoutes } from "./routes/project-app.js";
 import { SESSION_COOKIE_NAME } from "./auth/routes.js";
 import { getCookie as getRequestCookie } from "hono/cookie";
-import { levelFor, satisfies } from "./auth/limitedUserPolicy.js";
+import { levelFor } from "./auth/limitedUserPolicy.js";
 import type { DesktopBootstrapService } from "./desktop/DesktopBootstrapService.js";
 import type { DeviceBridgeService } from "./device/DeviceBridgeService.js";
 import type { FrontendProxy } from "./frontend/index.js";
@@ -716,6 +716,7 @@ function getPreservedRestartWork(
 }
 
 export function createApp(options: AppOptions): AppResult {
+  const sessionReadLifetime = new AbortController();
   let artifactServer: ArtifactServer;
   let supervisor!: Supervisor;
   const isLocalAuthEnforced = (): boolean =>
@@ -1023,29 +1024,26 @@ export function createApp(options: AppOptions): AppResult {
       sessionReadLifetime.signal.aborted
         ? undefined
         : `${retainedCollections?.getVersion() ?? ""}/${options.sessionMetadataService?.creations?.generation ?? 0}`,
-    readCatalogRows: async () => {
-      if (!retainedCollections) {
-        throw new Error("Session catalog read before the app was built");
-      }
-      let { rows, catalog } = await retainedCollections.read();
-      // Before the first pass completes, a missing row means "not yet
-      // scanned", not "no such session". Wait for that pass once rather than
-      // refusing every session a client asks about right after startup.
-      if (!catalog.complete) {
-        await retainedCollections.refresh();
-        ({ rows } = await retainedCollections.read());
-      }
-      return (
-        await projectCatalogIdentities(
-          rows,
+    readCatalogRows: async (sessionId) => {
+      const catalog = retainedCollections;
+      if (!catalog)
+        throw new Error("Session catalog read before initialization");
+      const read = () =>
+        readPublicSessionRows(
+          catalog,
+          sessionId,
           options.sessionMetadataService,
           sessionReadLifetime.signal,
-        )
-      ).map((row) => ({
-        sessionId: row.sessionId,
-        projectId: row.projectId,
+        );
+      let rows = await read();
+      const { complete, refreshing, refreshError } = catalog.getState();
+      if (!complete && (refreshing || refreshError === undefined)) {
+        await catalog.refresh();
+        rows = await read();
+      }
+      return rows.map((row) => ({
+        ...row,
         provider: row.provider ?? row.catalogFamily,
-        updatedAt: row.updatedAt,
       }));
     },
     getSessionMetadata: (sessionId) =>
@@ -1307,6 +1305,8 @@ export function createApp(options: AppOptions): AppResult {
     codexSessionsDir,
     geminiScanner,
     geminiSessionsDir,
+    waitForProjectWatchStartup: () =>
+      options.waitForProjectWatchStartup?.(sessionReadLifetime.signal),
     getProviderObservationEpoch: options.getProviderObservationEpoch,
     projectFactsDatabase: discoverySqlite.getDatabase(),
     projectMetadataService: options.projectMetadataService,
@@ -1383,63 +1383,29 @@ export function createApp(options: AppOptions): AppResult {
     scanner,
   });
   app.route("/api", artifactPreviews.routes);
-  const projectServices = isProviderRuntimeHostAvailable()
-    ? new HostedProjectServices(effectiveDataDir)
-    : new ProjectServiceManager(effectiveDataDir);
-  const projectAppAutoStart = new ProjectAppAutoStart(effectiveDataDir, {
-    services: projectServices,
-    projectPath: async (projectId) =>
-      (await scanner.getProject(projectId))?.path ?? null,
-    // The enabling principal must still hold what enabling it required.
-    mayAutoStart: async (by, projectId) => {
-      if (by === "superuser") return true;
-      const grants = getActiveLimitedGrants(by);
-      return (
-        grants?.allowPublicApps === true &&
-        satisfies(levelFor(grants, projectId), "new-session")
-      );
-    },
+  const projectApps = createProjectAppRuntime({
+    dataDir: effectiveDataDir,
+    hosted: isProviderRuntimeHostAvailable(),
+    scanner,
+    store: projectAppStore,
+    artifacts: artifactServer,
+    activeGrants: getActiveLimitedGrants,
   });
-  const projectAppDelivery = new ProjectAppDelivery(
-    artifactServer,
-    projectServices,
-    projectAppStore,
-    async (projectId) => {
-      const project = await scanner.getProject(projectId);
-      if (!project) return null;
-      const declaration = await readProjectService(project.path);
-      if (declaration?.where.kind !== "static") return null;
-      return {
-        ...(await projectServiceStaticApp(project.path, declaration)),
-        address: await readStaticAddressMode(project.path),
-      };
-    },
-    async (reservation) => {
-      const project = await scanner.getProject(reservation.projectId);
-      return (
-        !!project &&
-        projectAppPublicAllowed(
-          project.ownerUsername,
-          reservation,
-          getActiveLimitedGrants,
-        )
-      );
-    },
-    projectAppAutoStart,
-  );
-  artifactServer.setProjectAppDelivery(projectAppDelivery);
+  artifactServer.setProjectAppDelivery(projectApps.delivery);
   app.route(
     "/api",
     createProjectAppRoutes({
       scanner,
       store: projectAppStore,
-      services: projectServices,
+      services: projectApps.services,
       artifacts: artifactServer,
       sessionAccess: sessionAccessResolver,
       sessionPathScope,
       activeGrants: getActiveLimitedGrants,
-      delivery: projectAppDelivery,
-      autoStart: projectAppAutoStart,
+      delivery: projectApps.delivery,
+      autoStart: projectApps.autoStart,
+      hostPorts: projectApps.hostPorts,
+      funnel: new TailscaleFunnel(),
       onVisibilityChanged: (projectId) =>
         options.eventBus?.emit({
           type: "projects-changed",
@@ -1447,7 +1413,7 @@ export function createApp(options: AppOptions): AppResult {
           timestamp: new Date().toISOString(),
         }),
       openService: (projectId, audience) =>
-        projectAppDelivery.open(projectId, audience),
+        projectApps.delivery.open(projectId, audience),
     }),
   );
   if (limitedUsersService && options.projectMetadataService) {
@@ -1609,7 +1575,6 @@ export function createApp(options: AppOptions): AppResult {
       : null;
   /** Least recently used first; admission is capped at 500 readers. */
   const readerCache = createLruMap<string, ISessionReader>();
-  const sessionReadLifetime = new AbortController();
   const relationshipRead = options.sessionMetadataService
     ? createSessionRelationshipRead({
         serverId: publicServerId,
@@ -1845,9 +1810,8 @@ export function createApp(options: AppOptions): AppResult {
       await rendezCompose?.close();
       await rendezDraftDelivery?.close();
       await rendezWatch?.close();
-      await projectServices.close();
+      await projectApps.close();
       await projectAppStore.close();
-      await projectAppAutoStart.close();
       await templateCreations.close();
       await legacyRetirement;
       conversationSubscriptions?.close();
@@ -3204,6 +3168,16 @@ export function createApp(options: AppOptions): AppResult {
     );
   }
 
+  const retainedQueryDeps = {
+    signal: sessionReadLifetime.signal,
+    sessionMetadataService: options.sessionMetadataService,
+    supervisor,
+    externalTracker,
+    notificationService: options.notificationService,
+    sessionAutoArchiveDays: options.sessionAutoArchiveDays,
+    projectDisplayName,
+    providerChildRelationships,
+  };
   // Mount API routes
   app.route(
     "/api/browser-debug",
@@ -3214,25 +3188,8 @@ export function createApp(options: AppOptions): AppResult {
     "/api/projects",
     createProjectsRoutes({
       providerChildRelationships,
-      readNativeSessionInventory: async () => {
-        if (
-          sessionReadLifetime.signal.aborted ||
-          !options.sessionMetadataService?.creations?.listProjections().length
-        )
-          return [];
-        const rows = await projectCatalogIdentities(
-          (await retainedCollections?.readPublishedRows())?.rows ?? [],
-          options.sessionMetadataService,
-          sessionReadLifetime.signal,
-        );
-        return rows.map((row) => ({
-          id: row.sessionId,
-          projectId:
-            options.sessionMetadataService?.getMetadata(row.sessionId)
-              ?.workingProjectId ?? row.projectId,
-          provider: row.provider ?? row.catalogFamily,
-        }));
-      },
+      readProjectCardGroups: (id) =>
+        readProjectCardGroups(retainedCollections, retainedQueryDeps, id),
       signal: sessionReadLifetime.signal,
       scanner,
       projectAppStore,
@@ -3538,7 +3495,9 @@ export function createApp(options: AppOptions): AppResult {
           ? options.sessionMetadataService?.identities.resolveYa(sessionId)
           : undefined;
         if (identity && !identity.native) return undefined;
-        const { rows } = await retainedCollections.read();
+        const rows = await retainedCollections.readNativeRows([
+          String(identity?.native?.id ?? sessionId),
+        ]);
         signal?.throwIfAborted();
         if (identity?.native) {
           const native = identity.native;
@@ -3618,6 +3577,8 @@ export function createApp(options: AppOptions): AppResult {
   const issueDatabase = discoverySqlite.getDatabase();
   if (options.serverSettingsService) {
     const catalog = retainedCollections;
+    const metadataService = options.sessionMetadataService;
+    const signal = sessionReadLifetime.signal;
     const settings = options.serverSettingsService;
     const readerFor = async (
       projectId: string,
@@ -3664,13 +3625,9 @@ export function createApp(options: AppOptions): AppResult {
     const indexer = new IssueIndexer(issueStore, {
       settings: issueSettings,
       confirm: () => confirmer.schedule(),
-      ...issueCatalogSource(
-        catalog,
-        options.sessionMetadataService,
-        sessionReadLifetime.signal,
-      ),
+      ...issueCatalogSource(catalog, metadataService, signal),
       projectForSession: (id) =>
-        options.sessionMetadataService?.getMetadata(id)?.workingProjectId,
+        metadataService?.getMetadata(id)?.workingProjectId,
       read: async (row, readOptions) => {
         const resolved = await readerFor(
           row.projectId,
@@ -3708,8 +3665,7 @@ export function createApp(options: AppOptions): AppResult {
           const process = supervisor.getProcessForSession(sessionId);
           const canonical = process?.sessionId ?? sessionId;
           if (canonical !== sessionId) return { available: false };
-          const metadata =
-            options.sessionMetadataService?.getMetadata(sessionId);
+          const metadata = metadataService?.getMetadata(sessionId);
           if (
             metadata?.workingProjectId &&
             metadata.workingProjectId !== projectId
@@ -3748,12 +3704,7 @@ export function createApp(options: AppOptions): AppResult {
         },
         issueCredentials,
         confirmer,
-        async () =>
-          projectCatalogIdentities(
-            (await catalog.read()).rows,
-            options.sessionMetadataService,
-            sessionReadLifetime.signal,
-          ),
+        issueRouteCatalog(catalog, metadataService, signal),
         statuses,
         content,
       ),
@@ -3803,15 +3754,11 @@ export function createApp(options: AppOptions): AppResult {
   app.route(
     "/api/inbox",
     createInboxRoutes({
-      signal: sessionReadLifetime.signal,
+      ...retainedQueryDeps,
       retainedCollections,
       scanner,
       readerFactory,
-      supervisor,
-      externalTracker,
-      notificationService: options.notificationService,
       sessionIndexService: options.sessionIndexService,
-      sessionMetadataService: options.sessionMetadataService,
       projectQueueService: options.projectQueueService,
       codexScanner,
       codexSessionsDir,
@@ -3824,8 +3771,6 @@ export function createApp(options: AppOptions): AppResult {
       piSessionsDir,
       piReaderFactory,
       eventBus: options.eventBus,
-      sessionAutoArchiveDays: options.sessionAutoArchiveDays,
-      projectDisplayName,
     }),
   );
 
@@ -3838,6 +3783,11 @@ export function createApp(options: AppOptions): AppResult {
     apiReceipts,
     options,
     supervisor,
+    {
+      dataDir: effectiveDataDir,
+      policy: projectStoragePolicy,
+      maxUploadSizeBytes: options.maxUploadSizeBytes,
+    },
   );
   const coreSources: CoreApiSources = {
     relationships: relationshipRead,
@@ -3853,6 +3803,8 @@ export function createApp(options: AppOptions): AppResult {
       agentAuthRouter,
       scanner,
       sessions: retainedCollections,
+      collection: () =>
+        retainedSessionQuery(retainedCollections, retainedQueryDeps),
       metadata: options.sessionMetadataService,
       providers: () => {
         const providers =
@@ -3938,16 +3890,11 @@ export function createApp(options: AppOptions): AppResult {
   app.route(
     "/api/sessions",
     createGlobalSessionsRoutes({
-      providerChildRelationships,
-      signal: sessionReadLifetime.signal,
+      ...retainedQueryDeps,
       retainedCollections,
       scanner,
       readerFactory,
-      supervisor,
-      externalTracker,
-      notificationService: options.notificationService,
       sessionIndexService: options.sessionIndexService,
-      sessionMetadataService: options.sessionMetadataService,
       getClearloopBadge,
       codexScanner,
       codexSessionsDir,
@@ -3960,8 +3907,6 @@ export function createApp(options: AppOptions): AppResult {
       piSessionsDir,
       piReaderFactory,
       eventBus: options.eventBus,
-      sessionAutoArchiveDays: options.sessionAutoArchiveDays,
-      projectDisplayName,
     }),
   );
 
@@ -4148,7 +4093,7 @@ export function createApp(options: AppOptions): AppResult {
     "/api",
     createReviewInboxRoutes({
       scanner,
-      service: reviewCommentService,
+      inbox: reviewCommentService.inbox,
       isEnabled: sourceReviewSubmissionsEnabled,
     }),
   );
@@ -4161,11 +4106,9 @@ export function createApp(options: AppOptions): AppResult {
     app.route(
       "/api/recents",
       createRecentsRoutes({
-        signal: sessionReadLifetime.signal,
+        ...retainedQueryDeps,
         recentsService: options.recentsService,
         retainedCollections,
-        projectDisplayName,
-        sessionMetadataService: options.sessionMetadataService,
         scanner,
         readerFactory,
         sessionIndexService: options.sessionIndexService,

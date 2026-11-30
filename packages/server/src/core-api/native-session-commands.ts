@@ -155,6 +155,7 @@ export function nativeSessionCommandOwner(
       ended,
       progress = () => {},
       admissible,
+      attachments,
     ) {
       const process = deps.supervisor.getProcessForSession(id);
       if (!process || process.isTerminated) return { accepted: false };
@@ -178,6 +179,7 @@ export function nativeSessionCommandOwner(
             progress(patch);
           },
           admissible,
+          attachments,
         );
         if (!result.accepted) release();
         return result;
@@ -229,6 +231,7 @@ export function nativeSessionCommandOwner(
       consumed = () => {},
       admitted = () => {},
       authorize = async () => {},
+      attachments,
     ) {
       const thinking = request.thinking
         ? thinkingOptionToConfig(request.thinking)
@@ -265,6 +268,17 @@ export function nativeSessionCommandOwner(
               "Name a model: a session started from a router session needs one its router account offers.",
           };
       }
+      // A forwarded request must not name files on this server.
+      if (
+        request.bootInstructions &&
+        "path" in request.bootInstructions &&
+        receipt.creator.principal.kind === "peer"
+      )
+        return {
+          rejected: true,
+          message:
+            "bootInstructions.path is available only to local callers; send the instructions as text",
+        };
       // No provider can start here; a refusal, not an uncertain launch.
       if (
         deps.projectDirectoryExists &&
@@ -284,6 +298,7 @@ export function nativeSessionCommandOwner(
         };
       let result: Awaited<ReturnType<Supervisor["startSession"]>>;
       try {
+        if (attachments) await authorize();
         result = await deps.supervisor.startSession(
           project.path,
           {
@@ -317,6 +332,8 @@ export function nativeSessionCommandOwner(
                 ? routerSelectionFromBinding(routed)
                 : {}),
             serviceTier: request.serviceTier,
+            apiClient: request.apiClient,
+            bootInstructions: request.bootInstructions ?? undefined,
             globalInstructions: deps.globalInstructions(),
             recapMode: "off",
             promptSuggestionMode: "off",
@@ -326,6 +343,9 @@ export function nativeSessionCommandOwner(
             creation: {
               requestId: receipt.id,
               nativeReceiptId: receipt.id,
+              ...(attachments
+                ? { attachments: { files: attachments, authorize } }
+                : {}),
               context: {
                 owner: { kind: "superuser" },
                 source: { kind: "request", provenance: { surface: "api" } },

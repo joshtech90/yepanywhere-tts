@@ -3,8 +3,14 @@ import type {
   AntigravityLogBoundary,
   AntigravityOwnerView,
 } from "../sdk/providers/antigravity-owners.js";
-import type { Message, SessionSummary } from "../supervisor/types.js";
+import { getModelContextWindow } from "@yep-anywhere/shared";
+import type {
+  ContextUsage,
+  Message,
+  SessionSummary,
+} from "../supervisor/types.js";
 import { antigravityHistoryNotice } from "./antigravity-history-notice.js";
+import type { AntigravityStepUsage } from "./antigravity-log-projection.js";
 import {
   type AntigravityLogWindow,
   type AntigravityLogWindowRequest,
@@ -136,6 +142,7 @@ export function joinAntigravityOwnerRead(
       : {}),
     ...(view.earlier ? { earlier: view.earlier } : {}),
     ...(view.model !== undefined ? { model: view.model } : {}),
+    ...(view.contextUsage ? { contextUsage: { ...view.contextUsage } } : {}),
     // History before the boundary that the log cannot supply now, or rows
     // the owner's cap evicted before the log served them.
     incomplete: window.status !== "known" || !settled || view.incomplete,
@@ -208,6 +215,8 @@ export interface AntigravitySessionRead {
    * carries only its rows from an anchor on.
    */
   model?: string;
+  /** Latest live context meter reading observed by the owner. */
+  contextUsage?: ContextUsage;
   /**
    * Earlier history the answer cannot supply: an open owner's log is
    * missing or unknown through its boundary, or the owner kept changing
@@ -220,6 +229,37 @@ function firstUserText(messages: readonly Message[]): string | undefined {
   for (const message of messages)
     if (message.type === "user" && typeof message.message?.content === "string")
       return message.message.content;
+  return undefined;
+}
+
+/**
+ * The context the last logged model call filled, from its step's tokens.
+ * Live owner rows carry none; once the owner observes `usage_update`,
+ * `read.contextUsage` takes precedence over pre-boundary log steps.
+ */
+function lastContextUsage(
+  messages: readonly Message[],
+): ContextUsage | undefined {
+  for (let index = messages.length - 1; index >= 0; index--) {
+    const message = messages[index]?.message;
+    const usage = message?.usage as AntigravityStepUsage | undefined;
+    if (!usage) continue;
+    const inputTokens = usage.input_tokens + usage.cache_read_input_tokens;
+    const model = typeof message?.model === "string" ? message.model : "";
+    const contextWindow = getModelContextWindow(model, "antigravity");
+    return {
+      inputTokens,
+      percentage: Math.min(
+        100,
+        Math.round((inputTokens / contextWindow) * 100),
+      ),
+      contextWindow,
+      ...(usage.output_tokens ? { outputTokens: usage.output_tokens } : {}),
+      ...(usage.cache_read_input_tokens
+        ? { cacheReadTokens: usage.cache_read_input_tokens }
+        : {}),
+    };
+  }
   return undefined;
 }
 
@@ -294,6 +334,8 @@ export function antigravityJoinedSession(
   }
   summary.messageCount = messages.length;
   summary.model = lastModel(messages) ?? read.model;
+  const contextUsage = read.contextUsage ?? lastContextUsage(messages);
+  if (contextUsage) summary.contextUsage = contextUsage;
   return {
     summary,
     ...(read.incomplete || gap ? { transcriptComplete: false as const } : {}),

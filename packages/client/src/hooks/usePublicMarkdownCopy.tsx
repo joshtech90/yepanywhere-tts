@@ -1,10 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import {
-  SERVER_CAPABILITIES,
-  serverHasCapability,
-  type ProjectAppInfo,
-  type ProjectFileLinks,
-} from "@yep-anywhere/shared";
+import { SERVER_CAPABILITIES, serverHasCapability } from "@yep-anywhere/shared";
+import type {
+  ProjectAppInfo,
+  ProjectFileLinks,
+} from "@yep-anywhere/shared/project-service";
 import { useCurrentSourceRuntime } from "../contexts/SourceRuntimeContext";
 import { usePublicShareContext } from "../contexts/PublicShareContext";
 import { useOptionalToastContext } from "../contexts/ToastContext";
@@ -108,12 +107,7 @@ export function usePublicMarkdownCopy(
       const copied = writeClipboardText(result.markdown);
       void copied.then((ok) => {
         if (!mounted.current || metadata.current.runtime !== runtime) return;
-        const mayCreate =
-          publicShare === null &&
-          serverHasCapability(
-            version,
-            SERVER_CAPABILITIES.publicFileShares.name,
-          );
+        const mayCreate = publicShare === null;
         toast?.showToast(
           t(ok ? "publicMarkdownCopied" : "publicMarkdownCopyFailed", {
             count: result.unresolved.length,
@@ -169,7 +163,7 @@ export function usePublicMarkdownCopy(
           .finally(() => starts.current.delete(startKey));
       }
     },
-    [prepare, publicShare, runtime, supported, t, toast, version],
+    [prepare, publicShare, runtime, supported, t, toast],
   );
   const available = useCallback(
     (selected: SelectionActionSnapshot) =>

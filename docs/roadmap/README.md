@@ -1,5 +1,9 @@
 # Roadmap
 
+The 2026-11-27 [HTTP v0 attachments](../../topics/http-api-v0.md#project-scoped-attachments)
+slice adds target-owned project uploads and reusable IDs for creation and
+follow-up prompts over local and protected peer routes.
+
 The 2026-11-15 [provider CLI installation reliability](../../topics/provider-cli-installations.md)
 slice implements profile-owned selection, managed overrides, fnm default discovery
 and cached offline Codex command verification, with reusable Antigravity launch
@@ -282,10 +286,12 @@ target, but Intel UI remained CPU-bound. The 18 tests and 100 ms typing ceiling
 remain intact. Initial physical-phone acceptance also passes: 15 native and both
 UI tests on iPhone SE (3rd generation), iOS 26.6.1, with development signing and installation.
 Typing peaks at 33 ms over 37 keys, with zero drops and 226 concurrent transcript
-mutations; foreground/relaunch and Switch Host pass. Store signing/publication,
-tablet acceptance and the broader device/network matrix remain release work.
-Embedded viewers/downloads need the
-[remaining WebKit adapters](../../gaps/ios-webview-viewers-and-downloads.md).
+mutations. Foreground, relaunch and Switch Host pass. CI now signs and delivers
+internal TestFlight builds. Tablet acceptance and the broader device/network
+matrix remain release work.
+[CI delivered iOS 0.1.0 (167.1) to Internal](https://github.com/kzahel/yepanywhere/actions/runs/45877362715).
+The simulator verifies isolated multi-file HTML previews over a live artifact
+grant and Blob exports through WKDownload.
 Native per-host push enrollment and presentation are implemented. The updated
 broker is deployed; physical Android acceptance proves foreground/background
 FCM, two-host isolation, authenticated session taps and headless presentation.
@@ -301,8 +307,8 @@ Android's R8-minified physical Pixel proof includes two hosts on one relay socke
 and a 100 MiB upload with 16.6 ms peak typing latency. iOS simulator acceptance
 and the physical iPhone native/UI suites pass; the updated physical typing proof
 records 37 inputs, zero drops, 19 ms peak and 294 concurrent mutations.
-Release builds and required local checks pass. Store publication, remaining native push acceptance and
-the viewer/download gap remain the next mobile release work.
+The next mobile release checks cover production push on a TestFlight phone
+and public store publication.
 
 ### Current baseline
 
@@ -350,8 +356,10 @@ the viewer/download gap remain the next mobile release work.
   budget; it does not establish the physical typing requirement. The separate
   [CI ADB connection loss](../../gaps/android-ci-live-adb-connection-loss.md)
   remains an infrastructure diagnosis follow-up.
-  [Passive service-restoration latency](../../gaps/android-passive-service-restoration-slow-probe.md)
-  remains a measured UX follow-up under the retained 60-second probe policy.
+  Passive service-restoration latency was repaired on 2026-11-26: after
+  native's quick retries the WebView probes at the
+  [browser's cadence](../../topics/source-transport.md#one-exhausted-recovery-scheduler)
+  instead of waiting 60 seconds. The iOS document now uses that scheduler after Rust exhausts its quick retries. Simulator fault injection covers passive restoration over direct and mux relay routes, wake and cold launch.
   The shared transport-unit conformance factory remains follow-up work;
   physical update, modem, overnight and keyboard checks are the next acceptance
   step using the available internal build.
@@ -414,10 +422,10 @@ the viewer/download gap remain the next mobile release work.
   Android 0.1.2 (1002) is now available to internal testers with host-switch
   resume and WebView inset fixes; the Play password association is verified.
   Retesting the updated Google Play-signed install remains open.
-  French classification/filing is deferred before enabling that market; iOS
-  tester enrollment and production iOS push remain open. Android internal
-  release delivery is available on explicit request; iOS release automation
-  remains open. See [mobile store preparation](../distribution/mobile/README.md).
+  France remains excluded pending the encryption filing. The existing account
+  holder is enrolled in Internal. Both mobile workflows support explicit internal
+  delivery. Production iOS notifications and installation on a TestFlight phone
+  remain to be verified. See [mobile store preparation](../distribution/mobile/README.md).
   October 5 public Android setup saves category/contact, app-access instructions
   and all 11 app-setup tasks, including content ratings and Data safety.
   An isolated synthetic reviewer VM passes
@@ -505,14 +513,18 @@ compatibility checks belong to the release criteria, not just compilation.
 The 2026-09-30 direction uses the full bundled web interface for ordinary
 projects, sessions, transcripts, input and settings. Android owns native login,
 reauthentication, host selection, protected SRP/resume credentials, transport,
-reconnect and notifications. Saved-host selection enters the web app directly;
-Switch Host returns to native management. Management observes connection state
+reconnect and notifications. Saved-host selection resumes the last tab on that host
+or opens Projects if needed. The host label opens a quick picker with a link to
+native management. Management observes connection state
 without retaining dashboard subscriptions. The approved
 [Android tabs and warm-resume work](../tactical/146-android-tabs-and-warm-resume.md)
 adds a native top toolbar and internal-only tabs while preserving the selected
 WebView through ordinary multitasking. Implementation and Pixel acceptance are
 complete: direct/two-host relay, public-relay radio loss, launcher resume,
 rotation, tab/link routing and typing during 100 MiB upload are verified.
+The Android shell now groups same-host and cross-host creation in Tabs and
+uses a quick host picker, a separate Hosts screen and native sign-in styled
+with the [shared design palette](../../topics/mobile-server-pairing.md#native-login-and-host-management-contract).
 
 The initial mobile release uses server-owner login. Native limited-user login
 is explicitly deferred (2026-10-01). Android and the iOS native-login/transport
@@ -541,9 +553,7 @@ historical evidence in Git.
 tap acceptance, and release-device/network checks for both mobile apps. The
 [Android offline recovery repair](../testing/android-offline-recovery-investigation.md)
 keeps cold pages navigable and recovers in place; physical Pixel/public-relay
-radio-loss and launcher-reopening checks pass locally. Complete
-the iOS embedded-viewer/download adapters before claiming full UI parity; a new
-SwiftUI transcript/composer design is not required. Desktop release and
+radio-loss and launcher-reopening checks pass locally. The iOS shell now loads multi-file reports inside an isolated WebKit viewer. Desktop release and
 continuous-delivery work continue independently.
 
 ## Active maintenance focus: core house cleaning
@@ -1190,8 +1200,16 @@ transports without a live response path retain REST ownership.
 records the full fixture and population/history controls. Warm list medians,
 loop p99 and typing pass their observed ceilings; CPU, bytes, browser work and
 cold opens still miss. Source-owned Claude/Codex project facts and point reads
-are the recommended next slice; bounded preview consumers and transcript
-rendering remain open. Full goal acceptance is not certified.
+are implemented. For ordinary Inbox navigation, the
+[mixed-provider replay](../research/190-mixed-provider-navigation-audit.md#a-native-directory-watcher-blocks-session-switching-on-macos)
+now verifies off-thread macOS focused-watch teardown (warm loop maximum
+2.85 s to 13 ms). Known-project Codex arrivals now use scoped discovery; the large indexed cross-project arrival fell from 8,386 catalog rows and 8,386 hashes to zero of each. Startup watcher handover also removed the second inventory on the first known Claude append (8,380 rows and hashes to zero). Bounded preview consumers,
+transcript rendering and full qualification remain open.
+New Session now [resolves recent visits by public ID](../research/190-mixed-provider-navigation-audit.md#bounded-recent-visits) after an unrelated session changes.
+The [headless v0 replay](../research/190-mixed-provider-navigation-audit.md#headless-v0-session-reads)
+verifies warm SQL session pages, indexed misses and conversation source lookup.
+The initial projection build and [native history acquisition](../../gaps/conversation-window-acquisition-cost.md)
+remain open.
 A 2026-11-13 [survey at 10,000 sessions](../../gaps/active-session-tab-background-cost.md#server-survey-at-10000-sessions--2026-11-13)
 finds the same per-write cost as at 50,000 and shows that CPU per write
 varies by half with host load, so builds are compared interleaved or by
@@ -1200,7 +1218,13 @@ list pipeline with no measured CPU change, and records four candidates that
 need a decision: statement reuse under the 64-statement ceiling, WAL for the
 discovery database (about 6% in an experiment), the
 [stall recorder's idle cost](../../gaps/stall-recorder-idle-cost-and-rotation-stall.md),
-and a project refetch on every Codex write.
+and a project refetch on every Codex write. The session viewer now uses its
+existing project collection. The [streaming comparison](../../gaps/active-session-tab-background-cost.md#codex-project-detail-during-streaming--2026-11-26)
+observed zero duplicate detail GETs. [Session-scoped issue reads](../../gaps/active-session-tab-background-cost.md#session-header-issue-reads-during-inbox-navigation--2026-11-26)
+also use indexed candidates at both measured populations.
+[Project card counts with saved creations](../../gaps/active-session-tab-background-cost.md#project-card-counts-with-saved-creations--2026-11-26)
+now share the retained query; repeated reads no longer walk native history or
+enumerate creation records to count one project.
 The [shared transcript indexer](../tactical/192-transcript-indexer.md) has
 its second review and its first step, one append-source adapter under issue
 indexing and content search, verified against every local transcript. Its
@@ -1420,7 +1444,8 @@ public reverse-proxy/live-provider and other native-platform qualification
 remain pending. The local path and retained session pins keep their contracts.
 The authorized recovery follow-up adds on-demand reachability, disabled-account
 guidance and explicit cancellation/disconnect retry before automatic policies.
-AAR owns the SHA-pinned cross-repository regression suite for both providers.
+AAR owns the SHA-pinned cross-repository regression suite: Claude and Codex
+lifecycle cases and one synthetic Antigravity proxy case.
 Manual/Round robin allocation and a cached quota/eligibility overview are
 implemented. Since 2026-10-13, New Session remembers pool/account/policy per
 provider on the server, with silent fallback when unavailable or unsupported;
@@ -1433,7 +1458,18 @@ refuse; none falls back to the direct login. Since 2026-11-23,
 also supports an explicit Direct choice. Since 2026-11-08
 ([plan 185](../tactical/185-switch-session-router-account.md)) the session
 header's account chip moves an existing session to another pool account or
-to Direct (no automatic failover). YA respects router-owned pool grants and exposes read-only
+to Direct (no automatic failover). Since 2026-11-25
+([plan 198](../tactical/198-aar-binding-transport.md)) routed Claude and Codex
+launches use the inference transport AAR describes on each binding, with a
+[temporary shim](../../gaps/aar-legacy-transport-shim.md) for routers that
+predate it. Routed Antigravity uses the same description behind a
+provider-neutral loopback proxy, which one live run with `agy` 1.5.14
+exercised on 2026-11-25. `agy` 1.5.17 then read the macOS Keychain instead
+of the routed profile until YA
+[asked it for file-based login storage](../tactical/198-aar-binding-transport.md#agy-1517-and-the-macos-keychain-2026-11-25).
+Antigravity routing is off in AAR until its owner turns it on in AAR
+Settings. AAR's cross-repository suite covers the
+local control socket, and an AAR release and hosted qualification remain. YA respects router-owned pool grants and exposes read-only
 management guidance; legacy routers retain their scoped editor. Advanced
 balancing, clone/helper inheritance, Windows and constrained sandbox support
 remain later work. On 2026-10-03 the maintainer deferred the next
@@ -1450,6 +1486,7 @@ displace release delivery.
 | --- | --- |
 | Session creation acceptance and background creation | [YA-owned session identity](../../topics/session-identity.md) is the selected foundation as of 2026-11-01: permanent public ids, durable sessions before provider launch and retained startup outcomes without native transcripts. The [creation/navigation proposal](../../topics/session-creation.sketches.md) builds durable acceptance, optional Create in background / Command-Enter and safe draft/attachment recovery on it. The dated release-corpus audit records legacy responses, filename-based refresh and transcript-less-read concerns; permanent identity, bounded storage, provider adapters and caller consolidation are implemented under [plan 171](../tactical/171-durable-session-identity-and-creation.md#final-consolidation-slice--november-3). The single review and final checks pass as recorded there; optional background UX and wider release/OS qualification remain separate. New copy resources now admit before effects; the full workspace/lineage redesign stays deferred. |
 | Multi-machine experience across the full web and desktop clients | Preserve independent host access and [source runtimes](../../topics/client-source-runtime-topology.md). The Kyle-led alternate Conversation API/preview is deferred from the current removal pass under [core house cleaning](../../topics/core-house-cleaning.md), row 10; retain its current consumers and behavior. |
+| Regional relay nodes | [Relay fleet](../../topics/relay-fleet.md) is a 2026-11-27 proposal: several nodes behave as one relay so that latency follows the user's region and one node's loss is a reconnect. Not implemented or scheduled. The maintainer still decides where servers wait, how username ownership stays unique, and the default; implementation then needs the client/server compatibility review. |
 | Agent API and access across installed machines | Updated direction, 2026-10-30: [unstable server-addressed HTTP v0](../../topics/http-api-v0.md), discoverable caller identity/access and session creation provenance on both ends. Agents manage their workflows; custom delegation/task lifecycles are not prerequisites. [Plan 165](../tactical/165-http-api-v0.md) starts with isolated core/HTTP tests and local/direct profiles before peer-grant UI and production enrollment. Persistent target-owned sessions and directional grants remain the remote direction, with the public encrypted relay as the usual route. The local read-only API/core, launch-bound bootstrap, served help/schema and opt-in documentation evals are implemented ([plan 166](../tactical/166-agent-api-bootstrap-and-documentation.md)); the [launch-selection slice](../../topics/http-api-v0.md#launch-selection-and-effective-configuration--2026-11-12) adds effective configuration/routing readback, scoped AAR/direct catalogs, explicit router creation, a local `self` alias and measured discovery improvements (2026-11-12). [Plan 167](../tactical/167-agent-session-commands-and-following.md) delivers compact reads/following, opt-in native creation/queued messaging, retry receipts and trusted provenance; receipts last for the server process since 2026-11-16, while creator relationships stay durable. [Plan 168](../tactical/168-peer-access-and-enrollment.md) implements directional peer routing and an optional enrollment/authentication sequence, with independent Sol and Daybreak Blue design reviews. The first isolated two-peer adapter is implemented and independently reviewed, including create/message/follow, scoped receipts, outbound provenance and revocation; production enrollment now adds owner-only management, distinct expiring SRP credentials, direct/encrypted-relay routing and separately granted native peer leases ([contract](../../topics/peer-access.md)). No managed delegation lifecycle is introduced. Node/Bun protected workflows, a light relay model trial and an owned native Windows enrollment/transport probe pass; packaged-provider/UI and the broader network matrix remain pending. The independently reviewed optional basic Identity Service and target consumer now provide key-bound enrollment/session refresh, bounded directory/mailbox, signed/encrypted invitations, explicit manual/identity-service credential selection and issuer-bound protected native workflows; a light identity-service relay agent trial passes. External OIDC login is implemented and independently reviewed through an owned standards-protocol issuer: PKCE/JWKS validation, browser-only confirmation, live owner/revocation fences and the same protected native workflow ([identity-service contract](../../topics/identity-service.md)). [Peer UI direction](../../topics/peer-access.md#owner-ui-direction-relay-pairing-and-audit) now specifies owner-login pairing without a second approval, audit views on both ends, durable pairs across human relay-login changes and optional/changeable bidirectional access. Discovery sharing and full mesh remain future opt-in design work. [Plan 169](../tactical/169-server-connections-ui.md) now implements independently reviewed Server Connections settings, server-side direct/relay enrollment, independent directional renewal/revocation, identity icons/hostname/OS and audit/recent-session views. Isolated real SRP/relay and native create/message/follow workflows pass; browser typing and phone/desktop captures are reviewed. Windows qualification remains deferred. Agent-facing server descriptions now include optional saved names/host details, with no peer probes on listings and current details on individual requests ([contract](../../topics/http-api-v0.md#server-names-and-host-details)). [Plan 170](../tactical/170-peer-authentication-refresh.md) now delivers independently reviewed automatic direct/relay sign-in: short-lived access, a sliding 90-day inactivity deadline, durable lost-reply recovery, bounded quiet-profile scheduling and clear Settings recovery. Explicit fixed grants and each direction's authentication policy remain independent; typing and phone/desktop captures pass. Agent use of paired servers now defaults on without a separate Settings switch; the underlying opt-out remains, and browser-saved host logins stay independent. The Settings page now presents two compact device lists with independent confirmed removal; names open details/audit and connection settings are collapsed. Server Connections is now available by default without a UI enable switch; pairing remains explicit and the optional environment kill switch remains. [Plan 172](../tactical/172-identity-service-naming.md) delivers the reviewed terminology rename to Identity Service, preserving protocol/storage compatibility names. Read-only UI, mesh behavior and live external-provider qualification remain follow-ups. [Plan 192](../tactical/192-v0-session-control-and-peer-contracts.md) implements the reduced scope agreed 2026-11-13: target-owned help/schema and opaque operations over the existing protected peer transport, prompt/header cleanup, and native pending requests/approval responses/cancel/stop. Eight candidate agent-eval tasks and the macOS-to-native-Windows Codex workflow pass. Target discovery increases fetched documentation bytes. The initial wrapper update is coordinated across alpha servers with recreated connections and no migration machinery. Grant categories, mode/effort controls, completion tracking and richer updates are deferred; ACP is naming inspiration only. The motivating peer approval block is recoverable; provider questions remain a separate launch-policy gap. This does not displace release delivery. A 2026-11-13 follow-up fixes the independent review's five findings and adds a [scripted mesh of paired standalone servers](../development/local-development.md#local-mesh-testbed) with real routed Claude and Codex sessions. Running it found and fixed defects the fixtures could not: an empty catalog that never completed, creation receipts a peer could not read while launching, after refusal or after an uncertain launch, a finished Codex session listed under its native id, and a launch into a deleted project directory reported as uncertain. Three macOS profiles pass every read, creation, prompt, approval, cancel and stop check, and a real agent given only the bootstrap completes a cross-server task; the same mesh passes its read checks on native Windows x64, where `ya:instance` now verifies process identity, and on an Ubuntu 24.04 ARM64 VM under Node 22. Trusted-control pairings now cover every current operation at request time, so later releases need no re-pairing (2026-11-14). The 2026-11-14 [peer channel reuse](../../topics/peer-access.md#demand-driven-channel-reuse) amortizes SRP and relay pairing across bounded concurrent requests, with per-request authorization, independent cancellation, 20-second idle eviction and legacy single-request fallback. Isolated direct/relay and identity-service checks pass; public-relay reuse and native Linux/Windows qualification remain pending. Real sessions on Windows remain qualified only through one macOS-to-Windows Codex creation. The 2026-11-14 conversation basics add configurable bounded windows, requested/applied limits with partial-result coverage, and native backing-store descriptors; holistic reader/index efficiency remains in the [acquisition cost gap](../../gaps/conversation-window-acquisition-cost.md). |
 | Authentication and delegated access | [Limited users](../../topics/limited-users.md) delivers local accounts and project grants. [Principals and grants](../../topics/principals-and-grants.md) coordinates the broader proposed invitation/account and issuer boundaries; it does not approve a universal grant protocol. The [2026-10-31 authentication sketch](../../topics/principals-and-grants.md#replaceable-authentication-and-a-basic-local-configuration) supports a basic local username/password configuration, optional OIDC and managed providers around common YA identity/enrollment/grant services; no central service is required. [Session notes and discussion](../../topics/session-notes-and-discussion.md) and [participatory Live Share](../../topics/relay-origin-and-share-gating.sketches.md#participatory-live-share) propose human-only notes/chat, owner-reviewed suggestions, and later explicit session-input grants. These remain later directions, not a newly ranked implementation queue. |
 | Related work across repositories | [Issues & PRs](../../topics/issue-session-associations.md) now has experimental, default-off automatic ticket/URL discovery from viewed sessions and a configurable recent-session window, durable evidence, search and correction controls. Conservative URL/known-prefix matching, durable Jira project learning, and session-grouped browsing are implemented and locally validated. SQLite migrations and compatibility gating are implemented. Multi-server issue grouping enters the simple-client demo above. GitHub items show their last-read open/draft/merged/closed state, with independent read-only checks, configurable gh/account use, durable merge facts and an expandable extension Merged PRs section ([plan 153](../tactical/153-durable-github-status-and-extension-groups.md)). Refresh remains demand-driven. Workstream/branch inference, Jira status and tracker synchronization remain deferred. |

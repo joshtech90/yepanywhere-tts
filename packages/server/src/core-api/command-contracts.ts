@@ -1,6 +1,11 @@
 import { relationshipGraphPageSchema } from "./relationship-graph-contracts.js";
 import { z } from "zod";
+import { attachmentIds } from "./attachment-contracts.js";
 import { selectableProvider } from "./selection-contracts.js";
+import {
+  API_CLIENT_PATTERN,
+  BOOT_INSTRUCTIONS_MAX_CHARACTERS,
+} from "../sessions/session-boot-instructions.js";
 
 export const requestIdSchema = z
   .string()
@@ -25,12 +30,11 @@ export const createSessionRequest = z
     ),
     prompt: z
       .string()
-      .min(1)
       .max(100000)
-      .refine((value) => value.trim().length > 0)
       .describe(
-        "Initial prompt, exact text. Native agents choose checkout/worktree and workflow behavior.",
+        "Initial prompt, exact text. Empty text requires attachmentIds.",
       ),
+    attachmentIds,
     model: z
       .string()
       .min(1)
@@ -92,8 +96,38 @@ export const createSessionRequest = z
         "Router policy id from selection. Requires routerPoolId; manual requires routerAccountId.",
       ),
     routerClaudeAiConnectors: z.boolean().optional(),
+    apiClient: z
+      .string()
+      .regex(API_CLIENT_PATTERN)
+      .optional()
+      .describe(
+        "Name of the calling program, 1-64 of A-Z a-z 0-9 . _ - starting with a letter or digit. The session is listed in a sidebar section for this client. Caller-asserted, not authentication.",
+      ),
+    bootInstructions: z
+      .union([
+        z
+          .object({
+            text: z.string().max(BOOT_INSTRUCTIONS_MAX_CHARACTERS),
+          })
+          .strict(),
+        z
+          .object({
+            path: z.string().min(2).max(4096).startsWith("/"),
+          })
+          .strict(),
+      ])
+      .nullable()
+      .optional()
+      .describe(
+        'Replaces the operator\'s user-level instructions (~/.claude/CLAUDE.md, $CODEX_HOME/AGENTS.md) and user skills; project instructions still load. Omit or null for no change, {"text":""} for none, {"text":"..."} for these, or {"path":"/abs"} for a server file reread at every launch (local callers only). Fixed for the session, including resumes and forks.',
+      ),
   })
   .strict()
+  .refine(
+    ({ prompt, attachmentIds }) =>
+      Boolean(prompt.trim() || attachmentIds?.length),
+    "Initial prompt or attachments required",
+  )
   .refine(
     (body) =>
       body.routing !== "direct" ||
@@ -129,12 +163,11 @@ const promptInput = z
     type: z.literal("prompt"),
     text: z
       .string()
-      .min(1)
       .max(100000)
-      .refine((value) => value.trim().length > 0)
       .describe(
-        "Exact input text for the incumbent session, delivered unchanged without YA command emulation. Claude Code runs a leading native slash command itself; Codex receives it as text. Queue compaction with type=compact so its receipt reports the outcome and later input waits for it.",
+        "Exact input text for the incumbent session, with file references appended when attached. Empty text requires attachmentIds. Claude Code runs a leading native slash command itself; Codex receives it as text. Queue compaction with type=compact so its receipt reports the outcome and later input waits for it.",
       ),
+    attachmentIds,
     delivery: z
       .enum(["deferred", "patient", "steer"])
       .default("deferred")
@@ -168,10 +201,17 @@ export const inputBody = z.discriminatedUnion("type", [
   promptInput,
   compactInput,
 ]);
-export const inputRequest = z.discriminatedUnion("type", [
-  promptInput.extend({ requestId: requestIdSchema }),
-  compactInput.extend({ requestId: requestIdSchema }),
-]);
+export const inputRequest = z
+  .discriminatedUnion("type", [
+    promptInput.extend({ requestId: requestIdSchema }),
+    compactInput.extend({ requestId: requestIdSchema }),
+  ])
+  .refine(
+    (input) =>
+      input.type === "compact" ||
+      Boolean(input.text.trim() || input.attachmentIds?.length),
+    "Prompt text or attachments required",
+  );
 export type InputRequest = z.infer<typeof inputRequest>;
 export const inputProgressSchema = z.object({
   type: z.enum(["prompt", "compact"]),

@@ -55,8 +55,7 @@ as real authoring friction is found, rather than duplicating the schemas.
 2. **Persisted reader** (reload from disk): a `sessions/<provider>-reader.ts`
    that reads the provider's stored format and produces the same normalized
    `Message` objects the live path yields. Existing: `codex-reader.ts`,
-   `pi-reader.ts`, `grok-reader.ts`, plus the shared `reader.ts` /
-   `null-reader.ts`.
+   `pi-reader.ts`, `grok-reader.ts`, plus the shared `reader.ts`.
 
 Both halves converge on the shared `Message`/render-item model via
 normalization (`sessions/normalization.ts` dispatch; provider-specific
@@ -165,9 +164,9 @@ Both the server parity suite and the mounted client suite execute those pairs;
 synthetic variants and unavailable native facts must have explicit coverage
 notes in the parity topic. Keep developer diagnostic inventory separate.
 
-Root `typecheck` includes client positive/negative type fixtures and the clean
-`server/tsconfig.tool-display-tests.json` scope; this does not mark the broader
-server-test typing gap closed. Root `test` runs registry and native suites.
+Root `typecheck` includes client positive/negative type fixtures, the mounted
+client tool-display suite and all server TypeScript tests. Root `test` runs
+registry and native suites.
 Root `lint` includes `tools:check`, with parser-backed negative probes for
 private imports, callback access and concrete payload assertion patterns.
 These gates detect specific escapes, not arbitrary TypeScript unsoundness.

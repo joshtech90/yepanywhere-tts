@@ -97,11 +97,24 @@ short replay streams; it does not claim provider persistence for that row.
 ## Client surfaces
 
 The compact binding percentage appears beside model choices in New Session,
-Model Settings, live Model Switch, and Handoff Session. The session context
-indicator has two distinct interactions:
+Model Settings, live Model Switch, and Handoff Session.
 
-- left click, Enter, or Space opens all applicable subscription windows and
-  reset times when usage is available;
+The session header's model dialog includes a **Usage** tab whenever subscription
+usage or session context usage is available. The tab lists
+every applicable window for the current model first (ordered shortest window to
+longest, e.g., five-hour above weekly, with reset times and a manual Refresh
+control), shows any other model buckets on the same provider below under a
+separate heading, and renders the session's context breakdown and context/token
+usage underneath whenever available (including providers that report only
+context total and window size without cache or output counts). When the bottom
+context indicator's usage popover is opened, it likewise includes the context
+total and window alongside any subscription windows or cache/output rows.
+
+The session context indicator has two distinct interactions:
+
+- left click, Enter, or Space opens the usage popover showing any applicable
+  subscription windows and reset times alongside the session's context total
+  and window (plus cache/output counts when reported);
 - right click or touch long-press opens the existing per-model compact-threshold
   editor. The usage detail also links to that editor so it remains keyboard
   accessible.
@@ -157,15 +170,9 @@ the session-creation attempt's optional `failureDetail`. Both session detail
 and list projections preserve it; a new retry starts without the prior detail.
 Older servers simply retain the generic refusal copy.
 
-`provider-subscription-usage` is a permanent server capability covering
-`GET /api/providers/:name/subscription-usage`. A client must observe the
-capability before making the request. Without it, the client makes no
-unsupported request, shows no subscription-usage badges or detail, and
-preserves the passive context tooltip plus compact-threshold interaction.
-
-The implementation was reviewed against stable releases `v0.7.0` and
-`v0.6.2`, neither of which has the capability or route. This narrow optional
-feature does not raise `remoteCompatibilityLevel`.
+The current client reads direct subscription usage through
+`GET /api/providers/:name/subscription-usage` on the v0.8.0 server baseline.
+The server still advertises `provider-subscription-usage` for older clients.
 
 ## Provider boundaries
 

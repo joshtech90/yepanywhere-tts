@@ -1,3 +1,4 @@
+import { transcriptMessages } from "./provider-session-fixtures.js";
 import {
   appendFile,
   mkdir,
@@ -21,6 +22,7 @@ import {
   ownAntigravitySession,
 } from "../../src/sdk/providers/antigravity-owners.js";
 import { HostedNativeOwnerSync } from "../../src/sdk/providers/hosted-native-owner.js";
+import type { SDKMessage } from "../../src/sdk/types.js";
 import { AntigravitySessionReader } from "../../src/sessions/antigravity-reader.js";
 import { ownHostedAntigravitySession } from "../utils/antigravity-hosted-owner.js";
 import { writeAntigravitySummaries } from "../utils/antigravity-store.js";
@@ -85,12 +87,148 @@ function reader(sessionsDir: string) {
 const texts = (
   loaded: Awaited<ReturnType<AntigravitySessionReader["getSession"]>>,
 ) =>
-  loaded?.data.session.messages.map(
-    (message) =>
-      (message as { message?: { content?: unknown } }).message?.content,
+  transcriptMessages(loaded, "antigravity").map(
+    (message) => message.message?.content,
   );
 
 describe("Antigravity reader over the log", () => {
+  it("reports the context the last logged model call filled", async () => {
+    const tokens = (step: number, input: number, cached: number) =>
+      line({
+        step_index: step,
+        source: "MODEL",
+        type: "PLANNER_RESPONSE",
+        status: "DONE",
+        created_at: at,
+        model: "gemini-4-neon-low",
+        content: `REPLY_${step}`,
+        input_tokens: input,
+        cache_read_tokens: cached,
+        output_tokens: 7,
+      });
+    const read = async (name: string, log: string) =>
+      (
+        await reader(await store(name, log)).getSession(
+          ID,
+          toUrlProjectId(project),
+          undefined,
+          { tailCompactions: 2 },
+        )
+      )?.summary.contextUsage;
+    expect(await read("a", prompt("Ask") + reply(1, "NO"))).toBeUndefined();
+    // A step that logged no tokens (a cancelled reply) leaves the last one.
+    const log =
+      prompt("Ask") +
+      tokens(1, 11_177, 0) +
+      tokens(2, 2_153, 113_019) +
+      reply(3, "CANCELLED");
+    expect(await read("b", log)).toEqual({
+      inputTokens: 115_172,
+      percentage: 12,
+      contextWindow: 1_000_000,
+      outputTokens: 7,
+      cacheReadTokens: 113_019,
+    });
+  });
+
+  it("reports a live owner's observed context usage for new and resumed sessions", async () => {
+    const tokens = (step: number, input: number, cached: number) =>
+      line({
+        step_index: step,
+        source: "MODEL",
+        type: "PLANNER_RESPONSE",
+        status: "DONE",
+        created_at: at,
+        model: "gemini-4-neon-low",
+        content: `REPLY_${step}`,
+        input_tokens: input,
+        cache_read_tokens: cached,
+        output_tokens: 7,
+      });
+    const projectId = toUrlProjectId(project);
+    const dir = await store(
+      "live-usage",
+      prompt("Ask") + tokens(1, 2_000, 98_000),
+    );
+    const scope = await realpath(dir);
+    const sessionReader = reader(dir);
+
+    // New session: empty boundary (0 log rows read), live usage comes from owner.
+    const freshOwner = ownAntigravitySession(scope, ID);
+    try {
+      const live = freshOwner.open({ step: -1, end: 0 });
+      live.recordContextUsage({
+        inputTokens: 429_270,
+        percentage: 41,
+        contextWindow: 1_048_576,
+      });
+      const loaded = await sessionReader.getSession(ID, projectId, undefined, {
+        tailCompactions: 2,
+      });
+      expect(loaded?.summary.contextUsage).toEqual({
+        inputTokens: 429_270,
+        percentage: 41,
+        contextWindow: 1_048_576,
+      });
+      // Durable summaries stay free of transient live-owner usage so cached
+      // summaries cannot retain a previous owner's reading after exit.
+      const summary = await sessionReader.getSessionSummary(ID, projectId);
+      expect(summary?.contextUsage).toBeUndefined();
+    } finally {
+      freshOwner.release();
+    }
+
+    // Resumed session: pre-boundary log usage before first live update, then live usage overrides.
+    const resumedOwner = ownAntigravitySession(scope, ID);
+    try {
+      const logEnd = (
+        await stat(
+          join(
+            scope,
+            "..",
+            "brain",
+            ID,
+            ".system_generated",
+            "logs",
+            "transcript_full.jsonl",
+          ),
+        )
+      ).size;
+      const live = resumedOwner.open({ step: 1, end: logEnd });
+      const beforeUpdate = await sessionReader.getSession(
+        ID,
+        projectId,
+        undefined,
+        { tailCompactions: 2 },
+      );
+      expect(beforeUpdate?.summary.contextUsage).toEqual({
+        inputTokens: 100_000,
+        percentage: 10,
+        contextWindow: 1_000_000,
+        outputTokens: 7,
+        cacheReadTokens: 98_000,
+      });
+      live.recordContextUsage({
+        inputTokens: 250_000,
+        percentage: 24,
+        contextWindow: 1_048_576,
+      });
+      const afterUpdate = await sessionReader.getSession(
+        ID,
+        projectId,
+        undefined,
+        { tailCompactions: 2 },
+      );
+      expect(afterUpdate?.summary.contextUsage).toEqual({
+        inputTokens: 250_000,
+        percentage: 24,
+        contextWindow: 1_048_576,
+      });
+    } finally {
+      resumedOwner.release();
+    }
+  });
+
   it("never returns the old store's messages after its binding moves mid-read", async () => {
     const a = await store("a", prompt("Ask") + reply(1, "REPLY_FROM_A"));
     const b = await store("b", prompt("Ask") + reply(1, "REPLY_FROM_B"));
@@ -147,12 +285,10 @@ describe("Antigravity reader over the log", () => {
       });
       expect(read?.transcriptComplete).toBe(false);
       expect(read?.readWindow).toBeUndefined();
-      expect(read?.data.session.messages).toEqual(
+      expect(transcriptMessages(read, "antigravity")).toEqual(
         notice("cannot read Antigravity's log"),
       );
-      const [row] = (read?.data.session.messages ?? []) as Array<{
-        details?: string[];
-      }>;
+      const [row] = transcriptMessages(read, "antigravity");
       expect(row?.details).toEqual([expect.stringMatching(/^Why: .+\.$/)]);
     }
     // No log: the summaries index counts steps (or says nothing), so the
@@ -161,7 +297,7 @@ describe("Antigravity reader over the log", () => {
     await rm(join(missingAt, "..", "brain"), { recursive: true });
     const missing = await reader(missingAt).getSession(ID, projectId);
     expect(missing?.transcriptComplete).toBe(false);
-    expect(missing?.data.session.messages).toEqual(
+    expect(transcriptMessages(missing, "antigravity")).toEqual(
       notice("log does not hold it"),
     );
     // A log recreated after it was lost starts at agy's next step.
@@ -173,7 +309,7 @@ describe("Antigravity reader over the log", () => {
       ),
     ).getSession(ID, projectId, undefined, { tailCompactions: 2 });
     expect(late?.transcriptComplete).toBe(false);
-    expect(late?.data.session.messages.map((m) => m.uuid)).toEqual([
+    expect(transcriptMessages(late, "antigravity").map((m) => m.uuid)).toEqual([
       `${ID}:history-unavailable`,
       `${ID}:step-2`,
       `${ID}:step-3:text`,
@@ -186,7 +322,7 @@ describe("Antigravity reader over the log", () => {
     ]);
     const never = await reader(neverAt).getSession(ID, projectId);
     expect(never?.transcriptComplete).toBeUndefined();
-    expect(never?.data.session.messages).toEqual([]);
+    expect(transcriptMessages(never, "antigravity")).toEqual([]);
   });
 
   it("titles an untitled summary from the log's first prompt, starting no agy", async () => {
@@ -250,7 +386,7 @@ describe("Antigravity reader over the log", () => {
   }
   const uuids = (
     loaded: Awaited<ReturnType<AntigravitySessionReader["getSession"]>>,
-  ) => loaded?.data.session.messages.map((message) => message.uuid);
+  ) => transcriptMessages(loaded, "antigravity").map((message) => message.uuid);
   const logged = prompt("Ask") + reply(1, "Reply");
   const resumedAt = { step: 1, end: Buffer.byteLength(logged) };
 
@@ -488,8 +624,8 @@ describe("Antigravity reader over the log", () => {
       const target = reader(conversations);
       const owner = own(scope, ID);
       owner.open(resumedAt);
-      const call = {
-        type: "assistant" as const,
+      const call: SDKMessage = {
+        type: "assistant",
         uuid: "live-call",
         message: {
           role: "assistant",

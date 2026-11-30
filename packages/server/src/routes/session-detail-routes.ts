@@ -19,6 +19,7 @@ import {
   pruneTaskListSnapshotsToLatest,
 } from "../augments/task-list-augments.js";
 import { getLogger } from "../logging/logger.js";
+import { antigravityOwnerContextUsage } from "../sdk/providers/antigravity-owners.js";
 import type { ToolResultMediaStore } from "../media/ToolResultMediaStore.js";
 import type {
   SessionMetadata,
@@ -37,6 +38,7 @@ import type { ClearloopService } from "../services/ClearloopService.js";
 import type { ModelInfoService } from "../services/ModelInfoService.js";
 import type { SessionQueuePersistenceService } from "../services/SessionQueuePersistenceService.js";
 import { BoundSessionReads } from "../sessions/bound-session-reader.js";
+import { readCodexHardwareKeyStatus } from "../sessions/codex-hardware-key-status.js";
 import type { NestedHarnessRelationshipService } from "../sessions/NestedHarnessRelationshipService.js";
 import {
   detachSessionMessageProjection,
@@ -754,7 +756,12 @@ export function registerSessionDetailRoute(
     const providerRuntimeStatus =
       deps.supervisor.getProviderRuntimeStatusForSession?.(sessionId) ??
       process?.getProviderRuntimeStatus() ??
-      null;
+      (!publicShare &&
+      session?.provider === "codex" &&
+      nativeSource?.native &&
+      (!process || process.state.type === "idle")
+        ? await readCodexHardwareKeyStatus(nativeSource.native)
+        : null);
 
     // Get available slash commands (for "/" button and typed slash menu)
     // The init message that normally carries these gets discarded from the SSE buffer
@@ -824,16 +831,25 @@ export function registerSessionDetailRoute(
         // Use process.contextWindow (captured from result messages) as primary source
         const mis = deps.modelInfoService;
         const sdkContextWindow = process.contextWindow;
-        const contextUsage = extractContextUsageFromSDKMessages(
-          sdkMessages,
-          process.resolvedModel,
-          process.provider,
-          sdkContextWindow
-            ? () => sdkContextWindow
-            : mis
-              ? (m, p) => mis.getContextWindow(m, p)
-              : undefined,
-        );
+        const storedNative = storedIdentityFor(sessionId)?.native;
+        const liveAntigravityUsage =
+          process.provider === "antigravity" && storedNative
+            ? antigravityOwnerContextUsage(
+                storedNative.storageScope,
+                storedNative.id,
+              )
+            : undefined;
+        const contextUsage =
+          extractContextUsageFromSDKMessages(
+            sdkMessages,
+            process.resolvedModel,
+            process.provider,
+            sdkContextWindow
+              ? () => sdkContextWindow
+              : mis
+                ? (m, p) => mis.getContextWindow(m, p)
+                : undefined,
+          ) ?? liveAntigravityUsage;
         // (Durable recording happens at the observation point in Process via
         // onContextWindowObserved, not as a side effect of this GET.)
         // Get metadata even for new sessions (in case it was set before file was written)
@@ -1221,9 +1237,17 @@ export function registerSessionDetailRoute(
     );
 
     // Override context usage with SDK-reported context window from live process
-    // The reader uses hardcoded defaults; the process captures the real value at runtime
+    // The reader uses hardcoded defaults; the process captures the real value at runtime.
+    // A live Antigravity owner already pairs each ACP `used` reading with its exact `size`.
     let { contextUsage } = session;
-    if (process?.contextWindow && contextUsage) {
+    const hasLiveAntigravityUsage =
+      process?.provider === "antigravity" &&
+      nativeSource?.native !== undefined &&
+      antigravityOwnerContextUsage(
+        nativeSource.native.storageScope,
+        nativeSource.native.id,
+      ) !== undefined;
+    if (process?.contextWindow && contextUsage && !hasLiveAntigravityUsage) {
       const cw = process.contextWindow;
       contextUsage = {
         ...contextUsage,

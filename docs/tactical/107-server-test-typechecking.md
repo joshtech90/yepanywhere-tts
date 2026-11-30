@@ -2,30 +2,29 @@
 
 Topic: testing
 
-Status: In progress. The dedicated diagnostic configuration exists, but its
-610-error baseline is not yet clean or connected to `pnpm typecheck`.
+Status: Implemented and verified locally. The existing CI typecheck job runs
+the same root command.
 
 ## Goal
 
-Make server test harnesses part of the TypeScript contract so a source
-dependency or route signature change cannot leave test fixtures type-invalid
-while the repository typecheck still passes.
+Get every server TypeScript test file under the root `pnpm typecheck` command
+that CI runs. A dependency or route signature change should surface as a type
+error in the affected test fixture.
 
-The open evidence and a known stale dependency cluster are tracked in
-[`gaps/server-tests-not-typechecked.md`](../../gaps/server-tests-not-typechecked.md).
+The original gap was filed as `gaps/server-tests-not-typechecked.md`.
 
 ## Boundary
 
-This is a tooling ratchet, not a request to loosen production types or cast old
-fixtures through the checker. Vitest execution is not evidence that test-only
-TypeScript is sound because its transform removes types.
+Vitest strips types during execution. Keep strict checks enabled and repair
+the fixtures to match the contracts their tests exercise. Avoid blanket casts
+and changes that make required production dependencies optional.
 
 A dedicated test configuration is preferable to broadening the production
 build configuration: test globals, fixtures, source conditions, and emitted
 output concerns differ, while production compilation should retain its current
 boundary.
 
-## Baseline, 2026-08-11
+## Baseline
 
 `packages/server/tsconfig.test.json` checks server tests and their imported
 source without emitting. It uses bundler module resolution and permits explicit
@@ -34,60 +33,48 @@ direct client source imports. The production configuration remains NodeNext
 and unchanged; its existing `src/**/*` include continues to own the two
 source-adjacent test files.
 
-The first cleanly configured run reports 610 diagnostics across 69 files. The
-largest clusters are:
+The August 11, 2026 inventory found 610 diagnostics across 69 files. The
+November 28, 2026 run found **1,017 diagnostics across 151 files**. An in-memory
+probe that matched Vitest's `source` export condition, added the Node test APIs
+to the TypeScript library list, and loaded JSX and Vite declarations for the
+client imports left **990 diagnostics across 142 files**, all in the server
+test tree.
+
+Before the migration CI checked **69 of 702 tracked server TypeScript test and
+spec files**. The server build config owned two source-adjacent tests.
+`pnpm tools:typecheck` added 67 files through the tool-display, agent API eval,
+and native-provider configs. The following counts came from the unmodified
+full test config on November 28.
 
 | Test file | Diagnostics | Owning issue |
 |---|---:|---|
-| `test/supervisor.test.ts` | 71 | results are used without narrowing queued/full responses from live processes |
-| `test/routes/sessions-metadata.test.ts` | 39 | repeated `SessionsDeps` fixtures omit required route dependencies |
-| `test/services/RelayClientService.test.ts` | 37 | captured WebSocket fixtures are used before their presence is established |
-| `test/routes/global-sessions.test.ts` | 32 | response and collection entries are indexed without proving they exist |
-| `test/device/DeviceBridgeService.test.ts` | 30 | callback-populated sidecar mocks narrow to `never` at their use sites |
+| `test/supervisor.test.ts` | 99 | Live-process cases need to narrow queued and queue-full results. |
+| `test/services/RelayClientService.test.ts` | 67 | Captured WebSocket fixtures need explicit presence checks. |
+| `test/routes/sessions-metadata.test.ts` | 59 | Seventeen route fixtures omit both `scanner` and `readerFactory`. |
+| `test/sessions/codex-reader-oss.test.ts` | 43 | Reader fixtures and assertions need contract review. |
+| `test/routes/global-sessions.test.ts` | 32 | Indexed response and collection entries need presence checks. |
 
-Across the corpus, the dominant diagnostics are possibly-undefined access
-(`TS2532`, 162; `TS18048`, 85), missing properties on insufficiently narrowed
-values (`TS2339`, 155), incompatible arguments (`TS2345`, 67), and incompatible
-assignments (`TS2322`, 51). This is fixture-contract cleanup, not a candidate
-for disabling strict options in the test configuration.
+All 125 metadata tests passed in Vitest on the same checkout. That suite
+provides a starting point for verifying that fixture repairs preserve behavior.
 
-Current cutoff: work-plan step 1 is complete. Steps 2–4 remain open, and the
-diagnostic command intentionally exits nonzero until the existing corpus is
-repaired. Do not add it to the root gate early or treat this baseline as an
-allowed-error ratchet.
+## Implementation and verification
 
-## Work plan
+- The test config uses Vitest's `source` export condition, the Node test APIs,
+  and declarations for direct client imports. JavaScript imports can supply
+  inferred types and JSDoc to TypeScript tests.
+- The metadata harness supplies typed scanner and reader dependencies. Other
+  fixture repairs narrow supervisor outcomes, validate captured WebSocket
+  entries, and bring provider and route fixtures up to their current contracts.
+- Root `pnpm typecheck` runs the server test script. The tool-display and agent
+  API eval configs retain their client and script coverage. Native server tests
+  now use the full server test config. All 103 files previously selected by
+  the targeted configs remain covered.
+- TypeScript's `--listFilesOnly` output covers all 700 tracked server TypeScript
+  test and spec files. The test config covers 698 files, and the unchanged
+  production config covers the two beside source.
+- The server coverage check rejects a test file outside both configs. A
+  temporary invalid fixture in the test tree failed root `pnpm typecheck`
+  with TS2322. The root check passed after the fixture was removed.
 
-### 1 — inventory the hidden baseline
-
-Create a non-emitting test typecheck configuration extending the server base
-options, then run it without adding it to the root gate. Group every existing
-diagnostic by owning fixture/helper rather than repairing errors one by one at
-call sites when a shared constructor is stale.
-
-### 2 — repair real fixture contracts
-
-Supply required dependencies, narrow mocks to the public interfaces they
-implement, and centralize repeated route/app harness construction. Do not use
-blanket casts or optionalize production dependencies to make tests compile.
-
-### 3 — add the package ratchet
-
-Add a `typecheck:test` package script using the clean non-emitting config. Make
-the root typecheck or CI invoke it only after the existing corpus is clean, so
-the first enforced run is warning-free.
-
-### 4 — cover future test locations
-
-Define whether source-adjacent `*.test.ts` files belong to the production or
-test config and ensure every server test file is covered exactly once. Add a
-small configuration assertion or file-list check if TypeScript include/exclude
-drift would otherwise be silent.
-
-## Acceptance
-
-- Every server test TypeScript file is checked by a repository command.
-- Root/CI typechecking fails on a deliberately invalid server test fixture.
-- Production source build boundaries and emitted artifacts are unchanged.
-- The enabled test typecheck is clean without blanket casts, skipped files, or
-  suppressed diagnostics.
+See the [testing guide](../development/testing.md#after-editing-code) for
+the current commands.

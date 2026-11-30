@@ -4,7 +4,6 @@ import {
   projectDisplayName,
   DEVICE_BRIDGE_CAPABILITY,
   DEVICE_BRIDGE_DOWNLOAD_CAPABILITY,
-  PUBLIC_SHARE_MANAGEMENT_CAPABILITY,
   type ProjectQueueItemSummary,
   serverHasCapability,
 } from "@yep-anywhere/shared";
@@ -51,7 +50,13 @@ import {
   useProjectQueuedSessionIds,
   useProjectQueueSidebarCount,
 } from "../lib/clientSummaryStore";
-import { UI_KEYS } from "../lib/storageKeys";
+import {
+  API_CLIENT_SECTION_PREFIX,
+  isSidebarGroupExpanded,
+  loadSidebarSectionExpansion,
+  saveSidebarSectionExpansion,
+  type SidebarSectionKey,
+} from "./sidebarSectionExpansion";
 import { getSessionDisplayTitle } from "../utils";
 import { AgentsNavItem } from "./AgentsNavItem";
 import { useActingPrincipal } from "../hooks/useActingPrincipal";
@@ -75,13 +80,6 @@ export { SidebarToggleIcon } from "./SidebarLauncher";
 
 const SWIPE_THRESHOLD = 50; // Minimum distance to trigger close
 const SWIPE_ENGAGE_THRESHOLD = 15; // Minimum horizontal distance before swipe engages
-
-const DEFAULT_SECTION_EXPANSION = {
-  projectQueue: true,
-  starred: true,
-  recentDay: true,
-  older: true,
-};
 
 type SidebarPendingProjectQueueItem = ProjectQueueItemSummary & {
   target: Extract<ProjectQueueItemSummary["target"], { type: "new-session" }>;
@@ -189,80 +187,8 @@ function isSidebarPendingProjectQueueItem(
   );
 }
 
-type SidebarSectionKey = keyof typeof DEFAULT_SECTION_EXPANSION;
-type SidebarSectionExpansion = Record<SidebarSectionKey, boolean> & {
-  /** Named sections (`category:…`, `user:…`) the reader closed; others open. */
-  collapsedGroups?: readonly string[];
-};
-
 const CATEGORY_SECTION_PREFIX = "category:";
 const CREATOR_SECTION_PREFIX = "user:";
-
-function getLocalStorage(): Storage | null {
-  return typeof window !== "undefined" && window.localStorage
-    ? window.localStorage
-    : null;
-}
-
-function loadSidebarSectionExpansion(): SidebarSectionExpansion {
-  const storage = getLocalStorage();
-  if (!storage) {
-    return DEFAULT_SECTION_EXPANSION;
-  }
-
-  try {
-    const raw = storage.getItem(UI_KEYS.sidebarSectionExpansion);
-    if (!raw) {
-      return DEFAULT_SECTION_EXPANSION;
-    }
-    const parsed = JSON.parse(raw);
-    if (!parsed || typeof parsed !== "object") {
-      return DEFAULT_SECTION_EXPANSION;
-    }
-    const value = parsed as Partial<
-      Record<SidebarSectionKey | "collapsedGroups", unknown>
-    >;
-    const collapsedGroups = Array.isArray(value.collapsedGroups)
-      ? value.collapsedGroups.filter(
-          (key): key is string => typeof key === "string",
-        )
-      : [];
-    return {
-      collapsedGroups,
-      projectQueue:
-        typeof value.projectQueue === "boolean"
-          ? value.projectQueue
-          : DEFAULT_SECTION_EXPANSION.projectQueue,
-      starred:
-        typeof value.starred === "boolean"
-          ? value.starred
-          : DEFAULT_SECTION_EXPANSION.starred,
-      recentDay:
-        typeof value.recentDay === "boolean"
-          ? value.recentDay
-          : DEFAULT_SECTION_EXPANSION.recentDay,
-      older:
-        typeof value.older === "boolean"
-          ? value.older
-          : DEFAULT_SECTION_EXPANSION.older,
-    };
-  } catch {
-    return DEFAULT_SECTION_EXPANSION;
-  }
-}
-
-function saveSidebarSectionExpansion(expansion: SidebarSectionExpansion): void {
-  const storage = getLocalStorage();
-  if (!storage) {
-    return;
-  }
-
-  try {
-    storage.setItem(UI_KEYS.sidebarSectionExpansion, JSON.stringify(expansion));
-  } catch {
-    // localStorage is a UI convenience; in-memory state still applies.
-  }
-}
 
 interface SidebarProps {
   isOpen: boolean;
@@ -373,10 +299,6 @@ export function Sidebar({
 
   const { projectCodeNamesEnabled } = useProjectCodeNamePreferences();
 
-  const publicShareManagementAvailable = serverHasCapability(
-    versionInfo,
-    PUBLIC_SHARE_MANAGEMENT_CAPABILITY,
-  );
   const supportsDeviceBridgeNav =
     serverHasCapability(versionInfo, DEVICE_BRIDGE_CAPABILITY) ||
     serverHasCapability(versionInfo, DEVICE_BRIDGE_DOWNLOAD_CAPABILITY);
@@ -687,12 +609,20 @@ export function Sidebar({
       lists[CATEGORY_SECTION_PREFIX + name] =
         sessionCollectionRecordsToSidebarSessionItems(rows);
     }
-    for (const { name, rows } of orderedSessions.creators) {
-      lists[CREATOR_SECTION_PREFIX + name] =
-        sessionCollectionRecordsToSidebarSessionItems(rows);
+    for (const [prefix, groups] of [
+      [CREATOR_SECTION_PREFIX, orderedSessions.creators],
+      [API_CLIENT_SECTION_PREFIX, orderedSessions.apiClients],
+    ] as const) {
+      for (const { name, rows } of groups)
+        lists[prefix + name] =
+          sessionCollectionRecordsToSidebarSessionItems(rows);
     }
     return lists;
-  }, [orderedSessions.categories, orderedSessions.creators]);
+  }, [
+    orderedSessions.categories,
+    orderedSessions.creators,
+    orderedSessions.apiClients,
+  ]);
 
   const sidebarCategoryNames = useMemo(
     () => orderedSessions.categories.map(({ name }) => name),
@@ -932,7 +862,7 @@ export function Sidebar({
     );
   const renderGroupSection = (key: string, name: string, isPerson: boolean) => {
     const rows = displayedByKey[key] ?? [];
-    const expanded = !sectionExpansion.collapsedGroups?.includes(key);
+    const expanded = isSidebarGroupExpanded(sectionExpansion, key);
     const listId = `sidebar-group-${encodeURIComponent(key)}`;
     return (
       <div
@@ -949,7 +879,9 @@ export function Sidebar({
           collapseLabel={t("sidebarSectionCollapse")}
           count={rows.length}
           countIsPartial={
-            isPerson ? hasMoreGlobalSessions : hasMoreCategorizedSessions
+            sidebarCategoriesSupported
+              ? hasMoreCategorizedSessions
+              : hasMoreGlobalSessions
           }
           isPerson={isPerson}
         />
@@ -1024,7 +956,7 @@ export function Sidebar({
         hasDraft={drafts.has(session.id)}
         hasProjectQueue={hasProjectQueue}
         publicShareCreationReady={publicShareCreationReady}
-        publicShareManagementAvailable={publicShareManagementAvailable}
+        publicShareManagementAvailable={principalResolved && !isLimitedUser}
       />
     );
   };
@@ -1505,6 +1437,13 @@ export function Sidebar({
               true,
             ),
           )}
+          {displayedGroupKeys(API_CLIENT_SECTION_PREFIX).map((key) =>
+            renderGroupSection(
+              key,
+              key.slice(API_CLIENT_SECTION_PREFIX.length),
+              false,
+            ),
+          )}
 
           {displayed.older.length > 0 && (
             <div className={sidebarStyles.sidebarSection} data-sidebar-section>
@@ -1560,7 +1499,8 @@ export function Sidebar({
             displayed.recent.length === 0 &&
             displayed.older.length === 0 &&
             displayedGroupKeys(CATEGORY_SECTION_PREFIX).length === 0 &&
-            displayedGroupKeys(CREATOR_SECTION_PREFIX).length === 0 && (
+            displayedGroupKeys(CREATOR_SECTION_PREFIX).length === 0 &&
+            displayedGroupKeys(API_CLIENT_SECTION_PREFIX).length === 0 && (
               <p className={sidebarStyles.sidebarEmpty} data-sidebar-empty>
                 {sessionsLoading
                   ? t("sidebarLoadingSessions")

@@ -229,26 +229,24 @@ The catalog findings (cache budget below the catalog's size, pathless
 invalidation from the issue indexer, double publication) are recorded in
 [session catalog rewrites](session-catalog-rewrites-whole-generation-per-change.md).
 
-15. Still open; cheaper by a constant factor since plan 189 step 7, which
-    keeps each bound row's identity projection: recents takes 1.5 ms (was 27)
-    and a project card 10 ms (was 37), but recents, the project inventory,
-    the issue routes and the session-access catalog still walk every row, and
-    content search and the conversation source scan memory for one row
-    (about 0.1 ms). Original finding:
+15. Partially addressed. The issue and session-access fallback readers still
+    walk the catalog, and content search and the conversation source scan
+    memory for one row. Original finding:
     **Whole-catalog reads answer point questions.**
     - Content search reads the full catalog per 128-record batch, and again
       in `isCurrent`, to find one row by linear search
       (`routes/session-content-search.ts:109-111`, `:152-157`).
-    - Recents projects all 7,470 identities to enrich at most 100 visits
-      (`routes/recents.ts:67-75`).
-    - The projects inventory projects the whole catalog for one project card
-      when creation projections exist (`app.ts:3242-3260`). Clients refetch
-      projects on `process-state-changed`.
+    - Retained recents now selects public sources by visit ID. Ten visits in
+      an 8,380-session profile read ten indexed sources on warm revalidation.
+      [Mixed-provider evidence](../docs/research/190-mixed-provider-navigation-audit.md#bounded-recent-visits)
+    - Fixed 2026-11-26: project cards with creations now use indexed counts
+      in the shared retained query. [Generated rollout results](active-session-tab-background-cost.md#project-card-counts-with-saved-creations--2026-11-26)
+      cover individual and retained-list requests.
     - The experimental conversation source does a full read to resolve one
       session (`app.ts:3573`).
-    - `GET /api/issues` and `GET /api/issues/sessions` project the whole
-      catalog per request (`app.ts:3794-3799`, `routes/issues.ts:262`,
-      `:290`).
+    - Sorted issue lists without a session filter and `GET /api/issues/sessions`
+      still project the complete catalog. Session-filtered issue lists now
+      project only the indexed native candidates for that public session.
 
     These should be per-project or SQL point reads.
 16. Retained walks removed 2026-11-10 by item 11's shared SQL query owner.

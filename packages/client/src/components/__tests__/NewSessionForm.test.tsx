@@ -341,6 +341,10 @@ vi.mock("react-router-dom", async () => {
   };
 });
 
+vi.mock("../../hooks/useProviderSubscriptionUsage", () => ({
+  useProviderSubscriptionUsage: () => ({ usage: null }),
+}));
+
 vi.mock("../../api/client", () => ({
   api: {
     addProject: mockAddProject,
@@ -6047,21 +6051,6 @@ describe("NewSessionForm", () => {
         ),
       );
       expect(mockStartSession).not.toHaveBeenCalled();
-    });
-
-    it("refuses an attachment-only start on a server without attachment-only messages", async () => {
-      const { container } = renderForm();
-      await attachStagedFile(container);
-      fireEvent.click(startButton());
-
-      await waitFor(() =>
-        expect(mockShowToast).toHaveBeenCalledWith(
-          "attachmentOnlyRequiresServerUpdate",
-          "error",
-        ),
-      );
-      expect(mockStartSession).not.toHaveBeenCalled();
-      expect(mockCreateSession).not.toHaveBeenCalled();
     });
 
     it("refuses attachments a launch does not take, keeping the draft", async () => {

@@ -72,9 +72,23 @@ cd site && npm run build   # Astro check + build (or: pnpm site:build from root)
 Fix any errors before considering the task complete.
 
 Root `pnpm typecheck` includes `pnpm e2e:typecheck`, which checks all client
-Playwright specs, configurations and support modules through
-`packages/client/tsconfig.e2e.json`. Keep fixture and startup changes in that
-strict gate; Playwright strips types without checking them.
+Playwright specs, configurations, support modules, and browser fixtures
+through `packages/client/tsconfig.e2e.json`. Playwright strips types during
+execution, so the compiler must include fixtures loaded through HTML as well
+as files imported by the specs.
+
+`pnpm test:typecheck` runs the workspace test compiler configs and checks that
+every TypeScript test and spec in client, server, shared, relay, and push-broker
+belongs to a config run by root `pnpm typecheck`. It also checks membership for
+the client E2E fixture and support tree. Test configs use `noEmit` so adding
+coverage leaves production builds and their outputs alone. The peer tests
+import the relay workspace, so use a full workspace install. Run a package's
+additional test config with `pnpm --dir packages/<package> typecheck:test`.
+
+Root typechecking also covers build, CSS and native test tooling. The standalone
+sharing worker uses the same workspace compiler in CI after its separate
+`npm ci --prefix sharing-worker --ignore-scripts` install. Run its check with
+`pnpm typecheck:sharing-worker`.
 
 The general CI unit-test job runs `pnpm test`. Android unit, lint, build, and
 instrumentation coverage belongs to the dedicated Android App workflow so its
@@ -176,6 +190,26 @@ response while forwarding other HTTP traffic. Version-route contract tests own
 their explicit update responses; general tests never require public update
 service availability. Client unit setup clears local/session storage before
 invalidating preference caches, so earlier cases cannot choose later defaults.
+
+## Client Browser Tests With Installed Chrome
+
+The usual client Vitest command works on Linux with AppArmor enabled.
+
+```bash
+pnpm --dir packages/client test
+```
+
+On local Linux hosts where AppArmor restricts unprivileged user namespaces,
+the suite automatically uses Google Chrome Stable if it is installed at
+`/opt/google/chrome/chrome`. If Chrome is missing and bundled Chromium is
+missing or cannot start its sandbox, the error suggests installing Chrome Stable.
+CI and other hosts default to Playwright's bundled Chromium. Set
+`YEP_TEST_USE_SYSTEM_CHROME=1` to force installed Chrome or `0` to force
+bundled Chromium.
+
+The same selection applies to the client Vitest suites inside root `pnpm test`.
+Both browsers run with sandboxing enabled. Playwright E2E and extension
+acceptance have their own browser configuration.
 
 ## Native App CI Cadence
 

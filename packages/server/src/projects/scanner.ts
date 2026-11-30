@@ -60,6 +60,7 @@ import {
 
 export interface ScannerOptions {
   projectFactsDatabase?: SqliteDatabase;
+  waitForProjectWatchStartup?: () => Promise<void> | undefined;
   getProviderObservationEpoch?: ProjectObservationEpoch;
   catalogProjects?: CatalogProjectSource;
   projectsDir?: string; // override for testing
@@ -241,6 +242,7 @@ export class ProjectScanner {
           metadataRevision:
             this.projectMetadataService?.getDiscoveryRevision?.() ?? 0,
         }),
+        waitForProjectWatchStartup: options.waitForProjectWatchStartup,
         getProviderObservationEpoch: options.getProviderObservationEpoch,
         codexSessionsDir: this.codexSessionsDir,
         codexScanner: this.codexScanner,
@@ -423,13 +425,12 @@ export class ProjectScanner {
     };
   }
 
-  /** Resolve retained directory identity without scanning any provider store. */
-  getRetainedProjectBySessionDirSuffix(dirSuffix: string): Project | null {
-    const project = this.snapshot?.bySessionDirSuffix.get(
-      this.normalizeDirSuffix(dirSuffix),
-    );
+  /** Display identity from the last file discovery, with current visibility and name. */
+  retainedFileProject(value: string, index: "byId" | "bySessionDirSuffix") {
+    const key = index === "byId" ? value : this.normalizeDirSuffix(value);
+    const project = this.snapshot?.[index].get(key);
     return project && !this.isHiddenProjectPath(project.path)
-      ? this.cloneProject(project)
+      ? { id: project.id, path: project.path, name: this.displayName(project) }
       : null;
   }
 
@@ -514,9 +515,6 @@ export class ProjectScanner {
     return this.retainedRefresh;
   }
 
-  /**
-   * Mark the project snapshot stale so next read triggers a rescan.
-   */
   invalidateCache(): void {
     this.resetClaudeDiscovery();
     this.codexScanner?.invalidateCache();
@@ -608,8 +606,9 @@ export class ProjectScanner {
     }
 
     const proof = await this.projectFacts?.beginObservation();
-    const handover = this.projectFacts?.observationEpochChanged(proof);
+    const handover = this.projectFacts?.observationHandover(proof);
     if (handover) {
+      if (handover === "changed") this.catalogProjects?.invalidate?.();
       this.codexScanner?.invalidateCache();
       this.geminiScanner?.invalidateCache();
     }

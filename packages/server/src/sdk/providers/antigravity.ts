@@ -48,11 +48,11 @@ import {
   type AntigravitySessionSetup,
   type AntigravityUpdate,
 } from "./antigravity-runtime.js";
+import { prepareAntigravityRoutedProfile } from "./antigravity-routed-profile.js";
 import {
-  prepareAntigravityBridgeProfile,
-  startAntigravityRouterBridge,
-  type AntigravityRouterBridge,
-} from "./antigravity-router-bridge.js";
+  startRouterLoopbackProxy,
+  type RouterLoopbackProxy,
+} from "./router-loopback-proxy.js";
 import {
   ANTIGRAVITY_DEFAULT_MODEL,
   buildAntigravityModels,
@@ -80,6 +80,8 @@ import {
   probeAntigravityUsage,
 } from "./antigravity-usage.js";
 import { compactAntigravity } from "./antigravity-compaction.js";
+import { AntigravityContextMeter } from "./antigravity-context-usage.js";
+import { AntigravityModeControl } from "./antigravity-permission-mode.js";
 import { AntigravitySubagentTracker } from "./antigravity-subagent-tracker.js";
 import { readAntigravityMetadata } from "../../sessions/antigravity-metadata.js";
 import type {
@@ -356,10 +358,6 @@ export class AntigravityProvider implements AgentProvider {
   ): Promise<AgentSession> {
     if (options.executor || options.sessionSandbox)
       throw new Error("Antigravity supports ordinary local sessions only");
-    if (options.permissionMode === "plan")
-      throw new Error(
-        "Use Antigravity's native /plan command with the default permission mode",
-      );
     if (options.nativeResumeSource) {
       await this.validateResumeSource(
         options,
@@ -367,7 +365,7 @@ export class AntigravityProvider implements AgentProvider {
       );
     }
     const controls: AntigravityControls = { commands: [] };
-    const bridgeRef: { current?: AntigravityRouterBridge } = {};
+    const bridgeRef: { current?: RouterLoopbackProxy } = {};
     const queue = Object.assign(new MessageQueue(), {
       setConfigurationInputHeld(held: boolean) {
         controls.inputHeld = held;
@@ -571,7 +569,7 @@ export class AntigravityProvider implements AgentProvider {
     controls: AntigravityControls,
     resolveReady: () => void,
     rejectReady: (error: Error) => void,
-    bridgeRef: { current?: AntigravityRouterBridge },
+    bridgeRef: { current?: RouterLoopbackProxy },
   ): AsyncIterableIterator<SDKMessage> {
     let settledReady = false;
     const markReady = () => {
@@ -627,7 +625,7 @@ export class AntigravityProvider implements AgentProvider {
             "Antigravity routed profile directory is unavailable",
           );
         }
-        const prepared = prepareAntigravityBridgeProfile(profileDir);
+        const prepared = prepareAntigravityRoutedProfile(profileDir);
         namespace = {
           family: "antigravity" as const,
           storageScope: await nativeStorageScope(
@@ -641,10 +639,12 @@ export class AntigravityProvider implements AgentProvider {
             options.resumeSessionId,
             options.nativeOwnerHost,
           );
-        const bridge = await startAntigravityRouterBridge({
+        // agy sends its profile login to Google as well as to this endpoint,
+        // so it gets the profile's stand-in and the proxy holds the token.
+        const bridge = await startRouterLoopbackProxy({
           baseUrl: routerLaunch.baseUrl,
           token: routerLaunch.token,
-          marker: prepared.marker,
+          localToken: prepared.marker,
         });
         bridgeRef.current = bridge;
         pinned = buildAntigravityRoutedLaunch(
@@ -698,7 +698,11 @@ export class AntigravityProvider implements AgentProvider {
         ],
         pinned.env,
       );
-      void runtime.closed.then(stop);
+      void runtime.closed.then(() => {
+        // agy is gone: release its port now, not when the consumer next reads.
+        void bridgeRef.current?.close();
+        stop();
+      });
       if (options.agentApiInstructions && !runtime.canAppendSystemPrompt)
         throw new Error(
           "This agy runtime does not support native Agent API instructions",
@@ -930,23 +934,8 @@ export class AntigravityProvider implements AgentProvider {
             applyThinkingSelection(undefined, effort, true),
           );
       }
-      // Use only offered native modes. Bypass already launched with its flag.
-      const offered = new Set(
-        setup.modes?.availableModes.map((entry) => entry.id) ?? ["default"],
-      );
-      const wanted =
-        options.permissionMode === "acceptEdits"
-          ? "accept-edits"
-          : options.permissionMode === "auto"
-            ? "auto"
-            : "default";
-      const mode = offered.has(wanted) ? wanted : undefined;
-      if (!mode && options.permissionMode)
-        throw new Error(
-          `Antigravity does not offer the ${options.permissionMode} permission mode`,
-        );
-      if (mode && options.permissionMode && mode !== setup.modes?.currentModeId)
-        await runtime.call("session/set_mode", { sessionId: id, modeId: mode });
+      const modes = new AntigravityModeControl(runtime, id, setup);
+      await modes.launch(options.permissionMode);
       // Rows leave memory only past the soft budget, at a proven split
       // point; a log YA cannot read proves none, and the cap bounds them.
       const live = owner.open(
@@ -992,6 +981,7 @@ export class AntigravityProvider implements AgentProvider {
       };
       let foregroundUpdate: ((update: AntigravityUpdate) => void) | undefined;
       let passiveTranscript: AntigravityTranscript | undefined;
+      const contextMeter = new AntigravityContextMeter(id);
       let compacting = false;
       subagents = new AntigravitySubagentTracker({
         sessionId: id,
@@ -1107,6 +1097,12 @@ export class AntigravityProvider implements AgentProvider {
           }
           resolvedModel = selected;
           return;
+        }
+        modes.observe(update);
+        if (contextMeter.observe(update, resolvedModel, updates)) {
+          const snapshot = contextMeter.snapshot();
+          if (snapshot) live.recordContextUsage(snapshot);
+          changed();
         }
         if (observeCommands(update))
           publish({
@@ -1364,6 +1360,10 @@ export class AntigravityProvider implements AgentProvider {
             });
           changed();
         };
+        const mode = await modes.prompt(
+          message.mode ?? options.permissionMode ?? "default",
+        );
+        options.onPermissionModeApplied?.(mode);
         prompt(text, uuid, undefined, initialStartPosition);
         controls.steer = (input) => {
           if (
@@ -1436,10 +1436,18 @@ export class AntigravityProvider implements AgentProvider {
         if (failure) throw failure;
         runtime.endingTurn();
         sampler.settle();
-        yield { type: "result", session_id: id, usage };
+        yield {
+          type: "result",
+          session_id: id,
+          usage,
+          ...contextMeter.result(),
+        };
       }
     } catch (error) {
       failReady(error);
+      // The session is over, and its consumer may hold this error without
+      // reading on: release the port before handing the error over.
+      await bridgeRef.current?.close().catch(() => {});
       if (!signal.aborted)
         yield {
           type: "error",
