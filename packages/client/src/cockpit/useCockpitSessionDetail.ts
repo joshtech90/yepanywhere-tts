@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef } from "react";
 import { useLocation } from "react-router-dom";
 import type { RenderItem } from "@yep-anywhere/shared/transcript/items";
 import { useCurrentSourceRuntime } from "../contexts/SourceRuntimeContext";
@@ -11,6 +11,7 @@ import {
   useCockpitAttention,
   type CockpitAttentionPort,
 } from "./useCockpitAttention";
+import { useCockpitActivityClock } from "./useCockpitActivityClock";
 import type { CockpitComposerSessionPort } from "./useCockpitComposer";
 import {
   COCKPIT_FOREIGN_TOOL_MAX_AGE_MS,
@@ -130,23 +131,20 @@ export function useCockpitSessionDetail(
     });
     return latestTurnCompleted ? { ...turn, settled: true } : turn;
   }, [detail.messages, detail.processState, owner, renderItems]);
-  const quietOpenTool =
-    owner === "none" &&
-    detail.processState === "idle" &&
-    !latestTurn.settled &&
-    latestTurn.openToolCallAt !== null;
-  const [now, setNow] = useState(() => Date.now());
-  // Only a quiet open tool call depends on the clock: it has to stop counting
-  // as work once it is too old, without waiting for another event.
-  useEffect(() => {
-    if (!quietOpenTool) return;
-    setNow(Date.now());
-    const timer = setInterval(
-      () => setNow(Date.now()),
-      Math.min(60_000, COCKPIT_FOREIGN_TOOL_MAX_AGE_MS),
-    );
-    return () => clearInterval(timer);
-  }, [quietOpenTool]);
+  const now = useCockpitActivityClock((current) => {
+    const openedAt = latestTurn.openToolCallAt;
+    if (
+      owner !== "none" ||
+      detail.processState !== "idle" ||
+      latestTurn.settled ||
+      openedAt === null
+    )
+      return;
+    const becomesActiveAt = openedAt - 60_000;
+    if (current < becomesActiveAt) return becomesActiveAt;
+    const expiresAt = openedAt + COCKPIT_FOREIGN_TOOL_MAX_AGE_MS;
+    if (current < expiresAt) return expiresAt;
+  });
   const workingElsewhere = isCockpitSessionWorkingElsewhere({
     owner,
     processState: detail.processState,

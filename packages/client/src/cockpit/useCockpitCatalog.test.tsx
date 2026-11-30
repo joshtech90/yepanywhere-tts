@@ -1,4 +1,4 @@
-import { renderHook } from "@testing-library/react";
+import { act, renderHook } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { useCockpitCatalog } from "./useCockpitCatalog";
 
@@ -93,11 +93,17 @@ vi.mock("../hooks/useSidebarSessionOrder", () => ({
 
 const catalogInput = vi.hoisted(() => ({
   orderedSessionIds: [] as string[],
+  now: 0,
 }));
 
-vi.mock("./core/catalog", () => ({
-  createCockpitCatalog: (input: { orderedSessionIds: string[] }) => {
+vi.mock("./core/catalog", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("./core/catalog")>()),
+  createCockpitCatalog: (input: {
+    orderedSessionIds: string[];
+    now: number;
+  }) => {
     catalogInput.orderedSessionIds = input.orderedSessionIds;
+    catalogInput.now = input.now;
     return {};
   },
 }));
@@ -114,5 +120,29 @@ describe("useCockpitCatalog", () => {
       "recent",
       "unpinned-old",
     ]);
+  });
+  it("refreshes only at the external session freshness deadline", () => {
+    vi.useFakeTimers();
+    const session = records.recent[0]!;
+    const original = session.ownership;
+    session.ownership = { owner: "external" };
+    try {
+      const expiresAt = Date.parse(session.updatedAt) + 120_000;
+      vi.setSystemTime(expiresAt - 1000);
+      const view = renderHook(() => useCockpitCatalog("ready" as never));
+      try {
+        act(() => vi.advanceTimersByTime(999));
+        expect(catalogInput.now).toBe(expiresAt - 1000);
+        act(() => vi.advanceTimersByTime(1));
+        expect(catalogInput.now).toBe(expiresAt);
+        act(() => vi.advanceTimersByTime(120_000));
+        expect(catalogInput.now).toBe(expiresAt);
+      } finally {
+        view.unmount();
+      }
+    } finally {
+      session.ownership = original;
+      vi.useRealTimers();
+    }
   });
 });

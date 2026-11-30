@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useMemo } from "react";
 import { useCurrentSourceRuntime } from "../contexts/SourceRuntimeContext";
 import { useGlobalSessionsFeed } from "../hooks/useGlobalSessionsFeed";
 import { useProjects } from "../hooks/useProjects";
@@ -8,7 +8,12 @@ import {
   useSessionCollectionQueryRecords,
 } from "../lib/clientSummaryStore";
 import type { CockpitShellState } from "./core/shellState";
-import { createCockpitCatalog, type CockpitCatalogView } from "./core/catalog";
+import {
+  COCKPIT_EXTERNAL_FRESH_MS,
+  createCockpitCatalog,
+  type CockpitCatalogView,
+} from "./core/catalog";
+import { useCockpitActivityClock } from "./useCockpitActivityClock";
 import {
   useCockpitOrganization,
   type CockpitOrganizationController,
@@ -75,17 +80,21 @@ export function useCockpitCatalog(
     [ordered.starred, ordered.recent, ordered.older],
   );
   const summaryState = useClientSummaryState();
-  const hasExternal = orderedSessions.some(
-    (session) => session.ownership?.owner === "external",
-  );
-  const [now, setNow] = useState(() => Date.now());
-  // External freshness expires with time alone, without another event.
-  useEffect(() => {
-    if (!hasExternal) return;
-    setNow(Date.now());
-    const timer = setInterval(() => setNow(Date.now()), 30_000);
-    return () => clearInterval(timer);
-  }, [hasExternal]);
+  const now = useCockpitActivityClock((current) => {
+    let next: number | undefined;
+    for (const session of orderedSessions) {
+      if (
+        session.ownership?.owner !== "external" ||
+        session.ownership.working === true ||
+        !session.updatedAt
+      )
+        continue;
+      const expiry = Date.parse(session.updatedAt) + COCKPIT_EXTERNAL_FRESH_MS;
+      if (expiry > current && (next === undefined || expiry < next))
+        next = expiry;
+    }
+    return next;
+  });
   const catalog = useMemo(
     () =>
       createCockpitCatalog({
