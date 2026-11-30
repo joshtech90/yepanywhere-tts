@@ -13,10 +13,7 @@ export function deriveCockpitShellState(
   transport: CockpitTransportSnapshot,
 ): CockpitShellState {
   if (transport.state === "ready") return { kind: "empty" };
-  if (
-    transport.state === "connecting" ||
-    transport.state === "reconnecting"
-  ) {
+  if (transport.state === "connecting" || transport.state === "reconnecting") {
     return { kind: "loading" };
   }
 

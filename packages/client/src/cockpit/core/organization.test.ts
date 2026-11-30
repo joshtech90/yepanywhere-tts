@@ -35,9 +35,7 @@ describe("Cockpit organization storage", () => {
         },
       ],
     });
-    expect(readCockpitOrganization("host:beta").views[0]?.id).toBe(
-      "view-beta",
-    );
+    expect(readCockpitOrganization("host:beta").views[0]?.id).toBe("view-beta");
   });
 
   it("falls back safely for unknown storage versions", () => {
@@ -68,9 +66,7 @@ describe("Cockpit organization storage", () => {
     removeCockpitOrganizationSource("host:alpha");
 
     expect(readCockpitOrganization("host:alpha").views).toEqual([]);
-    expect(readCockpitOrganization("host:beta").views[0]?.id).toBe(
-      "view-beta",
-    );
+    expect(readCockpitOrganization("host:beta").views[0]?.id).toBe("view-beta");
   });
 
   it("clears active state when an active view is removed", () => {

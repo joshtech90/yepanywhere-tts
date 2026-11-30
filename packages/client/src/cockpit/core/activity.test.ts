@@ -37,9 +37,7 @@ function tool(
     toolName: "Bash",
     toolInput: { command: "python3 -c 'import time; time.sleep(60)'" },
     toolResult:
-      status === "complete"
-        ? { content: "1", isError: false }
-        : undefined,
+      status === "complete" ? { content: "1", isError: false } : undefined,
     status,
     sourceMessages: at(offsetMs),
   } as RenderItem;

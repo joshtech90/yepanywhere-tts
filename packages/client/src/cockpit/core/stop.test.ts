@@ -2,9 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import { requestCockpitStop, type CockpitStopClient } from "./stop";
 
 function client(
-  interruptResult: Awaited<
-    ReturnType<CockpitStopClient["interruptProcess"]>
-  >,
+  interruptResult: Awaited<ReturnType<CockpitStopClient["interruptProcess"]>>,
 ) {
   return {
     abortProcess: vi.fn(async () => ({ aborted: true })),
@@ -26,9 +24,7 @@ describe("Cockpit stop", () => {
   it("falls back to abort when interrupt is unsupported", async () => {
     const api = client({ interrupted: false, supported: false });
 
-    await expect(requestCockpitStop(api, "process-2")).resolves.toBe(
-      "aborted",
-    );
+    await expect(requestCockpitStop(api, "process-2")).resolves.toBe("aborted");
     expect(api.abortProcess).toHaveBeenCalledWith("process-2");
   });
 

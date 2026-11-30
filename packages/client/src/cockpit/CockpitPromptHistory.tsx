@@ -196,11 +196,10 @@ export function CockpitPromptHistory({
                   <li key={entry.text}>
                     <button
                       onClick={() => selectPrompt(entry.text)}
-                      onKeyDown={(event) =>
-                        handlePromptKeyDown(event, index)
-                      }
+                      onKeyDown={(event) => handlePromptKeyDown(event, index)}
                       ref={(node) => {
-                        if (node) recentPromptRefs.current.set(entry.text, node);
+                        if (node)
+                          recentPromptRefs.current.set(entry.text, node);
                         else recentPromptRefs.current.delete(entry.text);
                       }}
                       title={entry.text}

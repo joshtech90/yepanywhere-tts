@@ -146,7 +146,9 @@ describe("UserUsageTable", () => {
     renderTable(
       report({ users: [{ username: null, total: served, lastWeek: served }] }),
     );
-    expect(rowCells(OWNER_BY_MODEL, "opus-5-5")[0]).toBe((2400).toLocaleString());
+    expect(rowCells(OWNER_BY_MODEL, "opus-5-5")[0]).toBe(
+      (2400).toLocaleString(),
+    );
   });
 
   it("marks a figure the report does not have instead of omitting it", () => {

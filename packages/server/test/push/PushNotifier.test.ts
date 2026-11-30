@@ -362,8 +362,7 @@ describe("PushNotifier", () => {
       await vi.waitFor(() => {
         expect(mockPushService.sendToAll).toHaveBeenCalled();
       });
-      const payload = vi.mocked(mockPushService.sendToAll).mock
-        .calls[0]?.[0] as
+      const payload = vi.mocked(mockPushService.sendToAll).mock.calls[0]?.[0] as
         | {
             sessionTitle?: string;
             lastMessage?: string;

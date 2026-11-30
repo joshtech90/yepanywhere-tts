@@ -35,8 +35,7 @@ export function LoginPage() {
   const location = useLocation();
 
   // Get the page they were trying to access before being redirected
-  const from =
-    (location.state as { from?: string } | null)?.from ?? "/cockpit";
+  const from = (location.state as { from?: string } | null)?.from ?? "/cockpit";
 
   // If auth is not enabled or disabled by env, redirect away from login page
   useEffect(() => {

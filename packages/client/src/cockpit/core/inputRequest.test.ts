@@ -17,13 +17,9 @@ describe("Cockpit pending-input transport", () => {
     const source = transport({ accepted: true, pendingInputRequest: null });
 
     await expect(
-      respondToCockpitInput(
-        source,
-        "session/1",
-        "request-1",
-        "approve",
-        { "Fictional choice": "Concise" },
-      ),
+      respondToCockpitInput(source, "session/1", "request-1", "approve", {
+        "Fictional choice": "Concise",
+      }),
     ).resolves.toBeNull();
     expect(source.fetch).toHaveBeenCalledWith("/sessions/session%2F1/input", {
       method: "POST",
@@ -53,9 +49,9 @@ describe("Cockpit pending-input transport", () => {
     };
     const source = transport({ request });
 
-    await expect(
-      readCockpitPendingInput(source, "session-1"),
-    ).resolves.toEqual(request);
+    await expect(readCockpitPendingInput(source, "session-1")).resolves.toEqual(
+      request,
+    );
     expect(source.fetch).toHaveBeenCalledWith(
       "/sessions/session-1/pending-input",
     );

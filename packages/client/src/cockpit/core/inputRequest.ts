@@ -4,10 +4,7 @@ export interface CockpitInputTransport {
   fetch<T>(path: string, init?: RequestInit): Promise<T>;
 }
 
-export type CockpitInputResponse =
-  | "approve"
-  | "approve_accept_edits"
-  | "deny";
+export type CockpitInputResponse = "approve" | "approve_accept_edits" | "deny";
 
 export class CockpitInputRejectedError extends Error {
   readonly status = 400;

@@ -94,9 +94,9 @@ describe("Cockpit global search", () => {
 
     fireEvent.change(input, { target: { value: "Atlas" } });
 
-    expect(
-      screen.getByRole("searchbox", { name: "Search all sessions" }),
-    ).toBe(input);
+    expect(screen.getByRole("searchbox", { name: "Search all sessions" })).toBe(
+      input,
+    );
     expect(
       screen.getByRole("button", { name: "Clear global search" }),
     ).toBeTruthy();

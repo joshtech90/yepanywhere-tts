@@ -34,9 +34,7 @@ describe("Cockpit attention actions", () => {
       if (path === "/sessions/session-1/pending-input") {
         return Promise.resolve({ request: null });
       }
-      return Promise.reject(
-        Object.assign(new Error("stale"), { status: 400 }),
-      );
+      return Promise.reject(Object.assign(new Error("stale"), { status: 400 }));
     });
     const setPendingInputRequest = vi.fn();
     const { result } = renderHook(() =>

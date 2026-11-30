@@ -47,9 +47,7 @@ function TestSidebarHandle({
     <div data-testid="container" style={style}>
       <span data-testid="width-display">{width}</span>
       <span data-testid="resizing-display">{String(resizing)}</span>
-      {handleProps ? (
-        <div data-testid="handle" {...handleProps} />
-      ) : null}
+      {handleProps ? <div data-testid="handle" {...handleProps} /> : null}
     </div>
   );
 }

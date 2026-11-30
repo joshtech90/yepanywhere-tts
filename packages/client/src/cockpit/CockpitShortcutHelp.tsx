@@ -1,9 +1,4 @@
-import {
-  useEffect,
-  useRef,
-  type KeyboardEvent,
-  type RefObject,
-} from "react";
+import { useEffect, useRef, type KeyboardEvent, type RefObject } from "react";
 import { useI18n } from "../i18n";
 import styles from "./CockpitShortcutHelp.module.css";
 
@@ -98,8 +93,8 @@ export function CockpitShortcutDialog({
     if (!panel) return;
     const focusable = Array.from(
       panel.querySelectorAll<HTMLElement>(
-        'a[href], button:not(:disabled), input:not(:disabled), ' +
-          'select:not(:disabled), textarea:not(:disabled), ' +
+        "a[href], button:not(:disabled), input:not(:disabled), " +
+          "select:not(:disabled), textarea:not(:disabled), " +
           '[tabindex]:not([tabindex="-1"])',
       ),
     );
@@ -154,9 +149,7 @@ export function CockpitShortcutDialog({
         <header>
           <div>
             <p>{t("cockpitShortcutsEyebrow")}</p>
-            <h2 id="cockpit-shortcuts-title">
-              {t("cockpitShortcutsTitle")}
-            </h2>
+            <h2 id="cockpit-shortcuts-title">{t("cockpitShortcutsTitle")}</h2>
           </div>
           <button
             aria-label={t("cockpitShortcutsClose")}

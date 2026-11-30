@@ -93,11 +93,7 @@ describe("Cockpit composer core", () => {
     ).toBe("Keep the existing draft");
     expect(
       readCockpitComposerDraft(
-        cockpitComposerDraftKey(
-          "relay:studio",
-          "project-1",
-          "session-legacy",
-        ),
+        cockpitComposerDraftKey("relay:studio", "project-1", "session-legacy"),
       ),
     ).toBe("Keep the existing draft");
     expect(
@@ -161,14 +157,14 @@ describe("Cockpit composer core", () => {
     rememberCockpitPrompt("host:alpha", "Draft a fictional summary.");
     rememberCockpitPrompt("host:beta", "List fictional risks.");
 
-    expect(frequentCockpitPrompts(readCockpitPromptHistory("host:alpha"))).toEqual(
-      [
-        expect.objectContaining({
-          text: "Draft a fictional summary.",
-          useCount: 2,
-        }),
-      ],
-    );
+    expect(
+      frequentCockpitPrompts(readCockpitPromptHistory("host:alpha")),
+    ).toEqual([
+      expect.objectContaining({
+        text: "Draft a fictional summary.",
+        useCount: 2,
+      }),
+    ]);
 
     removeCockpitPromptHistorySource("host:alpha");
     expect(readCockpitPromptHistory("host:alpha")).toEqual([]);

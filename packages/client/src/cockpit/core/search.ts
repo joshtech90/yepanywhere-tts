@@ -35,9 +35,7 @@ export function createCockpitSearchResults({
   if (!query.trim()) return [];
 
   const results = sessions.flatMap((session) => {
-    const title = fields.includes("title")
-      ? titleMatches(session, query)
-      : [];
+    const title = fields.includes("title") ? titleMatches(session, query) : [];
     const turns = contentMatches.get(session.id) ?? [];
     const matches: SearchMatch[] = [...title, ...turns];
     if (matches.length === 0) return [];

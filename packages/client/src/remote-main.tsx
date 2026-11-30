@@ -75,8 +75,8 @@ const loadAgentsPageModule = cachedModule(() => import("./pages/AgentsPage"));
 const loadBangCommandsPageModule = cachedModule(
   () => import("./pages/BangCommandsPage"),
 );
-const loadCockpitPageModule = cachedModule(() =>
-  import("./cockpit/CockpitPage"),
+const loadCockpitPageModule = cachedModule(
+  () => import("./cockpit/CockpitPage"),
 );
 const loadDirectLoginPageModule = cachedModule(
   () => import("./pages/DirectLoginPage"),

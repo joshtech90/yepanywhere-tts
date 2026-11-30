@@ -29,9 +29,7 @@ interface CockpitAttentionInput {
 }
 
 function errorMessage(error: unknown): string {
-  return error instanceof Error && error.message.trim()
-    ? error.message
-    : "";
+  return error instanceof Error && error.message.trim() ? error.message : "";
 }
 
 function errorStatus(error: unknown): number | undefined {

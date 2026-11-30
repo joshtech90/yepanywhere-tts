@@ -120,9 +120,9 @@ describe("Cockpit attention projection", () => {
     );
     const selections = { checks: ["Unit", "Types"] };
 
-    expect(
-      areCockpitQuestionsAnswered(display.questions, selections, {}),
-    ).toBe(false);
+    expect(areCockpitQuestionsAnswered(display.questions, selections, {})).toBe(
+      false,
+    );
     expect(
       areCockpitQuestionsAnswered(display.questions, selections, {
         note: "Use invented fixtures.",

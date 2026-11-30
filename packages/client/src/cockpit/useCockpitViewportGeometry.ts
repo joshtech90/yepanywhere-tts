@@ -16,9 +16,9 @@ export interface CockpitViewportGeometry {
   style: CSSProperties;
 }
 
-function readViewport(
-  baselineRef: { current: CockpitViewportBaseline | null },
-): CockpitViewportSnapshot {
+function readViewport(baselineRef: {
+  current: CockpitViewportBaseline | null;
+}): CockpitViewportSnapshot {
   if (typeof window === "undefined" || !window.visualViewport) {
     return { height: null, keyboardOpen: false, offsetTop: 0 };
   }
@@ -73,9 +73,8 @@ export function useCockpitViewportGeometry(): CockpitViewportGeometry {
   return {
     keyboardOpen: snapshot.keyboardOpen,
     style: {
-      "--cockpit-viewport-height": snapshot.height !== null
-        ? `${snapshot.height}px`
-        : "100dvh",
+      "--cockpit-viewport-height":
+        snapshot.height !== null ? `${snapshot.height}px` : "100dvh",
       "--cockpit-viewport-offset-top": `${snapshot.offsetTop}px`,
     } as CSSProperties,
   };

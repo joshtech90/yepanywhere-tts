@@ -28,9 +28,7 @@ function includesValue<T extends string>(
   return typeof value === "string" && values.includes(value as T);
 }
 
-export function parseCockpitAppearance(
-  raw: string | null,
-): CockpitAppearance {
+export function parseCockpitAppearance(raw: string | null): CockpitAppearance {
   if (!raw) return DEFAULT_COCKPIT_APPEARANCE;
 
   try {

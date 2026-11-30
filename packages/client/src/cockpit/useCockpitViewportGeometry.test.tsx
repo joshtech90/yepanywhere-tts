@@ -51,7 +51,10 @@ describe("Cockpit visual viewport geometry", () => {
       configurable: true,
       value: 812,
     });
-    vi.stubGlobal("requestAnimationFrame", vi.fn(() => 1));
+    vi.stubGlobal(
+      "requestAnimationFrame",
+      vi.fn(() => 1),
+    );
     vi.stubGlobal("cancelAnimationFrame", vi.fn());
 
     const view = render(<Fixture />);

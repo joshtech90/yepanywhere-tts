@@ -28,10 +28,7 @@ export function useCockpitAppearance() {
     const media = window.matchMedia?.("(prefers-color-scheme: dark)");
     const onSystemThemeChange = () => setPrefersDark(getPrefersDark());
     const onStorage = (event: StorageEvent) => {
-      if (
-        event.key === null ||
-        event.key === COCKPIT_APPEARANCE_STORAGE_KEY
-      ) {
+      if (event.key === null || event.key === COCKPIT_APPEARANCE_STORAGE_KEY) {
         const next = readCockpitAppearance(getLocalStorage());
         appearanceRef.current = next;
         setAppearance(next);

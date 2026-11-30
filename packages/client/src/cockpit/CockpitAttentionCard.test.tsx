@@ -41,8 +41,8 @@ function questionRequest(): InputRequest {
 }
 
 function renderCard(
-  respond: CockpitAttentionPort["respond"] = vi.fn(
-    () => Promise.resolve({ kind: "accepted" as const }),
+  respond: CockpitAttentionPort["respond"] = vi.fn(() =>
+    Promise.resolve({ kind: "accepted" as const }),
   ),
 ) {
   return {
@@ -66,9 +66,11 @@ describe("Cockpit attention card", () => {
     const { respond } = renderCard();
 
     expect(
-      (screen.getByRole("button", {
-        name: "Send answer",
-      }) as HTMLButtonElement).disabled,
+      (
+        screen.getByRole("button", {
+          name: "Send answer",
+        }) as HTMLButtonElement
+      ).disabled,
     ).toBe(true);
     fireEvent.click(screen.getByRole("button", { name: /Full gate/ }));
     fireEvent.click(screen.getByRole("button", { name: "Send answer" }));
@@ -116,9 +118,7 @@ describe("Cockpit attention card", () => {
   });
 
   it("marks an already answered request as stale instead of claiming success", async () => {
-    renderCard(
-      vi.fn(() => Promise.resolve({ kind: "stale" as const })),
-    );
+    renderCard(vi.fn(() => Promise.resolve({ kind: "stale" as const })));
 
     fireEvent.click(screen.getByRole("button", { name: /Unit tests/ }));
     fireEvent.click(screen.getByRole("button", { name: "Send answer" }));
@@ -127,9 +127,11 @@ describe("Cockpit attention card", () => {
       await screen.findByText("This request was already answered or replaced."),
     ).toBeTruthy();
     expect(
-      (screen.getByRole("button", {
-        name: "Send answer",
-      }) as HTMLButtonElement).disabled,
+      (
+        screen.getByRole("button", {
+          name: "Send answer",
+        }) as HTMLButtonElement
+      ).disabled,
     ).toBe(true);
   });
 
@@ -138,9 +140,10 @@ describe("Cockpit attention card", () => {
     const respond: CockpitAttentionPort["respond"] = vi.fn(
       (): Promise<CockpitAttentionActionResult> => {
         attempt += 1;
-        const result: CockpitAttentionActionResult = attempt === 1
-          ? { kind: "error", message: "temporary demo failure" }
-          : { kind: "accepted" };
+        const result: CockpitAttentionActionResult =
+          attempt === 1
+            ? { kind: "error", message: "temporary demo failure" }
+            : { kind: "accepted" };
         return Promise.resolve(result);
       },
     );
@@ -149,9 +152,7 @@ describe("Cockpit attention card", () => {
     fireEvent.click(screen.getByRole("button", { name: /Unit tests/ }));
     fireEvent.click(screen.getByRole("button", { name: "Send answer" }));
     expect(
-      await screen.findByText(
-        "The response failed: temporary demo failure",
-      ),
+      await screen.findByText("The response failed: temporary demo failure"),
     ).toBeTruthy();
 
     fireEvent.click(screen.getByRole("button", { name: "Send answer" }));
@@ -171,10 +172,7 @@ describe("Cockpit attention card", () => {
       key: "Escape",
     });
 
-    fireEvent(
-      screen.getByRole("button", { name: /Unit tests/ }),
-      escapeEvent,
-    );
+    fireEvent(screen.getByRole("button", { name: /Unit tests/ }), escapeEvent);
     document.removeEventListener("keydown", globalEscape);
 
     expect(escapeEvent.defaultPrevented).toBe(true);

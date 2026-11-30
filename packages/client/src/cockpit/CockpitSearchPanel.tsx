@@ -80,9 +80,7 @@ export function CockpitSearchPanel({
   useEffect(() => {
     if (
       selectedSessionId &&
-      search.results.some(
-        (result) => result.session.id === selectedSessionId,
-      )
+      search.results.some((result) => result.session.id === selectedSessionId)
     ) {
       return;
     }
@@ -311,8 +309,7 @@ export function CockpitSearchPanel({
         {search.results.map((result, index) => {
           const session = result.session;
           const title =
-            getSessionDisplayTitle(session) ??
-            t("cockpitSessionTitleFallback");
+            getSessionDisplayTitle(session) ?? t("cockpitSessionTitleFallback");
           const turnMatches = result.matches.filter(
             (match) => match.role !== "title",
           );

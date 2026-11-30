@@ -43,9 +43,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 }
 
 function nonEmptyString(value: unknown): string | undefined {
-  return typeof value === "string" && value.trim()
-    ? value.trim()
-    : undefined;
+  return typeof value === "string" && value.trim() ? value.trim() : undefined;
 }
 
 function serializeInput(value: unknown): string {
@@ -103,9 +101,7 @@ function projectQuestion(
     nonEmptyString(value.title) ??
     `question-${index + 1}`;
   const header =
-    nonEmptyString(value.header) ??
-    nonEmptyString(value.title) ??
-    prompt;
+    nonEmptyString(value.header) ?? nonEmptyString(value.title) ?? prompt;
   const options = Array.isArray(value.options)
     ? value.options.flatMap((option) => {
         const projected = projectOption(option);
@@ -124,7 +120,9 @@ function projectQuestion(
   };
 }
 
-function structuredQuestions(request: InputRequest): CockpitAttentionQuestion[] {
+function structuredQuestions(
+  request: InputRequest,
+): CockpitAttentionQuestion[] {
   const input = isRecord(request.toolInput) ? request.toolInput : undefined;
   const questions = input?.questions;
   if (!Array.isArray(questions)) return [];
@@ -202,8 +200,7 @@ export function areCockpitQuestionsAnswered(
   return (
     questions.length > 0 &&
     questions.every(
-      (question) =>
-        questionAnswer(question, selections, otherAnswers) !== null,
+      (question) => questionAnswer(question, selections, otherAnswers) !== null,
     )
   );
 }

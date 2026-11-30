@@ -114,9 +114,7 @@ export function createCockpitSubmissionMetadata(input: {
         : input.action === "steer"
           ? "steer"
           : "deferred",
-    ...(input.action === "steer" && input.steerNow
-      ? { steerNow: true }
-      : {}),
+    ...(input.action === "steer" && input.steerNow ? { steerNow: true } : {}),
     composition: {
       typingStartedAt: input.typingStartedAt ?? input.submittedAt,
       typingEndedAt: input.submittedAt,

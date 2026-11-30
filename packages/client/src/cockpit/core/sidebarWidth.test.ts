@@ -59,19 +59,23 @@ describe("cockpit sidebar width core logic", () => {
 
   describe("parseCockpitSidebarWidth", () => {
     it("returns DEFAULT for missing or invalid payloads", () => {
-      expect(parseCockpitSidebarWidth(null)).toBe(COCKPIT_SIDEBAR_WIDTH_DEFAULT);
+      expect(parseCockpitSidebarWidth(null)).toBe(
+        COCKPIT_SIDEBAR_WIDTH_DEFAULT,
+      );
       expect(parseCockpitSidebarWidth("")).toBe(COCKPIT_SIDEBAR_WIDTH_DEFAULT);
       expect(parseCockpitSidebarWidth("invalid json")).toBe(
         COCKPIT_SIDEBAR_WIDTH_DEFAULT,
       );
-      expect(parseCockpitSidebarWidth(JSON.stringify({ version: 2, width: 300 }))).toBe(
-        COCKPIT_SIDEBAR_WIDTH_DEFAULT,
-      );
-      expect(parseCockpitSidebarWidth(JSON.stringify({ version: 1, width: "300" }))).toBe(
-        COCKPIT_SIDEBAR_WIDTH_DEFAULT,
-      );
       expect(
-        parseCockpitSidebarWidth(JSON.stringify({ version: 1, width: Number.NaN })),
+        parseCockpitSidebarWidth(JSON.stringify({ version: 2, width: 300 })),
+      ).toBe(COCKPIT_SIDEBAR_WIDTH_DEFAULT);
+      expect(
+        parseCockpitSidebarWidth(JSON.stringify({ version: 1, width: "300" })),
+      ).toBe(COCKPIT_SIDEBAR_WIDTH_DEFAULT);
+      expect(
+        parseCockpitSidebarWidth(
+          JSON.stringify({ version: 1, width: Number.NaN }),
+        ),
       ).toBe(COCKPIT_SIDEBAR_WIDTH_DEFAULT);
     });
 
@@ -126,9 +130,7 @@ describe("cockpit sidebar width core logic", () => {
           throw new Error("Quota exceeded");
         },
       };
-      expect(() =>
-        saveCockpitSidebarWidth(throwingStorage, 300),
-      ).not.toThrow();
+      expect(() => saveCockpitSidebarWidth(throwingStorage, 300)).not.toThrow();
     });
 
     it("removes storage key and swallows exceptions", () => {

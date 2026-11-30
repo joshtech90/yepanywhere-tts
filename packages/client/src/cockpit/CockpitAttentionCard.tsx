@@ -37,11 +37,13 @@ export function CockpitAttentionCard({
   );
   const inFlightRef = useRef(false);
   const [pending, setPending] = useState(false);
-  const [result, setResult] =
-    useState<CockpitAttentionActionResult | null>(null);
+  const [result, setResult] = useState<CockpitAttentionActionResult | null>(
+    null,
+  );
   const [selections, setSelections] = useState<CockpitQuestionSelections>({});
-  const [otherAnswers, setOtherAnswers] =
-    useState<CockpitQuestionOtherAnswers>({});
+  const [otherAnswers, setOtherAnswers] = useState<CockpitQuestionOtherAnswers>(
+    {},
+  );
   const settled = result?.kind === "accepted" || result?.kind === "stale";
   const questionsAnswered = areCockpitQuestionsAnswered(
     display.questions,
@@ -125,7 +127,8 @@ export function CockpitAttentionCard({
                             key={option.value}
                             onClick={() => {
                               setSelections((current) => {
-                                const currentValues = current[question.key] ?? [];
+                                const currentValues =
+                                  current[question.key] ?? [];
                                 const nextValues = question.multiSelect
                                   ? pressed
                                     ? currentValues.filter(
@@ -192,12 +195,14 @@ export function CockpitAttentionCard({
           </div>
         )}
 
-        {display.kind === "approval" && !display.plan && display.inputPreview && (
-          <details className={styles.details}>
-            <summary>{t("cockpitAttentionDetails")}</summary>
-            <pre>{display.inputPreview}</pre>
-          </details>
-        )}
+        {display.kind === "approval" &&
+          !display.plan &&
+          display.inputPreview && (
+            <details className={styles.details}>
+              <summary>{t("cockpitAttentionDetails")}</summary>
+              <pre>{display.inputPreview}</pre>
+            </details>
+          )}
 
         <div className={styles.actions}>
           <button

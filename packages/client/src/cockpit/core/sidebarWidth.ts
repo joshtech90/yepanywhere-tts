@@ -75,10 +75,7 @@ export function saveCockpitSidebarWidth(
       version: 1,
       width: clampCockpitSidebarWidth(width),
     };
-    storage?.setItem(
-      COCKPIT_SIDEBAR_WIDTH_STORAGE_KEY,
-      JSON.stringify(stored),
-    );
+    storage?.setItem(COCKPIT_SIDEBAR_WIDTH_STORAGE_KEY, JSON.stringify(stored));
   } catch {
     // Private browsing and storage quotas must never break UI rendering.
   }

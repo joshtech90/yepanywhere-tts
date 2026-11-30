@@ -31,6 +31,8 @@ export function cockpitContextUsage(
     percent,
     used: usage.inputTokens.toLocaleString(locale),
     short: `${Math.round(usage.inputTokens / 1000)}k`,
-    window: usage.contextWindow ? usage.contextWindow.toLocaleString(locale) : "?",
+    window: usage.contextWindow
+      ? usage.contextWindow.toLocaleString(locale)
+      : "?",
   };
 }

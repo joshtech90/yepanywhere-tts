@@ -75,9 +75,7 @@ export function useCockpitSearch(
   );
   const contentCandidates = useMemo(
     () =>
-      sessions.filter((session) =>
-        turnSearchProviders.has(session.provider),
-      ),
+      sessions.filter((session) => turnSearchProviders.has(session.provider)),
     [sessions, turnSearchProviders],
   );
   const effectiveFields = useMemo(
@@ -122,9 +120,8 @@ export function useCockpitSearch(
   );
   const wantsTurns = fields.some((field) => field !== "title");
   const unsupportedProviderSessionCount = wantsTurns
-    ? sessions.filter(
-        (session) => !turnSearchProviders.has(session.provider),
-      ).length
+    ? sessions.filter((session) => !turnSearchProviders.has(session.provider))
+        .length
     : 0;
   const sessionsById = useMemo(
     () => new Map(sessions.map((session) => [session.id, session])),
