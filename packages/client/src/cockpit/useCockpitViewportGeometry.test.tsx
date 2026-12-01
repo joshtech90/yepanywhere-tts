@@ -112,4 +112,47 @@ describe("Cockpit visual viewport geometry", () => {
     );
     expect(root?.getAttribute("data-keyboard")).toBe("open");
   });
+
+  it("sees the keyboard when it also shrinks the layout viewport", () => {
+    let height = 750;
+    const viewport = new EventTarget();
+    Object.defineProperties(viewport, {
+      height: { configurable: true, get: () => height },
+      offsetTop: { configurable: true, value: 0 },
+    });
+    Object.defineProperty(window, "visualViewport", {
+      configurable: true,
+      value: viewport as VisualViewport,
+    });
+    Object.defineProperty(window, "innerHeight", {
+      configurable: true,
+      get: () => height,
+    });
+    let scheduledFrame: FrameRequestCallback | null = null;
+    vi.stubGlobal("requestAnimationFrame", (callback: FrameRequestCallback) => {
+      scheduledFrame = callback;
+      return 1;
+    });
+    vi.stubGlobal("cancelAnimationFrame", vi.fn());
+
+    const view = render(<Fixture />);
+    act(() => scheduledFrame?.(0));
+    const root = view.container.querySelector("main");
+    expect(root?.getAttribute("data-keyboard")).toBe("closed");
+
+    // interactive-widget=resizes-content: both heights drop together.
+    height = 497;
+    act(() => {
+      window.dispatchEvent(new Event("resize"));
+      scheduledFrame?.(1);
+    });
+    expect(root?.getAttribute("data-keyboard")).toBe("open");
+
+    height = 750;
+    act(() => {
+      window.dispatchEvent(new Event("resize"));
+      scheduledFrame?.(2);
+    });
+    expect(root?.getAttribute("data-keyboard")).toBe("closed");
+  });
 });

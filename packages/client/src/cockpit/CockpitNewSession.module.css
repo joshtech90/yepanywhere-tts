@@ -115,8 +115,11 @@
   flex: 1;
 }
 
-.toolRow .startButton {
-  min-width: 2.75rem;
+/* The start arrow matches the attach button beside it. */
+.toolRow .startButton svg {
+  width: 1.1rem;
+  height: 1.1rem;
+  stroke-width: 2;
 }
 
 .attachIcon {

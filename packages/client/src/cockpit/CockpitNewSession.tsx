@@ -282,6 +282,36 @@ export function CockpitNewSession({
     input.setSelectionRange(caret, caret);
   });
   const fileInputRef = useRef<HTMLInputElement>(null);
+  // When a phone keyboard rises the browser only scrolls the caret into
+  // view; the start button right below the text would stay hidden under it.
+  // While the message has focus, each visual-viewport resize (the keyboard
+  // animating in) reveals the whole tool row.
+  const toolRowRef = useRef<HTMLDivElement>(null);
+  const stopRevealRef = useRef<(() => void) | null>(null);
+  const revealToolRowOnKeyboard = () => {
+    stopRevealRef.current?.();
+    const viewport = window.visualViewport;
+    if (!viewport) return;
+    // The Cockpit applies the new viewport height a frame after the resize
+    // event, so measure once that layout has landed.
+    let frame: number | null = null;
+    const reveal = () => {
+      if (frame !== null) cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(() => {
+        frame = requestAnimationFrame(() => {
+          frame = null;
+          toolRowRef.current?.scrollIntoView({ block: "nearest" });
+        });
+      });
+    };
+    viewport.addEventListener("resize", reveal);
+    stopRevealRef.current = () => {
+      viewport.removeEventListener("resize", reveal);
+      if (frame !== null) cancelAnimationFrame(frame);
+      stopRevealRef.current = null;
+    };
+  };
+  useEffect(() => () => stopRevealRef.current?.(), []);
   // Files stay local until the start: an upload needs the session's folder.
   const attachFiles = (picked: File[]) => {
     if (starting || picked.length === 0) return;
@@ -763,6 +793,8 @@ export function CockpitNewSession({
             touchTarget="large"
             id={messageFieldId}
             onChange={(event) => setMessage(event.target.value)}
+            onBlur={() => stopRevealRef.current?.()}
+            onFocus={revealToolRowOnKeyboard}
             onKeyDown={onMessageKeyDown}
             onSelect={(event) => {
               messageSelectionRef.current = {
@@ -778,7 +810,7 @@ export function CockpitNewSession({
           {/* One quiet tool row right under the text, like the session
               composer: attach and dictate on the left, the start arrow on
               the right, so the keyboard never hides it (Joscha 01.12.2026). */}
-          <div className={styles.toolRow}>
+          <div className={styles.toolRow} ref={toolRowRef}>
             <input
               className={styles.fileInput}
               multiple
@@ -816,7 +848,6 @@ export function CockpitNewSession({
             </Button>
             <IconButton
               variant="primary"
-              size="large"
               touchTarget="large"
               busy={starting}
               className={styles.startButton}

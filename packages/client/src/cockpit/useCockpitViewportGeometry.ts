@@ -7,7 +7,9 @@ interface CockpitViewportSnapshot {
 }
 
 interface CockpitViewportBaseline {
-  innerHeight: number;
+  /** The baseline holds for one width; rotating the phone starts anew. */
+  innerWidth: number;
+  /** Tallest visible height seen at this width: the keyboard-free height. */
   visualHeight: number;
 }
 
@@ -25,9 +27,14 @@ function readViewport(baselineRef: {
   const viewport = window.visualViewport;
   const visualHeight = Math.max(0, viewport.height);
   const innerHeight = Math.max(0, window.innerHeight);
+  const innerWidth = Math.max(0, window.innerWidth);
   const baseline = baselineRef.current;
-  if (!baseline || baseline.innerHeight !== innerHeight) {
-    baselineRef.current = { innerHeight, visualHeight };
+  // Keyed by width, not by the layout height: with the page's
+  // `interactive-widget=resizes-content` the keyboard shrinks the layout
+  // viewport too, and a baseline reset on every height change never saw the
+  // keyboard at all (Joscha 01.12.2026).
+  if (!baseline || baseline.innerWidth !== innerWidth) {
+    baselineRef.current = { innerWidth, visualHeight };
   } else if (visualHeight > baseline.visualHeight) {
     baseline.visualHeight = visualHeight;
   }
