@@ -254,42 +254,6 @@
   gap: 0.65rem;
 }
 
-.connectionStatus {
-  display: flex;
-  min-height: 2.2rem;
-  padding: 0 0.72rem;
-  align-items: center;
-  gap: 0.45rem;
-  border: 1px solid var(--cockpit-border);
-  border-radius: var(--radius-full);
-  color: var(--cockpit-muted);
-  background: var(--cockpit-surface);
-  font-size: var(--font-size-base);
-  font-weight: var(--cockpit-weight-medium);
-}
-
-.connectionStatus > span {
-  width: 0.46rem;
-  height: 0.46rem;
-  border-radius: var(--radius-full);
-  background: var(--cockpit-accent);
-  box-shadow: 0 0 0 4px var(--cockpit-accent-soft);
-}
-
-.connectionStatus[data-state="offline"] > span {
-  background: var(--cockpit-warning);
-  box-shadow: none;
-}
-
-.connectionStatus[data-state="error"] > span {
-  background: var(--cockpit-danger);
-  box-shadow: none;
-}
-
-.connectionStatus[data-state="loading"] > span {
-  animation: status-pulse 1.4s ease-in-out infinite;
-}
-
 /* Buttons answer a pointer with colour, not movement. */
 .primaryAction:hover {
   background: color-mix(
@@ -420,13 +384,6 @@
   box-shadow: 0 0 0 1px var(--cockpit-accent);
 }
 
-@keyframes status-pulse {
-  50% {
-    opacity: 0.42;
-    transform: scale(0.78);
-  }
-}
-
 @media (width <= 700px) {
   .sidebar {
     position: absolute;
@@ -476,15 +433,14 @@
     font-size: var(--font-size-caption);
   }
 
-  /* The search entry is a shared Button, not a link: restate the bar's
-     item metrics so its label does not render at button size. */
-  .navigation .searchNavigationItem {
-    min-height: 3.1rem;
-    padding: 0.28rem 0.2rem;
+  .searchNavigationItem {
     flex-direction: column;
     justify-content: center;
-    gap: 0.18rem;
-    color: var(--cockpit-muted);
+  }
+
+  /* The search entry is a shared Button, not a link: its label takes the
+     bar's caption size instead of rendering at button size. */
+  .searchLabel {
     font-size: var(--font-size-caption);
     font-weight: var(--cockpit-weight-medium);
   }
@@ -529,10 +485,6 @@
 
   .headerActions {
     gap: 0.45rem;
-  }
-
-  .connectionStatus {
-    display: none;
   }
 
   .mobileAppearance {
@@ -613,9 +565,5 @@
   .primaryAction,
   .secondaryAction {
     transition: none;
-  }
-
-  .connectionStatus[data-state="loading"] > span {
-    animation: none;
   }
 }

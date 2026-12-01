@@ -274,24 +274,20 @@ function CockpitComposerSession(props: CockpitComposerProps) {
           <span aria-hidden="true" className={styles.spacer} />
           {composer.actions.canQueue &&
             composer.actions.primary !== "queue" && (
-              <Button
+              <IconButton
                 aria-keyshortcuts="Control+Enter Meta+Enter"
-                aria-label={t("toolbarQueueLabel")}
                 className={styles.secondaryAction}
                 data-cockpit-shortcut="queue"
                 disabled={!canSubmit}
+                label={t("toolbarQueueLabel")}
                 onClick={() => void composer.submit("queue")}
-                title={t("toolbarQueueLabel")}
                 touchTarget="large"
                 variant="outline"
               >
-                <span className={styles.actionText}>
-                  {t("toolbarQueueLabel")}
-                </span>
                 <ActionIcon action="queue" />
-              </Button>
+              </IconButton>
             )}
-          <Button
+          <IconButton
             aria-keyshortcuts={
               composer.actions.primary === "queue"
                 ? "Control+Enter Meta+Enter"
@@ -301,16 +297,14 @@ function CockpitComposerSession(props: CockpitComposerProps) {
             data-cockpit-shortcut={
               composer.actions.primary === "queue" ? "queue" : undefined
             }
-            aria-label={primaryLabel}
             disabled={!canSubmit}
+            label={primaryLabel}
             onClick={() => void composer.submit()}
-            title={primaryLabel}
             touchTarget="large"
             variant="primary"
           >
-            <span className={styles.actionText}>{primaryLabel}</span>
             <ActionIcon action={composer.actions.primary} />
-          </Button>
+          </IconButton>
         </div>
       </div>
 

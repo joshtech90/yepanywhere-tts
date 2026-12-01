@@ -1,0 +1,55 @@
+/* The connection pill in the Cockpit header: a state dot and its label. */
+.connectionStatus {
+  display: flex;
+  min-height: 2.2rem;
+  padding: 0 0.72rem;
+  align-items: center;
+  gap: 0.45rem;
+  border: 1px solid var(--cockpit-border);
+  border-radius: var(--radius-full);
+  color: var(--cockpit-muted);
+  background: var(--cockpit-surface);
+  font-size: var(--font-size-base);
+  font-weight: var(--cockpit-weight-medium);
+}
+
+.connectionStatus > span {
+  width: 0.46rem;
+  height: 0.46rem;
+  border-radius: var(--radius-full);
+  background: var(--cockpit-accent);
+  box-shadow: 0 0 0 4px var(--cockpit-accent-soft);
+}
+
+.connectionStatus[data-state="offline"] > span {
+  background: var(--cockpit-warning);
+  box-shadow: none;
+}
+
+.connectionStatus[data-state="error"] > span {
+  background: var(--cockpit-danger);
+  box-shadow: none;
+}
+
+.connectionStatus[data-state="loading"] > span {
+  animation: status-pulse 1.4s ease-in-out infinite;
+}
+
+@keyframes status-pulse {
+  50% {
+    opacity: 0.42;
+    transform: scale(0.78);
+  }
+}
+
+@media (width <= 700px) {
+  .connectionStatus {
+    display: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .connectionStatus[data-state="loading"] > span {
+    animation: none;
+  }
+}

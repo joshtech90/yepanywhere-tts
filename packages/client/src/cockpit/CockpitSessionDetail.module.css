@@ -41,14 +41,10 @@
     transform 140ms ease;
 }
 
-/* The drawer opener draws its icon with strokes; without these rules the
-   svg inherited `fill: black; stroke: none` and the button was invisible
-   on phones (Joscha 01.12.2026). */
-.sessionHeader .menuButton {
-  color: var(--cockpit-text);
-}
-
-.sessionHeader .menuButton svg {
+/* The drawer opener draws its icon with strokes; without the svg rules below
+   it inherited `fill: black; stroke: none` and the button was invisible on
+   phones (Joscha 01.12.2026). */
+.menuButton svg {
   width: 1.3rem;
   height: 1.3rem;
 }
@@ -343,45 +339,20 @@
   flex-direction: column;
 }
 
-/* A solid floating pill: an outline button is transparent, which let the
-   transcript text show straight through it. Two classes so it outranks the
-   shared Button variant regardless of stylesheet order. */
-.transcriptArea .followButton {
+/* Floats at the transcript's bottom edge, centred. The shared primary
+   elevated button supplies an opaque accent surface and shadow, so the
+   text below never shows through it. */
+.followButton {
   position: absolute;
   bottom: var(--space-3);
   left: 50%;
   z-index: 3;
-  width: 2.75rem;
-  height: 2.75rem;
-  padding: 0;
   transform: translateX(-50%);
-  border-color: color-mix(
-    in srgb,
-    var(--cockpit-accent) 45%,
-    var(--cockpit-border)
-  );
-  border-radius: var(--radius-full);
-  color: var(--cockpit-text);
-  /* Tinted so it never matches the answer card it floats over. */
-  background: color-mix(
-    in srgb,
-    var(--cockpit-accent) 16%,
-    var(--cockpit-surface-raised)
-  );
-  box-shadow: var(--cockpit-elevation-float);
 }
 
-.transcriptArea .followButton svg {
+.followButton svg {
   width: 1.25rem;
   height: 1.25rem;
-}
-
-.transcriptArea .followButton:hover:not(:disabled) {
-  background: color-mix(
-    in srgb,
-    var(--cockpit-accent) 26%,
-    var(--cockpit-surface-raised)
-  );
 }
 
 .backLink:hover,

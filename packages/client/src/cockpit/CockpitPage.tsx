@@ -38,6 +38,7 @@ import { CockpitNewSession } from "./CockpitNewSession";
 import { CockpitQuote } from "./CockpitQuote";
 import { Spinner } from "../components/ui/Spinner";
 import themeStyles from "./CockpitTheme.module.css";
+import statusStyles from "./CockpitConnectionStatus.module.css";
 import styles from "./CockpitPage.module.css";
 import drawerStyles from "./CockpitPageDrawer.module.css";
 import stateStyles from "./CockpitPageState.module.css";
@@ -453,7 +454,9 @@ export function CockpitShell({
             <span className={styles.icon}>
               <SearchIcon />
             </span>
-            <span>{t("cockpitGlobalSearchNav")}</span>
+            <span className={styles.searchLabel}>
+              {t("cockpitGlobalSearchNav")}
+            </span>
           </Button>
           {destinations.map((destination) => (
             <Link
@@ -612,7 +615,7 @@ export function CockpitShell({
           <h1 id="cockpit-title">Cockpit</h1>
           <div className={styles.headerActions}>
             <span
-              className={styles.connectionStatus}
+              className={statusStyles.connectionStatus}
               data-state={shellState.kind}
             >
               <span aria-hidden="true" />

@@ -94,16 +94,9 @@
   flex: 1;
 }
 
-/* Square icon buttons, the same size as the attach and dictation tools. */
-.actions .secondaryAction,
-.actions .primaryAction {
-  min-width: 2.75rem;
+.secondaryAction,
+.primaryAction {
   flex: none;
-  padding-inline: 0;
-}
-
-.actionText {
-  display: none;
 }
 
 /* Send, steer and queue are icons everywhere; the label stays the

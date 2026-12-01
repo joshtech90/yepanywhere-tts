@@ -886,9 +886,7 @@ export function CockpitNewSession({
                     disabled={starting}
                     onClick={() =>
                       setFiles((current) =>
-                        current.filter(
-                          (candidate) => candidate.id !== item.id,
-                        ),
+                        current.filter((candidate) => candidate.id !== item.id),
                       )
                     }
                     type="button"

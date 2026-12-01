@@ -993,126 +993,131 @@ export function CockpitSessionDetail({
       )}
 
       <div className={styles.transcriptArea}>
-      <div
-        aria-busy={detail.loading || detail.loadingOlder}
-        aria-label={t("cockpitSessionTranscriptAria")}
-        className={styles.transcript}
-        onScroll={updateFollowing}
-        role="region"
-        ref={scrollRef}
-      >
-        <CockpitTranscriptWindow
-          afterRows={
-            <>
-              {showWorking && (
-                <p className={styles.workingRow} role="status">
-                  <span aria-hidden="true" className={styles.workingDots}>
-                    <i />
-                    <i />
-                    <i />
-                  </span>
-                  {state === "external"
-                    ? t("cockpitSessionWorkingElsewhere")
-                    : t("cockpitSessionWorking")}
-                </p>
-              )}
-              {detail.outgoing.map((entry) => (
-                <OutgoingEntry entry={entry} key={entry.key} locale={locale} />
-              ))}
-            </>
-          }
-          beforeRows={
-            <>
-              {detail.hasOlderMessages && (
-                <Button
-                  variant="outline"
-                  size="large"
-                  touchTarget="large"
-                  className={styles.loadOlder}
-                  disabled={detail.loadingOlder}
-                  onClick={() => void loadOlder()}
-                  type="button"
-                >
-                  <ArrowIcon direction="down" />
-                  {detail.loadingOlder
-                    ? t("cockpitSessionLoadingOlder")
-                    : t("cockpitSessionLoadOlder")}
-                </Button>
-              )}
-
-              {detail.loading && !hasEntries && (
-                <div className={styles.skeleton} role="status">
-                  <span>{t("cockpitSessionLoading")}</span>
-                  <i />
-                  <i />
-                  <i />
-                </div>
-              )}
-
-              {detail.error && !hasEntries && !detail.loading && (
-                <section className={styles.emptyState} role="alert">
-                  <h3>{t("cockpitSessionLoadErrorTitle")}</h3>
-                  <p>{t("cockpitSessionLoadErrorBody")}</p>
+        <div
+          aria-busy={detail.loading || detail.loadingOlder}
+          aria-label={t("cockpitSessionTranscriptAria")}
+          className={styles.transcript}
+          onScroll={updateFollowing}
+          role="region"
+          ref={scrollRef}
+        >
+          <CockpitTranscriptWindow
+            afterRows={
+              <>
+                {showWorking && (
+                  <p className={styles.workingRow} role="status">
+                    <span aria-hidden="true" className={styles.workingDots}>
+                      <i />
+                      <i />
+                      <i />
+                    </span>
+                    {state === "external"
+                      ? t("cockpitSessionWorkingElsewhere")
+                      : t("cockpitSessionWorking")}
+                  </p>
+                )}
+                {detail.outgoing.map((entry) => (
+                  <OutgoingEntry
+                    entry={entry}
+                    key={entry.key}
+                    locale={locale}
+                  />
+                ))}
+              </>
+            }
+            beforeRows={
+              <>
+                {detail.hasOlderMessages && (
                   <Button
                     variant="outline"
                     size="large"
                     touchTarget="large"
-                    onClick={detail.reloadSession}
+                    className={styles.loadOlder}
+                    disabled={detail.loadingOlder}
+                    onClick={() => void loadOlder()}
                     type="button"
                   >
-                    {t("cockpitSessionRetry")}
+                    <ArrowIcon direction="down" />
+                    {detail.loadingOlder
+                      ? t("cockpitSessionLoadingOlder")
+                      : t("cockpitSessionLoadOlder")}
                   </Button>
-                </section>
-              )}
+                )}
 
-              {/* A new session accepted through `session-creations` may still
-                  wait for a worker or fail to start; say so instead of an
-                  empty conversation (same notice as the classic page). */}
-              {!hasEntries && detail.session?.creation && (
-                <SessionCreationNotice
-                  creation={detail.session.creation}
-                  onRefresh={detail.refreshSessionMetadata}
-                  prompt={detail.session.initialPrompt}
-                  transportStatus={runtime.transport.status}
-                />
-              )}
+                {detail.loading && !hasEntries && (
+                  <div className={styles.skeleton} role="status">
+                    <span>{t("cockpitSessionLoading")}</span>
+                    <i />
+                    <i />
+                    <i />
+                  </div>
+                )}
 
-              {!detail.loading &&
-                !detail.error &&
-                !hasEntries &&
-                !isSessionCreationPending(detail.session?.creation) && (
-                  <section className={styles.emptyState} role="status">
-                    <h3>{t("cockpitSessionEmptyTitle")}</h3>
-                    <p>{t("cockpitSessionEmptyBody")}</p>
+                {detail.error && !hasEntries && !detail.loading && (
+                  <section className={styles.emptyState} role="alert">
+                    <h3>{t("cockpitSessionLoadErrorTitle")}</h3>
+                    <p>{t("cockpitSessionLoadErrorBody")}</p>
+                    <Button
+                      variant="outline"
+                      size="large"
+                      touchTarget="large"
+                      onClick={detail.reloadSession}
+                      type="button"
+                    >
+                      {t("cockpitSessionRetry")}
+                    </Button>
                   </section>
                 )}
-            </>
-          }
-          entries={visibleEntries}
-          following={following}
-          key={`${interactionKey}:transcript`}
-          pinnedEntryKey={pinnedEntryKey}
-          renderEntry={renderTranscriptEntry}
-        />
-      </div>
 
-      {/* Anchored to the transcript's own bottom edge, so it always sits just
+                {/* A new session accepted through `session-creations` may still
+                  wait for a worker or fail to start; say so instead of an
+                  empty conversation (same notice as the classic page). */}
+                {!hasEntries && detail.session?.creation && (
+                  <SessionCreationNotice
+                    creation={detail.session.creation}
+                    onRefresh={detail.refreshSessionMetadata}
+                    prompt={detail.session.initialPrompt}
+                    transportStatus={runtime.transport.status}
+                  />
+                )}
+
+                {!detail.loading &&
+                  !detail.error &&
+                  !hasEntries &&
+                  !isSessionCreationPending(detail.session?.creation) && (
+                    <section className={styles.emptyState} role="status">
+                      <h3>{t("cockpitSessionEmptyTitle")}</h3>
+                      <p>{t("cockpitSessionEmptyBody")}</p>
+                    </section>
+                  )}
+              </>
+            }
+            entries={visibleEntries}
+            following={following}
+            key={`${interactionKey}:transcript`}
+            pinnedEntryKey={pinnedEntryKey}
+            renderEntry={renderTranscriptEntry}
+          />
+        </div>
+
+        {/* Anchored to the transcript's own bottom edge, so it always sits just
           above the composer however tall the composer grows (Joscha
           01.12.2026: it used to float over an expanded draft). An arrow says
           enough; the name stays as tooltip and accessible label. */}
-      {!following && hasEntries && (
-        <IconButton
-          variant="outline"
-          size="large"
-          touchTarget="large"
-          className={styles.followButton}
-          label={t("cockpitSessionGoLatest")}
-          onClick={followLatest}
-          type="button"
-        >
-          <ArrowIcon direction="down" />
-        </IconButton>
-      )}
+        {!following && hasEntries && (
+          <IconButton
+            variant="primary"
+            size="large"
+            touchTarget="large"
+            elevated
+            className={styles.followButton}
+            label={t("cockpitSessionGoLatest")}
+            onClick={followLatest}
+            type="button"
+          >
+            <ArrowIcon direction="down" />
+          </IconButton>
+        )}
       </div>
 
       {detail.attention.request && (
