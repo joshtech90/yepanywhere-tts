@@ -36,7 +36,9 @@ function actionLabel(
   action: "send" | "steer" | "queue",
   t: ReturnType<typeof useI18n>["t"],
 ) {
-  if (action === "steer") return t("toolbarSteerTooltip").split("\n")[0];
+  if (action === "steer") {
+    return t("toolbarSteerTooltip").split("\n")[0] ?? t("toolbarSend");
+  }
   if (action === "queue") return t("toolbarQueueLabel");
   return t("toolbarSend");
 }
