@@ -1,0 +1,83 @@
+# Cockpit-Design-Runde (ab 01.12.2026)
+
+Projektblatt fuer die Ueberarbeitung des Cockpit-Designs. Vertraege fuer
+umgesetztes Verhalten stehen in [ARCHITEKTUR.md](ARCHITEKTUR.md), Abschnitt
+„Design-Runde“; dieses Blatt haelt Stand, Leitlinien und offene Pakete.
+
+## Auftrag (Joscha 01.12.2026)
+
+Das Cockpit wirkt „sloppy“: harmonisieren, ausgeglichener, ruhiger, schoener.
+Beispiele: „Zum Neuesten springen“ klebte im Text, das Menue in der Sitzung
+war am Handy unsichtbar, in „Neue Sitzung“ liess sich bei offener Tastatur
+nicht senden, Kaesten mal eckig, mal rund. Nachtrag: viel zu viel
+Erklaertext. Was jeder aus Chat-Apps kennt, wird nicht erklaert; schicke
+Symbole statt Text.
+
+## Leitlinien
+
+- Symbole statt Erklaertext; der Text bleibt Name und Tooltip.
+- Jede Funktion an genau einer Stelle je Layout.
+- Eine Rundungs-, Abstands- und Schriftskala fuer alle Cockpit-Teile.
+- Geteilte Bedienelemente (`components/ui/Button` usw.) nicht per
+  Aufrufer-Klasse umfaerben oder umbemassen (`pnpm controls:check`); Varianten
+  und Props nutzen, Positionierung ueber Wrapper.
+- Jede Aenderung am echten Handy pruefen (Oppo per ADB) und am Desktop
+  aufnehmen; Tipptest ohne verlorene Zeichen.
+
+## Stand
+
+**Paket A, erledigt (Commit 09aff0227):** Springen-Knopf, Menue-Symbol,
+Tastaturerkennung, Werkzeugzeile in Neue Sitzung, Composer nur Symbole,
+Navigationsbeschriftungen. Drei Review-Runden mit Sol, Befunde behoben oder
+begruendet entschieden (Drehung startet als „geschlossen“).
+
+**Paket B, erledigt:** Bestandsaufnahme aller Bildschirme. Befunde:
+
+- Rundungen: Cockpit-Karten 12/18/24 px (`--radius-lg` mal 1,5/2,25/3),
+  geteilte Felder, Umschalter und Knoepfe 4 bis 6 px. Das ist das
+  „eckig und rund“ (besonders Neue Sitzung).
+- Fuenf verschiedene grosse Ueberschriften (`--font-size-2xl` mal 1,15 bis
+  1,75) und mehrere em-Groessen.
+- „Neue Sitzung“ dreimal am Desktop, zweimal am Handy.
+- Handy-Sitzungsliste einzeilig: Titel, Uhrzeit und Projekt abgeschnitten,
+  sogar die Uhrzeit („10:3…“).
+- Unnoetige Texte: Eyebrow „SITZUNG STARTEN“, Favoriten-Hinweis,
+  Beschreibung unter dem Berechtigungsmodus, „Verbunden“-Pille.
+- Fehler: Projekt ohne Namen in der Projektliste; Modell-Knopf
+  „Claude claude-opus-5-5 high“, am Handy „opus-…“.
+- Sitzungskopfzeile am Desktop kuerzt den Titel zu frueh („CES Na…“).
+
+**Paket C, wartet auf Joscha:** Entscheidungsbogen
+`00 HTML/2026-12-01_2315_cockpit-design-runde.html` (Rundungsskala,
+Handy-Liste, Aufbau Neue Sitzung, doppelte Knoepfe, Modell-Anzeige,
+Vorgehen). Empfehlungen: Rundung „ruhig“ (Karten 14, Felder/Knoepfe 10),
+zweizeilige Handy-Liste, Nachricht zuerst in Neue Sitzung, alles nur einmal,
+„Opus 5.5 · hoch“, Umsetzung in Durchgaengen.
+
+## Offene Pakete nach der Entscheidung
+
+1. Skala: Rundungs- und Abstandstoken im Cockpit-Theme, alle
+   `calc(var(--radius-lg) * n)` darauf umstellen; Ueberschriften auf zwei
+   Stufen.
+2. Liste und Seitenleiste (Handy zweizeilig, Uhrzeit nie abschneiden,
+   Projekt ohne Namen).
+3. Neue Sitzung (Aufbau, Texte weg).
+4. Sitzungsansicht (Kopfzeile, Modellname).
+5. Menues, Dialoge, Einstellungen.
+
+## Testaufbau
+
+- Testserver ohne Login neben dem echten Cockpit:
+  `AUTH_DISABLED=true pnpm ya:instance start --profile designcheck --port 4400`
+  plus Vite: `cd packages/client && VITE_PORT=4402 PORT=4400 pnpm dev`.
+  Er liest die echten Transkripte; die Seitenleiste bleibt dort leer
+  (Katalog), Sitzungen oeffnen per Adresse
+  `/cockpit/projects/<projectId>/sessions/<sessionId>`. Nie dort senden.
+- Handy: `adb reverse tcp:4400 tcp:4400`, Chrome auf
+  `https://localhost:4400/cockpit` (Zertifikatswarnung bestaetigen),
+  Steuerung ueber `adb forward tcp:9333 localabstract:chrome_devtools_remote`
+  und Playwright `connectOverCDP`.
+- Listen mit echten Daten: Playwright mit dem Login-Cookie der Mac-App
+  (`~/Library/HTTPStorages/de.smartzone.yep-cockpit.binarycookies`, Wert nie
+  ausgeben) gegen das echte Cockpit, nur Listen und Formulare, keine
+  Sitzungen oeffnen (sonst gelten sie als gelesen).
