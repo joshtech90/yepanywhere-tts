@@ -551,14 +551,14 @@
     padding-bottom: 0;
   }
 
-  /* While the on-screen keyboard is up the bottom bar would only eat the
-     little room left above it and hide the form's own start button
-     (Joscha 01.12.2026). */
-  .root[data-keyboard="open"] .sidebar {
+  /* New Session only: while the keyboard is up the bottom bar would eat the
+     little room left and hide the form's start button (Joscha 01.12.2026).
+     Lists and search keep their navigation. */
+  .root[data-keyboard="open"]:has(.canvas[data-view="new"]) .sidebar {
     display: none;
   }
 
-  .root[data-keyboard="open"] .workspace {
+  .root[data-keyboard="open"]:has(.canvas[data-view="new"]) .workspace {
     padding-bottom: 0;
   }
 }

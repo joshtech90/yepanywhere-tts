@@ -17,7 +17,9 @@ function Fixture() {
     <main
       data-keyboard={viewport.keyboardOpen ? "open" : "closed"}
       style={viewport.style}
-    />
+    >
+      <textarea aria-label="draft" />
+    </main>
   );
 }
 
@@ -97,6 +99,7 @@ describe("Cockpit visual viewport geometry", () => {
     );
     expect(root?.getAttribute("data-keyboard")).toBe("closed");
 
+    view.getByLabelText("draft").focus();
     height = 500;
     offsetTop = 12;
     act(() => {
@@ -141,6 +144,7 @@ describe("Cockpit visual viewport geometry", () => {
     expect(root?.getAttribute("data-keyboard")).toBe("closed");
 
     // interactive-widget=resizes-content: both heights drop together.
+    view.getByLabelText("draft").focus();
     height = 497;
     act(() => {
       window.dispatchEvent(new Event("resize"));
@@ -154,5 +158,74 @@ describe("Cockpit visual viewport geometry", () => {
       scheduledFrame?.(2);
     });
     expect(root?.getAttribute("data-keyboard")).toBe("closed");
+  });
+
+  it("never reports a keyboard without a focused text field", () => {
+    let height = 812;
+    let width = 390;
+    const viewport = new EventTarget();
+    Object.defineProperties(viewport, {
+      height: { configurable: true, get: () => height },
+      offsetTop: { configurable: true, value: 0 },
+    });
+    Object.defineProperty(window, "visualViewport", {
+      configurable: true,
+      value: viewport as VisualViewport,
+    });
+    Object.defineProperty(window, "innerHeight", {
+      configurable: true,
+      get: () => height,
+    });
+    const originalWidth = Object.getOwnPropertyDescriptor(window, "innerWidth");
+    Object.defineProperty(window, "innerWidth", {
+      configurable: true,
+      get: () => width,
+    });
+    let scheduledFrame: FrameRequestCallback | null = null;
+    vi.stubGlobal("requestAnimationFrame", (callback: FrameRequestCallback) => {
+      scheduledFrame = callback;
+      return 1;
+    });
+    vi.stubGlobal("cancelAnimationFrame", vi.fn());
+    const resize = (frame: number) =>
+      act(() => {
+        window.dispatchEvent(new Event("resize"));
+        scheduledFrame?.(frame);
+      });
+
+    try {
+      const view = render(<Fixture />);
+      act(() => scheduledFrame?.(0));
+      const root = view.container.querySelector("main");
+
+      // A shorter browser window is not a keyboard, and growing back a bit
+      // must not leave a stale "open" behind.
+      height = 620;
+      resize(1);
+      expect(root?.getAttribute("data-keyboard")).toBe("closed");
+      height = 676;
+      resize(2);
+      expect(root?.getAttribute("data-keyboard")).toBe("closed");
+
+      // Typing at the new size, then rotating with the keyboard still up:
+      // the state stays open until focus leaves.
+      const draft = view.getByLabelText("draft");
+      draft.focus();
+      height = 400;
+      resize(3);
+      expect(root?.getAttribute("data-keyboard")).toBe("open");
+      width = 844;
+      height = 200;
+      resize(4);
+      expect(root?.getAttribute("data-keyboard")).toBe("open");
+      act(() => {
+        draft.blur();
+        scheduledFrame?.(5);
+      });
+      expect(root?.getAttribute("data-keyboard")).toBe("closed");
+    } finally {
+      if (originalWidth)
+        Object.defineProperty(window, "innerWidth", originalWidth);
+    }
   });
 });

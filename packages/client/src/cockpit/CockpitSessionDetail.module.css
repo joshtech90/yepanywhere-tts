@@ -337,6 +337,9 @@
   min-height: 0;
   flex: 1;
   flex-direction: column;
+  /* Lets the follow button step aside when a tall draft and the keyboard
+     leave the transcript almost no height. */
+  container-type: size;
 }
 
 /* Floats at the transcript's bottom edge, centred. The shared primary
@@ -353,6 +356,12 @@
 .followButton svg {
   width: 1.25rem;
   height: 1.25rem;
+}
+
+@container (height < 5.5rem) {
+  .followButton {
+    display: none;
+  }
 }
 
 .backLink:hover,

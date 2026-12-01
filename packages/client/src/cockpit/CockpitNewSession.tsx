@@ -284,8 +284,8 @@ export function CockpitNewSession({
   const fileInputRef = useRef<HTMLInputElement>(null);
   // When a phone keyboard rises the browser only scrolls the caret into
   // view; the start button right below the text would stay hidden under it.
-  // While the message has focus, each visual-viewport resize (the keyboard
-  // animating in) reveals the whole tool row.
+  // On focus, and on each visual-viewport resize while the message has focus
+  // (the keyboard animating in), the whole tool row is revealed.
   const toolRowRef = useRef<HTMLDivElement>(null);
   const stopRevealRef = useRef<(() => void) | null>(null);
   const revealToolRowOnKeyboard = () => {
@@ -305,6 +305,9 @@ export function CockpitNewSession({
       });
     };
     viewport.addEventListener("resize", reveal);
+    // Focus can also arrive with the keyboard already up (from the folder
+    // field), when no resize follows.
+    reveal();
     stopRevealRef.current = () => {
       viewport.removeEventListener("resize", reveal);
       if (frame !== null) cancelAnimationFrame(frame);
@@ -862,6 +865,28 @@ export function CockpitNewSession({
               <StartIcon />
             </IconButton>
           </div>
+          {error && (
+            <p className={styles.error} role="alert">
+              {error}
+            </p>
+          )}
+          {dictation.error && (
+            <p className={styles.error} role="alert">
+              {dictation.error}
+              {dictation.canRetry && (
+                <>
+                  {" "}
+                  <Button
+                    size="small"
+                    variant="outline"
+                    onClick={dictation.retry}
+                  >
+                    {t("cockpitDictationRetry")}
+                  </Button>
+                </>
+              )}
+            </p>
+          )}
           {files.length > 0 && (
             <ul
               aria-label={t("toolbarAttachFiles")}
@@ -896,28 +921,6 @@ export function CockpitNewSession({
                 </li>
               ))}
             </ul>
-          )}
-          {error && (
-            <p className={styles.error} role="alert">
-              {error}
-            </p>
-          )}
-          {dictation.error && (
-            <p className={styles.error} role="alert">
-              {dictation.error}
-              {dictation.canRetry && (
-                <>
-                  {" "}
-                  <Button
-                    size="small"
-                    variant="outline"
-                    onClick={dictation.retry}
-                  >
-                    {t("cockpitDictationRetry")}
-                  </Button>
-                </>
-              )}
-            </p>
           )}
         </section>
         <CockpitAttachmentDropCue
