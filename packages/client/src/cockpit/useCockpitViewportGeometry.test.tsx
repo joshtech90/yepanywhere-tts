@@ -1,6 +1,11 @@
 import { act, cleanup, render } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { useCockpitViewportGeometry } from "./useCockpitViewportGeometry";
+import {
+  type CockpitKeyboardTracker,
+  type CockpitViewportMeasurement,
+  nextKeyboardTracker,
+  useCockpitViewportGeometry,
+} from "./useCockpitViewportGeometry";
 
 const originalInnerHeight = Object.getOwnPropertyDescriptor(
   window,
@@ -227,5 +232,68 @@ describe("Cockpit visual viewport geometry", () => {
       if (originalWidth)
         Object.defineProperty(window, "innerWidth", originalWidth);
     }
+  });
+});
+
+describe("Cockpit keyboard state transitions", () => {
+  const reading = (
+    visualHeight: number,
+    extra: Partial<CockpitViewportMeasurement> = {},
+  ): CockpitViewportMeasurement => ({
+    innerHeight: visualHeight,
+    innerWidth: 390,
+    offsetTop: 0,
+    typing: true,
+    visualHeight,
+    zoomed: false,
+    ...extra,
+  });
+  const run = (
+    readings: CockpitViewportMeasurement[],
+  ): CockpitKeyboardTracker | null =>
+    readings.reduce<CockpitKeyboardTracker | null>(
+      (tracker, m) => nextKeyboardTracker(tracker, m),
+      null,
+    );
+
+  it("takes a shorter window as the new baseline while nothing has focus", () => {
+    // 812 -> 600 without focus, then focus and a 40 px browser-bar change:
+    // against the old 812 baseline this would read as a keyboard.
+    const tracker = run([
+      reading(812, { typing: false }),
+      reading(600, { typing: false }),
+      reading(560),
+    ]);
+    expect(tracker?.open).toBe(false);
+  });
+
+  it("closes after a rotation once the keyboard goes away with focus kept", () => {
+    const rotated = run([
+      reading(812, { typing: false }),
+      reading(400),
+      reading(180, { innerWidth: 844 }),
+    ]);
+    expect(rotated?.open).toBe(true);
+    const settled = nextKeyboardTracker(
+      rotated,
+      reading(170, { innerWidth: 844 }),
+    );
+    expect(settled.open).toBe(true);
+    const dismissed = nextKeyboardTracker(
+      settled,
+      reading(360, { innerWidth: 844 }),
+    );
+    expect(dismissed.open).toBe(false);
+    expect(dismissed.baseline).toBe(360);
+  });
+
+  it("keeps the keyboard-free baseline through pinch zoom", () => {
+    const tracker = run([
+      reading(800, { typing: false }),
+      reading(400, { typing: false, zoomed: true }),
+      reading(480),
+    ]);
+    expect(tracker?.baseline).toBe(800);
+    expect(tracker?.open).toBe(true);
   });
 });
