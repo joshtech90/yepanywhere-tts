@@ -97,24 +97,26 @@
   font-size: var(--font-size-lg);
 }
 
-.actions {
-  display: flex;
-  justify-content: flex-end;
-  gap: 0.5rem;
-}
-
 .fileInput {
   display: none;
 }
 
-/* The files for the first message sit beside the button that adds them. */
-.attachRow {
+/* Attach, dictate and start share one row right under the message. */
+.toolRow {
   display: flex;
   min-width: 0;
   margin-top: -0.4rem;
-  align-items: flex-start;
-  flex-wrap: wrap;
+  align-items: center;
   gap: 0.4rem;
+}
+
+.spacer {
+  min-width: 0;
+  flex: 1;
+}
+
+.toolRow .startButton {
+  min-width: 2.75rem;
 }
 
 .attachIcon {
@@ -177,8 +179,9 @@
   white-space: nowrap;
 }
 
+/* Phones leave through the bottom bar; a cancel button is only clutter. */
 @media (width <= 700px) {
-  .actions > * {
-    flex: 1;
+  .cancel {
+    display: none;
   }
 }

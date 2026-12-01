@@ -269,9 +269,9 @@ function CockpitComposerSession(props: CockpitComposerProps) {
             }}
             onUse={composer.setDraft}
           />
-          <span className={styles.hint}>
-            {t("toolbarSendTooltip")} · {t("cockpitComposerAttachmentHint")}
-          </span>
+          {/* Spacer that keeps the send actions right-aligned. Enter and
+              file drop are what everyone expects; no hint text. */}
+          <span aria-hidden="true" className={styles.spacer} />
           {composer.actions.canQueue &&
             composer.actions.primary !== "queue" && (
               <Button

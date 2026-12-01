@@ -107,6 +107,14 @@ function PaperClipIcon() {
   );
 }
 
+function StartIcon() {
+  return (
+    <svg className={styles.attachIcon} viewBox="0 0 24 24" aria-hidden="true">
+      <path d="M12 19V5.5M6.5 11 12 5.5l5.5 5.5" />
+    </svg>
+  );
+}
+
 const OTHER_FOLDER = "\0other";
 
 /** A file picked for the first message; it uploads as a staged file at the start. */
@@ -767,7 +775,10 @@ export function CockpitNewSession({
             rows={5}
             value={message}
           />
-          <div className={styles.attachRow}>
+          {/* One quiet tool row right under the text, like the session
+              composer: attach and dictate on the left, the start arrow on
+              the right, so the keyboard never hides it (Joscha 01.12.2026). */}
+          <div className={styles.toolRow}>
             <input
               className={styles.fileInput}
               multiple
@@ -779,57 +790,84 @@ export function CockpitNewSession({
               tabIndex={-1}
               type="file"
             />
-            <Button
+            <IconButton
               variant="outline"
-              size="large"
               touchTarget="large"
               disabled={starting}
+              label={t("toolbarAttachFiles")}
               onClick={() => fileInputRef.current?.click()}
-              title={t("cockpitComposerAttachmentHint")}
+              tooltip={t("cockpitComposerAttachmentHint")}
               type="button"
             >
               <PaperClipIcon />
-              {t("toolbarAttachFiles")}
-            </Button>
+            </IconButton>
             <CockpitDictationButton dictation={dictation} />
-            {files.length > 0 && (
-              <ul
-                aria-label={t("toolbarAttachFiles")}
-                className={styles.attachments}
-              >
-                {files.map((item) => (
-                  <li key={item.id}>
-                    <span className={styles.fileName} title={item.file.name}>
-                      {item.file.name}
-                    </span>
-                    {uploadProgress[item.id] !== undefined && (
-                      <span className={styles.fileStatus}>
-                        {uploadProgress[item.id]}%
-                      </span>
-                    )}
-                    <IconButton
-                      variant="ghost"
-                      touchTarget="large"
-                      label={t("attachmentRemove", {
-                        name: item.file.name,
-                      })}
-                      disabled={starting}
-                      onClick={() =>
-                        setFiles((current) =>
-                          current.filter(
-                            (candidate) => candidate.id !== item.id,
-                          ),
-                        )
-                      }
-                      type="button"
-                    >
-                      ×
-                    </IconButton>
-                  </li>
-                ))}
-              </ul>
-            )}
+            <span aria-hidden="true" className={styles.spacer} />
+            <Button
+              variant="ghost"
+              size="large"
+              touchTarget="large"
+              className={styles.cancel}
+              disabled={starting}
+              onClick={cancel}
+              type="button"
+            >
+              {t("cockpitNewSessionCancel")}
+            </Button>
+            <IconButton
+              variant="primary"
+              size="large"
+              touchTarget="large"
+              busy={starting}
+              className={styles.startButton}
+              disabled={!canStart}
+              label={
+                starting
+                  ? t("cockpitNewSessionStarting")
+                  : t("newSessionStartAction")
+              }
+              type="submit"
+            >
+              <StartIcon />
+            </IconButton>
           </div>
+          {files.length > 0 && (
+            <ul
+              aria-label={t("toolbarAttachFiles")}
+              className={styles.attachments}
+            >
+              {files.map((item) => (
+                <li key={item.id}>
+                  <span className={styles.fileName} title={item.file.name}>
+                    {item.file.name}
+                  </span>
+                  {uploadProgress[item.id] !== undefined && (
+                    <span className={styles.fileStatus}>
+                      {uploadProgress[item.id]}%
+                    </span>
+                  )}
+                  <IconButton
+                    variant="ghost"
+                    touchTarget="large"
+                    label={t("attachmentRemove", {
+                      name: item.file.name,
+                    })}
+                    disabled={starting}
+                    onClick={() =>
+                      setFiles((current) =>
+                        current.filter(
+                          (candidate) => candidate.id !== item.id,
+                        ),
+                      )
+                    }
+                    type="button"
+                  >
+                    ×
+                  </IconButton>
+                </li>
+              ))}
+            </ul>
+          )}
           {error && (
             <p className={styles.error} role="alert">
               {error}
@@ -852,29 +890,6 @@ export function CockpitNewSession({
               )}
             </p>
           )}
-          <div className={styles.actions}>
-            <Button
-              variant="outline"
-              size="large"
-              touchTarget="large"
-              disabled={starting}
-              onClick={cancel}
-              type="button"
-            >
-              {t("cockpitNewSessionCancel")}
-            </Button>
-            <Button
-              variant="primary"
-              size="large"
-              touchTarget="large"
-              disabled={!canStart}
-              type="submit"
-            >
-              {starting
-                ? t("cockpitNewSessionStarting")
-                : t("newSessionStartAction")}
-            </Button>
-          </div>
         </section>
         <CockpitAttachmentDropCue
           label={t("cockpitComposerDropFiles")}

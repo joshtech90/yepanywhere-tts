@@ -351,20 +351,35 @@
   bottom: var(--space-3);
   left: 50%;
   z-index: 3;
-  padding-inline: var(--space-4);
+  width: 2.75rem;
+  height: 2.75rem;
+  padding: 0;
   transform: translateX(-50%);
-  border-color: var(--cockpit-border-strong);
+  border-color: color-mix(
+    in srgb,
+    var(--cockpit-accent) 45%,
+    var(--cockpit-border)
+  );
   border-radius: var(--radius-full);
   color: var(--cockpit-text);
-  background: var(--cockpit-surface-raised);
-  box-shadow: 0 6px 20px var(--cockpit-shadow);
-  white-space: nowrap;
+  /* Tinted so it never matches the answer card it floats over. */
+  background: color-mix(
+    in srgb,
+    var(--cockpit-accent) 16%,
+    var(--cockpit-surface-raised)
+  );
+  box-shadow: var(--cockpit-elevation-float);
+}
+
+.transcriptArea .followButton svg {
+  width: 1.25rem;
+  height: 1.25rem;
 }
 
 .transcriptArea .followButton:hover:not(:disabled) {
   background: color-mix(
     in srgb,
-    var(--cockpit-accent) 10%,
+    var(--cockpit-accent) 26%,
     var(--cockpit-surface-raised)
   );
 }

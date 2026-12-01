@@ -1098,19 +1098,20 @@ export function CockpitSessionDetail({
 
       {/* Anchored to the transcript's own bottom edge, so it always sits just
           above the composer however tall the composer grows (Joscha
-          01.12.2026: it used to float over an expanded draft). */}
+          01.12.2026: it used to float over an expanded draft). An arrow says
+          enough; the name stays as tooltip and accessible label. */}
       {!following && hasEntries && (
-        <Button
+        <IconButton
           variant="outline"
           size="large"
           touchTarget="large"
           className={styles.followButton}
+          label={t("cockpitSessionGoLatest")}
           onClick={followLatest}
           type="button"
         >
           <ArrowIcon direction="down" />
-          {t("cockpitSessionGoLatest")}
-        </Button>
+        </IconButton>
       )}
       </div>
 
