@@ -108,6 +108,8 @@
   margin-top: -0.4rem;
   align-items: center;
   gap: 0.4rem;
+  /* Revealed above the keyboard with a little room, not flush against it. */
+  scroll-margin-bottom: var(--space-4);
 }
 
 .spacer {

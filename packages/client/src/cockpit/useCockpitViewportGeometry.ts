@@ -100,15 +100,11 @@ export function useCockpitViewportGeometry(): CockpitViewportGeometry {
     viewport.addEventListener("resize", update);
     viewport.addEventListener("scroll", update);
     window.addEventListener("resize", update);
-    document.addEventListener("focusin", update);
-    document.addEventListener("focusout", update);
     update();
     return () => {
       viewport.removeEventListener("resize", update);
       viewport.removeEventListener("scroll", update);
       window.removeEventListener("resize", update);
-      document.removeEventListener("focusin", update);
-      document.removeEventListener("focusout", update);
       if (frame !== null) cancelAnimationFrame(frame);
     };
   }, []);

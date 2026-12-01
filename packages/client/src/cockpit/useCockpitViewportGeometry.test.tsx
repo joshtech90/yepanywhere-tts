@@ -218,10 +218,10 @@ describe("Cockpit visual viewport geometry", () => {
       height = 200;
       resize(4);
       expect(root?.getAttribute("data-keyboard")).toBe("open");
-      act(() => {
-        draft.blur();
-        scheduledFrame?.(5);
-      });
+      // Leaving the field lets the keyboard go; its resize settles the state.
+      draft.blur();
+      height = 390;
+      resize(5);
       expect(root?.getAttribute("data-keyboard")).toBe("closed");
     } finally {
       if (originalWidth)
