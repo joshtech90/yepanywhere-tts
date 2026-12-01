@@ -755,9 +755,9 @@ des Zurueck-Pfeils oeffnet ein Menue-Knopf eine Seitenleiste wie in der
 ChatGPT-App (`CockpitMobileDrawer`, natives modales `dialog`): Suche,
 Ziele, Ausgeblendet und darunter die Sitzungsliste mit Favoriten. Die Shell
 reicht den Oeffner per Context an die Sitzungsansicht; jede Navigation
-schliesst die Leiste. Senden, Lenken und Einreihen sind am Handy Symbole mit
-dem bisherigen Text als Namen, das Eingabefeld waechst mit dem Text. Diese
-Symbole unterschreiten bewusst die 44-Pixel-Zielgroesse aus Paket 10. Der leere
+schliesst die Leiste. Senden, Lenken und Einreihen sind Symbole mit dem
+bisherigen Text als Namen und Tooltip (seit 01.12.2026 auch am Desktop, siehe
+Design-Runde), das Eingabefeld waechst mit dem Text. Der leere
 Desktop-Inhalt zeigt ein wechselndes Zitat aus der deutschen Literatur
 (`core/quotes.ts`, nur wortgetreue gemeinfreie Stellen).
 
@@ -841,6 +841,39 @@ angezeigten Ordner. Ein aelterer Server ohne Route zeigt im Dialog eine
 Fehlermeldung; die Ordnerauswahl und das Eintippen bleiben unveraendert
 nutzbar. Menue und Dialog liegen neben dem Formular, damit Enter dort nie die
 Sitzung startet.
+
+### Design-Runde: Symbole statt Erklaertext, Tastatur am Handy (01.12.2026)
+
+Leitlinie (Joscha 01.12.2026): Was jeder aus anderen Chat-Apps kennt, wird
+nicht erklaert. Bedienelemente sind Symbole; ihr Text bleibt als
+zugaenglicher Name und Tooltip erhalten.
+
+- **Composer.** Keine Hinweiszeile mehr („Nachricht senden Enter · Dateien
+  einfuegen …“). Senden, Lenken und Einreihen sind auf allen Breiten
+  quadratische Symbolknoepfe (`IconButton`).
+- **Zum Neuesten.** Der Folgen-Knopf ist ein Pfeil-Symbolknopf in der
+  gefuellten Akzentvariante mit Schatten (`primary`, `elevated`). Er gehoert
+  zum Transcript-Bereich und sitzt mittig an dessen Unterkante, also immer
+  direkt ueber Composer bzw. Rueckfrage, egal wie hoch der Entwurf waechst.
+  Vorher hing er mit festem Abstand am ganzen Artikel und lag ueber einem
+  aufgeklappten Entwurf, transparent ueber dem Text.
+- **Menue-Knopf.** Das Symbol des Seitenleisten-Oeffners in der
+  Sitzungskopfzeile wird als Linie gezeichnet; ohne eigene SVG-Regel war es
+  unsichtbar.
+- **Tastatur am Handy.** Die Tastaturerkennung haelt die tastaturfreie Hoehe
+  je Bildschirmbreite fest. Mit `interactive-widget=resizes-content`
+  schrumpft beim Einblenden auch der Layout-Viewport; der frueher an
+  `innerHeight` gekoppelte Ausgangswert wanderte mit und erkannte die
+  Tastatur nie. Solange die Tastatur offen ist, entfaellt die untere
+  Navigationsleiste.
+- **Neue Sitzung.** Unter dem Nachrichtenfeld steht eine einzige Werkzeugzeile:
+  Anhaengen und Diktieren links, der Start als Pfeil-Symbolknopf rechts; am
+  Desktop zusaetzlich „Abbrechen“, am Handy nicht (die untere Leiste fuehrt
+  zurueck). Hat das Nachrichtenfeld den Fokus, holt jede Groessenaenderung
+  des sichtbaren Bereichs (die Tastatur faehrt ein) diese Zeile ins Bild.
+- **Beschriftungen der Navigation.** Suche und Tasten sind geteilte Buttons
+  und uebernehmen die Schriftgroesse der Navigationslinks, statt kleiner
+  (Desktop) bzw. groesser (Handy) zu erscheinen.
 
 ### Android-App „Yep Cockpit“ (22.10.2026)
 

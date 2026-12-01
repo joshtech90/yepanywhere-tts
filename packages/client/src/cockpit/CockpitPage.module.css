@@ -58,6 +58,12 @@
   justify-content: flex-start;
 }
 
+/* A shared Button sets a smaller type size than the navigation links. */
+.searchLabel {
+  font-size: var(--font-size-base);
+  font-weight: var(--cockpit-weight-medium);
+}
+
 .navigationItem:hover,
 .navigationItem[aria-pressed="true"],
 .navigationItem[aria-current="page"] {
@@ -438,11 +444,8 @@
     justify-content: center;
   }
 
-  /* The search entry is a shared Button, not a link: its label takes the
-     bar's caption size instead of rendering at button size. */
   .searchLabel {
     font-size: var(--font-size-caption);
-    font-weight: var(--cockpit-weight-medium);
   }
 
   .labelLong {

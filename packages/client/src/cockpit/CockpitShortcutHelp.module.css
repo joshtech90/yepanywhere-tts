@@ -4,6 +4,12 @@
   justify-content: flex-start;
 }
 
+/* A shared Button sets a smaller type size than the navigation links. */
+.label {
+  font-size: var(--font-size-base);
+  font-weight: var(--cockpit-weight-medium);
+}
+
 .icon {
   display: grid;
   width: 1.2rem;
@@ -83,6 +89,10 @@
   .icon {
     width: 1.15rem;
     height: 1.15rem;
+  }
+
+  .label {
+    font-size: var(--font-size-caption);
   }
 
   .trigger > span:last-child {

@@ -41,7 +41,7 @@ export function CockpitShortcutButton({
       <span className={styles.icon}>
         <KeyboardIcon />
       </span>
-      <span>{t("cockpitShortcutsNav")}</span>
+      <span className={styles.label}>{t("cockpitShortcutsNav")}</span>
     </Button>
   );
 }
