@@ -41,6 +41,18 @@
     transform 140ms ease;
 }
 
+/* The drawer opener draws its icon with strokes; without these rules the
+   svg inherited `fill: black; stroke: none` and the button was invisible
+   on phones (Joscha 01.12.2026). */
+.sessionHeader .menuButton {
+  color: var(--cockpit-text);
+}
+
+.sessionHeader .menuButton svg {
+  width: 1.3rem;
+  height: 1.3rem;
+}
+
 /* Header controls share one height with the quick actions and model
    buttons beside them. */
 .backLink {
@@ -51,6 +63,7 @@
 }
 
 .backLink svg,
+.menuButton svg,
 .classicLink svg,
 .loadOlder svg,
 .followButton svg {
@@ -320,13 +333,40 @@
 }
 
 /* Centred over the conversation, clear of the cards' status column. */
-.followButton {
+/* Positioning context for the follow button: the transcript scroller plus
+   nothing else, so the button's bottom edge is the composer's top edge. */
+.transcriptArea {
+  position: relative;
+  display: flex;
+  min-height: 0;
+  flex: 1;
+  flex-direction: column;
+}
+
+/* A solid floating pill: an outline button is transparent, which let the
+   transcript text show straight through it. Two classes so it outranks the
+   shared Button variant regardless of stylesheet order. */
+.transcriptArea .followButton {
   position: absolute;
-  bottom: 8rem;
+  bottom: var(--space-3);
   left: 50%;
   z-index: 3;
+  padding-inline: var(--space-4);
   transform: translateX(-50%);
+  border-color: var(--cockpit-border-strong);
+  border-radius: var(--radius-full);
+  color: var(--cockpit-text);
+  background: var(--cockpit-surface-raised);
+  box-shadow: 0 6px 20px var(--cockpit-shadow);
   white-space: nowrap;
+}
+
+.transcriptArea .followButton:hover:not(:disabled) {
+  background: color-mix(
+    in srgb,
+    var(--cockpit-accent) 10%,
+    var(--cockpit-surface-raised)
+  );
 }
 
 .backLink:hover,
@@ -424,10 +464,6 @@
 
   .transcriptInner {
     padding: 0.7rem 0.6rem 0.5rem;
-  }
-
-  .followButton {
-    bottom: 8rem;
   }
 
   .inlineError {

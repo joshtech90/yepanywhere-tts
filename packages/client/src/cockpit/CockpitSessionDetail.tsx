@@ -872,6 +872,7 @@ export function CockpitSessionDetail({
             size="large"
             touchTarget="large"
             aria-haspopup="dialog"
+            className={styles.menuButton}
             label={t("cockpitMenuOpen")}
             data-cockpit-drawer-opener=""
             onClick={openDrawer}
@@ -991,6 +992,7 @@ export function CockpitSessionDetail({
         </div>
       )}
 
+      <div className={styles.transcriptArea}>
       <div
         aria-busy={detail.loading || detail.loadingOlder}
         aria-label={t("cockpitSessionTranscriptAria")}
@@ -1094,6 +1096,24 @@ export function CockpitSessionDetail({
         />
       </div>
 
+      {/* Anchored to the transcript's own bottom edge, so it always sits just
+          above the composer however tall the composer grows (Joscha
+          01.12.2026: it used to float over an expanded draft). */}
+      {!following && hasEntries && (
+        <Button
+          variant="outline"
+          size="large"
+          touchTarget="large"
+          className={styles.followButton}
+          onClick={followLatest}
+          type="button"
+        >
+          <ArrowIcon direction="down" />
+          {t("cockpitSessionGoLatest")}
+        </Button>
+      )}
+      </div>
+
       {detail.attention.request && (
         <CockpitAttentionCard
           key={`${interactionKey}:${detail.attention.request.id}`}
@@ -1113,20 +1133,6 @@ export function CockpitSessionDetail({
         label={t("cockpitComposerDropFiles")}
         visible={sessionDrop.draggingFiles}
       />
-
-      {!following && hasEntries && (
-        <Button
-          variant="outline"
-          size="large"
-          touchTarget="large"
-          className={styles.followButton}
-          onClick={followLatest}
-          type="button"
-        >
-          <ArrowIcon direction="down" />
-          {t("cockpitSessionGoLatest")}
-        </Button>
-      )}
     </article>
   );
 }
