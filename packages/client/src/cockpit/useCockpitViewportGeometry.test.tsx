@@ -165,9 +165,9 @@ describe("Cockpit visual viewport geometry", () => {
     expect(root?.getAttribute("data-keyboard")).toBe("closed");
   });
 
-  it("never reports a keyboard without a focused text field", () => {
+  it("reports a keyboard only for a focused text field", () => {
     let height = 812;
-    let width = 390;
+    const width = 390;
     const viewport = new EventTarget();
     Object.defineProperties(viewport, {
       height: { configurable: true, get: () => height },
@@ -212,21 +212,15 @@ describe("Cockpit visual viewport geometry", () => {
       resize(2);
       expect(root?.getAttribute("data-keyboard")).toBe("closed");
 
-      // Typing at the new size, then rotating with the keyboard still up:
-      // the state stays open until focus leaves.
+      // Typing opens it; leaving the field lets the keyboard go.
       const draft = view.getByLabelText("draft");
       draft.focus();
-      height = 400;
+      height = 540;
       resize(3);
       expect(root?.getAttribute("data-keyboard")).toBe("open");
-      width = 844;
-      height = 200;
-      resize(4);
-      expect(root?.getAttribute("data-keyboard")).toBe("open");
-      // Leaving the field lets the keyboard go; its resize settles the state.
       draft.blur();
-      height = 390;
-      resize(5);
+      height = 676;
+      resize(4);
       expect(root?.getAttribute("data-keyboard")).toBe("closed");
     } finally {
       if (originalWidth)
@@ -267,30 +261,41 @@ describe("Cockpit keyboard state transitions", () => {
     expect(tracker?.open).toBe(false);
   });
 
-  it("closes after a rotation once the keyboard goes away with focus kept", () => {
+  it("starts over as closed after a rotation", () => {
     const rotated = run([
       reading(812, { typing: false }),
       reading(400),
       reading(180, { innerWidth: 844 }),
     ]);
-    expect(rotated?.open).toBe(true);
-    const settled = nextKeyboardTracker(
-      rotated,
-      reading(170, { innerWidth: 844 }),
-    );
-    expect(settled.open).toBe(true);
-    const dismissed = nextKeyboardTracker(
-      settled,
-      reading(360, { innerWidth: 844 }),
-    );
-    expect(dismissed.open).toBe(false);
-    expect(dismissed.baseline).toBe(360);
+    expect(rotated?.open).toBe(false);
+    expect(rotated?.baseline).toBe(180);
+  });
+
+  it("keeps the keyboard open when focus moves between fields", () => {
+    // blur, one frame without focus, then the next field takes focus while
+    // the keyboard stays up.
+    const tracker = run([
+      reading(812, { typing: false }),
+      reading(450),
+      reading(450, { typing: false }),
+      reading(450),
+    ]);
+    expect(tracker?.open).toBe(true);
   });
 
   it("keeps the keyboard-free baseline through pinch zoom", () => {
     const tracker = run([
       reading(800, { typing: false }),
       reading(400, { typing: false, zoomed: true }),
+      reading(480),
+    ]);
+    expect(tracker?.baseline).toBe(800);
+    expect(tracker?.open).toBe(true);
+  });
+
+  it("seeds the baseline from the layout height when it starts zoomed", () => {
+    const tracker = run([
+      reading(400, { innerHeight: 800, typing: false, zoomed: true }),
       reading(480),
     ]);
     expect(tracker?.baseline).toBe(800);

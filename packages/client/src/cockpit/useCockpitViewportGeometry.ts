@@ -22,10 +22,8 @@ export interface CockpitViewportMeasurement {
 export interface CockpitKeyboardTracker {
   /** Readings at another width (rotation) start a new baseline. */
   width: number;
-  /** Keyboard-free visible height at this width; null while unknown. */
-  baseline: number | null;
-  /** Lowest visible height since the baseline became unknown. */
-  low: number;
+  /** Keyboard-free visible height at this width. */
+  baseline: number;
   open: boolean;
 }
 
@@ -42,33 +40,31 @@ export function nextKeyboardTracker(
   previous: CockpitKeyboardTracker | null,
   m: CockpitViewportMeasurement,
 ): CockpitKeyboardTracker {
+  // Zoom shrinks the visible height but not the layout height.
   const fresh = {
     width: m.innerWidth,
-    baseline: m.visualHeight,
-    low: m.visualHeight,
+    baseline: m.zoomed ? m.innerHeight : m.visualHeight,
     open: false,
   };
   if (!previous) return fresh;
-  // Zoom changes the visible height without a keyboard; keep everything.
   if (m.zoomed) return previous;
-  // Without a focused field no keyboard can be up: the current height is the
-  // new baseline. That also absorbs window resizes and the browser bar.
-  if (!m.typing) return fresh;
-  if (m.innerWidth !== previous.width) {
-    // Rotated while typing: the first height at the new width may already be
-    // keyboard-short, so an open keyboard stays open with an unknown baseline.
-    return previous.open ? { ...fresh, baseline: null, open: true } : fresh;
+  if (!m.typing) {
+    // Without a focused field no keyboard can stay up, so the current height
+    // becomes the baseline; that absorbs window resizes and the browser bar.
+    // Right after an open keyboard, keep the baseline one more reading: focus
+    // may only be moving to the next field while the keyboard stays.
+    return previous.open && previous.width === m.innerWidth
+      ? { ...previous, open: false }
+      : fresh;
   }
-  if (previous.baseline === null) {
-    // After a rotation with the keyboard up, a clear rise is its dismissal.
-    if (m.visualHeight - previous.low > KEYBOARD_THRESHOLD) return fresh;
-    return { ...previous, low: Math.min(previous.low, m.visualHeight) };
-  }
+  // A rotation starts over as closed: the first height at the new width
+  // cannot tell a keyboard from the new orientation, and a bottom bar that
+  // briefly returns is harmless where one stuck hidden is not.
+  if (m.innerWidth !== previous.width) return fresh;
   const baseline = Math.max(previous.baseline, m.visualHeight);
   return {
     width: m.innerWidth,
     baseline,
-    low: m.visualHeight,
     open: baseline - m.visualHeight > KEYBOARD_THRESHOLD,
   };
 }
@@ -138,6 +134,15 @@ export function useCockpitViewportGeometry(): CockpitViewportGeometry {
   useLayoutEffect(() => {
     const viewport = window.visualViewport;
     if (!viewport) return;
+    // Start the tracker before the first paint, so a keyboard that is
+    // already rising by the first frame is measured against the full height.
+    const initial = measureViewport();
+    if (initial && !trackerRef.current) {
+      trackerRef.current = nextKeyboardTracker(null, {
+        ...initial,
+        typing: false,
+      });
+    }
     let frame: number | null = null;
     // Measure and advance the tracker in the frame itself, then hand React a
     // plain value: an updater would read focus whenever React runs it.

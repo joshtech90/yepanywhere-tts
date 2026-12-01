@@ -860,17 +860,27 @@ zugaenglicher Name und Tooltip erhalten.
 - **Menue-Knopf.** Das Symbol des Seitenleisten-Oeffners in der
   Sitzungskopfzeile wird als Linie gezeichnet; ohne eigene SVG-Regel war es
   unsichtbar.
-- **Tastatur am Handy.** Die Tastaturerkennung haelt die tastaturfreie Hoehe
-  je Bildschirmbreite fest. Mit `interactive-widget=resizes-content`
-  schrumpft beim Einblenden auch der Layout-Viewport; der frueher an
-  `innerHeight` gekoppelte Ausgangswert wanderte mit und erkannte die
-  Tastatur nie. Solange die Tastatur offen ist, entfaellt die untere
-  Navigationsleiste.
+- **Tastatur am Handy.** Die Tastatur gilt nur als offen, solange ein
+  Textfeld den Fokus hat und die sichtbare Hoehe mehr als 120 px unter der
+  tastaturfreien Hoehe bei derselben Bildschirmbreite liegt. Mit
+  `interactive-widget=resizes-content` schrumpft beim Einblenden auch der
+  Layout-Viewport; der frueher an `innerHeight` gekoppelte Ausgangswert
+  wanderte mit und erkannte die Tastatur nie. Ohne Fokus wird die aktuelle
+  Hoehe zum Ausgangswert (Fensteraenderungen, Browserleiste). Wandert der
+  Fokus zwischen zwei Feldern, bleibt der Ausgangswert erhalten. Zoom aendert
+  den Ausgangswert nicht. Nach einer Drehung beginnt die Erkennung als
+  „geschlossen“; die untere Leiste kann dann kurz wieder erscheinen. Nur in
+  der neuen Sitzung entfaellt die untere Navigationsleiste, solange die
+  Tastatur offen ist; Listen und Suche behalten sie.
+- **Zum Neuesten bei wenig Platz.** Ist der Transcript-Bereich niedriger als
+  5,5rem (langer Entwurf und offene Tastatur), tritt der Knopf zur Seite.
 - **Neue Sitzung.** Unter dem Nachrichtenfeld steht eine einzige Werkzeugzeile:
   Anhaengen und Diktieren links, der Start als Pfeil-Symbolknopf rechts; am
   Desktop zusaetzlich „Abbrechen“, am Handy nicht (die untere Leiste fuehrt
-  zurueck). Hat das Nachrichtenfeld den Fokus, holt jede Groessenaenderung
-  des sichtbaren Bereichs (die Tastatur faehrt ein) diese Zeile ins Bild.
+  zurueck). Beim Fokus des Nachrichtenfelds und bei jeder Groessenaenderung
+  des sichtbaren Bereichs danach (die Tastatur faehrt ein) kommt diese Zeile
+  mit etwas Abstand ins Bild. Startfehler stehen direkt darunter, vor den
+  Anhaengen.
 - **Beschriftungen der Navigation.** Suche und Tasten sind geteilte Buttons
   und uebernehmen die Schriftgroesse der Navigationslinks, statt kleiner
   (Desktop) bzw. groesser (Handy) zu erscheinen.
