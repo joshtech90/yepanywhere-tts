@@ -149,6 +149,7 @@ function mockPhoneLayout() {
 function renderShell(
   shellState: CockpitShellState = { kind: "empty" },
   entry = "/-/relay/studio/cockpit",
+  sessionProjectId?: string,
 ) {
   const onPaletteChange = vi.fn();
   const onThemeChange = vi.fn();
@@ -163,6 +164,7 @@ function renderShell(
           onThemeChange={onThemeChange}
           resolvedTheme="light"
           shellState={shellState}
+          sessionProjectId={sessionProjectId}
           theme="auto"
         />
       </I18nProvider>
@@ -407,6 +409,21 @@ describe("Cockpit shell", () => {
         name: "New Session",
       }),
     ).toBeNull();
+  });
+
+  it("keeps the general New Session link in the desktop sidebar while a session is open", () => {
+    renderShell(
+      { kind: "empty" },
+      "/-/relay/studio/cockpit/projects/atlas/sessions/session-1",
+      "atlas",
+    );
+    const sidebar = within(screen.getByRole("complementary"));
+    const newSession = sidebar.getByRole("link", { name: "New Session" });
+    expect(newSession.getAttribute("href")).toBe(
+      "/-/relay/studio/cockpit?view=new",
+    );
+    fireEvent.click(sidebar.getByRole("link", { name: "Cockpit settings" }));
+    expect(sidebar.getByRole("link", { name: "New Session" })).toBe(newSession);
   });
 
   it("shows no machine switch unless the deployment names another Cockpit", async () => {

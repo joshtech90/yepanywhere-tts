@@ -35,6 +35,15 @@
   flex-shrink: 0;
 }
 
+.menu.roomy {
+  padding: 6px;
+}
+
+.roomy .item {
+  min-height: 44px;
+  padding-inline: var(--space-3);
+}
+
 /* A two-line item keeps its check and icon beside the label line. */
 .item:has(> .text > .description) {
   align-items: flex-start;
@@ -57,6 +66,10 @@
 .check {
   color: var(--app-yep-green);
   font-size: var(--font-size-xs);
+}
+
+.roomy .check {
+  order: 1;
 }
 
 .icon svg {

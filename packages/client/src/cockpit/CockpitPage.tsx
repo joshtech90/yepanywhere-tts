@@ -292,7 +292,6 @@ export function CockpitShell({
       isCurrentView={isCurrentView}
       mobile={mobileLayout}
       navigation={navigation}
-      newSession={!showSessionHeader}
       onNavigate={finishNavigation}
       onSearch={() => openSearch(true, searchTriggerRef.current)}
       searchOpen={searchOpen}

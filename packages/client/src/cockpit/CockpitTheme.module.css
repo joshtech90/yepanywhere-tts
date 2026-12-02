@@ -98,6 +98,22 @@ html[data-pc-theme]:has(.root) [role="menu"] {
   --app-yep-green: var(--pc-accent);
 }
 
+html[data-pc-theme]:has(.root) [data-cockpit-session-menu] {
+  --font-size-base: var(--font-size-cockpit-md);
+  --bg-elevated: var(--pc-surface);
+  --bg-hover: var(--pc-hover);
+  --border-color: var(--pc-border);
+  --text-primary: var(--pc-text);
+  --text-secondary: var(--pc-text-soft);
+  --focus-border: var(--pc-accent);
+  --shadow-lg: var(--pc-menu-shadow);
+}
+
+html[data-pc-theme="light"]:has(.root) {
+  --cockpit-working-dot-light: #008e3f;
+  --cockpit-working-glow-light: #0f9f4b;
+}
+
 /* Shared primary buttons have a white label, including in dark mode. */
 html[data-pc-theme="dark"]:has(.root) {
   --app-yep-green: color-mix(in srgb, var(--cockpit-accent) 46%, black);

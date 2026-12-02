@@ -13,7 +13,6 @@ interface CockpitNavigationProps {
   isCurrentView: (href: string) => boolean;
   mobile: boolean;
   navigation: ReturnType<typeof createCockpitNavigation>;
-  newSession: boolean;
   onNavigate: () => void;
   onSearch: () => void;
   searchOpen: boolean;
@@ -30,7 +29,6 @@ export function CockpitNavigation({
   isCurrentView,
   mobile,
   navigation,
-  newSession,
   onNavigate,
   onSearch,
   searchOpen,
@@ -54,7 +52,7 @@ export function CockpitNavigation({
 
   const sessionLinks = (
     <nav aria-label={t("cockpitNavigationAria")} className={styles.nav}>
-      {!mobile && newSession && newSessionLink(styles.item)}
+      {!mobile && newSessionLink(styles.item)}
       {!mobile && (
         <Button
           aria-keyshortcuts="/"

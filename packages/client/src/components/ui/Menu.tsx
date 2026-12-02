@@ -131,6 +131,8 @@ export interface MenuProps
   autoFocus?: boolean | "always";
   /** How checked items are shown. Default `mark`. */
   selection?: MenuSelectionStyle;
+  /** Larger targets with checkmarks at the trailing edge. */
+  layout?: "default" | "roomy";
 }
 
 export function Menu({
@@ -138,6 +140,7 @@ export function Menu({
   onClose,
   autoFocus = true,
   selection = "mark",
+  layout = "default",
   onKeyDown,
   className,
   children,
@@ -276,7 +279,9 @@ export function Menu({
       open={open}
       onClose={onClose}
       role="menu"
-      className={[styles.menu, className].filter(Boolean).join(" ")}
+      className={[styles.menu, layout === "roomy" && styles.roomy, className]
+        .filter(Boolean)
+        .join(" ")}
       onKeyDown={handleKeyDown}
     >
       <MenuContext.Provider value={context}>{children}</MenuContext.Provider>

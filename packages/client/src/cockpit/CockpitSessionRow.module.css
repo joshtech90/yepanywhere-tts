@@ -104,6 +104,15 @@
     row-gap: 0.1rem;
     user-select: none;
   }
+
+  .title {
+    font-size: var(--font-size-cockpit-chat);
+  }
+
+  .time,
+  .project {
+    font-size: var(--font-size-cockpit-sm);
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {

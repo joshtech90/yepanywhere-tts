@@ -905,13 +905,14 @@ zugaenglicher Name und Tooltip erhalten.
   Schatten stammen aus den jeweiligen PocketClot-Tokens, der Hintergrund
   ist einfarbig.
 - **Schrift.** Die Oberflaeche verwendet die gemeinsame UI-Schrift und
-  PocketClot-Groessen. Zusatzinfos und Sitzungszeilen verwenden 12 bzw.
-  13 px, Bedienelemente und Kopfzeilentitel 14 px, Chattext 16 px,
-  Abschnittstitel 18 px, Seitentitel 28 px am Desktop und 20 px am Handy.
+  PocketClot-Groessen. Bedienelemente und Kopfzeilentitel verwenden 14 px,
+  Chattext 16 px, Abschnittstitel 18 px, Seitentitel 28 px am Desktop
+  und 20 px am Handy.
   Echte Code- und Terminalausgaben behalten ihre Schrift mit fester Breite.
 - **Sitzungszeilen.** Am Desktop und am Handy steht der Titel oben und
-  „Zeit · Projekt“ (mit Anbieter-Logo) darunter. Die Uhrzeit wird nie
-  abgeschnitten. Projektzeilen zeigen „Zeit · Anzahl“.
+  „Zeit · Projekt“ (mit Anbieter-Logo) darunter. Titel und Zusatzinfos
+  verwenden am Desktop 13 und 12 px, am Handy 16 und 13 px. Die Uhrzeit
+  wird nie abgeschnitten. Projektzeilen zeigen „Zeit · Anzahl“.
 - **Neue Sitzung: Nachricht zuerst (02.12.2026).** Unter dem Titel steht
   das Nachrichtenfeld mit „…“ und der Werkzeugzeile mit Anhaengen,
   Diktieren und Start-Pfeil. Die Werkzeugzeile bleibt bei offener
@@ -929,8 +930,9 @@ zugaenglicher Name und Tooltip erhalten.
   Cockpit-Zeichen, Name, Suche und den optionalen Rechnerwechsel. Suchsymbol
   und Zeile „Suche“ sind gemeinsam ein Tastaturziel mit dem Kuerzel /. Die
   Seitenleiste startet bei 272 px und behaelt die gespeicherte Breite. Ihre
-  36-px-Zeilen bieten den allgemeinen Einstieg „Neue Sitzung“ sowie „Alle
-  Sitzungen“ und „Projekte“. Favoriten und die uebrige Liste scrollen darunter.
+  36-px-Zeilen bieten in jeder Ansicht den allgemeinen Einstieg „Neue
+  Sitzung“ sowie „Alle Sitzungen“ und „Projekte“. Favoriten und die
+  uebrige Liste scrollen darunter.
   Am Handy oeffnet der Menuekreis das Seitenmenue mit Suchpille, denselben
   Listen und zwei schwebenden Fussaktionen. Der Listen- und Startseitenkopf
   bietet „Neue Sitzung“ in einer Pille, das geoeffnete Seitenmenue bietet
@@ -956,13 +958,16 @@ zugaenglicher Name und Tooltip erhalten.
   erscheint beim Scrollen. Der Projektname steht am Desktop ueber dem
   Sitzungstitel. Automatisch erzeugte Titel beginnen mit dem eigenen
   Nachrichtentext und lassen den Anhangsblock aus. Eigene Titel bleiben
-  erhalten. Die bisherige Ansicht liegt im Drei-Punkte-Menue.
+  erhalten. Das Drei-Punkte-Menue oeffnet rechtsbuendig unter dem
+  Ausloeser. Die Eintraege richten Symbole und 14-px-Text buendig aus,
+  sind mindestens 44 px hoch und zeigen den Vorlesen-Haken am rechten
+  Rand. Die bisherige Ansicht ist dort erreichbar.
 - **Modell und Kontext.** Am Desktop zeigt der Modellknopf Name und Denkstufe
   und oeffnet ein 340-px-Popover. Am Handy oeffnet der PocketClot-Tacho ein
-  Blatt von unten. Beide zeigen am Modellknopf den Kontextprozentsatz bei
-  bekanntem Fenster, ersatzweise die Tokenzahl oder einen Strich. Die
-  Beschreibung nennt die verfuegbaren Werte. Waehle ein Modell aus den
-  Gruppen Claude, Gemini, GPT oder der Anbietergruppe fuer weitere Modelle.
+  Blatt von unten. Beide zeigen die Kontextmarke fuer einen bekannten
+  Prozentsatz. Fehlt der Prozentsatz, steht die verfuegbare Tokenzahl oder
+  der Hinweis auf fehlende Daten im Tooltip des Modellknopfs. Die
+  Modellwahl gruppiert Claude, Gemini, GPT und weitere Anbieter.
   Ein Haken markiert die Auswahl, die Modellkennung steht im Tooltip.
   Unterstuetzte Denkstufen stehen als Aufwand-Chips darunter. Die Sitzung
   uebernimmt die Wahl per „Uebernehmen“. `cockpitModelName` in

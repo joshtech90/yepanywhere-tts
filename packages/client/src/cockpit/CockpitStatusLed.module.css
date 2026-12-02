@@ -17,9 +17,17 @@
 }
 
 [data-theme="light"] .led[data-tone="working"] {
-  --working-dot: #008e3f;
-  --working-halo: 0 0 0 3px #0f9f4b39, 0 0 6px 1px #0f9f4b52;
-  --working-pulse: 0 0 0 4px #0f9f4b29, 0 0 8px 2px #0f9f4b46;
+  --working-dot: var(--cockpit-working-dot-light);
+  --working-halo:
+    0 0 0 3px
+    color-mix(in srgb, var(--cockpit-working-glow-light) 22%, transparent),
+    0 0 6px 1px
+    color-mix(in srgb, var(--cockpit-working-glow-light) 32%, transparent);
+  --working-pulse:
+    0 0 0 4px
+    color-mix(in srgb, var(--cockpit-working-glow-light) 16%, transparent),
+    0 0 8px 2px
+    color-mix(in srgb, var(--cockpit-working-glow-light) 27%, transparent);
 }
 
 .led[data-tone="waiting"] {

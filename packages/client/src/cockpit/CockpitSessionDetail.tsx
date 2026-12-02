@@ -920,13 +920,13 @@ export function CockpitSessionDetail({
           <div className={styles.modelAction}>
             <CockpitModelControls
               actualSessionId={detail.composer.actualSessionId}
-              contextBadge={{
+              contextUsage={{
                 label:
                   contextUsage?.percent != null
                     ? t("cockpitSessionContextUsage", {
                         percent: contextUsage.percent,
                       })
-                    : (contextUsage?.short ?? "—"),
+                    : undefined,
                 description: contextDescription,
               }}
               projectId={projectId}

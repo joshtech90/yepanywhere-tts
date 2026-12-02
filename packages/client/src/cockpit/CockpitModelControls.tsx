@@ -46,7 +46,7 @@ import { CockpitThinkingField } from "./CockpitRunSettings";
 
 export interface CockpitModelControlsProps {
   actualSessionId: string;
-  contextBadge?: { label: string; description: string };
+  contextUsage?: { label?: string; description: string };
   projectId: string;
   reconnectStream: () => void;
   session: SessionMetadata | null;
@@ -82,7 +82,7 @@ function modelFamily(model: ModelInfo, fallback: string): string {
  */
 export function CockpitModelControls({
   actualSessionId,
-  contextBadge,
+  contextUsage,
   reconnectStream,
   session,
   setSessionModel,
@@ -347,11 +347,15 @@ export function CockpitModelControls({
         aria-controls={pickerVisible ? panelId : undefined}
         aria-expanded={pickerVisible}
         aria-label={t("cockpitModelPanelTitle")}
-        aria-describedby={contextBadge ? `${panelId}-context` : undefined}
+        aria-describedby={contextUsage ? `${panelId}-context` : undefined}
         className={styles.trigger}
         onClick={() => setOpen((value) => !value)}
         ref={triggerRef}
-        title={t("cockpitModelPanelTitle")}
+        title={
+          contextUsage && !contextUsage.label
+            ? contextUsage.description
+            : t("cockpitModelPanelTitle")
+        }
       >
         <span className={styles.mobileIcon}>
           <PcIcon name="speed" size="var(--pc-ic-lg)" />
@@ -365,18 +369,18 @@ export function CockpitModelControls({
             <PcIcon name="chevron-down" size="var(--pc-ic-sm)" />
           </span>
         </span>
-        {contextBadge && (
-          <>
-            <span
-              className={styles.contextBadge}
-              title={contextBadge.description}
-            >
-              {contextBadge.label}
-            </span>
-            <span hidden id={`${panelId}-context`}>
-              {contextBadge.description}
-            </span>
-          </>
+        {contextUsage?.label && (
+          <span
+            className={styles.contextBadge}
+            title={contextUsage.description}
+          >
+            {contextUsage.label}
+          </span>
+        )}
+        {contextUsage && (
+          <span hidden id={`${panelId}-context`}>
+            {contextUsage.description}
+          </span>
         )}
       </ButtonBase>
 

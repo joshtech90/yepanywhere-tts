@@ -4,7 +4,6 @@ export interface CockpitContextUsageView {
   /** Null when YA's window is evidently too small for the tokens in use. */
   percent: number | null;
   used: string;
-  short: string;
   window: string;
 }
 
@@ -35,7 +34,6 @@ export function cockpitContextUsage(
   return {
     percent,
     used: usage.inputTokens.toLocaleString(locale),
-    short: `${Math.round(usage.inputTokens / 1000)}k`,
     window: usage.contextWindow
       ? usage.contextWindow.toLocaleString(locale)
       : "?",

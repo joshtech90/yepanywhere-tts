@@ -319,25 +319,33 @@ describe("Cockpit session detail", () => {
     },
     {
       usage: { percentage: 120, inputTokens: 120_000, contextWindow: 100_000 },
-      badge: "120k",
+      tooltip: "Context: 120,000 tokens (window size unknown)",
     },
-    { usage: undefined, badge: "—" },
-  ])("keeps context usage next to the model ($badge)", ({ usage, badge }) => {
-    const data = detailData();
-    if (!data.session) throw new Error("Missing session fixture");
-    detailMocks.data = {
-      ...data,
-      session: {
-        ...data.session,
-        contextUsage: usage,
-      },
-    };
-    renderDetail();
-    const model = screen.getByRole("button", { name: "Model and thinking" });
-    expect(within(model).getByText(badge)).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: "More actions" }));
-    expect(screen.queryByRole("menuitem", { name: /^Context/ })).toBeNull();
-  });
+    { usage: undefined, tooltip: "Context usage unavailable" },
+  ])(
+    "shows known context percentages and describes unknown values",
+    ({ usage, badge, tooltip }) => {
+      const data = detailData();
+      if (!data.session) throw new Error("Missing session fixture");
+      detailMocks.data = {
+        ...data,
+        session: {
+          ...data.session,
+          contextUsage: usage,
+        },
+      };
+      renderDetail();
+      const model = screen.getByRole("button", { name: "Model and thinking" });
+      if (badge) {
+        expect(within(model).getByText(badge)).toBeTruthy();
+      } else {
+        expect(within(model).queryByText(/^(?:—|\d+(?:k|%))$/)).toBeNull();
+        expect(model.getAttribute("title")).toBe(tooltip);
+      }
+      fireEvent.click(screen.getByRole("button", { name: "More actions" }));
+      expect(screen.queryByRole("menuitem", { name: /^Context/ })).toBeNull();
+    },
+  );
 
   it("keeps opened live thinking open when the answer starts streaming", () => {
     const thinkingOnly = {

@@ -157,6 +157,10 @@ export function CockpitQuickActions({
         anchorRef={menu.anchorRef}
         onClose={menu.close}
         aria-label={t("cockpitQuickActions")}
+        data-cockpit-session-menu=""
+        layout="roomy"
+        offset={8}
+        placement="bottom-end"
       >
         <MenuItem
           disabled={!command}

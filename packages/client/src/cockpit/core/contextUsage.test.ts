@@ -11,7 +11,6 @@ describe("cockpitContextUsage", () => {
     ).toEqual({
       percent: 15,
       used: "29.963",
-      short: "30k",
       window: "200.000",
     });
   });
@@ -22,7 +21,7 @@ describe("cockpitContextUsage", () => {
       "de",
     );
     expect(view?.percent).toBeNull();
-    expect(view?.short).toBe("354k");
+    expect(view?.used).toBe("353.612");
   });
 
   it("shows nothing without usage", () => {
