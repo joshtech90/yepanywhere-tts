@@ -5,8 +5,8 @@
 .plainText,
 .renderedMarkdown {
   color: var(--cockpit-text);
-  font-size: var(--font-size-xl);
-  line-height: 1.68;
+  font-size: var(--font-size-cockpit-chat);
+  line-height: var(--pc-lh-chat);
   /* A long link or path wraps instead of widening the transcript, which on
      a phone made the whole conversation pan sideways (Joscha 19.10.2026). */
   overflow-wrap: anywhere;

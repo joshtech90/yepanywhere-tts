@@ -219,11 +219,7 @@ function CockpitComposerSession(props: CockpitComposerProps) {
             event.preventDefault();
             if (canSubmit) void composer.submit();
           }}
-          placeholder={t(
-            composer.actions.busy
-              ? "sessionPlaceholderQueue"
-              : "sessionPlaceholderResume",
-          )}
+          placeholder="…"
           ref={composerInputRef}
           rows={2}
           value={composer.draft}

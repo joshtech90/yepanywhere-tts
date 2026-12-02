@@ -246,6 +246,8 @@ describe("Cockpit composer", () => {
       });
       render(composer(port));
       const input = screen.getByRole("textbox") as HTMLTextAreaElement;
+      expect(input.placeholder).toBe("…");
+      expect(input.getAttribute("aria-label")).toBeTruthy();
 
       fireEvent.change(input, { target: { value: "Still deliver this." } });
       fireEvent.click(screen.getByRole("button", { name: action }));

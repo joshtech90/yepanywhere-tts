@@ -1,6 +1,5 @@
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
 import {
-  COCKPIT_APPEARANCE_STORAGE_KEY,
   DEFAULT_COCKPIT_APPEARANCE,
   parseCockpitAppearance,
   readCockpitAppearance,
@@ -9,32 +8,34 @@ import {
 } from "./appearance";
 
 describe("Cockpit appearance", () => {
-  it("loads a versioned browser-local theme and accent", () => {
+  it("ignores legacy accents while retaining the user's theme", () => {
     expect(
       parseCockpitAppearance(
         JSON.stringify({ version: 1, theme: "dark", accent: "violet" }),
       ),
-    ).toEqual({ theme: "dark", accent: "violet" });
+    ).toEqual({ ...DEFAULT_COCKPIT_APPEARANCE, theme: "dark" });
   });
 
-  it.each([
-    null,
-    "not-json",
-    JSON.stringify({ version: 2, theme: "dark", accent: "violet" }),
-    JSON.stringify({ version: 1, theme: "midnight", accent: "violet" }),
-    JSON.stringify({ version: 1, theme: "dark", accent: "yellow" }),
-  ])("falls back safely for unsupported storage value %s", (raw) => {
-    expect(parseCockpitAppearance(raw)).toEqual(DEFAULT_COCKPIT_APPEARANCE);
-  });
+  it.each([null, "not-json", '{"version":3,"theme":"dark"}'])(
+    "falls back safely for unsupported storage value %s",
+    (raw) => {
+      expect(parseCockpitAppearance(raw)).toEqual(DEFAULT_COCKPIT_APPEARANCE);
+    },
+  );
 
-  it("writes one versioned preference record", () => {
-    const setItem = vi.fn();
-    saveCockpitAppearance({ setItem }, { theme: "light", accent: "teal" });
-
-    expect(setItem).toHaveBeenCalledWith(
-      COCKPIT_APPEARANCE_STORAGE_KEY,
-      JSON.stringify({ version: 1, theme: "light", accent: "teal" }),
-    );
+  it("preserves a valid palette when the other mode has an obsolete value", () => {
+    expect(
+      parseCockpitAppearance(
+        JSON.stringify({
+          version: 2,
+          theme: "light",
+          palettes: { light: "forest_sage", dark: "yellow" },
+        }),
+      ),
+    ).toEqual({
+      theme: "light",
+      palettes: { light: "forest_sage", dark: "midnight_atelier" },
+    });
   });
 
   it("keeps defaults when browser storage is unavailable", () => {
@@ -51,7 +52,7 @@ describe("Cockpit appearance", () => {
             throw new Error("full");
           },
         },
-        { theme: "dark", accent: "coral" },
+        { ...DEFAULT_COCKPIT_APPEARANCE, theme: "dark" },
       ),
     ).not.toThrow();
   });

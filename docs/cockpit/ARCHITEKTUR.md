@@ -795,7 +795,7 @@ Projektfilter gilt dasselbe innerhalb des Projekts. Grundlage bleibt der
 geladene Feed; aeltere Favoriten jenseits der geladenen Seiten erscheinen erst
 nach „Mehr laden“.
 
-**Projekt-Favoriten.** Auf „Neue Sitzung“ stehen unter den Auswahlknoepfen
+**Projekt-Favoriten.** Auf „Neue Sitzung“ stehen unter der Ordnerauswahl
 die Projekt-Favoriten als kleine Knoepfe hinter einem Stern, mit Joschas
 eigenen Kurznamen (etwa „SZ OS“). Ein Klick waehlt den Ordner: ein bekanntes
 Projekt, sonst „Anderer Ordner“ mit eingetragenem Pfad, der beim Start wie
@@ -885,18 +885,29 @@ zugaenglicher Name und Tooltip erhalten.
 - **Beschriftungen der Navigation.** Suche und Tasten sind geteilte Buttons
   und uebernehmen die Schriftgroesse der Navigationslinks, statt kleiner
   (Desktop) bzw. groesser (Handy) zu erscheinen.
-- **Eine Rundungsskala (02.12.2026, „ruhig“).** Karten, Panels, Dialoge,
-  Composer und Sprechblasen runden mit `--radius-cockpit-card` (14 px);
-  Felder, Knoepfe, Zeilen, Chips und eingebettete Bloecke mit
-  `--radius-cockpit-control` (10 px); kleine Marken darin (Inline-Code,
-  Tasten, Farbfelder) mit `--radius-cockpit-inner` (6 px). Punkte und Pillen
-  bleiben `--radius-full`. Die Werte stehen in `CockpitTheme.module.css` auf
-  `html:has(.root)`, weil Menues und Dialoge ausserhalb der Cockpit-Wurzel
-  gerendert werden; dort folgen auch die geteilten Token (`--radius-sm/md/lg`
-  = 6/10/14), sodass geteilte Buttons, Felder und Menues ohne Aufrufer-Klassen
-  passen. Keine `calc(var(--radius-lg) * n)` mehr im Cockpit. Solange das
-  Cockpit angezeigt wird, gilt die Skala dokumentweit (auch fuer Banner ueber
-  dem Cockpit); die uebrige Oberflaeche unter `/projects` bleibt unberuehrt.
+- **PocketClot-Design als Quelle (02.12.2026).** Designaenderungen entstehen
+  in PocketClot. `pnpm design:pocketclot` uebernimmt die Paletten aus
+  `palettes.css`, die Groessen, Formen und Schatten aus `style.css` sowie
+  die Material Symbols Rounded aus `index.html`. Die erzeugten Dateien
+  liegen im Cockpit unter `pocketclot/` und werden gemeinsam aktualisiert.
+  `SOURCE.json` haelt den Quellcommit und die SHA-256-Pruefsummen fest.
+  `POCKETCLOT_DIR` kann die Standardquelle `~/Projects/PocketClaude`
+  ersetzen. `pnpm design:pocketclot:check` meldet Abweichungen zur lokalen
+  Quelle und ueberspringt die Pruefung, wenn der Quellordner fehlt.
+  Eigenstaendige Gestaltungsentscheidungen im Cockpit gelten fuer
+  Cockpit-Funktionen.
+- **Darstellung.** Hell und Dunkel haben jeweils eine gespeicherte Palette.
+  Die Vorgaben sind Nordic Blue fuer Hell und Midnight Atelier fuer Dunkel.
+  Alte Akzentfarben entfallen, der eingestellte Hell/Dunkel-Modus bleibt
+  erhalten. Das Cockpit setzt Modus und Palette beim Anzeigen auf `html`,
+  damit auch Menues und Dialoge dieselben Farben erhalten. Beim Verlassen
+  entfernt es beide Attribute.
+- **Rundungen und Chattext.** Karten verwenden 16 px, Felder und Knoepfe
+  12 px, kleine Elemente darin 8 px. Die geteilten Tokens folgen derselben
+  Skala. Fuer die Eingabeform und Pillen stehen Tokens mit 28 px und 999 px
+  bereit. Der Chattext verwendet 16 px und Zeilenhoehe 1.65. Farben und
+  Schatten stammen aus den jeweiligen PocketClot-Tokens, der Hintergrund
+  ist einfarbig.
 - **Zwei Ueberschriftsstufen.** Seitentitel (Neue Sitzung, Listen, Suche,
   Zustandsseiten, Handy-Seitenleiste) nutzen `--font-size-cockpit-title`
   (Desktop 27 px, Handy 22 px), Abschnitts-, Dialog- und Sitzungstitel
@@ -908,21 +919,19 @@ zugaenglicher Name und Tooltip erhalten.
   Zeile, die Zeitspalte ist so breit wie ihr Inhalt, nur der Projektname darf
   gekuerzt werden. Die Uhrzeit wird nie abgeschnitten. Projektzeilen zeigen
   „Zeit · Anzahl“.
-- **Neue Sitzung: Nachricht zuerst (02.12.2026).** Oben steht nur der
-  Seitentitel, darunter die Karte mit dem Nachrichtenfeld und der
-  Werkzeugzeile (Anhaengen, Diktieren, Start-Pfeil). Darunter eine Zeile
-  kleiner Auswahlknoepfe (`CockpitChoiceChip`): Projekt, Anbieter (mit Logo,
-  nur bei mehreren), Modell (Name statt Kennung), Denkstufe und
-  Berechtigungsmodus. Jeder Knopf zeigt die aktuelle Wahl und oeffnet ein
-  Menue, am Handy als Blatt von unten; Erklaerungen der Modi stehen nur dort.
-  Das Projektmenue fuehrt zusaetzlich „Ordner waehlen…“, „Anderer Ordner“
-  (Pfadfeld unter den Knoepfen) und den Favoriten-Stern. Keine Ueberschriften
-  ueber Feldern, kein Banner „Sitzung starten“, kein Hinweis unter dem Modus.
-  Die schon gewaehlte Option erneut zu waehlen aendert nichts (sonst luede
-  ein Anbieter seine gespeicherten Vorgaben neu). Tasten in einem offenen
-  Menue gehoeren dem Menue (Tippen waehlt aus); die globale Taste N greift
-  dort nicht. Das geteilte Menue holt das fokussierte Element in seinem
-  eigenen Scrollbereich ins Bild (End, Pfeile, Oeffnen auf der Auswahl).
+- **Neue Sitzung: Nachricht zuerst (02.12.2026).** Unter dem Titel steht
+  das Nachrichtenfeld mit „…“ und der Werkzeugzeile mit Anhaengen,
+  Diktieren und Start-Pfeil. Die Werkzeugzeile bleibt bei offener
+  Handy-Tastatur erreichbar. Danach folgen Ordnerauswahl mit Ordnerdialog,
+  Freitext-Pfad unter „Anderer Ordner“, Stern und Projekt-Favoriten,
+  Anbieter-Umschalter (bei mehreren Anbietern), Modellauswahl mit lesbaren
+  Namen, Denkstufe und Berechtigungsmodus. Die Denkstufe und der
+  Berechtigungsmodus werden bei Unterstuetzung durch den Anbieter angezeigt.
+  Kurze Feldnamen stehen an den Bedienelementen. Die Kopfzeile enthaelt
+  nur den Seitentitel. Erneutes Waehlen desselben Anbieters behaelt die
+  aktuellen Einstellungen bei. Globale Buchstabenkuerzel greifen weder
+  in Feldern noch in offenen Menues. Auch das Eingabefeld der offenen
+  Sitzung zeigt „…“, beim Fortsetzen ebenso wie beim Einreihen.
 - **Jede Funktion einmal (02.12.2026).** Desktop: „Neue Sitzung“ nur oben in
   der Seitenleiste (Taste N), nicht in der Navigation unten, nicht in der
   Kopfzeile der Startseite und nicht im Kopf von „Alle Sitzungen“; eine
@@ -939,8 +948,8 @@ zugaenglicher Name und Tooltip erhalten.
   Wort), am Handy nur „Opus 5.5“; die volle Kennung steht in der
   Modellauswahl des Dialogs. Erkannt werden Claude-Familien (auch alte
   Kennungen wie `claude-3-7-sonnet-…` als „Sonnet 3.7“) und GPT-Modelle;
-  unbekannte Kennungen bleiben unveraendert. Auch der Modell-Knopf in Neue
-  Sitzung nutzt diesen Namen.
+  unbekannte Kennungen bleiben unveraendert. Auch die Modellauswahl in Neue Sitzung
+  nutzt diesen Namen.
 - **Sitzungstitel.** Am Desktop bricht der Titel in der Kopfzeile auf zwei
   Zeilen um, bevor er gekuerzt wird; am Handy bleibt eine Zeile.
 - **Projektname.** Ein Projekt ohne Namen (der Server benennt nach dem

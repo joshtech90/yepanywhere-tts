@@ -13,6 +13,10 @@ import { UI_KEYS } from "../lib/storageKeys";
 import { forgetCockpitPeer } from "./CockpitHostSwitch";
 import { useCockpitDrawerOpener } from "./CockpitMobileDrawer";
 import { CockpitPage, CockpitShell } from "./CockpitPage";
+import {
+  COCKPIT_APPEARANCE_STORAGE_KEY,
+  DEFAULT_COCKPIT_APPEARANCE,
+} from "./core/appearance";
 import { readCockpitReturn } from "./core/navigation";
 import type { CockpitShellState } from "./core/shellState";
 import type { CockpitCatalogData } from "./useCockpitCatalog";
@@ -65,16 +69,6 @@ vi.mock("../hooks/useRemoteBasePath", () => ({
   useRemoteBasePath: () => "",
 }));
 
-vi.mock("./useCockpitAppearance", () => ({
-  useCockpitAppearance: () => ({
-    accent: "blue",
-    theme: "auto",
-    resolvedTheme: "light",
-    setAccent: vi.fn(),
-    setTheme: vi.fn(),
-  }),
-}));
-
 vi.mock("./useCockpitCatalog", () => ({
   useCockpitCatalog: () => pageMocks.catalogData,
 }));
@@ -103,6 +97,7 @@ afterEach(() => {
 });
 beforeEach(() => {
   localStorage.setItem(UI_KEYS.locale, "en");
+  localStorage.removeItem(COCKPIT_APPEARANCE_STORAGE_KEY);
   pageMocks.runtime.sourceKey = "local";
   // No deployment names a second Cockpit unless a test says so.
   forgetCockpitPeer();
@@ -153,16 +148,16 @@ function renderShell(
   shellState: CockpitShellState = { kind: "empty" },
   entry = "/-/relay/studio/cockpit",
 ) {
-  const onAccentChange = vi.fn();
+  const onPaletteChange = vi.fn();
   const onThemeChange = vi.fn();
   render(
     <MemoryRouter initialEntries={[entry]}>
       <I18nProvider>
         <CockpitShell
-          accent="blue"
+          palettes={DEFAULT_COCKPIT_APPEARANCE.palettes}
           basePath="/-/relay/studio/"
           catalogData={pageMocks.catalogData as CockpitCatalogData}
-          onAccentChange={onAccentChange}
+          onPaletteChange={onPaletteChange}
           onThemeChange={onThemeChange}
           resolvedTheme="light"
           shellState={shellState}
@@ -171,7 +166,7 @@ function renderShell(
       </I18nProvider>
     </MemoryRouter>,
   );
-  return { onAccentChange, onThemeChange };
+  return { onPaletteChange, onThemeChange };
 }
 
 describe("Cockpit shell", () => {
@@ -205,10 +200,10 @@ describe("Cockpit shell", () => {
         >
           <I18nProvider>
             <CockpitShell
-              accent="blue"
+              palettes={DEFAULT_COCKPIT_APPEARANCE.palettes}
               basePath=""
               catalogData={pageMocks.catalogData as CockpitCatalogData}
-              onAccentChange={vi.fn()}
+              onPaletteChange={vi.fn()}
               onThemeChange={vi.fn()}
               resolvedTheme="light"
               shellState={{ kind: "empty" }}
@@ -316,8 +311,6 @@ describe("Cockpit shell", () => {
     renderShell();
 
     expect(screen.getByRole("heading", { name: "Cockpit" })).toBeTruthy();
-    expect(screen.getByRole("main").getAttribute("data-theme")).toBe("light");
-    expect(screen.getByRole("main").getAttribute("data-accent")).toBe("blue");
     expect(
       screen.getByRole("link", { name: "All Sessions" }).getAttribute("href"),
     ).toBe("/-/relay/studio/cockpit?view=sessions");
@@ -457,32 +450,69 @@ describe("Cockpit shell", () => {
 
     expect(await screen.findByText("Nächstes Zitat")).toBeTruthy();
     expect(screen.getByPlaceholderText("Suchen")).toBeTruthy();
-    expect((await screen.findAllByText("Akzentfarbe")).length).toBeGreaterThan(
-      0,
-    );
+    expect(
+      (await screen.findAllByText("Farbschema hell")).length,
+    ).toBeGreaterThan(0);
     // Connected is a dot that names its state only to assistive tech.
     expect(screen.getByRole("img", { name: "Verbunden" })).toBeTruthy();
     expect(screen.queryByText("Verbunden")).toBeNull();
   });
 
-  it("exposes browser-local theme and accent choices as pressed buttons", () => {
-    const { onAccentChange, onThemeChange } = renderShell();
+  it("applies separate saved palettes to the document and clears them on exit", () => {
+    localStorage.setItem(
+      COCKPIT_APPEARANCE_STORAGE_KEY,
+      JSON.stringify({ version: 1, theme: "light", accent: "coral" }),
+    );
+    const mountCockpit = () =>
+      render(
+        <MemoryRouter initialEntries={["/cockpit"]}>
+          <I18nProvider>
+            <CockpitPage />
+          </I18nProvider>
+        </MemoryRouter>,
+      );
+    const html = document.documentElement;
+    const { unmount } = mountCockpit();
+    expect(html.dataset.pcTheme).toBe("light");
+    expect(html.dataset.pcPalette).toBe("nordic_blue");
 
-    expect(
-      screen
-        .getAllByRole("button", { name: "Auto" })[0]
-        ?.getAttribute("aria-pressed"),
-    ).toBe("true");
-    const [darkButton] = screen.getAllByRole("button", { name: "Dark" });
-    const [violetButton] = screen.getAllByRole("button", {
-      name: "Use Violet accent",
+    const [light] = screen.getAllByRole("group", {
+      name: "Colour scheme, light",
     });
-    if (!darkButton || !violetButton) throw new Error("choice buttons missing");
-    fireEvent.click(darkButton);
-    fireEvent.click(violetButton);
+    const [dark] = screen.getAllByRole("group", {
+      name: "Colour scheme, dark",
+    });
+    if (!light || !dark) throw new Error("Missing palette controls");
+    const forest = within(light).getByRole("button", { name: "Forest Sage" });
+    const plum = within(dark).getByRole("button", { name: "Plum Dusk" });
+    fireEvent.click(plum);
+    expect(html.dataset.pcPalette).toBe("nordic_blue");
+    fireEvent.click(forest);
+    expect(html.dataset.pcPalette).toBe("forest_sage");
+    expect(forest.getAttribute("aria-pressed")).toBe("true");
+    expect(plum.getAttribute("aria-pressed")).toBe("true");
 
-    expect(onThemeChange).toHaveBeenCalledWith("dark");
-    expect(onAccentChange).toHaveBeenCalledWith("violet");
+    const [darkTheme] = screen.getAllByRole("button", { name: "Dark" });
+    if (!darkTheme) throw new Error("Missing dark theme control");
+    fireEvent.click(darkTheme);
+    expect(html.dataset.pcTheme).toBe("dark");
+    expect(html.dataset.pcPalette).toBe("plum_dusk");
+    // Shared code, diff and provider colours follow the Cockpit's own mode.
+    expect(document.querySelector("main")?.getAttribute("data-theme")).toBe(
+      "dark",
+    );
+
+    unmount();
+    expect(html.hasAttribute("data-pc-theme")).toBe(false);
+    expect(html.hasAttribute("data-pc-palette")).toBe(false);
+
+    mountCockpit();
+    expect(html.dataset.pcTheme).toBe("dark");
+    expect(html.dataset.pcPalette).toBe("plum_dusk");
+    const [lightTheme] = screen.getAllByRole("button", { name: "Light" });
+    if (!lightTheme) throw new Error("Missing light theme control");
+    fireEvent.click(lightTheme);
+    expect(html.dataset.pcPalette).toBe("forest_sage");
   });
 
   it("keeps desktop appearance controls collapsed so the catalog can grow", () => {

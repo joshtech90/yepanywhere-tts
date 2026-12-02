@@ -14,6 +14,8 @@
     "find-agent:generate": "node scripts/generate-frame-find-agent.mjs",
     "find-agent:check": "node scripts/generate-frame-find-agent.mjs --check",
     "tools:audit": "tsx --conditions source scripts/audit-tool-displays.ts",
+    "design:pocketclot": "node scripts/sync-pocketclot-design.mjs --write",
+    "design:pocketclot:check": "node scripts/sync-pocketclot-design.mjs --check",
     "i18n:check": "node scripts/prune-i18n-placeholders.mjs --check",
     "i18n:health": "node scripts/prune-i18n-placeholders.mjs --health",
     "i18n:missing": "node scripts/report-i18n-missing.mjs",

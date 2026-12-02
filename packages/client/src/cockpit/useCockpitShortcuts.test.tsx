@@ -41,6 +41,11 @@ function Fixture({
         {location.pathname + location.search}
       </output>
       <textarea data-cockpit-shortcut="composer" aria-label="Composer" />
+      <div role="radiogroup" aria-label="Provider">
+        <button type="button" role="radio" aria-checked="true">
+          Claude
+        </button>
+      </div>
       <button data-cockpit-shortcut="stop" onClick={onStop} type="button">
         Stop
       </button>
@@ -135,7 +140,7 @@ describe("useCockpitShortcuts", () => {
     );
   });
 
-  it("does not take letter or slash input away from the composer", () => {
+  it("leaves letter and slash keys in text and segmented fields", () => {
     const onSearch = vi.fn();
     render(
       <MemoryRouter>
@@ -146,6 +151,10 @@ describe("useCockpitShortcuts", () => {
     composer.focus();
     fireEvent.keyDown(composer, { key: "n" });
     fireEvent.keyDown(composer, { key: "/" });
+    const provider = screen.getByRole("radio", { name: "Claude" });
+    provider.focus();
+    fireEvent.keyDown(provider, { key: "n" });
+    fireEvent.keyDown(provider, { key: "/" });
     expect(onSearch).not.toHaveBeenCalled();
     expect(screen.getByLabelText("location").textContent).toBe("/");
   });

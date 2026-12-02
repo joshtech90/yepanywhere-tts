@@ -1,0 +1,52 @@
+/* GENERIERT aus PocketClot, nicht von Hand aendern: pnpm design:pocketclot */
+
+html[data-pc-theme]:has(.cockpit) {
+  --pc-fs-2xs: 11px;
+  --pc-fs-xs: 12px;
+  --pc-fs-sm: 13px;
+  --pc-fs-md: 14px;
+  --pc-fs-lg: 16px;
+  --pc-fs-xl: 18px;
+  --pc-fs-2xl: 20px;
+  --pc-fs-3xl: 28px;
+  --pc-lh-chat: 1.65;
+  --pc-ic-xs: 14px;
+  --pc-ic-sm: 16px;
+  --pc-ic-md: 18px;
+  --pc-ic-lg: 20px;
+  --pc-ic-xl: 40px;
+  --pc-radius-xs: 6px;
+  --pc-radius-sm: 8px;
+  --pc-radius: 12px;
+  --pc-radius-lg: 16px;
+  --pc-radius-xl: 24px;
+  --pc-radius-composer: 28px;
+  --pc-radius-pill: 999px;
+  --pc-sidebar-w: 272px;
+  --pc-topbar-h: 52px;
+  --pc-column: 768px;
+  --pc-control-h: 36px;
+  --pc-text-muted: color-mix(in srgb, var(--pc-text-soft) 72%, var(--pc-bg));
+  --pc-hover: color-mix(in srgb, var(--pc-text) 6%, transparent);
+  --pc-hover-strong: color-mix(in srgb, var(--pc-text) 10%, transparent);
+  --pc-accent-hover: color-mix(in srgb, var(--pc-accent) 86%, var(--pc-text));
+  --pc-scrim: rgba(0, 0, 0, 0.45);
+  --pc-shadow-sm: 0 1px 2px rgba(15, 20, 30, 0.06);
+  --pc-shadow: 0 4px 16px rgba(15, 20, 30, 0.08);
+  --pc-shadow-lg: 0 16px 48px rgba(15, 20, 30, 0.16);
+  --pc-composer-shadow: 0 0 0 1px var(--pc-border), 0 4px 18px rgba(15, 20, 30, 0.06);
+  --pc-menu-shadow: 0 0 0 1px var(--pc-border), 0 12px 32px rgba(15, 20, 30, 0.14);
+  --pc-mask-check: url("data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 -960 960 960%22%3E%3Cpath d=%22m424-408-86-86q-11-11-28-11t-28 11q-11 11-11 28t11 28l114 114q12 12 28 12t28-12l226-226q11-11 11-28t-11-28q-11-11-28-11t-28 11L424-408Zm56 328q-83 0-156-31.5T197-197q-54-54-85.5-127T80-480q0-83 31.5-156T197-763q54-54 127-85.5T480-880q83 0 156 31.5T763-763q54 54 85.5 127T880-480q0 83-31.5 156T763-197q-54 54-127 85.5T480-80Z%22/%3E%3C/svg%3E");
+  --pc-mask-error: url("data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 -960 960 960%22%3E%3Cpath d=%22M508.5-291.5Q520-303 520-320t-11.5-28.5Q497-360 480-360t-28.5 11.5Q440-337 440-320t11.5 28.5Q463-280 480-280t28.5-11.5Zm0-160Q520-463 520-480v-160q0-17-11.5-28.5T480-680q-17 0-28.5 11.5T440-640v160q0 17 11.5 28.5T480-440q17 0 28.5-11.5ZM480-80q-83 0-156-31.5T197-197q-54-54-85.5-127T80-480q0-83 31.5-156T197-763q54-54 127-85.5T480-880q83 0 156 31.5T763-763q54 54 85.5 127T880-480q0 83-31.5 156T763-197q-54 54-127 85.5T480-80Z%22/%3E%3C/svg%3E");
+}
+
+html[data-pc-theme="dark"]:has(.cockpit) {
+  --pc-hover: color-mix(in srgb, var(--pc-text) 8%, transparent);
+  --pc-hover-strong: color-mix(in srgb, var(--pc-text) 13%, transparent);
+  --pc-scrim: rgba(0, 0, 0, 0.6);
+  --pc-shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.4);
+  --pc-shadow: 0 6px 20px rgba(0, 0, 0, 0.35);
+  --pc-shadow-lg: 0 24px 60px rgba(0, 0, 0, 0.55);
+  --pc-composer-shadow: inset 0 0 0 1px color-mix(in srgb, var(--pc-text) 9%, transparent), 0 6px 24px rgba(0, 0, 0, 0.25);
+  --pc-menu-shadow: inset 0 0 0 1px color-mix(in srgb, var(--pc-text) 9%, transparent), 0 16px 40px rgba(0, 0, 0, 0.5);
+}

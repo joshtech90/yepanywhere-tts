@@ -2,6 +2,7 @@ import { Button, IconButton } from "../components/ui/Button";
 import {
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -38,6 +39,7 @@ import { CockpitNewSession } from "./CockpitNewSession";
 import { CockpitQuote } from "./CockpitQuote";
 import { Spinner } from "../components/ui/Spinner";
 import themeStyles from "./CockpitTheme.module.css";
+import pcTokens from "./pocketclot/tokens.module.css";
 import statusStyles from "./CockpitConnectionStatus.module.css";
 import styles from "./CockpitPage.module.css";
 import drawerStyles from "./CockpitPageDrawer.module.css";
@@ -171,19 +173,30 @@ interface CockpitShellProps extends CockpitAppearanceControlsProps {
 }
 
 export function CockpitShell({
-  accent,
+  palettes,
   basePath,
   catalogData,
   children,
   detailView = "session",
   notice,
-  onAccentChange,
+  onPaletteChange,
   onThemeChange,
   resolvedTheme,
   shellState,
   theme,
 }: CockpitShellProps) {
   const { t } = useI18n();
+  const palette = palettes[resolvedTheme];
+  useLayoutEffect(() => {
+    const html = document.documentElement;
+    html.dataset.pcTheme = resolvedTheme;
+    html.dataset.pcPalette = palette;
+    return () => {
+      delete html.dataset.pcTheme;
+      delete html.dataset.pcPalette;
+    };
+  }, [resolvedTheme, palette]);
+
   const [catalogQuery, setCatalogQuery] = useState("");
   const [searchOpen, setSearchOpen] = useState(false);
   const [searchFocusRequested, setSearchFocusRequested] = useState(false);
@@ -388,11 +401,14 @@ export function CockpitShell({
 
   return (
     <main
-      className={`${themeStyles.root} ${styles.root}`}
-      data-accent={accent}
+      className={`${themeStyles.root} ${styles.root} ${pcTokens.cockpit}`}
+      data-palette={palette}
       data-session-drawer={sessionDrawer ? "true" : undefined}
-      data-keyboard={viewport.keyboardOpen ? "open" : "closed"}
+      // Global tokens (code, diff and provider colours, color-scheme) and
+      // popovers follow the nearest data-theme; the Cockpit's own mode must
+      // win over the classic app's preference on <html>.
       data-theme={resolvedTheme}
+      data-keyboard={viewport.keyboardOpen ? "open" : "closed"}
       // A file dropped beside a drop surface would make the browser open it
       // and leave the Cockpit; refuse it instead.
       onDragOver={(event) => {
@@ -523,8 +539,8 @@ export function CockpitShell({
             </summary>
             <div className={styles.desktopAppearancePanel}>
               <CockpitAppearanceControls
-                accent={accent}
-                onAccentChange={onAccentChange}
+                palettes={palettes}
+                onPaletteChange={onPaletteChange}
                 onThemeChange={onThemeChange}
                 theme={theme}
               />
@@ -648,8 +664,8 @@ export function CockpitShell({
               </summary>
               <div className={styles.mobileAppearancePanel}>
                 <CockpitAppearanceControls
-                  accent={accent}
-                  onAccentChange={onAccentChange}
+                  palettes={palettes}
+                  onPaletteChange={onPaletteChange}
                   onThemeChange={onThemeChange}
                   theme={theme}
                 />
@@ -776,10 +792,10 @@ function CockpitSourcePage() {
 
   return (
     <CockpitShell
-      accent={appearance.accent}
+      palettes={appearance.palettes}
       basePath={basePath}
       catalogData={catalogData}
-      onAccentChange={appearance.setAccent}
+      onPaletteChange={appearance.setPalette}
       onThemeChange={appearance.setTheme}
       resolvedTheme={appearance.resolvedTheme}
       shellState={{ kind: shellKind }}

@@ -26,24 +26,51 @@
   box-shadow: var(--cockpit-elevation-low);
 }
 
-/* Project, provider, model, thinking and mode as one row of small choice
-   buttons under the message; it wraps on a phone. */
-.settings {
+.field {
+  display: grid;
+  min-width: 0;
+  gap: 0.42rem;
+}
+
+.label {
+  color: var(--cockpit-muted);
+  font-size: var(--font-size-caption);
+  font-weight: var(--cockpit-weight-strong);
+  letter-spacing: var(--cockpit-tracking-caps);
+  text-transform: uppercase;
+}
+
+.folderRow {
   display: flex;
   min-width: 0;
-  margin-top: -0.35rem;
-  flex-wrap: wrap;
+  align-items: center;
   gap: 0.4rem;
 }
 
-.glyph {
-  width: 1rem;
-  height: 1rem;
+.folderRow .select {
+  min-width: 0;
+  flex: 1;
+}
+
+.iconButton svg {
+  width: 1.1rem;
+  height: 1.1rem;
   fill: none;
   stroke: currentColor;
   stroke-linecap: round;
   stroke-linejoin: round;
   stroke-width: 1.8;
+}
+
+/* A favourite folder: a filled star in the accent colour. */
+.iconButton[aria-pressed="true"] svg {
+  fill: currentColor;
+}
+
+.providers {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
 }
 
 .loading {
@@ -79,24 +106,6 @@
 .spacer {
   min-width: 0;
   flex: 1;
-}
-
-/* The start arrow matches the attach button beside it. */
-.toolRow .startButton svg {
-  width: 1.1rem;
-  height: 1.1rem;
-  stroke-width: 2;
-}
-
-.attachIcon {
-  width: 1rem;
-  height: 1rem;
-  flex: none;
-  fill: none;
-  stroke: currentColor;
-  stroke-linecap: round;
-  stroke-linejoin: round;
-  stroke-width: 1.7;
 }
 
 /* A long file name shortens with an ellipsis instead of widening the card. */

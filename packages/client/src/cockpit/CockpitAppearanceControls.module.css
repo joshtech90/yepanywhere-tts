@@ -1,5 +1,7 @@
 .root {
   display: grid;
+  max-height: 65dvh;
+  overflow: auto;
   gap: 0.95rem;
 }
 
@@ -31,36 +33,18 @@
   background: var(--cockpit-bg);
 }
 
-.accentChoices {
+.paletteChoices {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 0.45rem;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.35rem;
 }
 
-.accentButton {
-  width: 100%;
-}
-
-.accentSwatch {
-  display: block;
-  width: 1.4rem;
-  height: 1.4rem;
+.paletteSwatch {
+  display: inline-block;
+  width: 0.9rem;
+  height: 0.9rem;
+  flex: none;
+  border: 1px solid var(--pc-border-strong);
   border-radius: var(--radius-cockpit-inner);
-  background: var(--accent-choice);
-}
-
-.accentSwatch[data-accent-choice="blue"] {
-  --accent-choice: var(--cockpit-choice-blue);
-}
-
-.accentSwatch[data-accent-choice="violet"] {
-  --accent-choice: var(--cockpit-choice-violet);
-}
-
-.accentSwatch[data-accent-choice="teal"] {
-  --accent-choice: var(--cockpit-choice-teal);
-}
-
-.accentSwatch[data-accent-choice="coral"] {
-  --accent-choice: var(--cockpit-choice-coral);
+  background: var(--pc-accent);
 }

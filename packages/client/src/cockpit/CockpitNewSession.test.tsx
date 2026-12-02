@@ -360,9 +360,8 @@ describe("Cockpit new session dictation", () => {
 });
 
 describe("Cockpit new session favourites", () => {
-  const projectChip = () =>
-    screen.getByRole("button", { name: /^Project path/ });
-  const openProjectMenu = () => fireEvent.click(projectChip());
+  const projectSelect = () =>
+    screen.getByRole<HTMLSelectElement>("combobox", { name: "Project path" });
 
   it("picks a favourite's project and saves the star", async () => {
     state.projects = [
@@ -372,23 +371,17 @@ describe("Cockpit new session favourites", () => {
     renderPage();
 
     fireEvent.click(screen.getByRole("button", { name: "SZ OS" }));
-    expect(projectChip().getAttribute("aria-label")).toBe(
-      "Project path: Smartzone OS",
-    );
+    expect(projectSelect().value).toBe("os");
     expect(
       screen
         .getByRole("button", { name: "SZ OS" })
         .getAttribute("aria-pressed"),
     ).toBe("true");
 
-    openProjectMenu();
-    fireEvent.click(screen.getByRole("menuitemradio", { name: /^Recent/ }));
-    expect(projectChip().getAttribute("aria-label")).toBe(
-      "Project path: Recent",
-    );
-    openProjectMenu();
+    fireEvent.change(projectSelect(), { target: { value: "recent" } });
+    expect(projectSelect().value).toBe("recent");
     fireEvent.click(
-      screen.getByRole("menuitem", { name: "Save folder as favorite" }),
+      screen.getByRole("button", { name: "Save folder as favorite" }),
     );
     await vi.waitFor(() =>
       expect(state.updateSetting).toHaveBeenCalledWith(
@@ -408,11 +401,10 @@ describe("Cockpit new session favourites", () => {
     state.projects = [{ id: "os", name: "Smartzone OS", path: "/work/os" }];
     renderPage();
 
-    openProjectMenu();
-    const star = screen.getByRole("menuitem", {
+    const star = screen.getByRole<HTMLButtonElement>("button", {
       name: "Save folder as favorite",
     });
-    expect(star.getAttribute("aria-disabled")).toBe("true");
+    expect(star.disabled).toBe(true);
     fireEvent.click(star);
     expect(state.updateSetting).not.toHaveBeenCalled();
   });
@@ -437,9 +429,7 @@ describe("Cockpit new session favourites", () => {
         </I18nProvider>
       </MemoryRouter>,
     );
-    expect(projectChip().getAttribute("aria-label")).toBe(
-      "Project path: Fresh",
-    );
+    expect(projectSelect().value).toBe("fresh");
     expect(screen.queryByRole("textbox", { name: "Project path" })).toBeNull();
   });
 });
@@ -452,6 +442,71 @@ const claudeProvider = {
   enabled: true,
   models: [{ id: "sonnet", name: "Sonnet" }],
 };
+
+it("shows readable launch fields after the message and retains edits on provider reselection", () => {
+  state.projects = [{ id: "os", name: "Smartzone OS", path: "/work/os" }];
+  state.providers = [
+    {
+      ...claudeProvider,
+      models: [
+        { id: "sonnet", name: "Sonnet" },
+        { id: "claude-opus-5-5", name: "claude-opus-5-5" },
+      ],
+    },
+    { ...claudeProvider, name: "codex", displayName: "Codex", models: [] },
+  ];
+  renderPage();
+
+  const message = screen.getByRole<HTMLTextAreaElement>("textbox", {
+    name: "First message",
+  });
+  const project = screen.getByRole<HTMLSelectElement>("combobox", {
+    name: "Project path",
+  });
+  const model = screen.getByRole<HTMLSelectElement>("combobox", {
+    name: "Model",
+  });
+  const orderedFields = [
+    message,
+    project,
+    screen.getByRole("button", { name: "Choose a folder" }),
+    screen.getByRole("button", { name: "SZ OS" }),
+    screen.getByRole("radiogroup", { name: "AI Provider" }),
+    model,
+    screen.getByRole("radiogroup", { name: "Thinking" }),
+    screen.getByRole("radiogroup", { name: "Permission Mode" }),
+  ];
+  for (const [index, field] of orderedFields.slice(1).entries()) {
+    const previous = orderedFields[index];
+    expect(
+      previous &&
+        previous.compareDocumentPosition(field) &
+          Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+  }
+  expect(message.placeholder).toBe("…");
+
+  const codex = screen.getByRole("radio", { name: "Codex" });
+  fireEvent.click(codex);
+  expect(codex.getAttribute("aria-checked")).toBe("true");
+  const claude = screen.getByRole("radio", { name: "Claude" });
+  fireEvent.click(claude);
+  fireEvent.change(model, { target: { value: "claude-opus-5-5" } });
+  fireEvent.click(claude);
+
+  expect(claude.getAttribute("aria-checked")).toBe("true");
+  expect(model.selectedOptions[0]?.textContent).toBe("Opus 5.5");
+
+  const other = screen.getByRole<HTMLOptionElement>("option", {
+    name: /Other folder/,
+  });
+  fireEvent.change(project, { target: { value: other.value } });
+  const path = screen.getByRole<HTMLInputElement>("textbox", {
+    name: "Project path",
+  });
+  fireEvent.change(path, { target: { value: "/work/another-project" } });
+  expect(path.value).toBe("/work/another-project");
+});
 
 function dropFileAndStart() {
   state.projects = [{ id: "os", name: "Smartzone OS", path: "/work/os" }];

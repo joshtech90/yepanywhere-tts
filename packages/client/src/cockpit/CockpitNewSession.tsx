@@ -1,6 +1,6 @@
 import { Button, IconButton } from "../components/ui/Button";
-import { Textarea, TextInput } from "../components/ui/Field";
-import { MenuItem } from "../components/ui/Menu";
+import { Select, Textarea, TextInput } from "../components/ui/Field";
+import { SegmentedControl } from "../components/ui/SegmentedControl";
 import type {
   ImagePreparationProfile,
   ProviderName,
@@ -53,18 +53,11 @@ import {
   useCockpitProjectFavorites,
 } from "./CockpitProjectFavorites";
 import {
-  applyCockpitThinking,
-  cockpitModelOptionLabel,
-  cockpitPermissionOptions,
-  cockpitThinkingOptions,
-  cockpitThinkingValue,
+  CockpitModelField,
+  CockpitPermissionField,
+  CockpitThinkingField,
 } from "./CockpitRunSettings";
-import { CockpitChoiceChip } from "./CockpitChoiceChip";
-import {
-  CockpitProviderLogo,
-  cockpitProviderBrand,
-} from "./CockpitProviderLogo";
-import { cockpitModelName } from "./core/modelLabel";
+import { PcIcon } from "./pocketclot/PcIcon";
 import { createCockpitNavigation } from "./core/navigation";
 import {
   isFinalCreationRefusal,
@@ -94,7 +87,7 @@ import { CockpitDictationButton } from "./CockpitDictationButton";
 
 function FolderIcon() {
   return (
-    <svg className={styles.glyph} viewBox="0 0 24 24" aria-hidden="true">
+    <svg viewBox="0 0 24 24" aria-hidden="true">
       <path d="M3.5 7.5h6l1.7 2H20.5v8.7a1.8 1.8 0 0 1-1.8 1.8H5.3a1.8 1.8 0 0 1-1.8-1.8V7.5Z" />
     </svg>
   );
@@ -102,48 +95,8 @@ function FolderIcon() {
 
 function StarIcon() {
   return (
-    <svg className={styles.glyph} viewBox="0 0 24 24" aria-hidden="true">
+    <svg viewBox="0 0 24 24" aria-hidden="true">
       <path d="m12 3 2.6 5.3 5.9.9-4.3 4.1 1 5.8-5.2-2.8-5.2 2.8 1-5.8-4.3-4.1 5.9-.9L12 3Z" />
-    </svg>
-  );
-}
-
-function PaperClipIcon() {
-  return (
-    <svg className={styles.attachIcon} viewBox="0 0 24 24" aria-hidden="true">
-      <path d="m19 11.5-7.1 7.1a4.6 4.6 0 0 1-6.5-6.5l7.8-7.8a3.1 3.1 0 0 1 4.4 4.4l-7.8 7.8a1.5 1.5 0 0 1-2.1-2.1l7.1-7.1" />
-    </svg>
-  );
-}
-
-function StartIcon() {
-  return (
-    <svg className={styles.attachIcon} viewBox="0 0 24 24" aria-hidden="true">
-      <path d="M12 19V5.5M6.5 11 12 5.5l5.5 5.5" />
-    </svg>
-  );
-}
-
-function ModelIcon() {
-  return (
-    <svg className={styles.glyph} viewBox="0 0 24 24" aria-hidden="true">
-      <path d="M12 3.5 13.9 9l5.6 1.9-5.6 1.9L12 18.5l-1.9-5.7-5.6-1.9L10.1 9 12 3.5Z" />
-    </svg>
-  );
-}
-
-function ThinkingIcon() {
-  return (
-    <svg className={styles.glyph} viewBox="0 0 24 24" aria-hidden="true">
-      <path d="M9 18h6M10 21h4M12 3a6 6 0 0 0-3.6 10.8c.7.5 1.1 1.3 1.1 2.2h5c0-.9.4-1.7 1.1-2.2A6 6 0 0 0 12 3Z" />
-    </svg>
-  );
-}
-
-function ModeIcon() {
-  return (
-    <svg className={styles.glyph} viewBox="0 0 24 24" aria-hidden="true">
-      <path d="M12 3.5 5 6.3v5.2c0 4.3 3 7.6 7 9 4-1.4 7-4.7 7-9V6.3l-7-2.8Z" />
     </svg>
   );
 }
@@ -387,8 +340,17 @@ export function CockpitNewSession({
       mountedRef.current = false;
     };
   }, []);
+  const projectOptions = useMemo(
+    () =>
+      sortedProjects.map((project) => (
+        <option key={project.id} value={project.id}>
+          {`${cockpitProjectName(project.name, project.path)} · ${shortPath(project.path)}`}
+        </option>
+      )),
+    [sortedProjects],
+  );
   const folderRef = useRef<HTMLInputElement>(null);
-  const folderFieldId = useId();
+  const projectFieldId = useId();
   const messageFieldId = useId();
 
   // Seed once providers and saved defaults are known; later provider refreshes
@@ -415,31 +377,6 @@ export function CockpitNewSession({
     (provider) => provider.name === selection?.provider,
   );
   const choices = selection ? launchChoices(selection, providerInfo, t) : null;
-  const providerBrand = selection
-    ? cockpitProviderBrand(selection.provider ?? undefined)
-    : null;
-  const chosenModel = choices?.effective.model ?? null;
-  const modelOptions = choices
-    ? [
-        ...(chosenModel === null
-          ? [{ value: "", label: t("processInfoDefaultModel") }]
-          : []),
-        ...(chosenModel !== null &&
-        !choices.models.some((model) => model.id === chosenModel)
-          ? [{ value: chosenModel, label: chosenModel }]
-          : []),
-        ...choices.models.map((model) => ({
-          value: model.id,
-          label: cockpitModelOptionLabel(model),
-        })),
-      ]
-    : [];
-  // The chip shows the model's own name ("Opus 5.5"), not its id.
-  const modelChipLabel =
-    chosenModel === null
-      ? t("processInfoDefaultModel")
-      : choices?.models.find((model) => model.id === chosenModel)?.name ||
-        cockpitModelName(chosenModel);
   const customFolder = projectChoice === OTHER_FOLDER;
   const folderPath = normalizeProjectPath(folder);
   const chosenProject = customFolder
@@ -495,9 +432,11 @@ export function CockpitNewSession({
 
   const chooseProvider = (name: ProviderName) => {
     const next = launchable.find((provider) => provider.name === name);
-    if (!next || !selection) return;
-    setSelection(
-      selectionForProvider(defaults, next, legacy, selection.permissionMode),
+    if (!next) return;
+    setSelection((current) =>
+      current && current.provider !== name
+        ? selectionForProvider(defaults, next, legacy, current.permissionMode)
+        : current,
     );
   };
 
@@ -710,7 +649,7 @@ export function CockpitNewSession({
                 end: event.currentTarget.selectionEnd,
               };
             }}
-            placeholder={t("newSessionPlaceholder")}
+            placeholder="…"
             ref={messageRef}
             rows={5}
             value={message}
@@ -739,7 +678,7 @@ export function CockpitNewSession({
               tooltip={t("cockpitComposerAttachmentHint")}
               type="button"
             >
-              <PaperClipIcon />
+              <PcIcon name="attach" size="var(--pc-ic-md)" />
             </IconButton>
             <CockpitDictationButton dictation={dictation} />
             <span aria-hidden="true" className={styles.spacer} />
@@ -758,7 +697,6 @@ export function CockpitNewSession({
               variant="primary"
               touchTarget="large"
               busy={starting}
-              className={styles.startButton}
               disabled={!canStart}
               label={
                 starting
@@ -767,7 +705,7 @@ export function CockpitNewSession({
               }
               type="submit"
             >
-              <StartIcon />
+              <PcIcon name="send" size="var(--pc-ic-md)" />
             </IconButton>
           </div>
           {error && (
@@ -829,162 +767,145 @@ export function CockpitNewSession({
           )}
         </section>
 
-        {/* The settings as one row of small choice buttons under the
-            message: project, provider, model, thinking and mode, each with
-            its alternatives in a menu (Joscha 02.12.2026). */}
-        <div className={styles.settings}>
-          <CockpitChoiceChip
-            actions={
-              <>
-                <MenuItem
-                  icon={<FolderIcon />}
-                  onSelect={() => setPickerOpen(true)}
-                >
-                  {t("cockpitFolderPickerOpen")}
-                </MenuItem>
-                <MenuItem
-                  onSelect={() => {
-                    setPickedFolder(null);
-                    setProjectChoice(OTHER_FOLDER);
+        <section className={styles.card}>
+          <div className={styles.field}>
+            <label className={styles.label} htmlFor={projectFieldId}>
+              {t("newSessionProjectPathLabel")}
+            </label>
+            <div className={styles.folderRow}>
+              <Select
+                touchTarget="large"
+                className={styles.select}
+                id={projectFieldId}
+                onChange={(event) => {
+                  setPickedFolder(null);
+                  setProjectChoice(event.target.value);
+                  if (event.target.value === OTHER_FOLDER) {
                     requestAnimationFrame(() => folderRef.current?.focus());
-                  }}
-                >
-                  {t("cockpitNewSessionOtherFolder")}
-                </MenuItem>
-                <MenuItem
-                  disabled={
-                    !currentPath || !favorites.ready || favorites.saving
                   }
-                  icon={<StarIcon />}
-                  onSelect={toggleFavorite}
-                >
-                  {t(
-                    currentFavorite
-                      ? "cockpitProjectFavoriteRemove"
-                      : "cockpitProjectFavoriteAdd",
-                  )}
-                </MenuItem>
-              </>
-            }
-            icon={<FolderIcon />}
-            label={t("newSessionProjectPathLabel")}
-            onChange={(id) => {
-              setPickedFolder(null);
-              setProjectChoice(id);
-            }}
-            options={sortedProjects.map((project) => ({
-              value: project.id,
-              label: cockpitProjectName(project.name, project.path),
-              description: shortPath(project.path),
-            }))}
-            value={customFolder ? null : projectChoice}
-            valueLabel={
-              customFolder
-                ? folderPath
-                  ? cockpitProjectName(undefined, folderPath)
-                  : t("cockpitNewSessionOtherFolder")
-                : undefined
-            }
+                }}
+                value={projectChoice ?? ""}
+              >
+                {projectChoice === null && <option value="" />}
+                {projectOptions}
+                <option value={OTHER_FOLDER}>
+                  {t("cockpitNewSessionOtherFolder")}
+                </option>
+              </Select>
+              <IconButton
+                size="large"
+                variant="outline"
+                touchTarget="large"
+                label={t("cockpitFolderPickerOpen")}
+                className={styles.iconButton}
+                onClick={() => setPickerOpen(true)}
+                type="button"
+              >
+                <FolderIcon />
+              </IconButton>
+              <IconButton
+                size="large"
+                variant="outline"
+                touchTarget="large"
+                label={t(
+                  currentFavorite
+                    ? "cockpitProjectFavoriteRemove"
+                    : "cockpitProjectFavoriteAdd",
+                )}
+                aria-pressed={currentFavorite !== undefined}
+                className={styles.iconButton}
+                disabled={!currentPath || !favorites.ready || favorites.saving}
+                onClick={toggleFavorite}
+                title={t(
+                  currentFavorite
+                    ? "cockpitProjectFavoriteRemove"
+                    : "cockpitProjectFavoriteAdd",
+                )}
+                type="button"
+              >
+                <StarIcon />
+              </IconButton>
+            </div>
+            {customFolder && (
+              <TextInput
+                touchTarget="large"
+                aria-label={t("newSessionProjectPathLabel")}
+                autoCapitalize="off"
+                autoCorrect="off"
+                onChange={(event) => {
+                  setPickedFolder(null);
+                  setFolder(event.target.value);
+                }}
+                placeholder="~/Projects/…"
+                ref={folderRef}
+                spellCheck={false}
+                value={folder}
+              />
+            )}
+          </div>
+
+          <CockpitProjectFavorites
+            controller={favorites}
+            currentPath={currentPath}
+            onChoose={(favorite) => chooseFolder(favorite.path)}
+            onOpenMenu={favoriteMenu.open}
           />
+
           {launchable.length > 1 && selection && (
-            <CockpitChoiceChip
-              icon={
-                providerBrand ? (
-                  <CockpitProviderLogo brand={providerBrand} />
-                ) : undefined
-              }
-              label={t("newSessionProviderTitle")}
-              onChange={chooseProvider}
-              options={launchable.map((provider) => ({
-                value: provider.name,
-                label: provider.displayName,
-                description: provider.authenticated
-                  ? undefined
-                  : t("newSessionProviderStatusNotAuthenticated"),
-              }))}
-              value={selection.provider}
-            />
+            <div className={styles.field}>
+              <span className={styles.label}>
+                {t("newSessionProviderTitle")}
+              </span>
+              <SegmentedControl
+                aria-label={t("newSessionProviderTitle")}
+                className={styles.providers}
+                options={launchable.map((provider) => ({
+                  value: provider.name,
+                  label: provider.displayName,
+                  tooltip: provider.authenticated
+                    ? undefined
+                    : t("newSessionProviderStatusNotAuthenticated"),
+                }))}
+                value={selection.provider}
+                onChange={chooseProvider}
+              />
+            </div>
           )}
-          {choices && (
+
+          {choices ? (
             <>
-              <CockpitChoiceChip
-                icon={<ModelIcon />}
-                label={t("newSessionModelTitle")}
-                onChange={(model) => update({ model: model || null })}
-                options={modelOptions}
-                value={choices.effective.model ?? ""}
-                valueLabel={modelChipLabel}
+              <CockpitModelField
+                compactLabels
+                models={choices.models}
+                onChange={(model) => update({ model })}
+                value={choices.effective.model}
               />
               {choices.supportsThinking && (
-                <CockpitChoiceChip
-                  icon={<ThinkingIcon />}
-                  label={t("cockpitRunThinkingLabel")}
-                  onChange={(next) =>
-                    applyCockpitThinking(
-                      next,
-                      (thinkingMode) => update({ thinkingMode }),
-                      (effortLevel) => update({ effortLevel }),
-                    )
-                  }
-                  options={cockpitThinkingOptions(
-                    choices.thinkingModes,
-                    choices.effortOptions,
-                    t,
-                  )}
-                  value={cockpitThinkingValue(
-                    choices.effective.thinkingMode,
-                    choices.effective.effortLevel,
-                  )}
+                <CockpitThinkingField
+                  effort={choices.effective.effortLevel}
+                  effortOptions={choices.effortOptions}
+                  mode={choices.effective.thinkingMode}
+                  modes={choices.thinkingModes}
+                  onEffortChange={(effortLevel) => update({ effortLevel })}
+                  onModeChange={(thinkingMode) => update({ thinkingMode })}
                 />
               )}
               {choices.supportsPermissionMode && (
-                <CockpitChoiceChip
-                  icon={<ModeIcon />}
-                  label={t("newSessionModeTitle")}
+                <CockpitPermissionField
+                  modes={choices.permissionModes}
                   onChange={(permissionMode) => update({ permissionMode })}
-                  options={cockpitPermissionOptions(
-                    choices.permissionModes,
-                    t,
-                  ).map(({ tooltip, ...option }) => ({
-                    ...option,
-                    description: tooltip,
-                  }))}
                   value={choices.effective.permissionMode}
                 />
               )}
             </>
+          ) : (
+            <p className={styles.loading} role="status">
+              {providersLoading || settings === null
+                ? t("cockpitLoadingTitle")
+                : t("cockpitNewSessionNoProvider")}
+            </p>
           )}
-        </div>
-        {!choices && (
-          <p className={styles.loading} role="status">
-            {providersLoading || settings === null
-              ? t("cockpitLoadingTitle")
-              : t("cockpitNewSessionNoProvider")}
-          </p>
-        )}
-        {customFolder && (
-          <TextInput
-            touchTarget="large"
-            aria-label={t("newSessionProjectPathLabel")}
-            autoCapitalize="off"
-            autoCorrect="off"
-            id={folderFieldId}
-            onChange={(event) => {
-              setPickedFolder(null);
-              setFolder(event.target.value);
-            }}
-            placeholder="~/Projects/…"
-            ref={folderRef}
-            spellCheck={false}
-            value={folder}
-          />
-        )}
-        <CockpitProjectFavorites
-          controller={favorites}
-          currentPath={currentPath}
-          onChoose={(favorite) => chooseFolder(favorite.path)}
-          onOpenMenu={favoriteMenu.open}
-        />
+        </section>
         <CockpitAttachmentDropCue
           label={t("cockpitComposerDropFiles")}
           visible={attachmentDrop.draggingFiles}

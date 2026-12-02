@@ -9,16 +9,17 @@ import type {
 import { useId } from "react";
 import { type TranslationFn, useI18n } from "../i18n";
 import type { EffortLevelOption } from "../lib/effortLevels";
+import { cockpitModelName } from "./core/modelLabel";
 import styles from "./CockpitRunSettings.module.css";
 
-export interface SegmentOption<T extends string> {
+interface SegmentOption<T extends string> {
   value: T;
   label: string;
   tooltip?: string;
 }
 
 /** "GPT-6-Luna · gpt-6-luna" says the same thing twice; keep one. */
-export function cockpitModelOptionLabel(model: ModelInfo): string {
+function cockpitModelOptionLabel(model: ModelInfo): string {
   if (!model.name || model.name.toLowerCase() === model.id.toLowerCase()) {
     return model.name || model.id;
   }
@@ -26,6 +27,7 @@ export function cockpitModelOptionLabel(model: ModelInfo): string {
 }
 
 export interface CockpitModelFieldProps {
+  compactLabels?: boolean;
   disabled?: boolean;
   models: ModelInfo[];
   onChange: (model: string) => void;
@@ -34,6 +36,7 @@ export interface CockpitModelFieldProps {
 
 /** Model picker; a model the provider no longer lists stays selectable. */
 export function CockpitModelField({
+  compactLabels,
   disabled,
   models,
   onChange,
@@ -42,6 +45,11 @@ export function CockpitModelField({
   const { t } = useI18n();
   const id = useId();
   const listed = value === null || models.some((model) => model.id === value);
+  const optionLabel = (model: ModelInfo) => {
+    if (!compactLabels) return cockpitModelOptionLabel(model);
+    const name = cockpitModelName(model.id);
+    return name === model.id ? model.name || name : name;
+  };
   return (
     <div className={styles.field}>
       <label className={styles.label} htmlFor={id}>
@@ -58,10 +66,14 @@ export function CockpitModelField({
         {value === null && (
           <option value="">{t("processInfoDefaultModel")}</option>
         )}
-        {!listed && value !== null && <option value={value}>{value}</option>}
+        {!listed && value !== null && (
+          <option value={value}>
+            {compactLabels ? cockpitModelName(value) : value}
+          </option>
+        )}
         {models.map((model) => (
           <option key={model.id} value={model.id}>
-            {cockpitModelOptionLabel(model)}
+            {optionLabel(model)}
           </option>
         ))}
       </Select>
@@ -84,7 +96,7 @@ export interface CockpitThinkingFieldProps {
  * Choosing a level means "think at this level", so a separate On switch is
  * not needed.
  */
-export function cockpitThinkingOptions(
+function cockpitThinkingOptions(
   modes: ThinkingMode[],
   effortOptions: EffortLevelOption[],
   t: TranslationFn,
@@ -108,15 +120,12 @@ export function cockpitThinkingOptions(
   return options;
 }
 
-export function cockpitThinkingValue(
-  mode: ThinkingMode,
-  effort: EffortLevel,
-): string {
+function cockpitThinkingValue(mode: ThinkingMode, effort: EffortLevel): string {
   return mode === "on" ? `on:${effort}` : mode;
 }
 
 /** Applies a choice from `cockpitThinkingOptions`. */
-export function applyCockpitThinking(
+function applyCockpitThinking(
   next: string,
   onModeChange: (mode: ThinkingMode) => void,
   onEffortChange: (effort: EffortLevel) => void,
@@ -156,11 +165,18 @@ export function CockpitThinkingField({
   );
 }
 
-/** Permission modes with their explanations, which belong in the menu. */
-export function cockpitPermissionOptions(
-  modes: PermissionMode[],
-  t: TranslationFn,
-): SegmentOption<PermissionMode>[] {
+interface CockpitPermissionFieldProps {
+  modes: PermissionMode[];
+  onChange: (mode: PermissionMode) => void;
+  value: PermissionMode;
+}
+
+export function CockpitPermissionField({
+  modes,
+  onChange,
+  value,
+}: CockpitPermissionFieldProps) {
+  const { t } = useI18n();
   const labels: Record<PermissionMode, string> = {
     default: t("modeDefaultLabel"),
     acceptEdits: t("modeAcceptEditsLabel"),
@@ -175,9 +191,21 @@ export function cockpitPermissionOptions(
     bypassPermissions: t("modeBypassPermissionsDescription"),
     auto: t("modeAutoDescription"),
   };
-  return modes.map((mode) => ({
-    value: mode,
-    label: labels[mode],
-    tooltip: descriptions[mode],
-  }));
+  const label = t("newSessionModeTitle");
+  return (
+    <div className={styles.field}>
+      <span className={styles.label}>{label}</span>
+      <SegmentedControl
+        aria-label={label}
+        className={styles.segments}
+        onChange={onChange}
+        options={modes.map((mode) => ({
+          value: mode,
+          label: labels[mode],
+          tooltip: descriptions[mode],
+        }))}
+        value={value}
+      />
+    </div>
+  );
 }

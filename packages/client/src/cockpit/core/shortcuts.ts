@@ -35,12 +35,10 @@ export function containCockpitLocalEscape(
   return true;
 }
 
-export function isCockpitTextEditingTarget(
-  target: EventTarget | null,
-): boolean {
+function isCockpitFieldTarget(target: EventTarget | null): boolean {
   if (!(target instanceof Element)) return false;
   const editable = target.closest(
-    'input, textarea, select, [contenteditable]:not([contenteditable="false"])',
+    'input, textarea, select, [role="radiogroup"], [contenteditable]:not([contenteditable="false"])',
   );
   return editable !== null;
 }
@@ -61,8 +59,8 @@ export function resolveCockpitShortcut(
   }
 
   const key = event.key.toLowerCase();
-  const editing = isCockpitTextEditingTarget(event.target);
-  if (editing) return key === "escape" ? "stop" : null;
+  if (isCockpitFieldTarget(event.target))
+    return key === "escape" ? "stop" : null;
 
   if (key === "escape") return "stop";
   if (event.key === "?") return "help";
