@@ -2,7 +2,10 @@ import type { ReactNode } from "react";
 import { useI18n, type TranslationFn } from "../i18n";
 import { CockpitStatusLed } from "./CockpitStatusLed";
 import styles from "./CockpitWorkingStatus.module.css";
-import type { CockpitSessionState, CockpitTranscriptEntry } from "./core/sessionDetail";
+import type {
+  CockpitSessionState,
+  CockpitTranscriptEntry,
+} from "./core/sessionDetail";
 import { cockpitLedToneForState } from "./core/statusLed";
 
 function currentStep(
@@ -46,7 +49,11 @@ export function CockpitWorkingStatus({
   const working = state === "active" || state === "external";
   const step = working ? currentStep(entries, t) : null;
   const label = working
-    ? t(state === "external" ? "cockpitSessionWorkingElsewhere" : "cockpitSessionWorking")
+    ? t(
+        state === "external"
+          ? "cockpitSessionWorkingElsewhere"
+          : "cockpitSessionWorking",
+      )
     : stateLabel;
   return (
     <div className={styles.row}>
@@ -55,7 +62,11 @@ export function CockpitWorkingStatus({
           <CockpitStatusLed label="" tone={cockpitLedToneForState(state)} />
         </span>
         <strong>{label}</strong>
-        {step && <span className={styles.step} title={step}>{step}</span>}
+        {step && (
+          <span className={styles.step} title={step}>
+            {step}
+          </span>
+        )}
       </div>
       {action}
     </div>

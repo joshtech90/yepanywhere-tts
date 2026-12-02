@@ -342,32 +342,30 @@ function CockpitComposerSession(props: CockpitComposerProps) {
             variant="ghost"
           />
           {composer.actions.canQueue && primaryAction !== "queue" && (
-              <IconButton
-                aria-keyshortcuts="Control+Enter Meta+Enter"
-                data-cockpit-shortcut="queue"
-                disabled={!canSubmit}
-                label={t("toolbarQueueLabel")}
-                onClick={() => void composer.submit("queue")}
-                touchTarget="large"
-              >
-                <PcIcon name="history" />
-              </IconButton>
-            )}
-          <ButtonBase
-              aria-keyshortcuts={
-                primaryAction === "queue"
-                  ? "Control+Enter Meta+Enter"
-                  : undefined
-              }
-              aria-label={primaryLabel}
-              className={styles.roundAction}
-              data-cockpit-shortcut={
-                primaryAction === "queue" ? "queue" : undefined
-              }
+            <IconButton
+              aria-keyshortcuts="Control+Enter Meta+Enter"
+              data-cockpit-shortcut="queue"
               disabled={!canSubmit}
-              onClick={() => void composer.submit()}
-              title={primaryLabel}
+              label={t("toolbarQueueLabel")}
+              onClick={() => void composer.submit("queue")}
+              touchTarget="large"
             >
+              <PcIcon name="history" />
+            </IconButton>
+          )}
+          <ButtonBase
+            aria-keyshortcuts={
+              primaryAction === "queue" ? "Control+Enter Meta+Enter" : undefined
+            }
+            aria-label={primaryLabel}
+            className={styles.roundAction}
+            data-cockpit-shortcut={
+              primaryAction === "queue" ? "queue" : undefined
+            }
+            disabled={!canSubmit}
+            onClick={() => void composer.submit()}
+            title={primaryLabel}
+          >
             <PcIcon name="arrow-up" size="var(--pc-ic-lg)" />
           </ButtonBase>
         </div>

@@ -788,7 +788,9 @@ describe("Cockpit session detail", () => {
       name: "Stop current turn",
     });
     expect(composer.contains(stopButton)).toBe(false);
-    const arrow = within(composer).getByRole("button", { name: "Queue message" });
+    const arrow = within(composer).getByRole("button", {
+      name: "Queue message",
+    });
     expect((arrow as HTMLButtonElement).disabled).toBe(true);
     fireEvent.change(within(composer).getByRole("textbox"), {
       target: { value: "Please add one detail." },

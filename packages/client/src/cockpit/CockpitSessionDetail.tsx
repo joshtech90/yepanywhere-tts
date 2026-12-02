@@ -1105,7 +1105,9 @@ export function CockpitSessionDetail({
         />
       )}
 
-      {(state === "active" || workingElsewhere || detail.attention.interruptible) && (
+      {(state === "active" ||
+        workingElsewhere ||
+        detail.attention.interruptible) && (
         <CockpitWorkingStatus
           entries={transcriptEntries}
           state={state}
