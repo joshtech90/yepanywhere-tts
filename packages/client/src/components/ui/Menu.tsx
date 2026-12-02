@@ -107,6 +107,15 @@ function focusItem(item: HTMLElement | undefined, menu: HTMLElement | null) {
   if (!item) return;
   item.focus({ preventScroll: true });
   if (!menu) return;
+  revealItem(item, menu);
+  // A phone sheet takes its final, shorter layout a frame later; measure
+  // again then, while the item still has focus.
+  requestAnimationFrame(() => {
+    if (document.activeElement === item) revealItem(item, menu);
+  });
+}
+
+function revealItem(item: HTMLElement, menu: HTMLElement) {
   const itemRect = item.getBoundingClientRect();
   const menuRect = menu.getBoundingClientRect();
   if (itemRect.top < menuRect.top) {
@@ -168,6 +177,14 @@ export function Menu({
       const menuElement = menuRef.current;
       if (!menuElement || menuElement.contains(document.activeElement)) return;
       if (!["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key)) return;
+      // A submenu (portaled elsewhere) that has focus handles its own keys;
+      // the parent must not pull focus back or scroll its anchor away.
+      if (event.defaultPrevented) return;
+      if (
+        document.activeElement instanceof Element &&
+        document.activeElement.closest('[role="menu"]')
+      )
+        return;
       if (isEditable(event.target)) return;
       const items = menuItems(menuElement).filter(isEnabled);
       const item =

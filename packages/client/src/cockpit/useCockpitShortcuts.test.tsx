@@ -44,11 +44,6 @@ function Fixture({
       <button data-cockpit-shortcut="stop" onClick={onStop} type="button">
         Stop
       </button>
-      <div role="menu" aria-label="Project path">
-        <button role="menuitemradio" aria-checked="true" type="button">
-          yepanywhere
-        </button>
-      </div>
       <button
         onKeyDown={(event) => {
           if (event.key !== "Escape") return;
@@ -115,18 +110,28 @@ describe("useCockpitShortcuts", () => {
     expect(onStop).toHaveBeenCalledTimes(1);
   });
 
-  it("leaves letters typed in an open menu to the menu", () => {
+  it("leaves letters to an open menu, also with focus on its button", () => {
     render(
       <MemoryRouter initialEntries={["/cockpit?view=new&project=p1"]}>
         <Fixture onHelp={vi.fn()} onSearch={vi.fn()} onStop={vi.fn()} />
       </MemoryRouter>,
     );
-    const item = screen.getByRole("menuitemradio", { name: "yepanywhere" });
-    item.focus();
-    fireEvent.keyDown(item, { key: "n" });
-    // A drafted new session in a project must not be replaced.
+    // Menus render in a portal while open; focus may stay on the trigger.
+    const menu = document.createElement("div");
+    menu.setAttribute("role", "menu");
+    document.body.append(menu);
+    try {
+      fireEvent.keyDown(document, { key: "n" });
+      // A drafted new session in a project must not be replaced.
+      expect(screen.getByLabelText("location").textContent).toBe(
+        "/cockpit?view=new&project=p1",
+      );
+    } finally {
+      menu.remove();
+    }
+    fireEvent.keyDown(document, { key: "n" });
     expect(screen.getByLabelText("location").textContent).toBe(
-      "/cockpit?view=new&project=p1",
+      "/cockpit?view=new",
     );
   });
 

@@ -1,12 +1,12 @@
 const FAMILY = "(opus|sonnet|haiku|fable)";
 /** claude-opus-5-5, opus, claude-fable-5-2[1m], claude-haiku-4-5-20251001 */
 const CLAUDE_CURRENT = new RegExp(
-  `^(?:claude-)?${FAMILY}(?:-(\\d{1,2})(?:-(\\d{1,2}))?)?(?:-\\d{8})?(?:\\[[^\\]]*\\])?$`,
+  `^(?:claude-)?${FAMILY}(?:-(\\d{1,2})(?:[-.](\\d{1,2}))?)?(?:-\\d{8})?(?:\\[[^\\]]*\\])?$`,
   "i",
 );
 /** claude-3-7-sonnet-20250219, claude-3-opus-20240229 */
 const CLAUDE_LEGACY = new RegExp(
-  `^claude-(\\d{1,2})(?:-(\\d{1,2}))?-${FAMILY}(?:-\\d{8})?(?:\\[[^\\]]*\\])?$`,
+  `^claude-(\\d{1,2})(?:[-.](\\d{1,2}))?-${FAMILY}(?:-\\d{8})?(?:\\[[^\\]]*\\])?$`,
   "i",
 );
 const GPT = /^gpt-([\d.]+[a-z]?)(?:-([a-z][a-z0-9-]*))?$/i;

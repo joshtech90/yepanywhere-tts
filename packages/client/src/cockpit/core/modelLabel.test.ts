@@ -8,6 +8,7 @@ describe("cockpitModelName", () => {
     expect(cockpitModelName("claude-fable-5-2[1m]")).toBe("Fable 5.2");
     expect(cockpitModelName("opus")).toBe("Opus");
     expect(cockpitModelName("claude-opus-4-20250514")).toBe("Opus 4");
+    expect(cockpitModelName("claude-opus-4.8")).toBe("Opus 4.8");
     expect(cockpitModelName("claude-3-7-sonnet-20250219")).toBe("Sonnet 3.7");
     expect(cockpitModelName("claude-3-opus-20240229")).toBe("Opus 3");
   });
