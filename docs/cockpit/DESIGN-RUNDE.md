@@ -142,4 +142,19 @@ Joscha ist mit Runde 1 grundsaetzlich zufrieden, mit vier Ausnahmen:
 
 Vorgehen: neue Sitzung, PocketClot auf Joschas vivo ansehen (Quelle
 `~/Projects/PocketClaude`), dann zuerst eine Einschaetzung des Auftrags an
-Joscha, gebaut wird erst nach seinem OK.
+Joscha, gebaut wird erst nach seinem OK. Joscha erlaubt, aus dem
+PocketClot-Repo alles zu uebernehmen (Code, Symbole, Werte).
+
+**Einschaetzung (02.12.2026 10:42):** PocketClot auf dem vivo angesehen
+(Chat, Drei-Punkte-Menue, Modellblatt, Seitenmenue). Vorlagen: Handy aus der
+Android-App (`app/.../ui/chat/ChatHeader.kt`, `ChatComposer.kt`,
+`ChatScreen.kt` Pfeil, `ui/theme/` Rundung 8/12/16/24/32 dp, Symbole
+Material Symbols Rounded in `PocketIcons.kt`), Desktop aus der Web-Oberflaeche
+(`server/pocket_claude/webui/style.css`: Seitenleiste 272 px, Textspalte
+768 px, Kopfzeile 52 px, Eingabe 28 px Rundung, Pfeil 36 px rund mittig ueber
+der Eingabe, `palettes.css`). Vorgeschlagene Durchgaenge: D1 Neue Sitzung
+(alte Felder, kein Platzhalter), D2 Sitzung am Handy, D3 Desktop, D4 Menues,
+Blaetter, Listen. Offene Entscheidungen (Farben, Nachrichtenoptik,
+Handy-Navigation, Modell und Kontext in der Kopfzeile, Eingabeknoepfe,
+Desktop) im Bogen `00 HTML/2026-12-02_1042_cockpit-pocketclot-optik.html`.
+Wartet auf Joschas Antwort.
