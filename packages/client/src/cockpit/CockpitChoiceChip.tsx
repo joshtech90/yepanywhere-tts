@@ -90,7 +90,11 @@ export function CockpitChoiceChip<T extends string>({
               description={option.description}
               key={option.value}
               kind="radio"
-              onSelect={() => onChange(option.value)}
+              // Choosing what is already chosen changes nothing; a provider
+              // switch would otherwise reload that provider's defaults.
+              onSelect={() => {
+                if (option.value !== value) onChange(option.value);
+              }}
               tooltip={option.tooltip}
             >
               {option.label}

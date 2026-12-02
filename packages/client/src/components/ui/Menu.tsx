@@ -98,6 +98,24 @@ function menuItems(menu: HTMLElement | null): HTMLElement[] {
   return Array.from(menu.querySelectorAll<HTMLElement>(ITEM_SELECTOR));
 }
 
+/**
+ * Focus an item without scrolling the page, then bring it into view inside
+ * the menu's own height-capped scroll box; otherwise End or an initial choice
+ * far down a long list focused an item that could not be seen.
+ */
+function focusItem(item: HTMLElement | undefined, menu: HTMLElement | null) {
+  if (!item) return;
+  item.focus({ preventScroll: true });
+  if (!menu) return;
+  const itemRect = item.getBoundingClientRect();
+  const menuRect = menu.getBoundingClientRect();
+  if (itemRect.top < menuRect.top) {
+    menu.scrollTop -= menuRect.top - itemRect.top;
+  } else if (itemRect.bottom > menuRect.bottom) {
+    menu.scrollTop += itemRect.bottom - menuRect.bottom;
+  }
+}
+
 function isEnabled(item: HTMLElement): boolean {
   return item.getAttribute("aria-disabled") !== "true";
 }
@@ -139,7 +157,7 @@ export function Menu({
         item.getAttribute("role") === "menuitemradio" &&
         item.getAttribute("aria-checked") === "true",
     );
-    (checked ?? items[0])?.focus({ preventScroll: true });
+    focusItem(checked ?? items[0], menuRef.current);
   }, [open, autoFocus]);
 
   // Opened by pointer, the menu does not hold focus; the first arrow key
@@ -158,7 +176,7 @@ export function Menu({
           : items[0];
       if (!item) return;
       event.preventDefault();
-      item.focus({ preventScroll: true });
+      focusItem(item, menuElement);
     };
     document.addEventListener("keydown", onKeyDown);
     return () => document.removeEventListener("keydown", onKeyDown);
@@ -177,7 +195,7 @@ export function Menu({
     const current = items.indexOf(document.activeElement as HTMLElement);
     const focusAt = (index: number) => {
       const count = items.length;
-      items[((index % count) + count) % count]?.focus({ preventScroll: true });
+      focusItem(items[((index % count) + count) % count], menuRef.current);
     };
     switch (event.key) {
       case "ArrowDown":

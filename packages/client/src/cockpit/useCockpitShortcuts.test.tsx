@@ -44,6 +44,11 @@ function Fixture({
       <button data-cockpit-shortcut="stop" onClick={onStop} type="button">
         Stop
       </button>
+      <div role="menu" aria-label="Project path">
+        <button role="menuitemradio" aria-checked="true" type="button">
+          yepanywhere
+        </button>
+      </div>
       <button
         onKeyDown={(event) => {
           if (event.key !== "Escape") return;
@@ -108,6 +113,21 @@ describe("useCockpitShortcuts", () => {
     expect(document.activeElement).toBe(screen.getByRole("textbox"));
     fireEvent.keyDown(screen.getByRole("textbox"), { key: "Escape" });
     expect(onStop).toHaveBeenCalledTimes(1);
+  });
+
+  it("leaves letters typed in an open menu to the menu", () => {
+    render(
+      <MemoryRouter initialEntries={["/cockpit?view=new&project=p1"]}>
+        <Fixture onHelp={vi.fn()} onSearch={vi.fn()} onStop={vi.fn()} />
+      </MemoryRouter>,
+    );
+    const item = screen.getByRole("menuitemradio", { name: "yepanywhere" });
+    item.focus();
+    fireEvent.keyDown(item, { key: "n" });
+    // A drafted new session in a project must not be replaced.
+    expect(screen.getByLabelText("location").textContent).toBe(
+      "/cockpit?view=new&project=p1",
+    );
   });
 
   it("does not take letter or slash input away from the composer", () => {

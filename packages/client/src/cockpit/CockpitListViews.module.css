@@ -229,13 +229,13 @@
   stroke-width: 1.9;
 }
 
-.crumb:focus-visible,
-.primaryAction:focus-visible,
-.projectLink:focus-visible,
 .phoneOnly {
   display: none;
 }
 
+.crumb:focus-visible,
+.primaryAction:focus-visible,
+.projectLink:focus-visible,
 .iconAction:focus-visible {
   outline: 3px solid var(--cockpit-accent-ring);
   outline-offset: 2px;

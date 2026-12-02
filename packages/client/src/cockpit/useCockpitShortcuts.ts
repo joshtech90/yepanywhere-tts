@@ -67,6 +67,14 @@ export function useCockpitShortcuts({
         return;
       }
 
+      // An open menu owns its keys (type-to-select); an unmatched letter
+      // must not fall through to "N" and replace a drafted new session.
+      if (
+        event.target instanceof Element &&
+        event.target.closest('[role="menu"]')
+      )
+        return;
+
       const action = resolveCockpitShortcut(event, navigationPrefixRef.current);
       if (action !== "navigation-prefix") clearNavigationPrefix();
       if (!action) return;

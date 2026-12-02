@@ -343,10 +343,14 @@ describe("Cockpit shell", () => {
       { kind: "empty" },
       "/-/relay/studio/cockpit?view=new&project=p1",
     );
-    const sidebar = within(screen.getByRole("complementary")).getByRole(
-      "navigation",
-    );
+    const aside = screen.getByRole("complementary");
+    const sidebar = within(aside).getByRole("navigation");
 
+    expect(
+      within(aside)
+        .getByRole("link", { name: "New Session" })
+        .getAttribute("aria-current"),
+    ).toBe("page");
     expect(
       within(sidebar)
         .getByRole("link", { name: "Projects" })

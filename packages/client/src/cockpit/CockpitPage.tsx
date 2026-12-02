@@ -418,6 +418,9 @@ export function CockpitShell({
           // 30.09.2026); on the desktop this is the only "New Session".
           <div className={styles.sidebarTop}>
             <Link
+              aria-current={
+                isCurrentView(navigation.newSession) ? "page" : undefined
+              }
               aria-keyshortcuts="N"
               aria-label={t("sidebarNewSession")}
               className={styles.primaryAction}
