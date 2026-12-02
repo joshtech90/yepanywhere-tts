@@ -12,7 +12,8 @@ import type { SessionMetadata } from "../types";
 import { CockpitModelControls } from "./CockpitModelControls";
 
 const mocks = vi.hoisted(() => ({
-  models: [
+  models: [] as Array<Record<string, unknown>>,
+  baseModels: [
     {
       id: "claude-opus-5-5",
       name: "Opus 5.5",
@@ -56,6 +57,7 @@ afterEach(cleanup);
 beforeEach(() => {
   localStorage.setItem(UI_KEYS.locale, "en");
   vi.clearAllMocks();
+  mocks.models = [...mocks.baseModels];
 });
 
 describe("Cockpit session model picker", () => {
@@ -114,5 +116,40 @@ describe("Cockpit session model picker", () => {
     expect(setSessionModel).toHaveBeenCalledWith("gpt-5.6-sol");
     expect(mocks.setEffortLevel).toHaveBeenCalledWith("low");
     expect(mocks.setThinkingMode).toHaveBeenCalledWith("on");
+  });
+
+  it("shows an aliased session model once, checked, and the default as Automatic", () => {
+    mocks.models = [
+      { id: "default", name: "Default", resolvedModel: "claude-opus-5-5" },
+      { id: "opus", name: "Opus 5.5", resolvedModel: "claude-opus-5-5" },
+      { id: "sonnet", name: "Sonnet 5.5", resolvedModel: "claude-sonnet-5-5" },
+    ];
+    render(
+      <I18nProvider>
+        <CockpitModelControls
+          actualSessionId="s"
+          projectId="p"
+          reconnectStream={vi.fn()}
+          session={
+            { provider: "claude", model: "claude-opus-5-5" } as SessionMetadata
+          }
+          setSessionModel={vi.fn()}
+          setStatus={vi.fn()}
+          status={{ owner: "none" }}
+        />
+      </I18nProvider>,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "Model and thinking" }));
+    const dialog = within(
+      screen.getByRole("dialog", { name: "Model and thinking" }),
+    );
+    const opus = dialog.getAllByRole("button", { name: "Opus 5.5" });
+    expect(opus).toHaveLength(1);
+    expect(opus[0]?.getAttribute("aria-pressed")).toBe("true");
+    expect(
+      dialog.getByRole("button", { name: "Automatic", pressed: false }),
+    ).toBeTruthy();
+    expect(dialog.queryByRole("button", { name: "default" })).toBeNull();
   });
 });

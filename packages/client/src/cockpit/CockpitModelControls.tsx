@@ -292,8 +292,31 @@ export function CockpitModelControls({
   const defaultLabel = t("processInfoDefaultModel");
   const fallbackFamily =
     providerInfo?.displayName ?? t("cockpitModelFamilyOther");
+  // A session started on "claude-opus-5-5" while the catalog lists the
+  // alias "opus" (resolving to it): show the alias once, checked, instead of
+  // a second "Opus 5.5" row for the unlisted id.
+  const listedModels = processModels ?? providerInfo?.models ?? [];
+  const selectedId = effective?.model ?? null;
+  const selectedAlias =
+    selectedId && !listedModels.some((model) => model.id === selectedId)
+      ? // "default" also resolves to a concrete model, but choosing it means
+        // "whatever the account recommends", not this model.
+        listedModels.find(
+          (model) =>
+            model.id !== "default" && model.resolvedModel === selectedId,
+        )
+      : undefined;
+  const isChecked = (model: ModelInfo) =>
+    selectedId === model.id || selectedAlias?.id === model.id;
+  const modelLabel = (model: ModelInfo) =>
+    model.id === "default"
+      ? t("cockpitModelAuto")
+      : model.name && model.name !== model.id
+        ? model.name
+        : cockpitModelName(model.id);
   const groups = new Map<string, ModelInfo[]>();
   for (const model of pickerVisible ? models : []) {
+    if (selectedAlias && model.id === selectedId) continue;
     const family = modelFamily(model, fallbackFamily);
     const group = groups.get(family);
     if (group) group.push(model);
@@ -402,14 +425,11 @@ export function CockpitModelControls({
                     {family}
                   </h3>
                   {group.map((model) => {
-                    const label =
-                      model.name &&
-                      model.name.toLowerCase() !== model.id.toLowerCase()
-                        ? model.name
-                        : cockpitModelName(model.id);
+                    const label = modelLabel(model);
+                    const checked = isChecked(model);
                     return (
                       <Button
-                        aria-pressed={effective.model === model.id}
+                        aria-pressed={checked}
                         className={styles.modelRow}
                         disabled={applying}
                         key={model.id}
@@ -424,9 +444,7 @@ export function CockpitModelControls({
                         variant="ghost"
                       >
                         <span className={styles.check}>
-                          {effective.model === model.id && (
-                            <PcIcon name="check" />
-                          )}
+                          {checked && <PcIcon name="check" />}
                         </span>
                         <span className={styles.modelName}>{label}</span>
                       </Button>

@@ -237,7 +237,7 @@ export function CockpitSearchPanel({
           leading={<PcIcon name="search" />}
           onChange={(event) => editQuery(event.currentTarget.value)}
           onKeyDown={handleInputKeyDown}
-          placeholder={t("cockpitGlobalSearchPlaceholder")}
+          placeholder={t("cockpitSearchPlaceholder")}
           ref={inputRef}
           touchTarget="large"
           trailing={
