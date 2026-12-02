@@ -55,7 +55,6 @@
   border-radius: var(--radius-cockpit-pill);
   color: var(--cockpit-muted);
   background: var(--cockpit-hover);
-  font-family: var(--font-mono);
   font-size: var(--font-size-caption);
 }
 

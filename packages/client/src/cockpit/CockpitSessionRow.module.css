@@ -41,7 +41,7 @@
 .title {
   overflow: hidden;
   grid-area: title;
-  font-size: var(--font-size-lg);
+  font-size: var(--font-size-cockpit-sm);
   font-weight: var(--cockpit-weight-medium);
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -55,7 +55,7 @@
   gap: 0.2rem;
   overflow: hidden;
   color: var(--cockpit-faint);
-  font-size: var(--font-size-caption);
+  font-size: var(--font-size-cockpit-xs);
   font-variant-numeric: tabular-nums;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -95,7 +95,7 @@
   color: var(--cockpit-faint);
 }
 
-/* Phones: larger touch rows and type. */
+/* Keep the larger touch target on phones. */
 @media (width <= 700px) {
   .row,
   .row[data-with-project="true"] {
@@ -103,15 +103,6 @@
     padding: 0.45rem 0.5rem;
     row-gap: 0.1rem;
     user-select: none;
-  }
-
-  .title {
-    font-size: var(--font-size-xl);
-  }
-
-  .time,
-  .project {
-    font-size: var(--font-size-base);
   }
 }
 

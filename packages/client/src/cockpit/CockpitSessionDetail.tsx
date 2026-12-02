@@ -40,6 +40,7 @@ import contentStyles from "./CockpitSessionContent.module.css";
 import styles from "./CockpitSessionDetail.module.css";
 import entryStyles from "./CockpitTranscriptEntry.module.css";
 import { CockpitToolCall } from "./CockpitToolCall";
+import { CockpitWorkingStatus } from "./CockpitWorkingStatus";
 import { createCockpitNavigation } from "./core/navigation";
 import { countEntriesBeforeCockpitScrollAnchor } from "./core/scrollAnchor";
 import {
@@ -48,6 +49,7 @@ import {
   type CockpitOutgoingEntry,
   type CockpitSessionState,
 } from "./core/sessionDetail";
+import { cockpitSessionTitle } from "./core/sessionTitle";
 import type { CockpitShellState } from "./core/shellState";
 import { cockpitContextUsage } from "./core/contextUsage";
 import { cockpitLedToneForState } from "./core/statusLed";
@@ -740,7 +742,6 @@ export function CockpitSessionDetail({
     visibleEntries,
   ]);
 
-  const showWorking = state === "active" || state === "external";
   const outgoingCount = detail.outgoing.length;
   const workingElsewhere = state === "external";
   useEffect(() => {
@@ -748,19 +749,13 @@ export function CockpitSessionDetail({
     onWorkingElsewhereChange(sessionId, workingElsewhere);
     return () => onWorkingElsewhereChange(sessionId, false);
   }, [onWorkingElsewhereChange, sessionId, workingElsewhere]);
-  // The working line and queued prompts are not transcript entries, so the
-  // follow effect above does not see them appear; keep a reader at the end
-  // looking at them.
+  // Queued prompts can appear without a new transcript entry.
   useLayoutEffect(() => {
     const container = scrollRef.current;
-    if (
-      (showWorking || outgoingCount > 0) &&
-      container &&
-      followingRef.current
-    ) {
+    if (outgoingCount > 0 && container && followingRef.current) {
       container.scrollTop = container.scrollHeight;
     }
-  }, [outgoingCount, showWorking]);
+  }, [outgoingCount]);
 
   // The phone shell measures its visible height after the first paint, so
   // the transcript can shrink after it was scrolled to the end; a reader who
@@ -853,19 +848,16 @@ export function CockpitSessionDetail({
   ]);
 
   const title =
-    detail.session?.customTitle?.trim() ||
-    detail.session?.title?.trim() ||
-    detail.session?.initialPrompt?.trim() ||
-    t("cockpitSessionTitleFallback");
+    cockpitSessionTitle(detail.session) || t("cockpitSessionTitleFallback");
   const projectName =
     detail.session?.projectName?.trim() ||
     projectLabelFromId(projectId) ||
     t("cockpitUnknownProject");
   const classicHref = navigation.classicSession(projectId, sessionId);
-  const rawContextUsage = detail.session?.contextUsage;
-  const contextUsage = cockpitContextUsage(rawContextUsage, locale);
-  const contextPercent =
-    (rawContextUsage?.percentage ?? 0) >= 70 ? contextUsage?.percent : null;
+  const contextUsage = cockpitContextUsage(
+    detail.session?.contextUsage,
+    locale,
+  );
   const contextDescription = contextUsage
     ? contextUsage.percent === null
       ? t("cockpitSessionContextTokensTitle", { used: contextUsage.used })
@@ -874,7 +866,7 @@ export function CockpitSessionDetail({
           used: contextUsage.used,
           window: contextUsage.window,
         })
-    : undefined;
+    : t("cockpitSessionContextUnavailable");
 
   return (
     <article
@@ -911,25 +903,32 @@ export function CockpitSessionDetail({
               tone={cockpitLedToneForState(state)}
             />
           </span>
-          <span className={styles.projectName}>{projectName}</span>
-          <h2 className={styles.title} id="cockpit-session-title" title={title}>
-            {title}
-          </h2>
+          <div className={styles.titleStack}>
+            <span className={styles.projectName} title={projectName}>
+              {projectName}
+            </span>
+            <h2
+              className={styles.title}
+              id="cockpit-session-title"
+              title={title}
+            >
+              {title}
+            </h2>
+          </div>
         </div>
         <div className={styles.sessionActions}>
           <div className={styles.modelAction}>
             <CockpitModelControls
               actualSessionId={detail.composer.actualSessionId}
-              contextBadge={
-                contextPercent != null && contextDescription
-                  ? {
-                      label: t("cockpitSessionContextUsage", {
-                        percent: contextPercent,
-                      }),
-                      description: contextDescription,
-                    }
-                  : undefined
-              }
+              contextBadge={{
+                label:
+                  contextUsage?.percent != null
+                    ? t("cockpitSessionContextUsage", {
+                        percent: contextUsage.percent,
+                      })
+                    : (contextUsage?.short ?? "—"),
+                description: contextDescription,
+              }}
               projectId={projectId}
               reconnectStream={detail.composer.reconnectStream}
               session={detail.session}
@@ -952,9 +951,6 @@ export function CockpitSessionDetail({
               autoReadAloud={autoReadAloud}
               basePath={basePath}
               classicHref={classicHref}
-              contextDescription={
-                contextPercent == null ? contextDescription : undefined
-              }
               busy={
                 state === "active" ||
                 state === "external" ||
@@ -996,29 +992,9 @@ export function CockpitSessionDetail({
           ref={scrollRef}
         >
           <CockpitTranscriptWindow
-            afterRows={
-              <>
-                {showWorking && (
-                  <p className={styles.workingRow} role="status">
-                    <span aria-hidden="true" className={styles.workingDots}>
-                      <i />
-                      <i />
-                      <i />
-                    </span>
-                    {state === "external"
-                      ? t("cockpitSessionWorkingElsewhere")
-                      : t("cockpitSessionWorking")}
-                  </p>
-                )}
-                {detail.outgoing.map((entry) => (
-                  <OutgoingEntry
-                    entry={entry}
-                    key={entry.key}
-                    locale={locale}
-                  />
-                ))}
-              </>
-            }
+            afterRows={detail.outgoing.map((entry) => (
+              <OutgoingEntry entry={entry} key={entry.key} locale={locale} />
+            ))}
             beforeRows={
               <>
                 {detail.restoredFromSnapshot && detail.loading && (
@@ -1125,6 +1101,13 @@ export function CockpitSessionDetail({
           key={`${interactionKey}:${detail.attention.request.id}`}
           request={detail.attention.request}
           respond={detail.attention.respond}
+        />
+      )}
+
+      {(state === "active" || workingElsewhere) && (
+        <CockpitWorkingStatus
+          entries={transcriptEntries}
+          elsewhere={workingElsewhere}
         />
       )}
 

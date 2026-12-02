@@ -12,6 +12,7 @@
   color: var(--cockpit-text);
   background: var(--cockpit-bg);
   font-family: var(--font-ui);
+  font-size: var(--font-size-cockpit-md);
 }
 
 /* Portals inherit the same palette and geometry as the Cockpit shell. */
@@ -42,10 +43,16 @@ html[data-pc-theme]:has(.root) {
   --cockpit-weight-bold: 700;
   --cockpit-tracking-caps: 0.08em;
   --cockpit-tracking-tight: -0.02em;
-  --font-size-cockpit-title: calc(var(--font-size-2xl) * 1.5);
-  --font-size-cockpit-heading: var(--font-size-2xl);
+  --font-size-xs: var(--pc-fs-xs);
+  --font-size-sm: var(--pc-fs-xs);
+  --font-size-caption: var(--pc-fs-xs);
+  --font-size-base: var(--pc-fs-md);
+  --font-size-lg: var(--pc-fs-md);
+  --font-size-xl: var(--pc-fs-lg);
+  --font-size-2xl: var(--pc-fs-xl);
+  --font-size-cockpit-title: var(--pc-fs-3xl);
+  --font-size-cockpit-heading: var(--pc-fs-xl);
   --font-size-cockpit-chat: var(--pc-fs-lg);
-  --font-size-cockpit-2xs: var(--pc-fs-2xs);
   --font-size-cockpit-xs: var(--pc-fs-xs);
   --font-size-cockpit-sm: var(--pc-fs-sm);
   --font-size-cockpit-md: var(--pc-fs-md);
@@ -173,8 +180,12 @@ html[data-pc-theme="dark"]:has(.root) {
     height: var(--cockpit-viewport-height);
     min-height: 0;
     overflow: hidden;
-    /* iOS zooms text entry below 16 px. */
-    --font-size-sm: var(--font-size-xl);
-    --font-size-cockpit-title: calc(var(--font-size-2xl) * 1.22);
+    --font-size-cockpit-title: var(--pc-fs-2xl);
+  }
+
+  /* iOS zooms text entry below 16 px. */
+  .root :where(input, textarea) {
+    --font-size-base: var(--pc-fs-lg);
+    --font-size-sm: var(--pc-fs-lg);
   }
 }

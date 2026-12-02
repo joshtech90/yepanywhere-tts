@@ -39,7 +39,6 @@ export interface CockpitQuickActionsProps {
   autoReadAloud?: { enabled: boolean; toggle: () => void };
   basePath: string;
   classicHref?: string;
-  contextDescription?: string;
   entries: readonly CockpitTranscriptEntry[];
   port: CockpitComposerSessionPort;
   projectId: string;
@@ -67,7 +66,6 @@ export function CockpitQuickActions({
   basePath,
   busy,
   classicHref,
-  contextDescription,
   entries,
   port,
   projectId,
@@ -196,15 +194,6 @@ export function CockpitQuickActions({
             tooltip={t("cockpitQuickAutoReadHint")}
           >
             {t("cockpitQuickAutoRead")}
-          </MenuItem>
-        )}
-        {contextDescription && (
-          <MenuItem
-            disabled
-            icon={<PcIcon name="bar-chart" />}
-            tooltip={contextDescription}
-          >
-            <span className={styles.menuLabel}>{contextDescription}</span>
           </MenuItem>
         )}
         {classicHref && (

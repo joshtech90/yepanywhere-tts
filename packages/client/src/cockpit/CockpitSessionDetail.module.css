@@ -14,10 +14,7 @@
   height: var(--pc-topbar-h);
   padding-inline: 10px;
   flex: 0 0 auto;
-  grid-template-columns: minmax(0, 1fr) minmax(0, min(40%, 420px)) minmax(
-      0,
-      1fr
-    );
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.65fr) minmax(80px, 1fr);
   align-items: center;
   gap: 8px;
   background: var(--pc-bg);
@@ -41,21 +38,26 @@
   gap: 8px;
 }
 
+.titleStack {
+  display: grid;
+  min-width: 0;
+}
+
 .title,
 .projectName {
   min-width: 0;
   margin: 0;
   overflow: hidden;
-  color: var(--pc-text-soft);
+  color: var(--pc-text);
   font-size: var(--font-size-cockpit-md);
-  font-weight: 500;
+  font-weight: var(--cockpit-weight-medium);
+  line-height: 1.25;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
 .projectName {
-  flex: 0 1 auto;
-  color: var(--pc-text-muted);
+  color: var(--pc-text-soft);
   font-size: var(--font-size-cockpit-xs);
 }
 
@@ -104,51 +106,6 @@
   margin: 0 0 12px;
   color: var(--pc-text-soft);
   font-size: var(--font-size-cockpit-sm);
-}
-
-.workingRow {
-  display: flex;
-  margin: 0.4rem auto 1rem;
-  padding: 0 0.2rem;
-  align-items: center;
-  gap: 0.55rem;
-  color: var(--cockpit-muted);
-  font-size: var(--font-size-xl);
-}
-
-.workingDots {
-  display: inline-flex;
-  gap: 0.22rem;
-}
-
-.workingDots > i {
-  width: 0.36rem;
-  height: 0.36rem;
-  border-radius: var(--radius-cockpit-pill);
-  background: var(--cockpit-working);
-  opacity: 0.35;
-  animation: working-dot 1.2s ease-in-out infinite;
-}
-
-.workingDots > i:nth-child(2) {
-  animation-delay: 0.2s;
-}
-
-.workingDots > i:nth-child(3) {
-  animation-delay: 0.4s;
-}
-
-@keyframes working-dot {
-  40% {
-    opacity: 1;
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .workingDots > i {
-    animation: none;
-    opacity: 0.8;
-  }
 }
 
 .inlineError {
@@ -294,17 +251,6 @@
   }
 }
 
-@media (700px < width <= 1024px) {
-  .sessionHeader {
-    grid-template-columns: minmax(0, 1fr) auto auto;
-  }
-
-  .title,
-  .projectName {
-    display: none;
-  }
-}
-
 @media (width <= 700px) {
   .sessionHeader,
   .sessionHeader[data-scrolled] {
@@ -351,8 +297,8 @@
 
   .title {
     color: var(--pc-text);
-    font-size: var(--font-size-cockpit-chat);
-    font-weight: 600;
+    font-size: var(--font-size-cockpit-md);
+    font-weight: var(--cockpit-weight-strong);
   }
 
   .projectName {

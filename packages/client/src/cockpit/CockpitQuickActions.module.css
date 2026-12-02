@@ -49,14 +49,6 @@
   white-space: nowrap;
 }
 
-.menuLabel {
-  display: block;
-  max-width: min(19rem, calc(100dvw - 5rem));
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
 .dialog {
   width: min(30rem, calc(100dvw - 2rem));
   max-height: calc(100dvh - 2rem);

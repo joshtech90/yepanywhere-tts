@@ -32,7 +32,9 @@
   border-radius: var(--radius-cockpit-inner);
   color: var(--text-primary);
   background: var(--bg-surface);
-  font: 700 var(--font-size-sm) / 1.25 var(--font-mono);
+  font-size: var(--font-size-cockpit-xs);
+  font-weight: var(--cockpit-weight-bold);
+  line-height: 1.25;
   text-align: center;
 }
 

@@ -4,6 +4,7 @@ import type {
   ProviderRuntimeStatusRecord,
   SessionCollectionRecord,
 } from "../../lib/clientSummaryCollections";
+import { cockpitSessionTitle } from "./sessionTitle";
 
 /**
  * A project's visible name. The server names a project after its folder, so
@@ -108,15 +109,6 @@ function sessionActivityAt(
     (latest, candidate) =>
       timestamp(candidate) > timestamp(latest) ? candidate : latest,
     undefined,
-  );
-}
-
-function sessionTitle(session: SessionCollectionRecord): string {
-  return (
-    session.customTitle?.trim() ||
-    session.title?.trim() ||
-    session.initialPrompt?.trim() ||
-    ""
   );
 }
 
@@ -261,7 +253,7 @@ export function createCockpitCatalog({
       key: sessionKey(sourceKey, session.id),
       id: session.id,
       projectId,
-      title: sessionTitle(session),
+      title: cockpitSessionTitle(session),
       provider: session.provider,
       model: session.model,
       lastActivityAt,

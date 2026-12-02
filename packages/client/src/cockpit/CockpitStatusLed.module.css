@@ -8,10 +8,18 @@
 }
 
 .led[data-tone="working"] {
-  background: var(--cockpit-working);
-  box-shadow: 0 0 0 3px
-    color-mix(in srgb, var(--cockpit-working) 22%, transparent);
+  background: var(--working-dot, var(--cockpit-working));
+  box-shadow: var(
+    --working-halo,
+    0 0 0 3px color-mix(in srgb, var(--cockpit-working) 22%, transparent)
+  );
   animation: breathe 2.4s ease-in-out infinite;
+}
+
+[data-theme="light"] .led[data-tone="working"] {
+  --working-dot: #008e3f;
+  --working-halo: 0 0 0 3px #0f9f4b39, 0 0 6px 1px #0f9f4b52;
+  --working-pulse: 0 0 0 4px #0f9f4b29, 0 0 8px 2px #0f9f4b46;
 }
 
 .led[data-tone="waiting"] {
@@ -30,14 +38,16 @@
 }
 
 .led.quiet {
-  box-shadow: none;
+  box-shadow: var(--working-halo, none);
   animation: none;
 }
 
 @keyframes breathe {
   50% {
-    box-shadow: 0 0 0 5px
-      color-mix(in srgb, var(--cockpit-working) 10%, transparent);
+    box-shadow: var(
+      --working-pulse,
+      0 0 0 5px color-mix(in srgb, var(--cockpit-working) 10%, transparent)
+    );
   }
 }
 

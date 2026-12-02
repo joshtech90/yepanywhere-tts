@@ -17,15 +17,20 @@ export function cockpitContextUsage(
   usage: ContextUsage | undefined,
   locale: string,
 ): CockpitContextUsageView | null {
-  if (!usage || !Number.isFinite(usage.inputTokens) || usage.inputTokens <= 0) {
+  if (!usage || !Number.isFinite(usage.inputTokens) || usage.inputTokens < 0) {
     return null;
   }
   const windowKnown =
     typeof usage.contextWindow === "number" &&
+    usage.contextWindow > 0 &&
     usage.contextWindow >= usage.inputTokens;
+  if (!windowKnown && usage.inputTokens === 0) return null;
   const percent =
-    windowKnown && Number.isFinite(usage.percentage)
-      ? Math.min(100, Math.round(usage.percentage))
+    windowKnown &&
+    Number.isFinite(usage.percentage) &&
+    usage.percentage >= 0 &&
+    usage.percentage <= 100
+      ? Math.round(usage.percentage)
       : null;
   return {
     percent,

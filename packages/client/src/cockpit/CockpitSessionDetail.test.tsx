@@ -17,6 +17,7 @@ import { buildSessionDetailRenderItems } from "../lib/sessionDetail/renderItems"
 import { CockpitDrawerOpenerProvider } from "./CockpitMobileDrawer";
 import { CockpitSessionDetail } from "./CockpitSessionDetail";
 import { createCockpitTranscriptEntries } from "./core/sessionDetail";
+import { createCockpitToolDisplay } from "./core/toolDisplay";
 import type { CockpitSessionDetailData } from "./useCockpitSessionDetail";
 
 const detailMocks = vi.hoisted(() => ({
@@ -308,30 +309,35 @@ describe("Cockpit session detail", () => {
   );
 
   it.each([
-    { percentage: 69.9, inputTokens: 69_900, badge: false },
-    { percentage: 70, inputTokens: 70_000, badge: true },
-    { percentage: 120, inputTokens: 120_000, badge: false },
-  ])(
-    "moves context usage between menu and model at the threshold ($percentage%)",
-    ({ percentage, inputTokens, badge }) => {
-      const data = detailData();
-      if (!data.session) throw new Error("Missing session fixture");
-      detailMocks.data = {
-        ...data,
-        session: {
-          ...data.session,
-          contextUsage: { inputTokens, contextWindow: 100_000, percentage },
-        },
-      };
-      renderDetail();
-      const model = screen.getByRole("button", { name: "Model and thinking" });
-      expect(within(model).queryByText(/^\d+%$/) !== null).toBe(badge);
-      fireEvent.click(screen.getByRole("button", { name: "More actions" }));
-      expect(
-        screen.queryByRole("menuitem", { name: /^Context/ }) !== null,
-      ).toBe(!badge);
+    {
+      usage: { percentage: 8, inputTokens: 8_000, contextWindow: 100_000 },
+      badge: "8%",
     },
-  );
+    {
+      usage: { percentage: 0, inputTokens: 0, contextWindow: 100_000 },
+      badge: "0%",
+    },
+    {
+      usage: { percentage: 120, inputTokens: 120_000, contextWindow: 100_000 },
+      badge: "120k",
+    },
+    { usage: undefined, badge: "—" },
+  ])("keeps context usage next to the model ($badge)", ({ usage, badge }) => {
+    const data = detailData();
+    if (!data.session) throw new Error("Missing session fixture");
+    detailMocks.data = {
+      ...data,
+      session: {
+        ...data.session,
+        contextUsage: usage,
+      },
+    };
+    renderDetail();
+    const model = screen.getByRole("button", { name: "Model and thinking" });
+    expect(within(model).getByText(badge)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "More actions" }));
+    expect(screen.queryByRole("menuitem", { name: /^Context/ })).toBeNull();
+  });
 
   it("keeps opened live thinking open when the answer starts streaming", () => {
     const thinkingOnly = {
@@ -405,7 +411,7 @@ describe("Cockpit session detail", () => {
     expect(screen.queryByText("No conversation yet")).toBeNull();
   });
 
-  it("shows work in another program in the header and at the transcript end", () => {
+  it("shows work in another program in the header and beside the composer", () => {
     detailMocks.data = detailData({
       status: { owner: "external" },
       workingElsewhere: true,
@@ -416,11 +422,11 @@ describe("Cockpit session detail", () => {
       screen.getByRole("img", { name: "Working in another program" }),
     ).toBeTruthy();
     expect(screen.getByRole("status").textContent).toContain(
-      "Working in another program…",
+      "Working elsewhere",
     );
   });
 
-  it("keeps queued prompts visible and faded after the working line", () => {
+  it("keeps queued prompts in the transcript and shows the working status outside it", () => {
     detailMocks.data = detailData({
       processState: "in-turn",
       outgoing: [
@@ -468,12 +474,68 @@ describe("Cockpit session detail", () => {
     expect(rows[1]?.textContent).toContain("Queued, #2");
     expect(rows[1]?.textContent).toContain("notes.txt");
     const working = screen.getByRole("status");
-    expect(working.textContent).toContain("Working…");
-    expect(
-      working.compareDocumentPosition(rows[0] as Node) &
-        Node.DOCUMENT_POSITION_FOLLOWING,
-    ).toBeTruthy();
+    expect(working.textContent).toContain("Preparing a response");
+    const transcript = screen.getByRole("region", {
+      name: "Session conversation",
+    });
+    expect(transcript.contains(working)).toBe(false);
+    expect(rows.every((row) => transcript.contains(row))).toBe(true);
   });
+
+  it("identifies the running tool in the current turn", () => {
+    detailMocks.data = detailData({
+      processState: "in-turn",
+      entries: [
+        ...detailData().entries,
+        {
+          kind: "tool",
+          key: "running",
+          tool: createCockpitToolDisplay({
+            type: "tool_call",
+            id: "running",
+            toolName: "Bash",
+            toolInput: { command: "pnpm typecheck" },
+            sourceMessages: [],
+            status: "pending",
+          }),
+        },
+      ],
+    });
+    renderDetail();
+    const status = screen.getByRole("status");
+    expect(within(status).getByText("Bash · pnpm typecheck")).toBeTruthy();
+  });
+
+  it.each([
+    {
+      title: "Check the header User uploaded files: - [private.png](...",
+      customTitle: undefined,
+    },
+    {
+      title: "Check the header\n\nUser uploaded files:\n- [private.png](...",
+      customTitle: undefined,
+    },
+    {
+      title: "Check the header User uploaded files: - [private.png](...",
+      customTitle: "Header review",
+    },
+  ])(
+    "removes the upload footer from inferred titles ($customTitle)",
+    ({ title, customTitle }) => {
+      const data = detailData();
+      if (!data.session) throw new Error("Missing session fixture");
+      detailMocks.data = {
+        ...data,
+        session: { ...data.session, title, customTitle },
+      };
+      renderDetail();
+      expect(
+        screen.getByRole("heading", {
+          name: customTitle ?? "Check the header",
+        }),
+      ).toBeTruthy();
+    },
+  );
 
   it("keeps a following reader at the end when the transcript resizes", () => {
     const callbacks: Array<() => void> = [];

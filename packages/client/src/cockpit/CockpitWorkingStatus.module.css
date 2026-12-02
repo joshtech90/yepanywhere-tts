@@ -1,0 +1,41 @@
+.row {
+  display: flex;
+  width: min(calc(100% - 2 * var(--cockpit-gutter)), var(--pc-column));
+  min-height: 34px;
+  margin: 0 auto 6px;
+  padding: 4px 12px;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+  border: 1px solid var(--pc-border);
+  border-radius: var(--radius-cockpit-control);
+  color: var(--pc-text);
+  background: var(--pc-surface);
+  font-size: var(--font-size-cockpit-sm);
+}
+
+.row strong {
+  flex: none;
+  font-weight: var(--cockpit-weight-strong);
+}
+
+.step {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--pc-text-soft);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+@media (width <= 700px) {
+  .row {
+    display: grid;
+    width: calc(100% - 24px);
+    grid-template-columns: auto minmax(0, 1fr);
+    gap: 0 8px;
+  }
+
+  .step {
+    grid-column: 2;
+  }
+}

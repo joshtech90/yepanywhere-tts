@@ -904,17 +904,14 @@ zugaenglicher Name und Tooltip erhalten.
   bereit. Der Chattext verwendet 16 px und Zeilenhoehe 1.65. Farben und
   Schatten stammen aus den jeweiligen PocketClot-Tokens, der Hintergrund
   ist einfarbig.
-- **Zwei Ueberschriftsstufen.** Seitentitel (Neue Sitzung, Listen, Suche,
-  Zustandsseiten, Handy-Seitenleiste) nutzen `--font-size-cockpit-title`
-  (Desktop 27 px, Handy 22 px), Abschnitts- und Dialogtitel
-  `--font-size-cockpit-heading` (18 px). Ueberschriften im Markdown bleiben
-  relativ zum Text.
-- **Sitzungszeilen (02.12.2026).** Am Handy (bis 700 px) hat jede Sitzung zwei
-  Zeilen: oben der Titel, darunter „Zeit · Projekt“ (mit Anbieter-Logo);
-  so gilt es in Listen und in der Handy-Seitenleiste. Am Desktop bleibt eine
-  Zeile, die Zeitspalte ist so breit wie ihr Inhalt, nur der Projektname darf
-  gekuerzt werden. Die Uhrzeit wird nie abgeschnitten. Projektzeilen zeigen
-  „Zeit · Anzahl“.
+- **Schrift.** Die Oberflaeche verwendet die gemeinsame UI-Schrift und
+  PocketClot-Groessen. Zusatzinfos und Sitzungszeilen verwenden 12 bzw.
+  13 px, Bedienelemente und Kopfzeilentitel 14 px, Chattext 16 px,
+  Abschnittstitel 18 px, Seitentitel 28 px am Desktop und 20 px am Handy.
+  Echte Code- und Terminalausgaben behalten ihre Schrift mit fester Breite.
+- **Sitzungszeilen.** Am Desktop und am Handy steht der Titel oben und
+  „Zeit · Projekt“ (mit Anbieter-Logo) darunter. Die Uhrzeit wird nie
+  abgeschnitten. Projektzeilen zeigen „Zeit · Anzahl“.
 - **Neue Sitzung: Nachricht zuerst (02.12.2026).** Unter dem Titel steht
   das Nachrichtenfeld mit „…“ und der Werkzeugzeile mit Anhaengen,
   Diktieren und Start-Pfeil. Die Werkzeugzeile bleibt bei offener
@@ -940,11 +937,14 @@ zugaenglicher Name und Tooltip erhalten.
   den Einstieg unten links. Der abgedeckte Arbeitsbereich ist dabei inaktiv.
   Die Sitzungskopfzeile und die Projekte behalten ihren projektspezifischen
   Einstieg. N folgt in der offenen Sitzung demselben Projekt.
-- **Fussmenue und Kontextmenues.** Einstellungen, Darstellung, Tasten und
-  Ausgeblendet stehen im gemeinsamen Fussmenue. Darstellung bietet das
-  Segment System/Hell/Dunkel und die gespeicherten Farbschemata fuer beide
-  Modi. Aktionsmenues zeigen eine Zeile je Aktion mit Symbol. Ausfuehrlichere
-  Hinweise stehen im Tooltip, gefaehrliche Aktionen sind rot.
+- **Cockpit-Einstellungen.** Das Zahnrad am Fuss der Desktop-Seitenleiste
+  und des Handy-Menues oeffnet die Cockpit-Einstellungsseite. Dort liegen
+  System/Hell/Dunkel, die getrennten Farbschemata, Tasten, Ausgeblendet und
+  der Einstieg zu den bisherigen Einstellungen. Der
+  [Navigationsvertrag](../../topics/cockpit-navigation.md#cockpit-einstellungen)
+  beschreibt den Rueckweg. Aktionsmenues zeigen eine Zeile je Aktion mit
+  Symbol. Ausfuehrlichere Hinweise stehen im Tooltip, gefaehrliche Aktionen
+  sind rot.
 - **Verbindung als Punkt.** Verbunden ist ein kleiner gruener Punkt ohne Text
   (Name als Tooltip und fuer Screenreader). Erst „Verbinde…“, „Offline“ oder
   ein Fehler zeigen den Text als Pille; am Handy erscheint sie nur bei
@@ -953,21 +953,29 @@ zugaenglicher Name und Tooltip erhalten.
   fuer Modell, Neue Sitzung und Mehr ueber dem Verlauf. Der Titel bleibt
   einzeilig, mit dem Zustandspunkt davor. Am Desktop steht der Modellknopf
   links in der 52-px-Zeile, Neue Sitzung und Mehr rechts. Die Trennlinie
-  erscheint beim Scrollen. Der gedaempfte Titel mit Projektname steht
-  mittig und blendet im Desktoplayout bis einschliesslich 1024 px aus.
-  Die bisherige Ansicht liegt im Drei-Punkte-Menue.
-- **Modell und Kontext.** Am Desktop zeigt der Modellknopf „Opus 5.5 · Hoch“
-  und oeffnet darunter ein 340-px-Popover. Am Handy oeffnet der
-  PocketClot-Tacho ein Blatt von unten. Der aktuelle Stand steht unter dem
-  Titel. Waehle ein Modell aus den Gruppen Claude, Gemini, GPT oder der
-  Anbietergruppe fuer weitere Modelle. Ein Haken markiert die Auswahl,
-  die Modellkennung steht im Tooltip. Unterstuetzte Denkstufen stehen als
-  Aufwand-Chips darunter. Die Sitzung uebernimmt die Wahl per „Uebernehmen“.
-  Ab 70 Prozent Kontextnutzung steht eine Prozentmarke am Modellknopf.
-  Darunter und bei unbekannter Fenstergroesse stehen die verfuegbaren Zahlen
-  im Drei-Punkte-Menue. `cockpitModelName` in
+  erscheint beim Scrollen. Der Projektname steht am Desktop ueber dem
+  Sitzungstitel. Automatisch erzeugte Titel beginnen mit dem eigenen
+  Nachrichtentext und lassen den Anhangsblock aus. Eigene Titel bleiben
+  erhalten. Die bisherige Ansicht liegt im Drei-Punkte-Menue.
+- **Modell und Kontext.** Am Desktop zeigt der Modellknopf Name und Denkstufe
+  und oeffnet ein 340-px-Popover. Am Handy oeffnet der PocketClot-Tacho ein
+  Blatt von unten. Beide zeigen am Modellknopf den Kontextprozentsatz bei
+  bekanntem Fenster, ersatzweise die Tokenzahl oder einen Strich. Die
+  Beschreibung nennt die verfuegbaren Werte. Waehle ein Modell aus den
+  Gruppen Claude, Gemini, GPT oder der Anbietergruppe fuer weitere Modelle.
+  Ein Haken markiert die Auswahl, die Modellkennung steht im Tooltip.
+  Unterstuetzte Denkstufen stehen als Aufwand-Chips darunter. Die Sitzung
+  uebernimmt die Wahl per „Uebernehmen“. `cockpitModelName` in
   `core/modelLabel.ts` formatiert Claude- und GPT-Kennungen auch in „Neue
   Sitzung“. Unbekannte Kennungen bleiben erhalten.
+- **Arbeitsanzeige.** Aktive Sitzungen zeigen ueber dem Eingabefeld einen
+  Zustand mit gruener Anzeige und dem erkennbaren Schritt des aktuellen
+  Turns. Bei laufendem Werkzeug steht dessen Kurzinfo, bei Live-Text
+  „Schreibt die Antwort“, bei laufendem Denken „Denkt nach“, sonst
+  „Bereitet die Antwort vor“. Externe Aktivitaet wird gekennzeichnet.
+  Der Zustand ist auch beim Scrollen im Verlauf sichtbar. Der helle Modus
+  macht arbeitende Sitzungen in der Liste durch einen kraeftigen, flachen
+  gruenen Punkt mit Halo erkennbar.
 - **Projektname.** Ein Projekt ohne Namen (der Server benennt nach dem
   Ordner, der Wurzelordner „/“ hat keinen) zeigt seinen Pfad
   (`cockpitProjectName` in `core/catalog.ts`), in Listen, Seitenleiste,
