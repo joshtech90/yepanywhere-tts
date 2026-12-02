@@ -183,3 +183,18 @@ Pakete:
 - **P3 Menues, Blaetter, Navigation:** Menues einzeilig mit Symbol,
   Modellwahl als Blatt (Handy) bzw. Popover (Desktop), Handy-Navigation ueber
   das Seitenmenue mit schwebendem „Neue Sitzung“ wie PocketClot.
+
+**Stand 02.12.2026 ~13:00:** P1 bis P3 gebaut (Sol), von Opus gelesen und
+nachgebessert, eingespielt und gepusht. Nachbesserungen: `data-theme` am
+Cockpit wiederhergestellt (sonst folgten Code-, Diff- und Anbieterfarben der
+klassischen Ansicht), Fokus nach „Frühere Eingaben“ ins Textfeld, deutsche
+Texte der neuen Navigation, Sitzungszeilen ueberall zweizeilig (die schmale
+Desktop-Seitenleiste kuerzte Titel auf ein Wort), generierte PocketClot-CSS
+aus der Biome-Formatierung genommen. Client-Cockpit-Tests (440), Typecheck,
+Lint, Format, controls, i18n, css und `design:pocketclot:check` gruen.
+Tipptest (Playwright, Zeichen fuer Zeichen, Desktop und Handy-Ansicht,
+Sitzung und Neue Sitzung): alle Zeichen, Fokus bleibt, Median 7 bis 14 ms,
+Ausreisser bis ~110 ms im Vite-Entwicklungsserver. Aufnahmen unter
+`.artifacts/ui-testing/2026-12-02-pc-p1|p2|p3/`. Offen: Pruefung am echten
+Handy (vivo war gesperrt), danach Ausrollen auf Mac und aihub und Meldung in
+der Telegram-Gruppe.
