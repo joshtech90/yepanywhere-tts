@@ -313,12 +313,19 @@ export function CockpitShell({
       shortLabel: t("sidebarProjects"),
       icon: <ProjectsIcon />,
     },
-    {
-      href: navigation.newSession,
-      label: t("sidebarNewSession"),
-      shortLabel: t("cockpitNavShortNew"),
-      icon: <NewSessionIcon />,
-    },
+    // Desktop starts sessions from the top of the sidebar only; phones
+    // keep it in the bottom bar and the drawer (one place per layout,
+    // Joscha 02.12.2026).
+    ...(mobileLayout
+      ? [
+          {
+            href: navigation.newSession,
+            label: t("sidebarNewSession"),
+            shortLabel: t("cockpitNavShortNew"),
+            icon: <NewSessionIcon />,
+          },
+        ]
+      : []),
     {
       href: navigation.settings,
       // Only the new-tab variant announces a new tab.
@@ -408,9 +415,10 @@ export function CockpitShell({
       >
         {!mobileLayout && (
           // The two ways out of the list sit above its search (Joscha
-          // 30.09.2026); "New Session" stays in the navigation below too.
+          // 30.09.2026); on the desktop this is the only "New Session".
           <div className={styles.sidebarTop}>
             <Link
+              aria-keyshortcuts="N"
               aria-label={t("sidebarNewSession")}
               className={styles.primaryAction}
               onClick={navigateFromSearch}
@@ -614,24 +622,20 @@ export function CockpitShell({
         <header className={styles.header} hidden={hasDetail || searchOpen}>
           <h1 id="cockpit-title">Cockpit</h1>
           <div className={styles.headerActions}>
+            {/* Connected is a quiet dot; only a disturbance shows words. */}
             <span
+              aria-label={stateCopy.status}
               className={statusStyles.connectionStatus}
               data-state={shellState.kind}
+              role="status"
+              title={stateCopy.status}
             >
               <span aria-hidden="true" />
-              {stateCopy.status}
+              {shellState.kind !== "empty" && stateCopy.status}
             </span>
             {peer && mobileLayout && (
               <CockpitHostSwitch peer={peer} variant="compact" />
             )}
-            <Link
-              aria-label={t("cockpitHiddenNav")}
-              className={styles.mobileHiddenLink}
-              title={t("cockpitHiddenNav")}
-              to={navigation.hidden}
-            >
-              <HiddenIcon />
-            </Link>
             <details className={styles.mobileAppearance}>
               <summary
                 className={styles.mobileAppearanceTrigger}
@@ -648,18 +652,6 @@ export function CockpitShell({
                 />
               </div>
             </details>
-            <Link
-              aria-keyshortcuts="N"
-              aria-label={t("sidebarNewSession")}
-              className={styles.primaryAction}
-              to={navigation.newSession}
-            >
-              <NewSessionIcon />
-              <span className={styles.labelLong}>{t("sidebarNewSession")}</span>
-              <span aria-hidden="true" className={styles.labelShort}>
-                {t("cockpitNavShortNew")}
-              </span>
-            </Link>
           </div>
         </header>
 

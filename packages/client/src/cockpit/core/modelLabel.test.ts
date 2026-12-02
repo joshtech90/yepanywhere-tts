@@ -1,17 +1,18 @@
 import { describe, expect, it } from "vitest";
-import { shortCockpitModelLabel } from "./modelLabel";
+import { cockpitModelName } from "./modelLabel";
 
-describe("shortCockpitModelLabel", () => {
-  it("drops the Claude prefix and a release date", () => {
-    expect(shortCockpitModelLabel("claude-opus-5-5")).toBe("opus-5-5");
-    expect(shortCockpitModelLabel("claude-haiku-4-5-20251001")).toBe(
-      "haiku-4-5",
-    );
+describe("cockpitModelName", () => {
+  it("names Claude models by family and version", () => {
+    expect(cockpitModelName("claude-opus-5-5")).toBe("Opus 5.5");
+    expect(cockpitModelName("claude-haiku-4-5-20251001")).toBe("Haiku 4.5");
+    expect(cockpitModelName("claude-fable-5-2[1m]")).toBe("Fable 5.2");
+    expect(cockpitModelName("opus")).toBe("Opus");
   });
 
-  it("keeps other names and never returns an empty label", () => {
-    expect(shortCockpitModelLabel("gpt-5.6-sol")).toBe("gpt-5.6-sol");
-    expect(shortCockpitModelLabel("claude-")).toBe("claude-");
-    expect(shortCockpitModelLabel("Standard")).toBe("Standard");
+  it("names GPT models and keeps unknown ids", () => {
+    expect(cockpitModelName("gpt-5.6-sol")).toBe("GPT-5.6 Sol");
+    expect(cockpitModelName("gpt-6-luna")).toBe("GPT-6 Luna");
+    expect(cockpitModelName("Standard")).toBe("Standard");
+    expect(cockpitModelName("claude-")).toBe("claude-");
   });
 });

@@ -17,7 +17,9 @@ import { useProviders } from "../hooks/useProviders";
 import { useServerSettings } from "../hooks/useServerSettings";
 import { useI18n } from "../i18n";
 import {
+  getEffortLevelLabel,
   getEffortLevelOptions,
+  isEffortLevel,
   getThinkingModeOptions,
   resolveSupportedEffortLevel,
   resolveSupportedThinkingMode,
@@ -30,7 +32,7 @@ import {
 import { toThinkingOption } from "../lib/newSessionOptions";
 import type { SessionMetadata, SessionStatus } from "../types";
 import styles from "./CockpitModelControls.module.css";
-import { shortCockpitModelLabel } from "./core/modelLabel";
+import { cockpitModelName } from "./core/modelLabel";
 import { CockpitModelField, CockpitThinkingField } from "./CockpitRunSettings";
 
 export interface CockpitModelControlsProps {
@@ -82,6 +84,13 @@ export function CockpitModelControls({
     [providers, session?.provider],
   );
   const effort = session?.effectiveModelSettings?.effort;
+  const modelName = session?.model
+    ? cockpitModelName(session.model)
+    : t("processInfoDefaultModel");
+  const effortLabel =
+    effort && isEffortLevel(effort)
+      ? getEffortLevelLabel(effort, session?.provider, t).toLocaleLowerCase()
+      : effort;
   const guard = useLongContextEffortGuard({
     provider: session?.provider,
     providerInfo,
@@ -265,14 +274,10 @@ export function CockpitModelControls({
         ref={triggerRef}
         type="button"
       >
-        <span>{providerInfo?.displayName ?? session?.provider ?? ""}</span>
-        <strong>{session?.model ?? t("processInfoDefaultModel")}</strong>
-        <b className={styles.shortModel}>
-          {shortCockpitModelLabel(
-            session?.model ?? t("processInfoDefaultModel"),
-          )}
-        </b>
-        {effort && <em>{effort}</em>}
+        {/* "Opus 5.5 · hoch": the model as people say it and the thinking
+            effort, on every screen width (Joscha 02.12.2026). */}
+        <strong>{modelName}</strong>
+        {effortLabel && <span>· {effortLabel}</span>}
       </Button>
 
       <Popover

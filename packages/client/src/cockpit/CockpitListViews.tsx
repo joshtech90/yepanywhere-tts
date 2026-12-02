@@ -151,16 +151,29 @@ export function CockpitSessionsView({
             onChange={setFilter}
             value={filter}
           />
-          <Link
-            className={styles.primaryAction}
-            to={
-              projectId
-                ? navigation.newSessionIn(projectId)
-                : navigation.newSession
-            }
-          >
-            {t("sidebarNewSession")}
-          </Link>
+          {/* "New Session" already sits in the sidebar or bottom bar; a
+              project list keeps its own "new session here". Phones reach
+              hidden sessions from here, their list header has no room. */}
+          {projectId ? (
+            <Link
+              className={styles.primaryAction}
+              to={navigation.newSessionIn(projectId)}
+            >
+              {t("sidebarNewSession")}
+            </Link>
+          ) : (
+            <Link
+              aria-label={t("cockpitHiddenNav")}
+              className={`${styles.iconAction} ${styles.phoneOnly}`}
+              title={t("cockpitHiddenNav")}
+              to={navigation.hidden}
+            >
+              <svg viewBox="0 0 24 24" aria-hidden="true">
+                <path d="M3.5 12s3-6 8.5-6c1.6 0 3 .5 4.2 1.2M20.5 12s-3 6-8.5 6c-1.6 0-3-.5-4.2-1.2" />
+                <path d="M9.9 9.9a3 3 0 0 0 4.2 4.2M4 4l16 16" />
+              </svg>
+            </Link>
+          )}
         </div>
       </header>
 

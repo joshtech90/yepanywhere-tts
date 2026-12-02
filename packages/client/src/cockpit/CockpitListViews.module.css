@@ -232,12 +232,20 @@
 .crumb:focus-visible,
 .primaryAction:focus-visible,
 .projectLink:focus-visible,
+.phoneOnly {
+  display: none;
+}
+
 .iconAction:focus-visible {
   outline: 3px solid var(--cockpit-accent-ring);
   outline-offset: 2px;
 }
 
 @media (width <= 700px) {
+  .phoneOnly {
+    display: grid;
+  }
+
   .root {
     padding: 0.9rem 0.78rem 1.5rem;
   }

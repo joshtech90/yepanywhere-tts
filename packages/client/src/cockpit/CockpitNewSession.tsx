@@ -64,7 +64,7 @@ import {
   CockpitProviderLogo,
   cockpitProviderBrand,
 } from "./CockpitProviderLogo";
-import { shortCockpitModelLabel } from "./core/modelLabel";
+import { cockpitModelName } from "./core/modelLabel";
 import { createCockpitNavigation } from "./core/navigation";
 import {
   isFinalCreationRefusal,
@@ -439,7 +439,7 @@ export function CockpitNewSession({
     chosenModel === null
       ? t("processInfoDefaultModel")
       : choices?.models.find((model) => model.id === chosenModel)?.name ||
-        shortCockpitModelLabel(chosenModel);
+        cockpitModelName(chosenModel);
   const customFolder = projectChoice === OTHER_FOLDER;
   const folderPath = normalizeProjectPath(folder);
   const chosenProject = customFolder

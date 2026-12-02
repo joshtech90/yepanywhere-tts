@@ -1,4 +1,6 @@
-/* The connection pill in the Cockpit header: a state dot and its label. */
+/* The connection state in the Cockpit header. Connected is a small quiet
+   dot with the word as tooltip; a disturbance becomes a pill with its label
+   (Joscha 02.12.2026: "Verbunden" only as a dot). */
 .connectionStatus {
   display: flex;
   min-height: 2.2rem;
@@ -13,22 +15,30 @@
   font-weight: var(--cockpit-weight-medium);
 }
 
+.connectionStatus[data-state="empty"] {
+  padding: 0 0.4rem;
+  border-color: transparent;
+  background: transparent;
+}
+
 .connectionStatus > span {
   width: 0.46rem;
   height: 0.46rem;
   border-radius: var(--radius-full);
   background: var(--cockpit-accent);
-  box-shadow: 0 0 0 4px var(--cockpit-accent-soft);
+}
+
+.connectionStatus[data-state="empty"] > span {
+  background: var(--cockpit-working);
+  opacity: 0.7;
 }
 
 .connectionStatus[data-state="offline"] > span {
   background: var(--cockpit-warning);
-  box-shadow: none;
 }
 
 .connectionStatus[data-state="error"] > span {
   background: var(--cockpit-danger);
-  box-shadow: none;
 }
 
 .connectionStatus[data-state="loading"] > span {
@@ -42,8 +52,11 @@
   }
 }
 
+/* The phone header keeps only host switch and appearance; the state shows
+   there only while the host is offline or failing. */
 @media (width <= 700px) {
-  .connectionStatus {
+  .connectionStatus[data-state="empty"],
+  .connectionStatus[data-state="loading"] {
     display: none;
   }
 }
