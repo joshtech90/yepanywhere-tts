@@ -75,7 +75,10 @@ zweizeilige Handy-Liste, Nachricht zuerst in Neue Sitzung, alles nur einmal,
    `.artifacts/ui-testing/2026-12-02-design-d2/`. Der Testserver zeigt echte
    Listen, seit `~/.yep-anywhere-designcheck/install.json`
    `catalogFamilies: ["claude", "codex"]` traegt.
-3. Neue Sitzung (Aufbau, Texte weg).
+3. ~~Neue Sitzung~~ **erledigt 02.12.2026:** Nachricht zuerst, Einstellungen
+   als Auswahlknoepfe mit Menue darunter, Banner, Feldtitel und Hinweise weg.
+   Tipptest (Playwright, Zeichen fuer Zeichen): alle Zeichen, Median 3 bis
+   5 ms. Aufnahmen unter `.artifacts/ui-testing/2026-12-02-design-d3/`.
 4. Sitzungsansicht (Kopfzeile, Modellname).
 5. Menues, Dialoge, Einstellungen.
 

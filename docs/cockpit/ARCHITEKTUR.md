@@ -795,16 +795,17 @@ Projektfilter gilt dasselbe innerhalb des Projekts. Grundlage bleibt der
 geladene Feed; aeltere Favoriten jenseits der geladenen Seiten erscheinen erst
 nach „Mehr laden“.
 
-**Projekt-Favoriten.** Auf „Neue Sitzung“ stehen zwischen Projektordner und
-KI-Anbieter die Projekt-Favoriten als Knoepfe mit Joschas eigenen Kurznamen
-(etwa „SZ OS“). Ein Klick waehlt den Ordner: ein bekanntes Projekt in der
-Liste, sonst „Anderer Ordner“ mit eingetragenem Pfad, der beim Start wie
+**Projekt-Favoriten.** Auf „Neue Sitzung“ stehen unter den Auswahlknoepfen
+die Projekt-Favoriten als kleine Knoepfe hinter einem Stern, mit Joschas
+eigenen Kurznamen (etwa „SZ OS“). Ein Klick waehlt den Ordner: ein bekanntes
+Projekt, sonst „Anderer Ordner“ mit eingetragenem Pfad, der beim Start wie
 bisher ueber `POST /api/projects` angelegt wird. Der Knopf des aktuellen Ordners
-ist gedrueckt dargestellt. Der Stern neben der Ordnerauswahl merkt den
-aktuellen Ordner als Favorit (Name zunaechst der Projektname) oder entfernt
-ihn. Rechtsklick, Kontextmenue-Taste und langes Druecken oeffnen am Favoriten
-dasselbe Menue wie an Sitzungen, hier mit „Umbenennen“ und „Aus Favoriten
-entfernen“. Ohne Favoriten erklaert ein Hinweis den Stern.
+ist gedrueckt dargestellt. Im Menue des Projektknopfs merkt „Ordner als
+Favorit speichern“ den aktuellen Ordner (Name zunaechst der Projektname) oder
+entfernt ihn. Rechtsklick, Kontextmenue-Taste und langes Druecken oeffnen am
+Favoriten dasselbe Menue wie an Sitzungen, hier mit „Umbenennen“ und „Aus
+Favoriten entfernen“. Ohne Favoriten entfaellt die Zeile ganz (Design-Runde
+02.12.2026: kein Hinweistext).
 
 Die Favoriten sind die Servereinstellung `cockpitProjectFavorites`
 (`[{ path, label }]`, hoechstens 24, Namen hoechstens 40 Zeichen, ein Pfad
@@ -905,6 +906,16 @@ zugaenglicher Name und Tooltip erhalten.
   Zeile, die Zeitspalte ist so breit wie ihr Inhalt, nur der Projektname darf
   gekuerzt werden. Die Uhrzeit wird nie abgeschnitten. Projektzeilen zeigen
   „Zeit · Anzahl“.
+- **Neue Sitzung: Nachricht zuerst (02.12.2026).** Oben steht nur der
+  Seitentitel, darunter die Karte mit dem Nachrichtenfeld und der
+  Werkzeugzeile (Anhaengen, Diktieren, Start-Pfeil). Darunter eine Zeile
+  kleiner Auswahlknoepfe (`CockpitChoiceChip`): Projekt, Anbieter (mit Logo,
+  nur bei mehreren), Modell (Name statt Kennung), Denkstufe und
+  Berechtigungsmodus. Jeder Knopf zeigt die aktuelle Wahl und oeffnet ein
+  Menue, am Handy als Blatt von unten; Erklaerungen der Modi stehen nur dort.
+  Das Projektmenue fuehrt zusaetzlich „Ordner waehlen…“, „Anderer Ordner“
+  (Pfadfeld unter den Knoepfen) und den Favoriten-Stern. Keine Ueberschriften
+  ueber Feldern, kein Banner „Sitzung starten“, kein Hinweis unter dem Modus.
 - **Projektname.** Ein Projekt ohne Namen (der Server benennt nach dem
   Ordner, der Wurzelordner „/“ hat keinen) zeigt seinen Pfad
   (`cockpitProjectName` in `core/catalog.ts`), in Listen, Seitenleiste,
