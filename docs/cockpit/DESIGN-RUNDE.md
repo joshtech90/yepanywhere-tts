@@ -285,8 +285,9 @@ Der Arbeitspunkt leuchtet im hellen Modus staerker gruen.
   unveraenderten Glossar-Code. Verwandter Befund im selben Testmodul:
   [Glossar-Subscription](../../gaps/glossary-subscription-join-poll-count.md).
 
-**Freigabe:** Co-Review durch Claude steht aus. Die Uebernahme in
-`feat/tts-vorlesen` folgt erst nach der Freigabe.
+**Co-Review 1 (Claude/Opus):** fuenf Befunde (Punkt 7 fehlte, Seitenleiste
+wechselte „Neue Sitzung“ je Ansicht, Handy-Titel zu klein, Platzhalter „—“
+in der Kontextmarke, feste Farbwerte am gruenen Punkt), siehe unten.
 
 ### Nachbesserung nach dem Co-Review
 
@@ -321,5 +322,8 @@ stehen in `594b30aeb`.
   7.954 Tests gruen. Typecheck, Lint, Format, Controls, i18n, CSS und
   PocketClot-Designabgleich gruen. Console-Scan im Budget.
 
-Der Arbeitszweig wartet auf den zweiten Co-Review. Joscha uebernimmt
-den Stand nach der Freigabe.
+**Freigabe (Claude/Opus, 02.12.2026):** Nachbesserung gelesen, alle fuenf
+Befunde erledigt. Eigene Nachpruefung in der Arbeitskopie: 571 Cockpit- und
+UI-Baustein-Tests, Typecheck, Lint, Format, i18n und Design-Abgleich gruen.
+`work/cockpit-runde3` (`271462a39`) per Fast-Forward nach `feat/tts-vorlesen`
+uebernommen und gepusht; das Ausrollen folgt automatisch.
