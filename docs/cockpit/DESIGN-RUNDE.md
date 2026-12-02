@@ -121,3 +121,25 @@ Blatt von unten und schliesst mit Escape. Aufnahmen unter
   (`~/Library/HTTPStorages/de.smartzone.yep-cockpit.binarycookies`, Wert nie
   ausgeben) gegen das echte Cockpit, nur Listen und Formulare, keine
   Sitzungen oeffnen (sonst gelten sie als gelesen).
+
+## Runde 2: PocketClot-Optik (Auftrag Joscha 02.12.2026, nach dem Ausrollen)
+
+Joscha ist mit Runde 1 grundsaetzlich zufrieden, mit vier Ausnahmen:
+
+- **Neue Sitzung:** Die Auswahlknoepfe (`CockpitChoiceChip`) sind zu kompakt
+  und schlechter bedienbar. Die alte Optik (klare Felder: Ordnerauswahl,
+  Anbieter- und Denkstufen-Umschalter, Modellauswahl) war klarer. Gewuenscht:
+  alte Bedienelemente zurueck, aber in der neuen Anordnung (Nachricht oben,
+  Einstellungen darunter).
+- **Zum-Neuesten-Pfeil:** zu aufdringlich; der Pfeil in PocketClot ist schoener.
+- **Mobil schwebende Elemente** wie in PocketClot.
+- **Keine vorausgefuellten Platzhaltertexte** wie „Sende eine Nachricht zum
+  Fortsetzen…“; hoechstens „…“.
+- **Kopfzeile der Sitzung:** Blitz-Menue so einordnen wie das Drei-Punkte-Menue
+  rechts in PocketClot, dazu oben ein Symbol fuer einen neuen Chat.
+- Grundsatz: Die Designsprache von PocketClot nahezu komplett ins Cockpit
+  uebertragen („einfach viel besser“), stilvoll umgesetzt.
+
+Vorgehen: neue Sitzung, PocketClot auf Joschas vivo ansehen (Quelle
+`~/Projects/PocketClaude`), dann zuerst eine Einschaetzung des Auftrags an
+Joscha, gebaut wird erst nach seinem OK.
