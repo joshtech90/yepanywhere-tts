@@ -74,7 +74,10 @@
   min-height: 100%;
 }
 
-/* Narrower time and folder columns leave the titles more room. */
-.drawerCatalog [data-with-project="true"] {
-  grid-template-columns: auto minmax(0, 1fr) 2.4rem 3.6rem;
+/* A narrower folder column leaves the titles more room. Phones already
+   put time and folder on a second line. */
+@media (width > 700px) {
+  .drawerCatalog [data-with-project="true"] {
+    grid-template-columns: auto minmax(0, 1fr) max-content 3.6rem;
+  }
 }

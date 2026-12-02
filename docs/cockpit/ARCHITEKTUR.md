@@ -899,6 +899,16 @@ zugaenglicher Name und Tooltip erhalten.
   (Desktop 27 px, Handy 22 px), Abschnitts-, Dialog- und Sitzungstitel
   `--font-size-cockpit-heading` (18 px). Ueberschriften im Markdown bleiben
   relativ zum Text.
+- **Sitzungszeilen (02.12.2026).** Am Handy (bis 700 px) hat jede Sitzung zwei
+  Zeilen: oben der Titel, darunter „Zeit · Projekt“ (mit Anbieter-Logo);
+  so gilt es in Listen und in der Handy-Seitenleiste. Am Desktop bleibt eine
+  Zeile, die Zeitspalte ist so breit wie ihr Inhalt, nur der Projektname darf
+  gekuerzt werden. Die Uhrzeit wird nie abgeschnitten. Projektzeilen zeigen
+  „Zeit · Anzahl“.
+- **Projektname.** Ein Projekt ohne Namen (der Server benennt nach dem
+  Ordner, der Wurzelordner „/“ hat keinen) zeigt seinen Pfad
+  (`cockpitProjectName` in `core/catalog.ts`), in Listen, Seitenleiste,
+  Sitzungskopf und Ordnerauswahl.
 
 ### Android-App „Yep Cockpit“ (22.10.2026)
 

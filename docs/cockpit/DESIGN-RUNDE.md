@@ -70,8 +70,11 @@ zweizeilige Handy-Liste, Nachricht zuerst in Neue Sitzung, alles nur einmal,
    (auch fuer geteilte Controls und Menues), Ueberschriften auf zwei Stufen
    (Vertrag in ARCHITEKTUR.md). Aufnahmen Desktop und Handy-Ansicht hell/dunkel
    unter `.artifacts/ui-testing/2026-12-02-design-d1/`.
-2. Liste und Seitenleiste (Handy zweizeilig, Uhrzeit nie abschneiden,
-   Projekt ohne Namen).
+2. ~~Liste und Seitenleiste~~ **erledigt 02.12.2026:** Handy zweizeilig,
+   Uhrzeit nie abgeschnitten, Wurzelordner heisst „/“. Aufnahmen unter
+   `.artifacts/ui-testing/2026-12-02-design-d2/`. Der Testserver zeigt echte
+   Listen, seit `~/.yep-anywhere-designcheck/install.json`
+   `catalogFamilies: ["claude", "codex"]` traegt.
 3. Neue Sitzung (Aufbau, Texte weg).
 4. Sitzungsansicht (Kopfzeile, Modellname).
 5. Menues, Dialoge, Einstellungen.
