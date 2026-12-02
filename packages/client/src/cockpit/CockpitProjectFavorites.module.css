@@ -4,18 +4,20 @@
   gap: 0.42rem;
 }
 
-.label {
-  color: var(--cockpit-muted);
-  font-size: var(--font-size-caption);
-  font-weight: var(--cockpit-weight-strong);
-  letter-spacing: var(--cockpit-tracking-caps);
-  text-transform: uppercase;
-}
-
+/* A star leads the favourites, so the row needs no heading or hint. */
 .chips {
   display: flex;
   flex-wrap: wrap;
+  align-items: center;
   gap: 0.4rem;
+}
+
+.star {
+  width: 1rem;
+  height: 1rem;
+  margin-right: 0.1rem;
+  flex: none;
+  fill: var(--cockpit-faint);
 }
 
 .chip {
@@ -24,17 +26,9 @@
   user-select: none;
 }
 
-.hint,
 .error {
   margin: 0;
+  color: var(--cockpit-danger);
   font-size: var(--font-size-base);
   line-height: 1.45;
-}
-
-.hint {
-  color: var(--cockpit-faint);
-}
-
-.error {
-  color: var(--cockpit-danger);
 }

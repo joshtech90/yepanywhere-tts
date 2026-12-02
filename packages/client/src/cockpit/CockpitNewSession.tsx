@@ -94,7 +94,7 @@ import { CockpitDictationButton } from "./CockpitDictationButton";
 
 function FolderIcon() {
   return (
-    <svg viewBox="0 0 24 24" aria-hidden="true">
+    <svg className={styles.glyph} viewBox="0 0 24 24" aria-hidden="true">
       <path d="M3.5 7.5h6l1.7 2H20.5v8.7a1.8 1.8 0 0 1-1.8 1.8H5.3a1.8 1.8 0 0 1-1.8-1.8V7.5Z" />
     </svg>
   );
@@ -102,7 +102,7 @@ function FolderIcon() {
 
 function StarIcon() {
   return (
-    <svg viewBox="0 0 24 24" aria-hidden="true">
+    <svg className={styles.glyph} viewBox="0 0 24 24" aria-hidden="true">
       <path d="m12 3 2.6 5.3 5.9.9-4.3 4.1 1 5.8-5.2-2.8-5.2 2.8 1-5.8-4.3-4.1 5.9-.9L12 3Z" />
     </svg>
   );
@@ -126,7 +126,7 @@ function StartIcon() {
 
 function ModelIcon() {
   return (
-    <svg viewBox="0 0 24 24" aria-hidden="true">
+    <svg className={styles.glyph} viewBox="0 0 24 24" aria-hidden="true">
       <path d="M12 3.5 13.9 9l5.6 1.9-5.6 1.9L12 18.5l-1.9-5.7-5.6-1.9L10.1 9 12 3.5Z" />
     </svg>
   );
@@ -134,7 +134,7 @@ function ModelIcon() {
 
 function ThinkingIcon() {
   return (
-    <svg viewBox="0 0 24 24" aria-hidden="true">
+    <svg className={styles.glyph} viewBox="0 0 24 24" aria-hidden="true">
       <path d="M9 18h6M10 21h4M12 3a6 6 0 0 0-3.6 10.8c.7.5 1.1 1.3 1.1 2.2h5c0-.9.4-1.7 1.1-2.2A6 6 0 0 0 12 3Z" />
     </svg>
   );
@@ -142,7 +142,7 @@ function ThinkingIcon() {
 
 function ModeIcon() {
   return (
-    <svg viewBox="0 0 24 24" aria-hidden="true">
+    <svg className={styles.glyph} viewBox="0 0 24 24" aria-hidden="true">
       <path d="M12 3.5 5 6.3v5.2c0 4.3 3 7.6 7 9 4-1.4 7-4.7 7-9V6.3l-7-2.8Z" />
     </svg>
   );
@@ -910,7 +910,7 @@ export function CockpitNewSession({
               <CockpitChoiceChip
                 icon={<ModelIcon />}
                 label={t("newSessionModelTitle")}
-                onChange={(model) => update({ model })}
+                onChange={(model) => update({ model: model || null })}
                 options={modelOptions}
                 value={choices.effective.model ?? ""}
                 valueLabel={modelChipLabel}

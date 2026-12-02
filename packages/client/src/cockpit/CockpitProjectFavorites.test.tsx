@@ -80,10 +80,10 @@ describe("Cockpit project favourites", () => {
     expect(onChoose).toHaveBeenCalledWith(FAVORITES[0]);
   });
 
-  it("explains the star while there are no favourites", () => {
+  it("shows nothing while there are no favourites", () => {
     renderHarness({ favorites: controller([]) });
     expect(screen.queryAllByRole("button")).toHaveLength(0);
-    expect(screen.getByText(/star/i)).toBeTruthy();
+    expect(screen.queryByRole("group")).toBeNull();
   });
 
   it("renames and removes a favourite from its context menu", async () => {

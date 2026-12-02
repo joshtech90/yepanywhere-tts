@@ -4,19 +4,16 @@
   max-width: min(100%, 16rem);
 }
 
+/* Icons bring their own drawing (line glyphs, filled provider logos). */
 .icon {
   display: inline-flex;
+  margin-right: 0.35rem;
   flex: none;
 }
 
-.icon svg {
+.icon > svg {
   width: 1rem;
   height: 1rem;
-  fill: none;
-  stroke: currentColor;
-  stroke-linecap: round;
-  stroke-linejoin: round;
-  stroke-width: 1.8;
 }
 
 .value {
@@ -29,6 +26,7 @@
 .chevron {
   width: 0.9rem;
   height: 0.9rem;
+  margin-left: 0.25rem;
   flex: none;
   fill: none;
   stroke: currentColor;

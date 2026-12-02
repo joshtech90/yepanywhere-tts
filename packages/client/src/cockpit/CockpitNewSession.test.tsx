@@ -360,27 +360,35 @@ describe("Cockpit new session dictation", () => {
 });
 
 describe("Cockpit new session favourites", () => {
+  const projectChip = () =>
+    screen.getByRole("button", { name: /^Project path/ });
+  const openProjectMenu = () => fireEvent.click(projectChip());
+
   it("picks a favourite's project and saves the star", async () => {
     state.projects = [
       { id: "os", name: "Smartzone OS", path: "/work/os" },
       { id: "recent", name: "Recent", path: "/work/recent" },
     ];
     renderPage();
-    const select = screen.getByRole("combobox", {
-      name: "Project path",
-    }) as HTMLSelectElement;
 
     fireEvent.click(screen.getByRole("button", { name: "SZ OS" }));
-    expect(select.value).toBe("os");
+    expect(projectChip().getAttribute("aria-label")).toBe(
+      "Project path: Smartzone OS",
+    );
     expect(
       screen
         .getByRole("button", { name: "SZ OS" })
         .getAttribute("aria-pressed"),
     ).toBe("true");
 
-    fireEvent.change(select, { target: { value: "recent" } });
+    openProjectMenu();
+    fireEvent.click(screen.getByRole("menuitemradio", { name: /^Recent/ }));
+    expect(projectChip().getAttribute("aria-label")).toBe(
+      "Project path: Recent",
+    );
+    openProjectMenu();
     fireEvent.click(
-      screen.getByRole("button", { name: "Save folder as favorite" }),
+      screen.getByRole("menuitem", { name: "Save folder as favorite" }),
     );
     await vi.waitFor(() =>
       expect(state.updateSetting).toHaveBeenCalledWith(
@@ -400,10 +408,11 @@ describe("Cockpit new session favourites", () => {
     state.projects = [{ id: "os", name: "Smartzone OS", path: "/work/os" }];
     renderPage();
 
-    const star = screen.getByRole("button", {
+    openProjectMenu();
+    const star = screen.getByRole("menuitem", {
       name: "Save folder as favorite",
-    }) as HTMLButtonElement;
-    expect(star.disabled).toBe(true);
+    });
+    expect(star.getAttribute("aria-disabled")).toBe("true");
     fireEvent.click(star);
     expect(state.updateSetting).not.toHaveBeenCalled();
   });
@@ -428,13 +437,9 @@ describe("Cockpit new session favourites", () => {
         </I18nProvider>
       </MemoryRouter>,
     );
-    expect(
-      (
-        screen.getByRole("combobox", {
-          name: "Project path",
-        }) as HTMLSelectElement
-      ).value,
-    ).toBe("fresh");
+    expect(projectChip().getAttribute("aria-label")).toBe(
+      "Project path: Fresh",
+    );
     expect(screen.queryByRole("textbox", { name: "Project path" })).toBeNull();
   });
 });

@@ -94,7 +94,7 @@ function FavoriteChip({
   return (
     <Button
       variant="outline"
-      size="large"
+      size="small"
       textFlow="truncate"
       touchTarget="large"
       aria-pressed={selected}
@@ -193,17 +193,18 @@ export function CockpitProjectFavorites({
   const currentKey = currentPath ? folderKey(currentPath) : null;
   const { favorites, failed } = controller;
 
+  if (favorites.length === 0 && !failed) return null;
   return (
     <div className={styles.field}>
-      <span className={styles.label} id="cockpit-project-favorites-label">
-        {t("cockpitProjectFavoritesTitle")}
-      </span>
-      {favorites.length > 0 ? (
+      {favorites.length > 0 && (
         <div
-          aria-labelledby="cockpit-project-favorites-label"
+          aria-label={t("cockpitProjectFavoritesTitle")}
           className={styles.chips}
           role="group"
         >
+          <svg className={styles.star} viewBox="0 0 24 24" aria-hidden="true">
+            <path d="m12 3 2.6 5.3 5.9.9-4.3 4.1 1 5.8-5.2-2.8-5.2 2.8 1-5.8-4.3-4.1 5.9-.9L12 3Z" />
+          </svg>
           {favorites.map((favorite) => (
             <FavoriteChip
               favorite={favorite}
@@ -214,8 +215,6 @@ export function CockpitProjectFavorites({
             />
           ))}
         </div>
-      ) : (
-        <p className={styles.hint}>{t("cockpitProjectFavoritesHint")}</p>
       )}
       {failed && (
         <p className={styles.error} role="status">
