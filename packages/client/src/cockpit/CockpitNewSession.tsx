@@ -638,26 +638,27 @@ export function CockpitNewSession({
         </header>
 
         <section className={styles.card}>
-          <Textarea
-            className={styles.messageInput}
-            touchTarget="large"
-            aria-label={t("cockpitNewSessionMessageLabel")}
-            id={messageFieldId}
-            onChange={(event) => setMessage(event.target.value)}
-            onBlur={() => stopRevealRef.current?.()}
-            onFocus={revealToolRowOnKeyboard}
-            onKeyDown={onMessageKeyDown}
-            onSelect={(event) => {
-              messageSelectionRef.current = {
-                start: event.currentTarget.selectionStart,
-                end: event.currentTarget.selectionEnd,
-              };
-            }}
-            placeholder="…"
-            ref={messageRef}
-            rows={5}
-            value={message}
-          />
+          <div className={styles.messageField}>
+            <Textarea
+              touchTarget="large"
+              aria-label={t("cockpitNewSessionMessageLabel")}
+              id={messageFieldId}
+              onChange={(event) => setMessage(event.target.value)}
+              onBlur={() => stopRevealRef.current?.()}
+              onFocus={revealToolRowOnKeyboard}
+              onKeyDown={onMessageKeyDown}
+              onSelect={(event) => {
+                messageSelectionRef.current = {
+                  start: event.currentTarget.selectionStart,
+                  end: event.currentTarget.selectionEnd,
+                };
+              }}
+              placeholder="…"
+              ref={messageRef}
+              rows={5}
+              value={message}
+            />
+          </div>
           {/* One quiet tool row right under the text, like the session
               composer: attach and dictate on the left, the start arrow on
               the right, so the keyboard never hides it (Joscha 01.12.2026). */}

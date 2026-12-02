@@ -38,7 +38,7 @@
   font-weight: var(--cockpit-weight-strong);
 }
 
-.messageInput {
+.messageField {
   --font-size-sm: var(--font-size-cockpit-chat);
 }
 
