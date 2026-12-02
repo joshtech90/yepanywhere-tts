@@ -774,15 +774,26 @@ describe("Cockpit session detail", () => {
       },
       processState: "in-turn",
       status: { owner: "self", processId: "shared-process" },
+      composer: {
+        ...detailData().composer,
+        processState: "in-turn",
+        status: { owner: "self", processId: "shared-process" },
+      },
     });
     const view = renderDetail();
     const composer = screen.getByRole("region", {
       name: "Send a message to resume...",
     });
-    const stopButton = within(composer).getByRole("button", {
+    const stopButton = screen.getByRole("button", {
       name: "Stop current turn",
     });
-    expect(within(composer).queryByRole("button", { name: "Send" })).toBeNull();
+    expect(composer.contains(stopButton)).toBe(false);
+    const arrow = within(composer).getByRole("button", { name: "Queue message" });
+    expect((arrow as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.change(within(composer).getByRole("textbox"), {
+      target: { value: "Please add one detail." },
+    });
+    expect((arrow as HTMLButtonElement).disabled).toBe(false);
     fireEvent.click(stopButton);
     expect(await screen.findByText("Stop requested")).toBeTruthy();
 

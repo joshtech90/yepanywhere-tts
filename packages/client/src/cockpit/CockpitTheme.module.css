@@ -44,11 +44,11 @@ html[data-pc-theme]:has(.root) {
   --cockpit-tracking-caps: 0.08em;
   --cockpit-tracking-tight: -0.02em;
   --font-size-xs: var(--pc-fs-xs);
-  --font-size-sm: var(--pc-fs-xs);
+  --font-size-sm: var(--pc-fs-md);
   --font-size-caption: var(--pc-fs-xs);
   --font-size-base: var(--pc-fs-md);
   --font-size-lg: var(--pc-fs-md);
-  --font-size-xl: var(--pc-fs-lg);
+  --font-size-xl: var(--font-size-cockpit-chat);
   --font-size-2xl: var(--pc-fs-xl);
   --font-size-cockpit-title: var(--pc-fs-3xl);
   --font-size-cockpit-heading: var(--pc-fs-xl);
@@ -94,7 +94,6 @@ html[data-pc-theme]:has(.root) {
 /* Shared Menu/Popover inherits Cockpit's surface, shadow and corner tokens. */
 html[data-pc-theme]:has(.root) [role="menu"] {
   --radius-md: var(--radius-cockpit-card);
-  --font-size-sm: var(--font-size-cockpit-md);
   --app-yep-green: var(--pc-accent);
 }
 
@@ -200,8 +199,8 @@ html[data-pc-theme="dark"]:has(.root) {
   }
 
   /* iOS zooms text entry below 16 px. */
-  .root :where(input, textarea) {
-    --font-size-base: var(--pc-fs-lg);
-    --font-size-sm: var(--pc-fs-lg);
+  .root :where(input, textarea, select) {
+    --font-size-base: var(--font-size-cockpit-chat);
+    --font-size-sm: var(--font-size-cockpit-chat);
   }
 }

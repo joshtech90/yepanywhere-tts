@@ -46,8 +46,8 @@
 
 .toolButton svg,
 .entry svg {
-  width: 1.05rem;
-  height: 1.05rem;
+  width: var(--pc-ic-md);
+  height: var(--pc-ic-md);
   flex: none;
   fill: none;
   stroke: currentColor;

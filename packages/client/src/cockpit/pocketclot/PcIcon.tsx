@@ -6,7 +6,7 @@ interface PcIconProps {
   title?: string;
 }
 
-export function PcIcon({ name, size = 18, title }: PcIconProps) {
+export function PcIcon({ name, size = "var(--pc-ic-md)", title }: PcIconProps) {
   return (
     <svg
       aria-hidden={title ? undefined : true}

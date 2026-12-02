@@ -639,6 +639,7 @@ export function CockpitNewSession({
 
         <section className={styles.card}>
           <Textarea
+            className={styles.messageInput}
             touchTarget="large"
             aria-label={t("cockpitNewSessionMessageLabel")}
             id={messageFieldId}
@@ -681,7 +682,7 @@ export function CockpitNewSession({
               tooltip={t("cockpitComposerAttachmentHint")}
               type="button"
             >
-              <PcIcon name="attach" size="var(--pc-ic-md)" />
+              <PcIcon name="attach" size="var(--pc-ic-lg)" />
             </IconButton>
             <CockpitDictationButton dictation={dictation} />
             <span aria-hidden="true" className={styles.spacer} />
@@ -708,7 +709,7 @@ export function CockpitNewSession({
               }
               type="submit"
             >
-              <PcIcon name="send" size="var(--pc-ic-md)" />
+              <PcIcon name="arrow-up" size="var(--pc-ic-lg)" />
             </IconButton>
           </div>
           {error && (

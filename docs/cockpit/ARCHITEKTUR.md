@@ -532,8 +532,8 @@ lange als sparse Insel gemountet, wie mindestens einer dieser Aufklapper offen
 ist. Das Schliessen eines Geschwister-Aufklappers darf einen noch offenen
 Detailbereich weder demontieren noch seinen lokalen Offen-Zustand verlieren.
 
-Interrupt/Stop uebernimmt waehrend eines stoppbaren Durchgangs den runden
-Sendeknopf im Composer. Die Schaltflaeche verwendet
+Interrupt/Stop steht waehrend eines stoppbaren Durchgangs rechts in der
+Arbeitsanzeige oberhalb des Composers. Die Schaltflaeche verwendet
 zuerst den vorhandenen sanften Interrupt und faellt bei fehlender Unterstuetzung
 oder Fehler auf den vorhandenen verifizierten Prozessabbruch zurueck. Nur ein
 bestaetigter Abbruch setzt lokalen Besitz und Prozesszustand zurueck; bei einem
@@ -844,9 +844,10 @@ zugaenglicher Name und Tooltip erhalten.
   PocketClot-Tokens fuer Rundung, Flaeche und Schatten. Das Plus-Menue bietet
   „Datei anhaengen“ und „Fruehere Eingaben“. Neben dem Eingabefeld stehen
   Mikrofon und runder Sendeknopf. Nach einem Umbruch wandern die Knoepfe
-  unter das Feld. Waehrend eines stoppbaren Durchgangs uebernimmt Stopp den
-  Platz von Senden. Einreihen und, bei unterstuetzenden Anbietern, Lenken
-  bleiben neben Stopp erreichbar, sobald ein Entwurf sendbar ist. Die
+  unter das Feld. Der Sendepfeil bleibt an derselben Stelle und lenkt bei
+  unterstuetzenden Anbietern den laufenden Durchgang. Dort ist Einreihen
+  zusaetzlich ueber das Uhrsymbol erreichbar. Bei Anbietern ohne Lenkung
+  reiht der Sendepfeil die Nachricht waehrend eines Durchgangs ein. Die
   Tastenkuerzel, der Draft und die Upload-Pipeline nutzen ihre bisherigen
   Besitzer.
 - **Zum Neuesten.** Der runde Flaechenknopf mit PocketClot-Menueschatten

@@ -34,10 +34,12 @@
 
 .label {
   color: var(--cockpit-muted);
-  font-size: var(--font-size-caption);
+  font-size: var(--font-size-cockpit-sm);
   font-weight: var(--cockpit-weight-strong);
-  letter-spacing: var(--cockpit-tracking-caps);
-  text-transform: uppercase;
+}
+
+.messageInput {
+  --font-size-sm: var(--font-size-cockpit-chat);
 }
 
 .folderRow {
@@ -53,8 +55,8 @@
 }
 
 .iconButton svg {
-  width: 1.1rem;
-  height: 1.1rem;
+  width: var(--pc-ic-md);
+  height: var(--pc-ic-md);
   fill: none;
   stroke: currentColor;
   stroke-linecap: round;

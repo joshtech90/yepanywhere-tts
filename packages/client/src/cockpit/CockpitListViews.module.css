@@ -217,8 +217,8 @@
 }
 
 .iconAction svg {
-  width: 1.1rem;
-  height: 1.1rem;
+  width: var(--pc-ic-md);
+  height: var(--pc-ic-md);
   fill: none;
   stroke: currentColor;
   stroke-linecap: round;
