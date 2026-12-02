@@ -159,20 +159,19 @@ export function CockpitQuickActions({
         anchorRef={menu.anchorRef}
         onClose={menu.close}
         aria-label={t("cockpitQuickActions")}
-        className={styles.menu}
       >
         <MenuItem
           disabled={!command}
           onSelect={() => void openTerminal()}
-          tooltip={command ?? t("cockpitQuickTerminalUnavailable")}
-          description={t("cockpitQuickTerminalHint")}
+          icon={<PcIcon name="desktop-windows" />}
+          tooltip={`${t("cockpitQuickTerminalHint")} ${command ?? t("cockpitQuickTerminalUnavailable")}`}
         >
           {t("cockpitQuickTerminal")}
         </MenuItem>
         <MenuItem
           onSelect={() => void copySessionId()}
-          tooltip={visibleSessionId}
-          description={t("cockpitQuickSessionIdHint")}
+          icon={<PcIcon name="copy" />}
+          tooltip={`${t("cockpitQuickSessionIdHint")} ${visibleSessionId}`}
         >
           {t("cockpitQuickSessionId")}
         </MenuItem>
@@ -182,7 +181,8 @@ export function CockpitQuickActions({
             handoff.reset();
             setDialogOpen(true);
           }}
-          description={t(
+          icon={<PcIcon name="loop" />}
+          tooltip={t(
             busy ? "cockpitQuickHandoffBusy" : "cockpitQuickHandoffHint",
           )}
         >
@@ -192,19 +192,25 @@ export function CockpitQuickActions({
           <MenuItem
             checked={autoReadAloud.enabled}
             onSelect={autoReadAloud.toggle}
-            description={t("cockpitQuickAutoReadHint")}
+            icon={<PcIcon name="speaker" />}
+            tooltip={t("cockpitQuickAutoReadHint")}
           >
             {t("cockpitQuickAutoRead")}
           </MenuItem>
         )}
         {contextDescription && (
-          <MenuItem disabled icon={<PcIcon name="bar-chart" />}>
-            {contextDescription}
+          <MenuItem
+            disabled
+            icon={<PcIcon name="bar-chart" />}
+            tooltip={contextDescription}
+          >
+            <span className={styles.menuLabel}>{contextDescription}</span>
           </MenuItem>
         )}
         {classicHref && (
           <MenuLinkItem
             href={classicHref}
+            icon={<PcIcon name="open-in-new" />}
             onNavigate={(event) => {
               event.preventDefault();
               navigate(classicHref);

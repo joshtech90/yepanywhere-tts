@@ -86,10 +86,18 @@ function FavoriteChip({
     // A keyboard-invoked context menu reports no pointer position.
     if (event.clientX === 0 && event.clientY === 0) {
       const rect = event.currentTarget.getBoundingClientRect();
-      onOpenMenu(favorite, { x: rect.left, y: rect.bottom + 4 });
+      onOpenMenu(favorite, {
+        x: rect.left,
+        y: rect.bottom + 4,
+        origin: event.currentTarget,
+      });
       return;
     }
-    onOpenMenu(favorite, { x: event.clientX, y: event.clientY });
+    onOpenMenu(favorite, {
+      x: event.clientX,
+      y: event.clientY,
+      origin: event.currentTarget,
+    });
   };
   return (
     <Button

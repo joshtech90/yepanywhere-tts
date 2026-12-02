@@ -3,21 +3,16 @@ import { useRef, useState } from "react";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { I18nProvider } from "../i18n";
 import { UI_KEYS } from "../lib/storageKeys";
-import {
-  CockpitShortcutButton,
-  CockpitShortcutDialog,
-} from "./CockpitShortcutHelp";
+import { CockpitShortcutDialog } from "./CockpitShortcutHelp";
 
 function Fixture() {
   const [open, setOpen] = useState(false);
   const triggerRef = useRef<HTMLButtonElement>(null);
   return (
     <I18nProvider>
-      <CockpitShortcutButton
-        onOpen={() => setOpen(true)}
-        open={open}
-        triggerRef={triggerRef}
-      />
+      <button onClick={() => setOpen(true)} ref={triggerRef} type="button">
+        Keyboard shortcuts
+      </button>
       <CockpitShortcutDialog
         focusReturnRef={triggerRef}
         onClose={() => setOpen(false)}

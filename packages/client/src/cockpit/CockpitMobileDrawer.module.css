@@ -1,22 +1,21 @@
 .drawer {
   position: fixed;
-  inset: 0 auto 0 0;
-  width: min(86vw, 22rem);
+  inset: var(--cockpit-viewport-offset-top) auto auto 0;
+  width: min(80vw, 360px);
   max-width: none;
-  height: 100%;
+  height: var(--cockpit-viewport-height);
   max-height: none;
   margin: 0;
   padding: 0;
   border: 0;
-  border-radius: 0 var(--radius-cockpit-card) var(--radius-cockpit-card) 0;
-  color: var(--cockpit-text);
-  background: var(--cockpit-surface);
-  box-shadow: var(--cockpit-elevation-dialog);
+  color: var(--pc-text);
+  background: var(--pc-sidebar-bg);
+  box-shadow: var(--pc-shadow-lg);
   animation: drawer-in 180ms ease-out;
 }
 
 .drawer::backdrop {
-  background: rgb(10 14 22 / 42%);
+  background: var(--pc-scrim);
 }
 
 .panel {
@@ -26,7 +25,6 @@
     max(0.6rem, env(safe-area-inset-bottom, 0px))
     max(0.6rem, env(safe-area-inset-left, 0px));
   flex-direction: column;
-  gap: 0.6rem;
   outline: none;
 }
 

@@ -1,9 +1,8 @@
 export const COCKPIT_SIDEBAR_WIDTH_STORAGE_KEY =
   "yep-anywhere-cockpit-sidebar-width";
 
-// The Cockpit runs on an 18.4px root font. Each row carries time and project
-// columns beside the title, so the default leaves the title room to read.
-export const COCKPIT_SIDEBAR_WIDTH_DEFAULT = 352;
+// Match --pc-sidebar-w for the resize handle and persisted width fallback.
+export const COCKPIT_SIDEBAR_WIDTH_DEFAULT = 272;
 export const COCKPIT_SIDEBAR_WIDTH_MIN = 240;
 export const COCKPIT_SIDEBAR_WIDTH_MAX = 560;
 export const COCKPIT_SIDEBAR_WIDTH_KEYBOARD_STEP = 16;

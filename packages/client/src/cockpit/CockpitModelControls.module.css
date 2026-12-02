@@ -60,27 +60,86 @@
 
 .panel {
   display: grid;
-  width: min(26rem, calc(100dvw - 2rem));
-  gap: 0.95rem;
+  width: 340px;
+  padding: 8px;
+  gap: 4px;
+  border-radius: var(--radius-cockpit-card);
+  color: var(--pc-text);
+  background: var(--pc-surface);
+  box-shadow: var(--pc-menu-shadow);
+}
+
+.panel:focus {
+  outline: none;
+}
+
+.panelHead,
+.panel > fieldset,
+.actions {
+  padding-inline: 8px;
+}
+
+.panelHead {
+  padding-block: 4px 8px;
 }
 
 .panelTitle {
   margin: 0;
-  color: var(--text-primary);
-  font-size: var(--font-size-xl);
-  font-weight: var(--cockpit-weight-bold);
+  font-size: var(--font-size-cockpit-md);
+  font-weight: 600;
 }
 
-.note {
+.note,
+.family {
   margin: 0;
-  color: var(--text-muted);
-  font-size: var(--font-size-base);
-  line-height: 1.45;
+  color: var(--pc-text-muted);
+  font-size: var(--font-size-cockpit-xs);
+}
+
+.panel > .note {
+  padding-inline: 8px;
+}
+
+.family {
+  padding: 8px 8px 2px;
+  font-weight: 600;
+}
+
+.modelRow {
+  width: 100%;
+  justify-content: flex-start;
+}
+
+.defaultModel {
+  display: flex;
+  min-height: var(--pc-control-h);
+  padding-inline: 8px;
+  align-items: center;
+  gap: 10px;
+  font-size: var(--font-size-cockpit-md);
+}
+
+.modelName {
+  color: var(--pc-text);
+  font-size: var(--font-size-cockpit-md);
+  overflow-wrap: anywhere;
+}
+
+.modelRow[aria-pressed="true"] > .modelName {
+  font-weight: 600;
+}
+
+.check {
+  display: grid;
+  width: var(--pc-ic-md);
+  flex: none;
+  place-items: center;
+  color: var(--pc-accent);
 }
 
 .error {
   margin: 0;
-  color: var(--error-color);
+  color: var(--pc-danger);
   font-size: var(--font-size-lg);
 }
 
@@ -91,6 +150,12 @@
 }
 
 @media (width <= 700px) {
+  .panel {
+    width: 100%;
+    padding: 12px 12px max(12px, env(safe-area-inset-bottom));
+    border-radius: var(--radius-cockpit-card) var(--radius-cockpit-card) 0 0;
+  }
+
   .actions > * {
     flex: 1;
   }

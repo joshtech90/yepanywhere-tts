@@ -1,5 +1,5 @@
 .root {
-  --cockpit-sidebar-width: 17rem;
+  --cockpit-sidebar-width: var(--pc-sidebar-w);
   --cockpit-viewport-height: 100dvh;
   --cockpit-viewport-offset-top: 0px;
   /* The conversation column: transcript, questions and composer share its
@@ -82,6 +82,13 @@ html[data-pc-theme]:has(.root) {
   --shadow-sm: var(--cockpit-elevation-low);
   --shadow-md: var(--cockpit-shadow);
   --shadow-lg: var(--cockpit-elevation-float);
+}
+
+/* Shared Menu/Popover inherits Cockpit's surface, shadow and corner tokens. */
+html[data-pc-theme]:has(.root) [role="menu"] {
+  --radius-md: var(--radius-cockpit-card);
+  --font-size-sm: var(--font-size-cockpit-md);
+  --app-yep-green: var(--pc-accent);
 }
 
 /* Shared primary buttons have a white label, including in dark mode. */

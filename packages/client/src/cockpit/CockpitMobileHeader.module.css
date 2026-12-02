@@ -1,0 +1,34 @@
+.header {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 8px;
+}
+
+.title {
+  min-width: 0;
+  flex: 1;
+}
+
+.circle,
+.pill {
+  flex: none;
+  border-radius: var(--radius-cockpit-pill);
+  background: var(--pc-surface);
+  box-shadow: var(--pc-menu-shadow);
+}
+
+.circle,
+.newSession {
+  display: grid;
+  width: 44px;
+  height: 44px;
+  place-items: center;
+  border-radius: var(--radius-cockpit-pill);
+  color: var(--pc-text);
+}
+
+.circle:hover,
+.newSession:hover {
+  background: var(--pc-hover);
+}

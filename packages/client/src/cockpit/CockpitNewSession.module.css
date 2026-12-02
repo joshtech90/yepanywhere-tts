@@ -148,7 +148,7 @@
   font-size: var(--font-size-caption);
 }
 
-/* Phones leave through the bottom bar; a cancel button is only clutter. */
+/* Phones can leave through the drawer or the system back gesture. */
 @media (width <= 700px) {
   .cancel {
     display: none;

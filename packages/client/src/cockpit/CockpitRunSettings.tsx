@@ -87,6 +87,7 @@ export interface CockpitThinkingFieldProps {
   effortOptions: EffortLevelOption[];
   mode: ThinkingMode;
   modes: ThinkingMode[];
+  presentation?: "chips";
   onEffortChange: (effort: EffortLevel) => void;
   onModeChange: (mode: ThinkingMode) => void;
 }
@@ -146,8 +147,30 @@ export function CockpitThinkingField({
   modes,
   onEffortChange,
   onModeChange,
+  presentation,
 }: CockpitThinkingFieldProps) {
   const { t } = useI18n();
+  const options = cockpitThinkingOptions(modes, effortOptions, t);
+  const value = cockpitThinkingValue(mode, effort);
+  const select = (next: string) =>
+    applyCockpitThinking(next, onModeChange, onEffortChange);
+  if (presentation === "chips") {
+    return (
+      <fieldset className={styles.effort}>
+        <legend>{t("cockpitModelEffort")}</legend>
+        <div className={styles.chips}>
+          <SegmentedControl
+            aria-label={t("cockpitModelEffort")}
+            disabled={disabled}
+            onChange={select}
+            options={options}
+            value={value}
+            variant="cards"
+          />
+        </div>
+      </fieldset>
+    );
+  }
   return (
     <div className={styles.field}>
       <span className={styles.label}>{t("cockpitRunThinkingLabel")}</span>
@@ -155,11 +178,9 @@ export function CockpitThinkingField({
         aria-label={t("cockpitRunThinkingLabel")}
         className={styles.segments}
         disabled={disabled}
-        onChange={(next) =>
-          applyCockpitThinking(next, onModeChange, onEffortChange)
-        }
-        options={cockpitThinkingOptions(modes, effortOptions, t)}
-        value={cockpitThinkingValue(mode, effort)}
+        onChange={select}
+        options={options}
+        value={value}
       />
     </div>
   );

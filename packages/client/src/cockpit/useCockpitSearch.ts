@@ -39,9 +39,11 @@ export interface CockpitSearchData {
 export function useCockpitSearch(
   query: string,
   fields: SearchField[],
+  enabled = true,
 ): CockpitSearchData {
   const runtime = useCurrentSourceRuntime();
   const feed = useGlobalSessionsFeed({
+    enabled,
     includeArchived: true,
     includeStats: false,
     limit: 500,
@@ -137,10 +139,10 @@ export function useCockpitSearch(
   );
 
   useEffect(() => {
-    if (feed.hasMore && !feed.loading && !feed.error) {
+    if (enabled && feed.hasMore && !feed.loading && !feed.error) {
       void feed.loadMore();
     }
-  }, [feed.hasMore, feed.loading, feed.error, feed.loadMore]);
+  }, [enabled, feed.hasMore, feed.loading, feed.error, feed.loadMore]);
 
   return {
     results,

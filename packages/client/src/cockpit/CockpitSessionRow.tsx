@@ -88,7 +88,11 @@ export const CockpitSessionRow = memo(function CockpitSessionRow({
       });
       return;
     }
-    onOpenMenu(session, { x: event.clientX, y: event.clientY });
+    onOpenMenu(session, {
+      x: event.clientX,
+      y: event.clientY,
+      origin: event.currentTarget,
+    });
   };
 
   return (
@@ -104,6 +108,7 @@ export const CockpitSessionRow = memo(function CockpitSessionRow({
       {...longPress}
     >
       <CockpitStatusLed
+        quiet
         label={statusLabel}
         tone={cockpitLedToneForStatus(session.status)}
       />

@@ -5,6 +5,7 @@ import {
   useRef,
   useState,
   type KeyboardEvent,
+  type ReactNode,
 } from "react";
 import { Link } from "react-router-dom";
 import { getSessionDisplayTitle } from "../utils";
@@ -15,30 +16,16 @@ import type { SearchField } from "../components/session-search/model";
 import { useI18n } from "../i18n";
 import { createCockpitNavigation } from "./core/navigation";
 import styles from "./CockpitSearchPanel.module.css";
+import { PcIcon } from "./pocketclot/PcIcon";
+import { containCockpitLocalEscape } from "./core/shortcuts";
 import { useCockpitSearch } from "./useCockpitSearch";
 
 export interface CockpitSearchPanelProps {
   basePath: string;
+  drawerContent?: ReactNode;
   focusOnOpen?: boolean;
   onClose: () => void;
   onNavigate: () => void;
-}
-
-function SearchIcon() {
-  return (
-    <svg className={styles.searchIcon} viewBox="0 0 24 24" aria-hidden="true">
-      <circle cx="10.5" cy="10.5" r="6" />
-      <path d="m15 15 4.5 4.5" />
-    </svg>
-  );
-}
-
-function CloseIcon() {
-  return (
-    <svg className={styles.closeIcon} viewBox="0 0 24 24" aria-hidden="true">
-      <path d="m6 6 12 12M18 6 6 18" />
-    </svg>
-  );
 }
 
 function toggleField(fields: SearchField[], field: SearchField): SearchField[] {
@@ -49,6 +36,7 @@ function toggleField(fields: SearchField[], field: SearchField): SearchField[] {
 
 export function CockpitSearchPanel({
   basePath,
+  drawerContent,
   focusOnOpen = false,
   onClose,
   onNavigate,
@@ -60,7 +48,13 @@ export function CockpitSearchPanel({
   const [fields, setFields] = useState<SearchField[]>(["title"]);
   const inputRef = useRef<HTMLInputElement>(null);
   const resultLinkRefs = useRef(new Map<string, HTMLAnchorElement>());
-  const search = useCockpitSearch(query, fields);
+  const inDrawer = drawerContent !== undefined;
+  const showResults = !inDrawer || Boolean(draft.trim());
+  const search = useCockpitSearch(
+    query,
+    fields,
+    !inDrawer || Boolean(query.trim()),
+  );
   const [selectedSessionId, setSelectedSessionId] = useState<string>();
   const contentFieldsDisabled = search.support === "title-only";
   const busy =
@@ -75,10 +69,13 @@ export function CockpitSearchPanel({
   }, [search.support]);
 
   useEffect(() => {
-    if (focusOnOpen || matchMedia("(min-width: 701px)").matches) {
+    if (
+      focusOnOpen ||
+      (!inDrawer && matchMedia("(min-width: 701px)").matches)
+    ) {
       inputRef.current?.focus({ preventScroll: true });
     }
-  }, [focusOnOpen]);
+  }, [focusOnOpen, inDrawer]);
 
   useEffect(() => {
     if (
@@ -140,6 +137,10 @@ export function CockpitSearchPanel({
     resultLinkRefs.current.get(result.session.id)?.focus();
   };
   const handleInputKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
+    if (inDrawer && draft && containCockpitLocalEscape(event)) {
+      editQuery("");
+      return;
+    }
     if (event.key !== "ArrowDown" || search.results.length === 0) {
       return;
     }
@@ -167,30 +168,73 @@ export function CockpitSearchPanel({
     focusResult(index - 1);
   };
 
-  return (
-    <section className={styles.root} aria-labelledby="cockpit-search-title">
-      <header className={styles.header}>
-        <div>
-          <p>{t("cockpitGlobalSearchEyebrow")}</p>
-          <h1 id="cockpit-search-title">{t("cockpitGlobalSearchTitle")}</h1>
-        </div>
-        <IconButton
-          className={styles.close}
-          label={t("cockpitGlobalSearchClose")}
-          onClick={onClose}
-          touchTarget="large"
-          variant="outline"
-        >
-          <CloseIcon />
-        </IconButton>
-      </header>
+  const options = (
+    <>
+      <fieldset className={styles.fields}>
+        <legend>{t("cockpitGlobalSearchIn")}</legend>
+        {(
+          [
+            ["title", t("cockpitGlobalSearchFieldTitle")],
+            ["user", t("cockpitGlobalSearchFieldUser")],
+            ["assistant", t("cockpitGlobalSearchFieldAssistant")],
+          ] as const
+        ).map(([field, label]) => (
+          <Checkbox
+            checked={fields.includes(field)}
+            disabled={field !== "title" && contentFieldsDisabled}
+            key={field}
+            label={label}
+            onCheckedChange={() =>
+              setFields((current) => toggleField(current, field))
+            }
+            touchTarget="large"
+            variant="option"
+          />
+        ))}
+      </fieldset>
 
-      <div className={styles.searchBox}>
+      <div className={styles.coverage} aria-live="polite">
+        <span>{coverage}</span>
+        {search.support === "checking" && (
+          <span>{t("cockpitGlobalSearchCheckingSupport")}</span>
+        )}
+        {search.support === "title-only" && (
+          <span>{t("cockpitGlobalSearchTitleOnly")}</span>
+        )}
+        {busy && <span>{t("cockpitGlobalSearchUpdating")}</span>}
+      </div>
+    </>
+  );
+
+  return (
+    <section
+      aria-label={inDrawer ? t("cockpitGlobalSearchNav") : undefined}
+      aria-labelledby={inDrawer ? undefined : "cockpit-search-title"}
+      className={inDrawer ? styles.drawerSearch : styles.root}
+    >
+      {!inDrawer && (
+        <header className={styles.header}>
+          <div>
+            <p>{t("cockpitGlobalSearchEyebrow")}</p>
+            <h1 id="cockpit-search-title">{t("cockpitGlobalSearchTitle")}</h1>
+          </div>
+          <IconButton
+            className={styles.close}
+            label={t("cockpitGlobalSearchClose")}
+            onClick={onClose}
+            touchTarget="large"
+            variant="outline"
+          >
+            <PcIcon name="close" />
+          </IconButton>
+        </header>
+      )}
+      <div className={inDrawer ? styles.drawerField : styles.searchBox}>
         <TextInput
           aria-label={t("cockpitGlobalSearchInputLabel")}
           className={styles.searchField}
           hideNativeSearchClear
-          leading={<SearchIcon />}
+          leading={<PcIcon name="search" />}
           onChange={(event) => editQuery(event.currentTarget.value)}
           onKeyDown={handleInputKeyDown}
           placeholder={t("cockpitGlobalSearchPlaceholder")}
@@ -204,7 +248,7 @@ export function CockpitSearchPanel({
                 size="small"
                 touchTarget="large"
               >
-                ×
+                <PcIcon name="close" />
               </IconButton>
             ) : null
           }
@@ -212,170 +256,149 @@ export function CockpitSearchPanel({
           value={draft}
         />
 
-        <fieldset className={styles.fields}>
-          <legend>{t("cockpitGlobalSearchIn")}</legend>
-          {(
-            [
-              ["title", t("cockpitGlobalSearchFieldTitle")],
-              ["user", t("cockpitGlobalSearchFieldUser")],
-              ["assistant", t("cockpitGlobalSearchFieldAssistant")],
-            ] as const
-          ).map(([field, label]) => (
-            <Checkbox
-              checked={fields.includes(field)}
-              disabled={field !== "title" && contentFieldsDisabled}
-              key={field}
-              label={label}
-              onCheckedChange={() =>
-                setFields((current) => toggleField(current, field))
-              }
-              touchTarget="large"
-              variant="option"
-            />
-          ))}
-        </fieldset>
-
-        <div className={styles.coverage} aria-live="polite">
-          <span>{coverage}</span>
-          {search.support === "checking" && (
-            <span>{t("cockpitGlobalSearchCheckingSupport")}</span>
-          )}
-          {search.support === "title-only" && (
-            <span>{t("cockpitGlobalSearchTitleOnly")}</span>
-          )}
-          {busy && <span>{t("cockpitGlobalSearchUpdating")}</span>}
-        </div>
+        {!inDrawer && options}
       </div>
-
-      {search.error && (
-        <p className={styles.error} role="status">
-          {t("cockpitGlobalSearchError")}
-        </p>
-      )}
-
-      {search.unsupportedProviderSessionCount > 0 && (
-        <p className={styles.notice}>
-          {t(
-            search.unsupportedProviderSessionCount === 1
-              ? "cockpitGlobalSearchUnsupportedProvidersOne"
-              : "cockpitGlobalSearchUnsupportedProviders",
-            { count: search.unsupportedProviderSessionCount },
-          )}
-        </p>
-      )}
-
-      {search.partialSessions.length > 0 && (
-        <details className={styles.partial}>
-          <summary>
-            {t(
-              search.partialSessions.length === 1
-                ? "cockpitGlobalSearchPartialOne"
-                : "cockpitGlobalSearchPartial",
-              { count: search.partialSessions.length },
+      <div className={inDrawer ? styles.drawerResults : undefined}>
+        {showResults ? (
+          <>
+            {inDrawer && <div className={styles.drawerOptions}>{options}</div>}
+            {search.error && (
+              <p className={styles.error} role="status">
+                {t("cockpitGlobalSearchError")}
+              </p>
             )}
-          </summary>
-          <p>{t("cockpitGlobalSearchPartialBody")}</p>
-          <ul>
-            {search.partialSessions.map(({ session, reason }) => (
-              <li key={session.id}>
-                <Link
-                  onClick={onNavigate}
-                  to={navigation.session(session.projectId, session.id)}
-                >
-                  {getSessionDisplayTitle(session) ??
-                    t("cockpitSessionTitleFallback")}
-                </Link>
-                <span>: {reason}</span>
-              </li>
-            ))}
-          </ul>
-        </details>
-      )}
 
-      <div className={styles.resultSummary} aria-live="polite">
-        {query.trim()
-          ? t(
-              search.results.length === 1
-                ? "cockpitGlobalSearchResultCountOne"
-                : "cockpitGlobalSearchResultCount",
-              { count: search.results.length },
-            )
-          : t("cockpitGlobalSearchHint")}
-      </div>
+            {search.unsupportedProviderSessionCount > 0 && (
+              <p className={styles.notice}>
+                {t(
+                  search.unsupportedProviderSessionCount === 1
+                    ? "cockpitGlobalSearchUnsupportedProvidersOne"
+                    : "cockpitGlobalSearchUnsupportedProviders",
+                  { count: search.unsupportedProviderSessionCount },
+                )}
+              </p>
+            )}
 
-      <div className={styles.results} aria-busy={busy}>
-        {query.trim() && search.results.length === 0 && !busy && (
-          <div className={styles.empty}>
-            <h2>{t("cockpitGlobalSearchNoResults")}</h2>
-            <p>{t("cockpitGlobalSearchNoResultsBody")}</p>
-          </div>
+            {search.partialSessions.length > 0 && (
+              <details className={styles.partial}>
+                <summary>
+                  {t(
+                    search.partialSessions.length === 1
+                      ? "cockpitGlobalSearchPartialOne"
+                      : "cockpitGlobalSearchPartial",
+                    { count: search.partialSessions.length },
+                  )}
+                </summary>
+                <p>{t("cockpitGlobalSearchPartialBody")}</p>
+                <ul>
+                  {search.partialSessions.map(({ session, reason }) => (
+                    <li key={session.id}>
+                      <Link
+                        onClick={onNavigate}
+                        to={navigation.session(session.projectId, session.id)}
+                      >
+                        {getSessionDisplayTitle(session) ??
+                          t("cockpitSessionTitleFallback")}
+                      </Link>
+                      <span>: {reason}</span>
+                    </li>
+                  ))}
+                </ul>
+              </details>
+            )}
+
+            <div className={styles.resultSummary} aria-live="polite">
+              {query.trim()
+                ? t(
+                    search.results.length === 1
+                      ? "cockpitGlobalSearchResultCountOne"
+                      : "cockpitGlobalSearchResultCount",
+                    { count: search.results.length },
+                  )
+                : t("cockpitGlobalSearchHint")}
+            </div>
+
+            <div className={styles.results} aria-busy={busy}>
+              {query.trim() && search.results.length === 0 && !busy && (
+                <div className={styles.empty}>
+                  <h2>{t("cockpitGlobalSearchNoResults")}</h2>
+                  <p>{t("cockpitGlobalSearchNoResultsBody")}</p>
+                </div>
+              )}
+
+              {search.results.map((result, index) => {
+                const session = result.session;
+                const title =
+                  getSessionDisplayTitle(session) ??
+                  t("cockpitSessionTitleFallback");
+                const turnMatches = result.matches.filter(
+                  (match) => match.role !== "title",
+                );
+                const shownMatches = turnMatches.slice(0, 3);
+                const hiddenCount = turnMatches.length - shownMatches.length;
+                return (
+                  <article
+                    className={styles.result}
+                    data-selected={
+                      selectedSessionId === session.id ? "true" : "false"
+                    }
+                    key={session.id}
+                  >
+                    <Link
+                      aria-label={title}
+                      aria-current={
+                        selectedSessionId === session.id ? "true" : undefined
+                      }
+                      className={styles.resultLink}
+                      onClick={onNavigate}
+                      onFocus={() => setSelectedSessionId(session.id)}
+                      onKeyDown={(event) => handleResultKeyDown(event, index)}
+                      ref={(node) => {
+                        if (node) resultLinkRefs.current.set(session.id, node);
+                        else resultLinkRefs.current.delete(session.id);
+                      }}
+                      to={navigation.session(session.projectId, session.id)}
+                    >
+                      <span className={styles.resultHeading}>
+                        <span>
+                          <strong>{title}</strong>
+                          <small>{session.projectName}</small>
+                        </span>
+                        <span className={styles.provider}>
+                          {session.provider}
+                        </span>
+                      </span>
+                      {result.titleMatched && (
+                        <span className={styles.titleMatch}>
+                          {t("cockpitGlobalSearchTitleMatch")}
+                        </span>
+                      )}
+                      {shownMatches.map((match) => (
+                        <span className={styles.preview} key={match.id}>
+                          <span data-role={match.role}>
+                            {match.role === "user"
+                              ? t("cockpitGlobalSearchUserMatch")
+                              : t("cockpitGlobalSearchAssistantMatch")}
+                          </span>
+                          <span>{match.preview}</span>
+                        </span>
+                      ))}
+                      {hiddenCount > 0 && (
+                        <span className={styles.moreMatches}>
+                          {t("cockpitGlobalSearchMoreMatches", {
+                            count: hiddenCount,
+                          })}
+                        </span>
+                      )}
+                    </Link>
+                  </article>
+                );
+              })}
+            </div>
+          </>
+        ) : (
+          drawerContent
         )}
-
-        {search.results.map((result, index) => {
-          const session = result.session;
-          const title =
-            getSessionDisplayTitle(session) ?? t("cockpitSessionTitleFallback");
-          const turnMatches = result.matches.filter(
-            (match) => match.role !== "title",
-          );
-          const shownMatches = turnMatches.slice(0, 3);
-          const hiddenCount = turnMatches.length - shownMatches.length;
-          return (
-            <article
-              className={styles.result}
-              data-selected={
-                selectedSessionId === session.id ? "true" : "false"
-              }
-              key={session.id}
-            >
-              <Link
-                aria-label={title}
-                aria-current={
-                  selectedSessionId === session.id ? "true" : undefined
-                }
-                className={styles.resultLink}
-                onClick={onNavigate}
-                onFocus={() => setSelectedSessionId(session.id)}
-                onKeyDown={(event) => handleResultKeyDown(event, index)}
-                ref={(node) => {
-                  if (node) resultLinkRefs.current.set(session.id, node);
-                  else resultLinkRefs.current.delete(session.id);
-                }}
-                to={navigation.session(session.projectId, session.id)}
-              >
-                <span className={styles.resultHeading}>
-                  <span>
-                    <strong>{title}</strong>
-                    <small>{session.projectName}</small>
-                  </span>
-                  <span className={styles.provider}>{session.provider}</span>
-                </span>
-                {result.titleMatched && (
-                  <span className={styles.titleMatch}>
-                    {t("cockpitGlobalSearchTitleMatch")}
-                  </span>
-                )}
-                {shownMatches.map((match) => (
-                  <span className={styles.preview} key={match.id}>
-                    <span data-role={match.role}>
-                      {match.role === "user"
-                        ? t("cockpitGlobalSearchUserMatch")
-                        : t("cockpitGlobalSearchAssistantMatch")}
-                    </span>
-                    <span>{match.preview}</span>
-                  </span>
-                ))}
-                {hiddenCount > 0 && (
-                  <span className={styles.moreMatches}>
-                    {t("cockpitGlobalSearchMoreMatches", {
-                      count: hiddenCount,
-                    })}
-                  </span>
-                )}
-              </Link>
-            </article>
-          );
-        })}
       </div>
     </section>
   );

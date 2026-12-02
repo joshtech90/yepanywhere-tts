@@ -139,7 +139,11 @@ describe("Cockpit quick actions", () => {
       name: /New session with handoff/,
     }) as HTMLButtonElement;
     expect(handoff.getAttribute("aria-disabled")).toBe("true");
-    expect(handoff.textContent).toContain("no longer working");
+    expect(handoff.textContent).toBe("New session with handoff");
+    expect(handoff.getAttribute("title") ?? handoff.dataset.tooltip).toContain(
+      "no longer working",
+    );
+    expect(handoff.querySelector("svg")).not.toBeNull();
   });
 
   it("keeps Cancel reachable when the session asks for an approval mid-handoff", () => {
@@ -182,7 +186,10 @@ describe("Cockpit quick actions", () => {
       name: /Read answers aloud automatically/,
     });
     expect(item.getAttribute("aria-checked")).toBe("false");
-    expect(item.textContent).toContain("For this session only");
+    expect(item.textContent).toBe("Read answers aloud automatically");
+    expect(item.getAttribute("title") ?? item.dataset.tooltip).toContain(
+      "For this session only",
+    );
     fireEvent.click(item);
     expect(toggle).toHaveBeenCalledTimes(1);
     expect(screen.queryByRole("menu")).toBeNull();

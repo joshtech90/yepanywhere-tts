@@ -1,13 +1,10 @@
 import "../../test/cockpitActWarnings";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { useRef, useState, type ReactNode } from "react";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { I18nProvider } from "../i18n";
 import { CockpitCatalog } from "./CockpitCatalog";
 import type { CockpitCatalogView } from "./core/catalog";
-import { createCockpitNavigation } from "./core/navigation";
-import { useCockpitShortcuts } from "./useCockpitShortcuts";
 import type { CockpitOrganizationController } from "./useCockpitOrganization";
 
 afterEach(cleanup);
@@ -57,50 +54,16 @@ function organization(): CockpitOrganizationController {
   };
 }
 
-function ShortcutPage({
-  children,
-  onStop,
-}: {
-  children: ReactNode;
-  onStop: () => void;
-}) {
-  const rootRef = useRef<HTMLElement>(null);
-  useCockpitShortcuts({
-    drawerOpen: false,
-    navigation: createCockpitNavigation(""),
-    onCloseDrawer: vi.fn(),
-    onCloseHelp: vi.fn(),
-    onCloseSearch: vi.fn(),
-    onOpenHelp: vi.fn(),
-    onOpenSearch: vi.fn(),
-    rootRef,
-    searchOpen: false,
-    shortcutsOpen: false,
-  });
-  return (
-    <main ref={rootRef}>
-      {children}
-      <button data-cockpit-shortcut="stop" onClick={onStop} type="button">
-        Stop
-      </button>
-    </main>
-  );
-}
-
 function CatalogHarness({
   catalog,
-  onStop,
   organizationController = organization(),
   path = "/cockpit",
 }: {
   catalog: CockpitCatalogView;
-  /** Mounts the page shortcuts with a running session's Stop button. */
-  onStop?: () => void;
   organizationController?: CockpitOrganizationController;
   path?: string;
 }) {
-  const [query, setQuery] = useState("");
-  const catalogView = (
+  const catalogElement = (
     <CockpitCatalog
       basePath=""
       catalog={catalog}
@@ -108,15 +71,8 @@ function CatalogHarness({
       hasMore={false}
       loading={false}
       onLoadMore={vi.fn(async () => {})}
-      onQueryChange={setQuery}
       organization={organizationController}
-      query={query}
     />
-  );
-  const catalogElement = onStop ? (
-    <ShortcutPage onStop={onStop}>{catalogView}</ShortcutPage>
-  ) : (
-    catalogView
   );
   return (
     <MemoryRouter initialEntries={[path]}>
@@ -134,69 +90,19 @@ function CatalogHarness({
 }
 
 describe("Cockpit catalog", () => {
-  it("clears the sidebar filter on Escape without stopping the open session", () => {
-    const onStop = vi.fn();
-    render(<CatalogHarness catalog={catalogWithSessions(3)} onStop={onStop} />);
-    const input = screen.getByRole("searchbox", {
-      name: "Sessions",
-    }) as HTMLInputElement;
-    input.focus();
-    fireEvent.change(input, { target: { value: "Release" } });
-
-    fireEvent.keyDown(input, { key: "Escape" });
-    expect(onStop).not.toHaveBeenCalled();
-    expect(input.value).toBe("");
-    fireEvent.keyDown(input, { key: "Escape" });
-
-    expect(onStop).not.toHaveBeenCalled();
-    expect(document.activeElement).not.toBe(input);
-    expect(screen.getByText("Fixture session 2")).toBeTruthy();
-  });
-
-  it("keeps the search draft while summary updates arrive", () => {
-    let catalog = catalogWithSessions(30);
-    const { rerender } = render(<CatalogHarness catalog={catalog} />);
-    let input = screen.getByRole("searchbox", {
-      name: "Sessions",
-    }) as HTMLInputElement;
-    let value = "";
-
-    for (const character of "Atlas") {
-      value += character;
-      fireEvent.change(input, { target: { value } });
-      expect(input.value).toBe(value);
-
-      catalog = catalogWithSessions(catalog.sessionCount + 1);
-      rerender(<CatalogHarness catalog={catalog} />);
-      input = screen.getByRole("searchbox", {
-        name: "Sessions",
-      }) as HTMLInputElement;
-      expect(input.value).toBe(value);
-    }
-
-    expect(screen.getByText("Release checklist")).toBeTruthy();
-    expect(
-      screen.getByText("Release checklist").closest("a")?.getAttribute("href"),
-    ).toBe("/cockpit/projects/atlas/sessions/session-0");
-    expect(document.querySelector("time")?.getAttribute("title")).toContain(
-      "2026",
-    );
-  });
-
-  it("leads with favourites under one star, then every session by time", () => {
+  it("leads with favourites, then the remaining sessions by time", () => {
     render(<CatalogHarness catalog={catalogWithSessions(3)} />);
 
     const favorites = screen.getByRole("region", { name: "Favorites" });
     expect(favorites.textContent).toContain("Release checklist");
     expect(favorites.textContent).not.toContain("Fixture session 1");
-    expect(favorites.querySelectorAll("svg:not([data-brand])")).toHaveLength(1);
     // Every row names its provider by logo and in its accessible name.
     expect(favorites.querySelector('svg[data-brand="claude"]')).not.toBeNull();
     expect(
       screen.getByRole("link", { name: /Release checklist, Claude,/ }),
     ).toBeTruthy();
     expect(screen.queryByRole("button", { name: /favorites/i })).toBeNull();
-    const others = screen.getByRole("list", { name: "All sessions" });
+    const others = screen.getByRole("region", { name: "Recent sessions" });
     expect(others.textContent).toContain("Fixture session 1");
     expect(others.textContent).toContain("Atlas");
     expect(screen.getByRole("img", { name: "Working" })).toBeTruthy();

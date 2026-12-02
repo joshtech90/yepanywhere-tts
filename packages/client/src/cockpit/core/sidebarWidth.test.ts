@@ -19,7 +19,7 @@ describe("cockpit sidebar width core logic", () => {
     expect(COCKPIT_SIDEBAR_WIDTH_STORAGE_KEY).toBe(
       "yep-anywhere-cockpit-sidebar-width",
     );
-    expect(COCKPIT_SIDEBAR_WIDTH_DEFAULT).toBe(352);
+    expect(COCKPIT_SIDEBAR_WIDTH_DEFAULT).toBe(272);
     expect(COCKPIT_SIDEBAR_WIDTH_MIN).toBe(240);
     expect(COCKPIT_SIDEBAR_WIDTH_MAX).toBe(560);
     expect(COCKPIT_SIDEBAR_WIDTH_KEYBOARD_STEP).toBe(16);

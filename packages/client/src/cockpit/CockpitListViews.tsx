@@ -11,6 +11,9 @@ import {
   useClientSummaryState,
   useSessionCollectionQueryRecords,
 } from "../lib/clientSummaryStore";
+import { CockpitMobileHeader } from "./CockpitMobileHeader";
+import { useCockpitDrawerOpener } from "./CockpitMobileDrawer";
+import { PcIcon } from "./pocketclot/PcIcon";
 import { CockpitSessionRow } from "./CockpitSessionRow";
 import { CockpitStatusLed } from "./CockpitStatusLed";
 import { formatCockpitActivityTime } from "./core/activityTime";
@@ -73,6 +76,7 @@ export function CockpitSessionsView({
   const { t } = useI18n();
   const runtime = useCurrentSourceRuntime();
   const navigation = createCockpitNavigation(basePath);
+  const openDrawer = useCockpitDrawerOpener();
   const [filter, setFilter] = useState("");
   const deferredFilter = useDeferredValue(filter);
   const projectsFeed = useProjects();
@@ -136,7 +140,13 @@ export function CockpitSessionsView({
   return (
     <section className={styles.root} aria-labelledby="cockpit-list-title">
       <header className={styles.header}>
-        <div className={styles.headingGroup}>
+        <CockpitMobileHeader
+          newSessionHref={
+            projectId
+              ? navigation.newSessionIn(projectId)
+              : navigation.newSession
+          }
+        >
           {projectId && (
             <Link className={styles.crumb} to={navigation.projects}>
               {t("sidebarProjects")}
@@ -144,34 +154,19 @@ export function CockpitSessionsView({
           )}
           <h2 id="cockpit-list-title">{heading}</h2>
           {project && <p className={styles.path}>{project.path}</p>}
-        </div>
+        </CockpitMobileHeader>
         <div className={styles.headerActions}>
           <FilterField
             label={t("cockpitListFilter")}
             onChange={setFilter}
             value={filter}
           />
-          {/* "New Session" already sits in the sidebar or bottom bar; a
-              project list keeps its own "new session here". Phones reach
-              hidden sessions from here, their list header has no room. */}
-          {projectId ? (
+          {projectId && !openDrawer && (
             <Link
               className={styles.primaryAction}
               to={navigation.newSessionIn(projectId)}
             >
               {t("sidebarNewSession")}
-            </Link>
-          ) : (
-            <Link
-              aria-label={t("cockpitHiddenNav")}
-              className={`${styles.iconAction} ${styles.phoneOnly}`}
-              title={t("cockpitHiddenNav")}
-              to={navigation.hidden}
-            >
-              <svg viewBox="0 0 24 24" aria-hidden="true">
-                <path d="M3.5 12s3-6 8.5-6c1.6 0 3 .5 4.2 1.2M20.5 12s-3 6-8.5 6c-1.6 0-3-.5-4.2-1.2" />
-                <path d="M9.9 9.9a3 3 0 0 0 4.2 4.2M4 4l16 16" />
-              </svg>
             </Link>
           )}
         </div>
@@ -264,9 +259,9 @@ export function CockpitProjectsView({ basePath }: CockpitProjectsViewProps) {
   return (
     <section className={styles.root} aria-labelledby="cockpit-list-title">
       <header className={styles.header}>
-        <div className={styles.headingGroup}>
+        <CockpitMobileHeader newSessionHref={navigation.newSession}>
           <h2 id="cockpit-list-title">{t("sidebarProjects")}</h2>
-        </div>
+        </CockpitMobileHeader>
         <div className={styles.headerActions}>
           <FilterField
             label={t("cockpitListFilter")}
@@ -302,6 +297,7 @@ export function CockpitProjectsView({ basePath }: CockpitProjectsViewProps) {
               >
                 <span className={styles.projectTitle}>
                   <CockpitStatusLed
+                    quiet
                     label={
                       active > 0
                         ? t("cockpitSessionStatusActive")
@@ -337,9 +333,7 @@ export function CockpitProjectsView({ basePath }: CockpitProjectsViewProps) {
                 title={t("cockpitNewSessionInProject", { name })}
                 to={navigation.newSessionIn(project.id)}
               >
-                <svg viewBox="0 0 24 24" aria-hidden="true">
-                  <path d="M12 5v14M5 12h14" />
-                </svg>
+                <PcIcon name="new-chat" />
               </Link>
             </li>
           );
@@ -403,9 +397,9 @@ export function CockpitHiddenView({
   return (
     <section className={styles.root} aria-labelledby="cockpit-list-title">
       <header className={styles.header}>
-        <div className={styles.headingGroup}>
+        <CockpitMobileHeader newSessionHref={navigation.newSession}>
           <h2 id="cockpit-list-title">{t("cockpitHiddenTitle")}</h2>
-        </div>
+        </CockpitMobileHeader>
       </header>
       {sessionsFeed.error && (
         <p className={styles.notice} role="status">

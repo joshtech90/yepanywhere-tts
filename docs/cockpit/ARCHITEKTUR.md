@@ -176,9 +176,9 @@ Die Shell liest ihren Zustand direkt aus dem vorhandenen
 - ein von einem Transportkanal gemeldeter Fehler zeigt den Fehlerzustand.
 
 Damit entstehen keine zweite Verbindungslogik und kein zweiter Store. Desktop
-verwendet eine feste Sidebar; bis 700 Pixel wird dieselbe Navigation zu einer
-Safe-Area-faehigen unteren Leiste. Fokus, Touch-Ziele und Reduced Motion werden
-innerhalb derselben Feature-Grenze gepflegt.
+verwendet eine feste Seitenleiste. Bis 700 Pixel fuehrt der Menuekreis in der
+Kopfzeile zur Navigation im modalen Seitenmenue. Dessen sichtbare Hoehe folgt
+der Bildschirmtastatur.
 
 `SourceTransportStatusSnapshot` ist als Ganzes kein gueltiger React-Snapshot:
 `getSnapshot()` darf bei jedem Aufruf ein neues Objekt liefern. Cockpit-Hooks
@@ -206,16 +206,18 @@ zweite Chronologie fuer dieselben Summary-Daten zu erfinden. Der Status ist
 eine separate Projektion mit der Prioritaet Offline, Fehler, Freigabe/Frage,
 aktiv und fertig.
 
-Die Sidebar-Suche filtert nur die bereits geladenen Summary-Daten nach Projekt,
-Pfad, Sitzungstitel, Provider und Modell. Wenn der bestehende Feed weitere
-Seiten kennt, nennt die UI diese Teilabdeckung und bietet explizites Nachladen
-an. Inhalts- und Volltextsuche bleibt Paket 4; Paket 3 startet dafuer keine
-Transcript-Abfragen und keine eigenen Dateiscans.
+Die Seitenleiste zeigt die geladenen Summary-Daten. Wenn der bestehende
+Feed weitere Seiten kennt, nennt die UI diese Teilabdeckung und bietet
+explizites Nachladen an. Die Suche fuehrt in die gemeinsame Titelsuche
+und begrenzte Inhaltssuche aus Paket 4. In „Alle Sitzungen“ und „Projekte“
+bleiben die Listenfilter fuer Projektnamen, Pfade, Anbieter und Modelle
+erreichbar, soweit die jeweilige Liste sie enthaelt.
 
 ### Suchgrenze aus Paket 4
 
-Die Cockpit-Suche montiert die vorhandene All-Sessions-Akquisition nur solange
-ihre eigene Ansicht geoeffnet ist. `useGlobalSessionsFeed` und der
+Die Cockpit-Suche aktiviert die vorhandene All-Sessions-Akquisition bei
+geoeffneter Suchansicht oder bei einem Suchbegriff im Handy-Seitenmenue.
+`useGlobalSessionsFeed` und der
 source-gebundene Summary Store liefern den Katalog; `useContentSearch`,
 `titleMatches` und die bestehenden Provider-/Server-Capabilities bleiben die
 einzigen Besitzer von Titel- und begrenzter Inhaltssuche. Das Cockpit baut
@@ -610,8 +612,7 @@ Grenze wird vor der Fokus-Rueckgabe entfernt.
 Eine bewusste Navigation aus der globalen Suche beendet diese Rueckgabe. Die
 Navigationsziele schliessen die Suche, verwerfen den gespeicherten
 Fokusursprung und lassen den Fokus auf dem aktivierten Ziel, solange es beim
-Routenwechsel erhalten bleibt. Seit Runde 2 hat die Seitenleiste kein
-Markenlogo mehr.
+Routenwechsel erhalten bleibt.
 
 `Escape` adressiert den serverautoritativen Stop-Knopf aus Paket 8 ueber dessen
 semantischen `aria-keyshortcuts`- beziehungsweise Cockpit-Datenvertrag. Die
@@ -621,10 +622,9 @@ aktive, bedienbare Stop-Aktion wird `Escape` nicht konsumiert.
 
 Auf schmalen Viewports besitzt die Cockpit-Wurzel die sichtbare
 `VisualViewport`-Geometrie. Resize- und Pan-Aenderungen durch Browserleiste oder
-Bildschirmtastatur aktualisieren nur Hoehe und oberen Versatz der Shell; der
-untere Navigationsrahmen und der Composer bleiben innerhalb dieser Wurzel,
-waehrend Transcript, Katalog und Suche ihre jeweils eigenen Scrollbereiche
-behalten. Mobile Cockpit-Overlays werden ebenfalls innerhalb dieser gemessenen
+Bildschirmtastatur aktualisieren nur Hoehe und oberen Versatz der Shell.
+Composer und Seitenmenue bleiben innerhalb der sichtbaren Hoehe. Transcript,
+Katalog und Suche behalten ihre jeweils eigenen Scrollbereiche. Mobile Cockpit-Overlays werden ebenfalls innerhalb dieser gemessenen
 Wurzel positioniert: Die Shortcut-Hilfe deckt nur den sichtbaren Ausschnitt ab,
 und der Prompt-Verlauf oeffnet sich vom Composer aus nach oben, statt sich am
 durch die Bildschirmtastatur verdeckten Layout-Viewport auszurichten. Fehlt die
@@ -728,8 +728,8 @@ geprueften Teilen und oeffnet Terminal, fuer den aihub-Reiter per
 wenn sie ablehnt, wird der Befehl wie bisher kopiert. „Sitzungs-ID kopieren"
 kopiert die YA-Sitzungs-ID, um in anderen Chats auf die Sitzung zu verweisen.
 
-**Seitenleiste.** Favoriten fuehren als flache Liste unter einem Stern, darunter
-die uebrigen Sitzungen nach Projekt (`core/catalogSections.ts`). Rechtsklick,
+**Seitenleiste.** Favoriten fuehren als flache Liste, darunter stehen
+die uebrigen Sitzungen nach Aktivitaet (`core/catalogSections.ts`). Rechtsklick,
 Kontextmenue-Taste und langes Druecken oeffnen dasselbe Menue mit Favorit,
 Umbenennen und Archivieren. Umbenennen und Archivieren schreiben ueber die
 vorhandene Metadatenroute (`title`, `archived`) und melden den bestaetigten Wert
@@ -747,28 +747,19 @@ merkt sich Pfad und History-Index in `sessionStorage` (`core/navigation.ts`),
 und die schmale Einstellungsliste zeigt dann einen Zurueck-Knopf. Das ist der
 einzige Eingriff in `SettingsLayout.tsx`.
 
-**Handy (Joscha 26.09.2026).** Maximaler Platz fuer den Sitzungstext: Die Liste
-steht ohne Karte in voller Breite. Die offene Sitzung hat eine schwebende
-Kopfzeile mit einzeiligem Titel (siehe Design-Runde). Die beschriftete untere
-Leiste entfaellt in der Sitzung. Statt
-des Zurueck-Pfeils oeffnet ein Menue-Knopf eine Seitenleiste wie in der
-ChatGPT-App (`CockpitMobileDrawer`, natives modales `dialog`): Suche,
-Ziele, Ausgeblendet und darunter die Sitzungsliste mit Favoriten. Die Shell
-reicht den Oeffner per Context an die Sitzungsansicht; jede Navigation
-schliesst die Leiste. Senden, Lenken und Einreihen sind Symbole mit dem
-bisherigen Text als Namen und Tooltip (seit 01.12.2026 auch am Desktop, siehe
-Design-Runde), das Eingabefeld waechst mit dem Text. Der leere
-Desktop-Inhalt zeigt ein wechselndes Zitat aus der deutschen Literatur
-(`core/quotes.ts`, nur wortgetreue gemeinfreie Stellen).
+**Handy.** Die Listen nutzen die volle Breite. In der schwebenden Kopfzeile
+oeffnet der Menuekreis das modale Seitenmenue (`CockpitMobileDrawer`).
+Sitzungswechsel und Navigation schliessen es. Senden, Lenken und Einreihen
+sind Symbole mit ihrem Text als zugaenglichem Namen und Tooltip. Das
+Eingabefeld waechst mit dem Text. Der leere Desktop-Inhalt zeigt ein
+wechselndes Zitat aus der deutschen Literatur (`core/quotes.ts`, nur
+wortgetreue gemeinfreie Stellen).
 
-### Seitenleisten-Kopf und Rechnerwechsel (30.09.2026)
+### Rechnerwechsel (30.09.2026)
 
-Ueber der Suche der Seitenleiste stehen „Neue Sitzung“ und, falls die
-Installation ein zweites Cockpit nennt, der Wechsel dorthin. Am Desktop ist
-das die einzige „Neue Sitzung“ (Design-Runde 02.12.2026: jede Funktion nur
-einmal je Layout). Am Handy steht der Wechsel als Symbol mit Pfeil-Abzeichen
-in der Kopfzeile ueber der Liste, „Neu“ nur in der unteren Leiste und, in der
-offenen Sitzung ohne Leiste, in der Seitenleiste.
+Der Rechnerwechsel steht neben dem Cockpit-Namen im Kopf der Desktop-Seitenleiste
+und des Handy-Seitenmenues. Er erscheint, wenn die Installation einen zweiten
+Rechner nennt.
 
 Das Gegenueber beschreibt `cockpit-peer.json` neben dem gebauten Client
 (`{"label", "url", "icon"}`), die `core/peer.ts` prueft. Fehlt die Datei oder
@@ -879,21 +870,17 @@ zugaenglicher Name und Tooltip erhalten.
   Hoehe zum Ausgangswert (Fensteraenderungen, Browserleiste). Wandert der
   Fokus zwischen zwei Feldern, bleibt der Ausgangswert erhalten. Zoom aendert
   den Ausgangswert nicht. Nach einer Drehung beginnt die Erkennung als
-  „geschlossen“; die untere Leiste kann dann kurz wieder erscheinen. Nur in
-  der neuen Sitzung entfaellt die untere Navigationsleiste, solange die
-  Tastatur offen ist; Listen und Suche behalten sie.
+  „geschlossen“. Composer und Seitenmenue bleiben mit eingeblendeter
+  Tastatur in der sichtbaren Hoehe.
 - **Zum Neuesten bei wenig Platz.** Ist der Transcript-Bereich niedriger als
   5,5rem (langer Entwurf und offene Tastatur), tritt der Knopf zur Seite.
 - **Neue Sitzung.** Unter dem Nachrichtenfeld steht eine einzige Werkzeugzeile:
   Anhaengen und Diktieren links, der Start als Pfeil-Symbolknopf rechts; am
-  Desktop zusaetzlich „Abbrechen“, am Handy nicht (die untere Leiste fuehrt
-  zurueck). Beim Fokus des Nachrichtenfelds und bei jeder Groessenaenderung
+  Desktop zusaetzlich „Abbrechen“. Am Handy fuehren der Menuekreis und die
+  Zurueck-Geste aus dem Formular. Beim Fokus des Nachrichtenfelds und bei jeder Groessenaenderung
   des sichtbaren Bereichs danach (die Tastatur faehrt ein) kommt diese Zeile
   mit etwas Abstand ins Bild. Startfehler stehen direkt darunter, vor den
   Anhaengen.
-- **Beschriftungen der Navigation.** Suche und Tasten sind geteilte Buttons
-  und uebernehmen die Schriftgroesse der Navigationslinks, statt kleiner
-  (Desktop) bzw. groesser (Handy) zu erscheinen.
 - **PocketClot-Design als Quelle (02.12.2026).** Designaenderungen entstehen
   in PocketClot. `pnpm design:pocketclot` uebernimmt die Paletten aus
   `palettes.css`, die Groessen, Formen und Schatten aus `style.css` sowie
@@ -936,18 +923,28 @@ zugaenglicher Name und Tooltip erhalten.
   Anbieter-Umschalter (bei mehreren Anbietern), Modellauswahl mit lesbaren
   Namen, Denkstufe und Berechtigungsmodus. Die Denkstufe und der
   Berechtigungsmodus werden bei Unterstuetzung durch den Anbieter angezeigt.
-  Kurze Feldnamen stehen an den Bedienelementen. Die Kopfzeile enthaelt
-  nur den Seitentitel. Erneutes Waehlen desselben Anbieters behaelt die
+  Kurze Feldnamen stehen an den Bedienelementen. In der Kopfzeile steht der
+  Seitentitel, am Handy mit Menuekreis. Erneutes Waehlen desselben Anbieters behaelt die
   aktuellen Einstellungen bei. Globale Buchstabenkuerzel greifen weder
   in Feldern noch in offenen Menues. Auch das Eingabefeld der offenen
   Sitzung zeigt „…“, beim Fortsetzen ebenso wie beim Einreihen.
-- **Jede Funktion einmal (02.12.2026).** In der Sitzung oeffnet „Neue
-  Sitzung“ in der Kopfzeile das Formular fuer dasselbe Projekt, auch per N.
-  Auf der Startseite und in den Listen bleibt der allgemeine Einstieg am
-  Desktop in der Seitenleiste und am Handy in der unteren Leiste. Die
-  Projektliste behaelt ihren projektspezifischen Einstieg. Der Handy-Listenkopf
-  zeigt Rechnerwechsel und Darstellung. „Ausgeblendet“ steht am Handy als
-  Symbol im Kopf von „Alle Sitzungen“.
+- **Navigation (02.12.2026).** Der Desktop-Kopf ist 52 px hoch. Er zeigt
+  Cockpit-Zeichen, Name, Suche und den optionalen Rechnerwechsel. Suchsymbol
+  und Zeile „Suche“ sind gemeinsam ein Tastaturziel mit dem Kuerzel /. Die
+  Seitenleiste startet bei 272 px und behaelt die gespeicherte Breite. Ihre
+  36-px-Zeilen bieten den allgemeinen Einstieg „Neue Sitzung“ sowie „Alle
+  Sitzungen“ und „Projekte“. Favoriten und die uebrige Liste scrollen darunter.
+  Am Handy oeffnet der Menuekreis das Seitenmenue mit Suchpille, denselben
+  Listen und zwei schwebenden Fussaktionen. Der Listen- und Startseitenkopf
+  bietet „Neue Sitzung“ in einer Pille, das geoeffnete Seitenmenue bietet
+  den Einstieg unten links. Der abgedeckte Arbeitsbereich ist dabei inaktiv.
+  Die Sitzungskopfzeile und die Projekte behalten ihren projektspezifischen
+  Einstieg. N folgt in der offenen Sitzung demselben Projekt.
+- **Fussmenue und Kontextmenues.** Einstellungen, Darstellung, Tasten und
+  Ausgeblendet stehen im gemeinsamen Fussmenue. Darstellung bietet das
+  Segment System/Hell/Dunkel und die gespeicherten Farbschemata fuer beide
+  Modi. Aktionsmenues zeigen eine Zeile je Aktion mit Symbol. Ausfuehrlichere
+  Hinweise stehen im Tooltip, gefaehrliche Aktionen sind rot.
 - **Verbindung als Punkt.** Verbunden ist ein kleiner gruener Punkt ohne Text
   (Name als Tooltip und fuer Screenreader). Erst „Verbinde…“, „Offline“ oder
   ein Fehler zeigen den Text als Pille; am Handy erscheint sie nur bei
@@ -959,11 +956,16 @@ zugaenglicher Name und Tooltip erhalten.
   erscheint beim Scrollen. Der gedaempfte Titel mit Projektname steht
   mittig und blendet im Desktoplayout bis einschliesslich 1024 px aus.
   Die bisherige Ansicht liegt im Drei-Punkte-Menue.
-- **Modell und Kontext.** Am Desktop zeigt der Modellknopf „Opus 5.5 · hoch“,
-  am Handy den PocketClot-Tacho. Die vorhandene Modellwahl zeigt die volle
-  Modellkennung. Ab 70 Prozent Kontextnutzung steht eine Prozentmarke
-  am Modellknopf. Darunter und bei unbekannter Fenstergroesse stehen die
-  verfuegbaren Zahlen im Drei-Punkte-Menue. `cockpitModelName` in
+- **Modell und Kontext.** Am Desktop zeigt der Modellknopf „Opus 5.5 · Hoch“
+  und oeffnet darunter ein 340-px-Popover. Am Handy oeffnet der
+  PocketClot-Tacho ein Blatt von unten. Der aktuelle Stand steht unter dem
+  Titel. Waehle ein Modell aus den Gruppen Claude, Gemini, GPT oder der
+  Anbietergruppe fuer weitere Modelle. Ein Haken markiert die Auswahl,
+  die Modellkennung steht im Tooltip. Unterstuetzte Denkstufen stehen als
+  Aufwand-Chips darunter. Die Sitzung uebernimmt die Wahl per „Uebernehmen“.
+  Ab 70 Prozent Kontextnutzung steht eine Prozentmarke am Modellknopf.
+  Darunter und bei unbekannter Fenstergroesse stehen die verfuegbaren Zahlen
+  im Drei-Punkte-Menue. `cockpitModelName` in
   `core/modelLabel.ts` formatiert Claude- und GPT-Kennungen auch in „Neue
   Sitzung“. Unbekannte Kennungen bleiben erhalten.
 - **Projektname.** Ein Projekt ohne Namen (der Server benennt nach dem

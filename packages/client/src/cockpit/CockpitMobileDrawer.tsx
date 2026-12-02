@@ -4,15 +4,10 @@ import {
   useEffect,
   useRef,
   type ReactNode,
+  type RefObject,
 } from "react";
 import styles from "./CockpitMobileDrawer.module.css";
 
-/**
- * The open session on a phone has no bottom bar: its header opens this
- * drawer with the navigation and the latest sessions, like the ChatGPT app
- * (Joscha 26.09.2026). The shell provides the opener; outside a phone
- * session it is null and the header keeps its back link.
- */
 const CockpitDrawerOpenerContext = createContext<(() => void) | null>(null);
 
 export const CockpitDrawerOpenerProvider = CockpitDrawerOpenerContext.Provider;
@@ -23,6 +18,7 @@ export function useCockpitDrawerOpener(): (() => void) | null {
 
 export interface CockpitMobileDrawerProps {
   children: ReactNode;
+  focusReturnRef: RefObject<HTMLElement | null>;
   label: string;
   onClose: () => void;
   open: boolean;
@@ -34,6 +30,7 @@ export interface CockpitMobileDrawerProps {
  */
 export function CockpitMobileDrawer({
   children,
+  focusReturnRef,
   label,
   onClose,
   open,
@@ -44,10 +41,7 @@ export function CockpitMobileDrawer({
   useEffect(() => {
     const dialog = dialogRef.current;
     if (!dialog || !open) return;
-    const previous =
-      document.activeElement instanceof HTMLElement
-        ? document.activeElement
-        : null;
+    const previous = focusReturnRef.current;
     if (typeof dialog.showModal === "function") {
       if (!dialog.open) dialog.showModal();
     } else {
@@ -59,9 +53,13 @@ export function CockpitMobileDrawer({
     return () => {
       if (typeof dialog.close === "function" && dialog.open) dialog.close();
       else dialog.removeAttribute("open");
-      if (previous?.isConnected) previous.focus({ preventScroll: true });
+      queueMicrotask(() => {
+        if (previous?.isConnected && document.activeElement === document.body) {
+          previous.focus({ preventScroll: true });
+        }
+      });
     };
-  }, [open]);
+  }, [focusReturnRef, open]);
 
   if (!open) return null;
 
@@ -75,7 +73,7 @@ export function CockpitMobileDrawer({
       }}
       onKeyDown={(event) => {
         // Handled here so no page shortcut (Escape stops a session) sees it.
-        if (event.key !== "Escape") return;
+        if (event.key !== "Escape" || event.defaultPrevented) return;
         event.preventDefault();
         event.stopPropagation();
         onClose();

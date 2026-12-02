@@ -29,6 +29,11 @@
   background: transparent;
 }
 
+.led.quiet {
+  box-shadow: none;
+  animation: none;
+}
+
 @keyframes breathe {
   50% {
     box-shadow: 0 0 0 5px

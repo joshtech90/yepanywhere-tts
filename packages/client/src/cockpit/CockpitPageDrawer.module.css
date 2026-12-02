@@ -1,83 +1,207 @@
-/* The phone session drawer (CockpitMobileDrawer) and its contents. */
-.drawerHeader {
+.navigation {
+  position: relative;
   display: flex;
-  min-height: 2.6rem;
-  padding: 0 0.2rem 0 0.55rem;
+  height: 100%;
+  min-height: 0;
+  flex-direction: column;
+}
+
+.top {
+  display: flex;
+  min-height: var(--pc-topbar-h);
+  padding-inline: 8px;
   align-items: center;
   justify-content: space-between;
+  gap: 4px;
 }
 
-.drawerTitle {
-  color: var(--cockpit-text);
-  font-size: var(--font-size-cockpit-title);
-  font-weight: var(--cockpit-weight-bold);
-  letter-spacing: var(--cockpit-tracking-tight);
+.brand,
+.item,
+.newSession {
+  display: inline-flex;
+  min-width: 0;
+  align-items: center;
+  color: var(--pc-text);
   text-decoration: none;
 }
 
-.drawerIconButton svg {
-  width: 1.1rem;
-  height: 1.1rem;
+.brand {
+  min-height: var(--pc-control-h);
+  padding-inline: 6px;
+  gap: 8px;
+  border-radius: var(--radius-cockpit-inner);
+  font-size: var(--font-size-cockpit-xl);
+  font-weight: 600;
+}
+
+.brandIcon {
+  width: 24px;
+  height: 24px;
+  flex: none;
+  border-radius: var(--radius-cockpit-inner);
   fill: none;
-  stroke: currentColor;
+  stroke: var(--pc-accent);
   stroke-linecap: round;
   stroke-linejoin: round;
-  stroke-width: 1.8;
+  stroke-width: 5.8;
+  background: var(--pc-selected-bg);
 }
 
-.drawerNav {
-  display: grid;
-  gap: 0.1rem;
+.brand:hover,
+.item:hover,
+.topSearch:hover {
+  background: var(--pc-hover);
 }
 
-.drawerItem {
+.nav {
   display: flex;
-  min-height: 2.5rem;
-  padding: 0 0.55rem;
-  align-items: center;
-  gap: 0.75rem;
-  border-radius: var(--radius-cockpit-control);
-  color: var(--cockpit-text);
-  font-size: var(--font-size-xl);
-  font-weight: var(--cockpit-weight-medium);
-  text-decoration: none;
+  padding: 0 8px 8px;
+  flex-direction: column;
+  gap: 1px;
 }
 
-/* Touch screens keep :hover after a tap; only real pointers get it. */
-@media (hover: hover) {
-  .drawerItem:hover {
-    background: var(--cockpit-hover);
-  }
+.action {
+  width: 100%;
+  justify-content: flex-start;
 }
 
-.drawerTitle:focus-visible,
-.drawerItem:focus-visible {
-  outline: 3px solid var(--cockpit-accent-ring);
-  outline-offset: 1px;
+.actionLabel {
+  color: var(--pc-text);
+  font-size: var(--font-size-cockpit-md);
 }
 
-/* The latest sessions fill the rest and scroll on their own. */
-.drawerCatalog {
+.item {
+  width: 100%;
+  min-height: var(--pc-control-h);
+  padding-inline: 8px;
+  gap: 10px;
+  border-radius: var(--radius-cockpit-inner);
+  font-size: var(--font-size-cockpit-md);
+  text-align: start;
+  white-space: nowrap;
+}
+
+.item > svg {
+  color: var(--pc-text-soft);
+}
+
+.item[aria-current="page"] {
+  color: var(--pc-selected-fg);
+  background: var(--pc-selected-bg);
+}
+
+.shortcut {
+  margin-inline-start: auto;
+  color: var(--pc-text-muted);
+  font-family: var(--font-mono);
+  font-size: var(--font-size-cockpit-xs);
+}
+
+.topSearch {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  display: grid;
+  width: var(--pc-control-h);
+  height: var(--pc-control-h);
+  place-items: center;
+  border-radius: var(--radius-cockpit-inner);
+  color: var(--pc-text-soft);
+}
+
+.navigation:has(.top > :nth-child(2)) .topSearch {
+  right: calc(12px + var(--pc-control-h));
+}
+
+.catalog {
   min-height: 0;
-  padding-top: 0.6rem;
+  padding-inline: 8px;
   flex: 1;
-  border-top: 1px solid var(--cockpit-border);
-  overflow: hidden auto;
-  overscroll-behavior: contain;
 }
 
-/* The catalog sizes itself to the phone screen elsewhere; in the drawer it
-   grows with its rows so this box scrolls, with the "load more" footer at
-   the end instead of on top of the list. */
-.drawerCatalog > * {
-  height: auto;
-  min-height: 100%;
+.footer {
+  display: flex;
+  padding: 8px;
+  justify-content: space-between;
+  border-top: 1px solid var(--pc-border);
 }
 
-/* A narrower folder column leaves the titles more room. Phones already
-   put time and folder on a second line. */
-@media (width > 700px) {
-  .drawerCatalog [data-with-project="true"] {
-    grid-template-columns: auto minmax(0, 1fr) max-content 3.6rem;
+.footerMenu {
+  display: grid;
+  width: min(272px, calc(100dvw - 16px));
+  padding: 4px;
+  border-radius: var(--radius-cockpit-card);
+  color: var(--pc-text);
+  background: var(--pc-surface);
+  box-shadow: var(--pc-menu-shadow);
+}
+
+.appearance {
+  margin-block: 4px;
+  padding: 8px;
+  border-block: 1px solid var(--pc-border);
+}
+
+.navigation[data-layout="drawer"] .top {
+  min-height: 56px;
+  padding-inline: 12px 4px;
+}
+
+.navigation[data-layout="drawer"] .brand {
+  padding: 0;
+  font-size: var(--font-size-cockpit-title);
+}
+
+.navigation[data-layout="drawer"] .nav {
+  padding-inline: 0;
+}
+
+.navigation[data-layout="drawer"] .item {
+  min-height: 44px;
+  font-size: var(--font-size-cockpit-md);
+}
+
+.navigation[data-layout="drawer"] .footer {
+  padding: 8px 4px 4px;
+  border: 0;
+}
+
+.newSession,
+.footerCircle {
+  display: inline-flex;
+  min-height: 48px;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  border-radius: var(--radius-cockpit-pill);
+  box-shadow: var(--pc-menu-shadow);
+}
+
+.newSession {
+  padding-inline: 16px;
+  color: var(--pc-on-accent);
+  background: var(--pc-accent);
+  font-size: var(--font-size-cockpit-md);
+  font-weight: 600;
+}
+
+.newSession:hover {
+  background: var(--pc-accent-hover);
+}
+
+.footerCircle {
+  width: 48px;
+  color: var(--pc-text);
+  background: var(--pc-surface);
+}
+
+.footerCircle:hover,
+.footerCircle[aria-expanded="true"] {
+  background: var(--pc-surface-2);
+}
+
+@media (width <= 700px) {
+  .footerMenu > .item {
+    min-height: 44px;
   }
 }

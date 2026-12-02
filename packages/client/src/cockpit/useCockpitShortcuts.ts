@@ -72,7 +72,13 @@ export function useCockpitShortcuts({
       // While a menu is open it owns the keys (type-to-select), also when
       // focus is still on the button that opened it; an unmatched letter
       // must not fall through to "N" and replace a drafted new session.
-      if (document.querySelector('[role="menu"]')) return;
+      if (
+        document.querySelector(
+          '[role="menu"], [role="dialog"][data-popover-layer]',
+        )
+      ) {
+        return;
+      }
 
       const action = resolveCockpitShortcut(event, navigationPrefixRef.current);
       if (action !== "navigation-prefix") clearNavigationPrefix();

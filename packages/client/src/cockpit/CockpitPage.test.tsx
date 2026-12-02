@@ -35,6 +35,17 @@ const pageMocks = vi.hoisted(() => {
       sourceKey: "local",
       transport: { status: { getSnapshot, subscribe } },
     },
+    search: {
+      results: [],
+      support: "title-only",
+      loadedSessionCount: 0,
+      catalogLoading: false,
+      catalogHasMore: false,
+      contentRunning: false,
+      partialSessions: [],
+      unsupportedProviderSessionCount: 0,
+      error: null,
+    },
     catalogData: {
       catalog: { sourceKey: "local", projects: [], sessionCount: 0 },
       error: null,
@@ -74,17 +85,7 @@ vi.mock("./useCockpitCatalog", () => ({
 }));
 
 vi.mock("./useCockpitSearch", () => ({
-  useCockpitSearch: () => ({
-    results: [],
-    support: "title-only",
-    loadedSessionCount: 0,
-    catalogLoading: false,
-    catalogHasMore: false,
-    contentRunning: false,
-    partialSessions: [],
-    unsupportedProviderSessionCount: 0,
-    error: null,
-  }),
+  useCockpitSearch: () => pageMocks.search,
 }));
 
 vi.mock("./CockpitCodexUpdateNotice", () => ({
@@ -99,6 +100,7 @@ beforeEach(() => {
   localStorage.setItem(UI_KEYS.locale, "en");
   localStorage.removeItem(COCKPIT_APPEARANCE_STORAGE_KEY);
   pageMocks.runtime.sourceKey = "local";
+  pageMocks.search.loadedSessionCount = 0;
   // No deployment names a second Cockpit unless a test says so.
   forgetCockpitPeer();
   vi.stubGlobal(
@@ -127,7 +129,7 @@ function stubCockpitPeer() {
 function DrawerProbe() {
   const openDrawer = useCockpitDrawerOpener();
   return openDrawer ? (
-    <button onClick={openDrawer} type="button">
+    <button data-cockpit-drawer-opener="" onClick={openDrawer} type="button">
       Open drawer
     </button>
   ) : null;
@@ -215,9 +217,8 @@ describe("Cockpit shell", () => {
         </MemoryRouter>,
       );
 
-      expect(screen.getByRole("main").getAttribute("data-session-drawer")).toBe(
-        "true",
-      );
+      expect(screen.queryByRole("complementary")).toBeNull();
+      expect(screen.queryByRole("navigation")).toBeNull();
       expect(screen.queryByRole("dialog")).toBeNull();
       fireEvent.click(screen.getByRole("button", { name: "Open drawer" }));
 
@@ -226,8 +227,11 @@ describe("Cockpit shell", () => {
         within(drawer).getByRole("region", { name: "Projects and sessions" }),
       ).toBeTruthy();
       expect(
-        within(drawer).getByRole("button", { name: "Search" }),
+        within(drawer).getByRole("searchbox", { name: "Search all sessions" }),
       ).toBeTruthy();
+      fireEvent.click(
+        within(drawer).getByRole("button", { name: "More options" }),
+      );
       const settings = within(drawer).getByRole("link", { name: "Settings" });
       expect(settings.getAttribute("href")).toBe("/settings");
       // An installed phone app has no tabs: the settings stay in the window.
@@ -245,13 +249,6 @@ describe("Cockpit shell", () => {
     }
   });
 
-  it("keeps the labelled navigation outside an open session", () => {
-    renderShell();
-    expect(screen.getByRole("main").getAttribute("data-session-drawer")).toBe(
-      null,
-    );
-  });
-
   it("renders only the catalog for the active responsive layout", () => {
     renderShell();
 
@@ -260,34 +257,54 @@ describe("Cockpit shell", () => {
     ).toHaveLength(1);
   });
 
-  it("clears source-local catalog input when the source changes", () => {
-    const view = render(
-      <MemoryRouter initialEntries={["/cockpit"]}>
-        <I18nProvider>
-          <CockpitPage />
-        </I18nProvider>
-      </MemoryRouter>,
-    );
-    fireEvent.change(screen.getByRole("searchbox", { name: "Sessions" }), {
-      target: { value: "Atlas" },
-    });
+  it("keeps sequential drawer typing and focus through summary updates", async () => {
+    const restore = mockPhoneLayout();
+    try {
+      const tree = (
+        <MemoryRouter initialEntries={["/cockpit"]}>
+          <I18nProvider>
+            <CockpitPage />
+          </I18nProvider>
+        </MemoryRouter>
+      );
+      const { rerender } = render(tree);
+      const opener = screen.getByRole("button", { name: "Open menu" });
+      fireEvent.click(opener);
+      const drawer = screen.getByRole("dialog", { name: "Cockpit navigation" });
+      const field = within(drawer).getByRole<HTMLInputElement>("searchbox", {
+        name: "Search all sessions",
+      });
+      field.focus();
 
-    pageMocks.runtime.sourceKey = "relay:studio";
-    view.rerender(
-      <MemoryRouter initialEntries={["/cockpit"]}>
-        <I18nProvider>
-          <CockpitPage />
-        </I18nProvider>
-      </MemoryRouter>,
-    );
+      let prefix = "";
+      for (const key of "Atlas") {
+        fireEvent.keyDown(field, { key });
+        prefix += key;
+        fireEvent.input(field, { target: { value: prefix } });
+        pageMocks.search.loadedSessionCount += 40;
+        rerender(
+          <MemoryRouter initialEntries={["/cockpit"]}>
+            <I18nProvider>
+              <CockpitPage />
+            </I18nProvider>
+          </MemoryRouter>,
+        );
+        expect(within(drawer).getByRole("searchbox")).toBe(field);
+        expect(document.activeElement).toBe(field);
+        expect(field.value).toBe(prefix);
+      }
 
-    expect(
-      (
-        screen.getByRole("searchbox", {
-          name: "Sessions",
-        }) as HTMLInputElement
-      ).value,
-    ).toBe("");
+      fireEvent.keyDown(field, { key: "Escape" });
+      expect(field.value).toBe("");
+      expect(
+        within(drawer).getByRole("link", { name: "Projects" }),
+      ).toBeTruthy();
+      fireEvent.keyDown(field, { key: "Escape" });
+      expect(screen.queryByRole("dialog")).toBeNull();
+      await vi.waitFor(() => expect(document.activeElement).toBe(opener));
+    } finally {
+      restore();
+    }
   });
 
   it("stays stable when the transport returns a fresh snapshot object", () => {
@@ -317,6 +334,7 @@ describe("Cockpit shell", () => {
     expect(
       screen.getByRole("link", { name: "Projects" }).getAttribute("href"),
     ).toBe("/-/relay/studio/cockpit?view=projects");
+    fireEvent.click(screen.getByRole("button", { name: "More options" }));
     const settings = screen.getByRole("link", {
       name: "Settings (opens the existing view in a new tab)",
     });
@@ -375,7 +393,7 @@ describe("Cockpit shell", () => {
     renderShell();
     const sidebar = screen.getByRole("complementary");
     const links = within(sidebar).getAllByRole("link", { name: "New Session" });
-    const search = within(sidebar).getByRole("searchbox", { name: "Sessions" });
+    const search = within(sidebar).getByRole("button", { name: "Search" });
 
     expect(links.map((link) => link.getAttribute("href"))).toEqual([
       "/-/relay/studio/cockpit?view=new",
@@ -412,44 +430,89 @@ describe("Cockpit shell", () => {
     expect(peer.getAttribute("href")).toBe(
       "https://aihub.example.ts.net:3400/cockpit",
     );
-    expect(peer.textContent).toContain("aihub");
     expect(peer.querySelector("img")?.getAttribute("src")).toBe(
       "/cockpit-peer-icon.png",
     );
   });
 
-  it("keeps the phone header to the machine switch and appearance", async () => {
-    stubCockpitPeer();
-    const restore = mockPhoneLayout();
-    try {
-      renderShell();
-      const header = screen.getByRole("banner");
+  it.each(["desktop", "phone"] as const)(
+    "offers each navigation destination once on %s",
+    async (layout) => {
+      const phone = layout === "phone";
+      const restore = phone ? mockPhoneLayout() : () => {};
+      try {
+        stubCockpitPeer();
+        renderShell();
+        if (phone) {
+          const header = screen.getByRole("banner");
+          expect(
+            within(header).getAllByRole("link", { name: "New Session" }),
+          ).toHaveLength(1);
+          expect(screen.queryByRole("complementary")).toBeNull();
+          expect(screen.queryByRole("navigation")).toBeNull();
+          fireEvent.click(
+            within(header).getByRole("button", { name: "Open menu" }),
+          );
+          expect(header.closest("section")?.hasAttribute("inert")).toBe(true);
+        }
+        const navigation = phone
+          ? screen.getByRole("dialog", { name: "Cockpit navigation" })
+          : screen.getByRole("complementary", { name: "Cockpit navigation" });
 
-      expect(
-        await within(header).findByRole("link", {
-          name: "Switch to the Cockpit on aihub",
-        }),
-      ).toBeTruthy();
-      expect(
-        within(header).queryByRole("link", { name: "New Session" }),
-      ).toBeNull();
-      expect(within(header).queryByRole("link", { name: "Hidden" })).toBeNull();
-      expect(
-        within(screen.getByRole("complementary")).queryByRole("link", {
-          name: "Switch to the Cockpit on aihub",
-        }),
-      ).toBeNull();
-    } finally {
-      restore();
-    }
-  });
+        const inside = within(navigation);
+        for (const name of ["New Session", "All Sessions", "Projects"]) {
+          expect(inside.getAllByRole("link", { name })).toHaveLength(1);
+        }
+        expect(
+          await inside.findAllByRole("link", {
+            name: "Switch to the Cockpit on aihub",
+          }),
+        ).toHaveLength(1);
+        expect(
+          phone
+            ? inside.getAllByRole("searchbox", { name: "Search all sessions" })
+            : inside.getAllByRole("button", { name: "Search" }),
+        ).toHaveLength(1);
+
+        fireEvent.click(inside.getByRole("button", { name: "More options" }));
+        const menu = within(
+          screen.getByRole("dialog", { name: "More options" }),
+        );
+        expect(menu.getAllByRole("link", { name: /^Settings/ })).toHaveLength(
+          1,
+        );
+        expect(menu.getAllByRole("link", { name: "Hidden" })).toHaveLength(1);
+        expect(menu.getAllByRole("button", { name: "Shortcuts" })).toHaveLength(
+          1,
+        );
+        expect(
+          menu.getAllByRole("radiogroup", { name: "Appearance" }),
+        ).toHaveLength(1);
+
+        if (phone) {
+          fireEvent.click(menu.getByRole("button", { name: "Shortcuts" }));
+          const help = screen.getByRole("dialog", {
+            name: "Keyboard shortcuts",
+          });
+          fireEvent.keyDown(help, { key: "Escape" });
+          expect(screen.queryByRole("dialog")).toBeNull();
+          expect(screen.getByRole("button", { name: "Open menu" })).toBe(
+            document.activeElement,
+          );
+        }
+      } finally {
+        restore();
+      }
+    },
+  );
 
   it("loads the German Cockpit copy instead of falling back to English", async () => {
     localStorage.setItem(UI_KEYS.locale, "de");
     renderShell();
 
     expect(await screen.findByText("Nächstes Zitat")).toBeTruthy();
-    expect(screen.getByPlaceholderText("Suchen")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Suche" })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "More options" }));
     expect(
       (await screen.findAllByText("Farbschema hell")).length,
     ).toBeGreaterThan(0);
@@ -476,6 +539,7 @@ describe("Cockpit shell", () => {
     expect(html.dataset.pcTheme).toBe("light");
     expect(html.dataset.pcPalette).toBe("nordic_blue");
 
+    fireEvent.click(screen.getByRole("button", { name: "More options" }));
     const [light] = screen.getAllByRole("group", {
       name: "Colour scheme, light",
     });
@@ -492,7 +556,7 @@ describe("Cockpit shell", () => {
     expect(forest.getAttribute("aria-pressed")).toBe("true");
     expect(plum.getAttribute("aria-pressed")).toBe("true");
 
-    const [darkTheme] = screen.getAllByRole("button", { name: "Dark" });
+    const [darkTheme] = screen.getAllByRole("radio", { name: "Dark" });
     if (!darkTheme) throw new Error("Missing dark theme control");
     fireEvent.click(darkTheme);
     expect(html.dataset.pcTheme).toBe("dark");
@@ -509,7 +573,8 @@ describe("Cockpit shell", () => {
     mountCockpit();
     expect(html.dataset.pcTheme).toBe("dark");
     expect(html.dataset.pcPalette).toBe("plum_dusk");
-    const [lightTheme] = screen.getAllByRole("button", { name: "Light" });
+    fireEvent.click(screen.getByRole("button", { name: "More options" }));
+    const [lightTheme] = screen.getAllByRole("radio", { name: "Light" });
     if (!lightTheme) throw new Error("Missing light theme control");
     fireEvent.click(lightTheme);
     expect(html.dataset.pcPalette).toBe("forest_sage");
@@ -518,13 +583,12 @@ describe("Cockpit shell", () => {
   it("keeps desktop appearance controls collapsed so the catalog can grow", () => {
     renderShell();
 
-    const appearance = screen
-      .getAllByLabelText("Appearance")
-      .find((element) => element.tagName === "DETAILS");
-    if (!(appearance instanceof HTMLDetailsElement)) {
-      throw new Error("desktop appearance disclosure missing");
-    }
-    expect(appearance.open).toBe(false);
+    expect(screen.queryByRole("radiogroup", { name: "Appearance" })).toBeNull();
+    expect(
+      screen
+        .getByRole("button", { name: "More options" })
+        .getAttribute("aria-expanded"),
+    ).toBe("false");
   });
 
   it("makes the Cockpit surface inert while shortcut help is modal", () => {
@@ -535,11 +599,9 @@ describe("Cockpit shell", () => {
       (child) => child.tagName === "SECTION",
     );
     if (!sidebar || !workspace) throw new Error("Cockpit surface missing");
-    const trigger = screen.getByRole("button", {
-      name: "Keyboard shortcuts",
-    });
-
+    const trigger = screen.getByRole("button", { name: "More options" });
     fireEvent.click(trigger);
+    fireEvent.click(screen.getByRole("button", { name: "Shortcuts" }));
 
     expect(sidebar.hasAttribute("inert")).toBe(true);
     expect(workspace.hasAttribute("inert")).toBe(true);

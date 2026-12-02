@@ -1,4 +1,6 @@
 import { Button } from "../components/ui/Button";
+import { SegmentedControl } from "../components/ui/SegmentedControl";
+import { PcIcon } from "./pocketclot/PcIcon";
 import { useI18n } from "../i18n";
 import styles from "./CockpitAppearanceControls.module.css";
 import {
@@ -26,32 +28,29 @@ export function CockpitAppearanceControls({
   onThemeChange,
 }: CockpitAppearanceControlsProps) {
   const { t } = useI18n();
-  const themeLabels: Record<CockpitTheme, string> = {
-    auto: t("themeAuto"),
-    light: t("themeLight"),
-    dark: t("themeDark"),
-  };
+  const appearanceLabel = t("cockpitAppearanceLabel");
+  const themeOptions = {
+    auto: { label: t("cockpitThemeSystem"), icon: "contrast" },
+    light: { label: t("themeLight"), icon: "light-mode" },
+    dark: { label: t("themeDark"), icon: "dark-mode" },
+  } as const;
 
   return (
     <div className={styles.root}>
       <fieldset className={styles.controlGroup}>
-        <legend className={styles.controlLabel}>
-          {t("appearanceThemeTitle")}
-        </legend>
-        <div className={styles.segmentedControl}>
-          {COCKPIT_THEMES.map((choice) => (
-            <Button
-              variant="ghost"
-              touchTarget="large"
-              aria-pressed={theme === choice}
-              key={choice}
-              onClick={() => onThemeChange(choice)}
-              type="button"
-            >
-              {themeLabels[choice]}
-            </Button>
-          ))}
-        </div>
+        <legend className={styles.controlLabel}>{appearanceLabel}</legend>
+        <SegmentedControl
+          aria-label={appearanceLabel}
+          layout="fill"
+          onChange={onThemeChange}
+          options={COCKPIT_THEMES.map((value) => ({
+            value,
+            label: <PcIcon name={themeOptions[value].icon} />,
+            ariaLabel: themeOptions[value].label,
+            tooltip: themeOptions[value].label,
+          }))}
+          value={theme}
+        />
       </fieldset>
       {(["light", "dark"] as const).map((mode) => (
         <fieldset className={styles.controlGroup} key={mode}>

@@ -35,16 +35,6 @@
   flex: 0 0 auto;
 }
 
-.closeIcon,
-.searchIcon {
-  width: 1.15rem;
-  height: 1.15rem;
-  fill: none;
-  stroke: currentColor;
-  stroke-linecap: round;
-  stroke-width: 1.8;
-}
-
 .searchBox {
   display: grid;
   width: min(100%, 58rem);
@@ -332,4 +322,35 @@
   .result {
     transition: none;
   }
+}
+
+.drawerSearch {
+  display: flex;
+  min-height: 0;
+  flex: 1;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.drawerField {
+  --radius-md: var(--radius-cockpit-pill);
+  padding-inline: 4px;
+}
+
+.drawerResults {
+  min-height: 0;
+  padding-inline: 4px;
+  flex: 1;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+
+.drawerOptions {
+  display: grid;
+  gap: 8px;
+}
+
+.drawerOptions .fields {
+  display: flex;
+  flex-wrap: wrap;
 }

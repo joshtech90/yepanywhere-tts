@@ -1,7 +1,5 @@
 .root {
   display: grid;
-  max-height: 65dvh;
-  overflow: auto;
   gap: 0.95rem;
 }
 
@@ -21,16 +19,6 @@
   font-weight: var(--cockpit-weight-strong);
   letter-spacing: var(--cockpit-tracking-caps);
   text-transform: uppercase;
-}
-
-.segmentedControl {
-  display: grid;
-  padding: 0.18rem;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 0.15rem;
-  border: 1px solid var(--cockpit-border);
-  border-radius: var(--radius-cockpit-control);
-  background: var(--cockpit-bg);
 }
 
 .paletteChoices {

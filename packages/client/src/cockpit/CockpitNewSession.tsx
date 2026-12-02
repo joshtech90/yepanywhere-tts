@@ -1,3 +1,4 @@
+import { CockpitMobileHeader } from "./CockpitMobileHeader";
 import { Button, IconButton } from "../components/ui/Button";
 import { Select, Textarea, TextInput } from "../components/ui/Field";
 import { SegmentedControl } from "../components/ui/SegmentedControl";
@@ -631,7 +632,9 @@ export function CockpitNewSession({
         onSubmit={submit}
       >
         <header className={styles.header}>
-          <h2 id="cockpit-new-session-title">{t("sidebarNewSession")}</h2>
+          <CockpitMobileHeader>
+            <h2 id="cockpit-new-session-title">{t("sidebarNewSession")}</h2>
+          </CockpitMobileHeader>
         </header>
 
         <section className={styles.card}>

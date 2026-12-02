@@ -1,33 +1,3 @@
-/* Matches the sidebar navigation entries it sits between. */
-.trigger {
-  min-width: 0;
-  justify-content: flex-start;
-}
-
-/* A shared Button sets a smaller type size than the navigation links. */
-.label {
-  font-size: var(--font-size-base);
-  font-weight: var(--cockpit-weight-medium);
-}
-
-.icon {
-  display: grid;
-  width: 1.2rem;
-  height: 1.2rem;
-  flex: 0 0 auto;
-  place-items: center;
-}
-
-.icon svg {
-  width: 100%;
-  height: 100%;
-  fill: none;
-  stroke: currentColor;
-  stroke-linecap: round;
-  stroke-linejoin: round;
-  stroke-width: 1.7;
-}
-
 .panel dl {
   display: grid;
   margin: 0;
@@ -80,39 +50,7 @@
 }
 
 @media (width <= 700px) {
-  .trigger {
-    flex-direction: column;
-    justify-content: center;
-    gap: 0.18rem;
-  }
-
-  .icon {
-    width: 1.15rem;
-    height: 1.15rem;
-  }
-
-  .label {
-    font-size: var(--font-size-caption);
-  }
-
-  .trigger > span:last-child {
-    max-width: 100%;
-    overflow: visible;
-    overflow-wrap: anywhere;
-    text-align: center;
-    text-overflow: clip;
-    white-space: normal;
-  }
-
   .panel dl > div {
     grid-template-columns: minmax(6.5rem, 0.42fr) minmax(0, 1fr);
-  }
-}
-
-/* Keyboard shortcuts mean nothing on a touch phone; the slot goes back to the
-   bottom navigation, whose labels otherwise wrapped mid-word. */
-@media (width <= 700px) and (pointer: coarse) {
-  .trigger {
-    display: none;
   }
 }

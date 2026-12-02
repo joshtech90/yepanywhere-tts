@@ -52,8 +52,7 @@
   }
 }
 
-/* The phone header keeps only host switch and appearance; the state shows
-   there only while the host is offline or failing. */
+/* Phone headers show the connection only when offline or failing. */
 @media (width <= 700px) {
   .connectionStatus[data-state="empty"],
   .connectionStatus[data-state="loading"] {

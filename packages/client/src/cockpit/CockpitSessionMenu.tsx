@@ -1,3 +1,4 @@
+import { PcIcon } from "./pocketclot/PcIcon";
 import {
   type FormEvent,
   useEffect,
@@ -210,16 +211,26 @@ export function CockpitSessionMenu({
           </div>
         )}
         {showPin && (
-          <MenuItem onSelect={handleTogglePin} disabled={busy}>
+          <MenuItem
+            icon={<PcIcon name={pinned ? "pin-filled" : "pin"} />}
+            onSelect={handleTogglePin}
+            disabled={busy}
+          >
             {t(pinned ? "cockpitSessionMenuUnpin" : "cockpitSessionMenuPin")}
           </MenuItem>
         )}
-        <MenuItem keepOpen onSelect={() => setView("rename")} disabled={busy}>
+        <MenuItem
+          icon={<PcIcon name="edit" />}
+          keepOpen
+          onSelect={() => setView("rename")}
+          disabled={busy}
+        >
           {t("cockpitSessionMenuRename")}
         </MenuItem>
         <MenuItem
           keepOpen
           tone="danger"
+          icon={<PcIcon name={showPin ? "visibility-off" : "trash"} />}
           onSelect={() =>
             confirmArchive ? setView("archive") : void handleArchiveConfirm()
           }

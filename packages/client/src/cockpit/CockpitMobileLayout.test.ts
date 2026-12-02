@@ -20,20 +20,7 @@ function rules(css: string, selector: string): string[] {
   return matches.map((match) => match[1] ?? "");
 }
 
-function rule(css: string, selector: string): string {
-  return rules(css, selector).at(-1) ?? "";
-}
-
 describe("Cockpit mobile navigation layout", () => {
-  it("uses short navigation labels on phones instead of breaking words", async () => {
-    const pageCss = await readFile(pageStylesheetUrl, "utf8");
-    const phone = pageCss.slice(pageCss.indexOf("@media (width <= 700px)"));
-
-    expect(rules(pageCss, ".labelShort")[0]).toMatch(/display:\s*none\s*;/);
-    expect(rule(phone, ".labelShort")).toMatch(/display:\s*inline\s*;/);
-    expect(rule(phone, ".labelLong")).toMatch(/display:\s*none\s*;/);
-  });
-
   it("anchors the follow button to the transcript, not over the composer", async () => {
     const css = await readFile(sessionDetailStylesheetUrl, "utf8");
     // A fixed offset from the article floated over a grown draft (Joscha

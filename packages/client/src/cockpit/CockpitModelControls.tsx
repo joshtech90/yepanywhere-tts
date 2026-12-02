@@ -5,9 +5,17 @@ import type {
   ModelInfo,
   ThinkingMode,
 } from "@yep-anywhere/shared";
-import { useEffect, useId, useMemo, useRef, useState } from "react";
+import {
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { api } from "../api/client";
 import { LongContextEffortWarningModal } from "../components/LongContextEffortWarningModal";
+import { useMediaQuery } from "../hooks/useMediaQuery";
 import { useLongContextEffortGuard } from "../hooks/useLongContextEffortGuard";
 import {
   getShowThinkingSetting,
@@ -34,7 +42,7 @@ import type { SessionMetadata, SessionStatus } from "../types";
 import styles from "./CockpitModelControls.module.css";
 import { PcIcon } from "./pocketclot/PcIcon";
 import { cockpitModelName } from "./core/modelLabel";
-import { CockpitModelField, CockpitThinkingField } from "./CockpitRunSettings";
+import { CockpitThinkingField } from "./CockpitRunSettings";
 
 export interface CockpitModelControlsProps {
   actualSessionId: string;
@@ -51,6 +59,20 @@ interface RunState {
   model: string | null;
   thinkingMode: ThinkingMode;
   effortLevel: EffortLevel;
+}
+
+function modelFamily(model: ModelInfo, fallback: string): string {
+  const identity = `${model.resolvedModel ?? ""} ${model.id}`;
+  if (
+    /(^|[/:_\s-])(claude|opus|sonnet|haiku|fable|mythos)(?=$|[\W_])/i.test(
+      identity,
+    )
+  ) {
+    return "Claude";
+  }
+  if (/(^|[/:_\s-])gemini(?=$|[\W_])/i.test(identity)) return "Gemini";
+  if (/(^|[/:_\s-])(gpt|o[134])(?=$|[\W_])/i.test(identity)) return "GPT";
+  return fallback;
 }
 
 /**
@@ -70,6 +92,8 @@ export function CockpitModelControls({
   const { t } = useI18n();
   const panelId = useId();
   const triggerRef = useRef<HTMLButtonElement>(null);
+  const panelRef = useRef<HTMLDivElement>(null);
+  const mobile = useMediaQuery("(max-width: 700px)");
   const [open, setOpen] = useState(false);
   const [loading, setLoading] = useState(false);
   const [applying, setApplying] = useState(false);
@@ -92,7 +116,7 @@ export function CockpitModelControls({
     : t("processInfoDefaultModel");
   const effortLabel =
     effort && isEffortLevel(effort)
-      ? getEffortLevelLabel(effort, session?.provider, t).toLocaleLowerCase()
+      ? getEffortLevelLabel(effort, session?.provider, t)
       : effort;
   const guard = useLongContextEffortGuard({
     provider: session?.provider,
@@ -261,6 +285,37 @@ export function CockpitModelControls({
   };
 
   const pickerVisible = open && !guard.warning;
+  useLayoutEffect(() => {
+    if (pickerVisible) panelRef.current?.focus({ preventScroll: true });
+  }, [pickerVisible]);
+
+  const defaultLabel = t("processInfoDefaultModel");
+  const fallbackFamily =
+    providerInfo?.displayName ?? t("cockpitModelFamilyOther");
+  const groups = new Map<string, ModelInfo[]>();
+  for (const model of pickerVisible ? models : []) {
+    const family = modelFamily(model, fallbackFamily);
+    const group = groups.get(family);
+    if (group) group.push(model);
+    else groups.set(family, [model]);
+  }
+  const familyOrder = new Set(["Claude", "Gemini", "GPT", ...groups.keys()]);
+  const currentModel = current?.model
+    ? cockpitModelName(
+        models.find((model) => model.id === current.model)?.resolvedModel ??
+          current.model,
+      )
+    : modelName;
+  const currentEffort =
+    !current || (!processId && effortLabel)
+      ? effortLabel
+      : current.thinkingMode === "on"
+        ? getEffortLevelLabel(current.effortLevel, session?.provider, t)
+        : t(
+            current.thinkingMode === "off"
+              ? "modelSettingsThinkingOffLabel"
+              : "modelSettingsThinkingAutoLabel",
+          );
 
   return (
     <div className={styles.root}>
@@ -306,31 +361,83 @@ export function CockpitModelControls({
         open={pickerVisible}
         anchorRef={triggerRef}
         placement="bottom-start"
-        phoneSheet
-        surface="card"
+        phoneSheet={mobile}
+        surface="plain"
+        ref={panelRef}
+        tabIndex={-1}
         onClose={() => setOpen(false)}
         aria-label={t("cockpitModelPanelTitle")}
         className={styles.panel}
         id={panelId}
         role="dialog"
       >
-        <p className={styles.panelTitle}>{t("cockpitModelPanelTitle")}</p>
+        <div className={styles.panelHead}>
+          <h2 className={styles.panelTitle}>{t("cockpitModelPanelTitle")}</h2>
+          <p className={styles.note}>
+            {currentModel}
+            {currentEffort && ` · ${currentEffort}`}
+          </p>
+        </div>
         {loading || !effective ? (
           <p className={styles.note} role="status">
             {error ?? t("cockpitLoadingTitle")}
           </p>
         ) : (
           <>
-            <CockpitModelField
-              disabled={applying}
-              models={models}
-              onChange={(model) =>
-                setDraft((value) => (value ? { ...value, model } : value))
-              }
-              value={effective.model}
-            />
+            {effective.model === null && (
+              <div className={styles.defaultModel}>
+                <span className={styles.check}>
+                  <PcIcon name="check" />
+                </span>
+                {defaultLabel}
+              </div>
+            )}
+            {Array.from(familyOrder, (family, index) => {
+              const group = groups.get(family);
+              if (!group) return null;
+              const groupId = `${panelId}-family-${index}`;
+              return (
+                <section aria-labelledby={groupId} key={family}>
+                  <h3 className={styles.family} id={groupId}>
+                    {family}
+                  </h3>
+                  {group.map((model) => {
+                    const label =
+                      model.name &&
+                      model.name.toLowerCase() !== model.id.toLowerCase()
+                        ? model.name
+                        : cockpitModelName(model.id);
+                    return (
+                      <Button
+                        aria-pressed={effective.model === model.id}
+                        className={styles.modelRow}
+                        disabled={applying}
+                        key={model.id}
+                        onClick={() =>
+                          setDraft(
+                            (value) => value && { ...value, model: model.id },
+                          )
+                        }
+                        size="large"
+                        title={model.id}
+                        touchTarget="large"
+                        variant="ghost"
+                      >
+                        <span className={styles.check}>
+                          {effective.model === model.id && (
+                            <PcIcon name="check" />
+                          )}
+                        </span>
+                        <span className={styles.modelName}>{label}</span>
+                      </Button>
+                    );
+                  })}
+                </section>
+              );
+            })}
             {supportsThinking && (
               <CockpitThinkingField
+                presentation="chips"
                 disabled={applying}
                 effort={effective.effortLevel}
                 effortOptions={effortOptions}
@@ -348,11 +455,6 @@ export function CockpitModelControls({
                 }
               />
             )}
-            <p className={styles.note}>
-              {processId
-                ? t("cockpitModelPanelAppliesNow")
-                : t("cockpitModelPanelAppliesNext")}
-            </p>
             {error && (
               <p className={styles.error} role="alert">
                 {error}
@@ -377,6 +479,11 @@ export function CockpitModelControls({
                 touchTarget="large"
                 disabled={!dirty || applying}
                 onClick={() => void apply()}
+                title={t(
+                  processId
+                    ? "cockpitModelPanelAppliesNow"
+                    : "cockpitModelPanelAppliesNext",
+                )}
                 type="button"
               >
                 {t("cockpitModelPanelApply")}
