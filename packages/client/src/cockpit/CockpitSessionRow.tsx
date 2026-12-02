@@ -110,20 +110,26 @@ export const CockpitSessionRow = memo(function CockpitSessionRow({
       <span className={styles.title}>{title}</span>
       {/* The provider logo leads the project folder, or the time in lists
           grouped by project (Joscha 29.10.2026). */}
-      <span aria-hidden="true" className={styles.time}>
-        {!projectName && logo}
-        {time && (
-          <time dateTime={session.lastActivityAt} title={time.title}>
-            {time.label}
-          </time>
+      <span className={styles.meta}>
+        <span aria-hidden="true" className={styles.time}>
+          {!projectName && logo}
+          {time && (
+            <time dateTime={session.lastActivityAt} title={time.title}>
+              {time.label}
+            </time>
+          )}
+        </span>
+        {projectName && (
+          <span
+            aria-hidden="true"
+            className={styles.project}
+            title={projectName}
+          >
+            {logo}
+            <span className={styles.projectName}>{projectName}</span>
+          </span>
         )}
       </span>
-      {projectName && (
-        <span aria-hidden="true" className={styles.project} title={projectName}>
-          {logo}
-          <span className={styles.projectName}>{projectName}</span>
-        </span>
-      )}
     </Link>
   );
 });

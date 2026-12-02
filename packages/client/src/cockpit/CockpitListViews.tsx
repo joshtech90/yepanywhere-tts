@@ -14,7 +14,11 @@ import {
 import { CockpitSessionRow } from "./CockpitSessionRow";
 import { CockpitStatusLed } from "./CockpitStatusLed";
 import { formatCockpitActivityTime } from "./core/activityTime";
-import { createCockpitCatalog, filterCockpitCatalog } from "./core/catalog";
+import {
+  cockpitProjectName,
+  createCockpitCatalog,
+  filterCockpitCatalog,
+} from "./core/catalog";
 import {
   flattenCockpitCatalog,
   splitCockpitFavorites,
@@ -126,7 +130,7 @@ export function CockpitSessionsView({
     ? projectsFeed.projects.find((item) => item.id === projectId)
     : undefined;
   const heading = project
-    ? projectDisplayName(project)
+    ? cockpitProjectName(projectDisplayName(project), project.path)
     : t("cockpitSessionsViewTitle");
 
   return (
@@ -226,7 +230,10 @@ export function CockpitProjectsView({ basePath }: CockpitProjectsViewProps) {
   const rows = useMemo(() => {
     const needle = deferredFilter.trim().toLocaleLowerCase();
     return projects
-      .map((project) => ({ project, name: projectDisplayName(project) }))
+      .map((project) => ({
+        project,
+        name: cockpitProjectName(projectDisplayName(project), project.path),
+      }))
       .filter(
         ({ project, name }) =>
           !needle ||

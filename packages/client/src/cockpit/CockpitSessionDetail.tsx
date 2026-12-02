@@ -51,6 +51,7 @@ import {
   type CockpitDisplayEntry,
   type CockpitFoldEntry,
 } from "./core/turnFold";
+import { cockpitProjectName, cockpitProjectPathFromId } from "./core/catalog";
 import { useCockpitAutoReadAloud } from "./useCockpitAutoReadAloud";
 import { useCockpitSessionDetail } from "./useCockpitSessionDetail";
 
@@ -1144,22 +1145,10 @@ export function CockpitSessionDetail({
 }
 
 /**
- * Project ids are base64url-encoded project paths. When the session summary
- * has no project name yet, the last path segment is a better header than a
- * generic fallback.
+ * When the session summary has no project name yet, the last path segment of
+ * the encoded project path is a better header than a generic fallback.
  */
 export function projectLabelFromId(projectId: string): string | undefined {
-  try {
-    const base64 = projectId.replace(/-/g, "+").replace(/_/g, "/");
-    const path = decodeURIComponent(
-      Array.from(
-        atob(base64),
-        (char) => `%${char.charCodeAt(0).toString(16).padStart(2, "0")}`,
-      ).join(""),
-    );
-    const name = path.split("/").filter(Boolean).pop()?.trim();
-    return name || undefined;
-  } catch {
-    return undefined;
-  }
+  const path = cockpitProjectPathFromId(projectId);
+  return path ? cockpitProjectName(undefined, path) || undefined : undefined;
 }

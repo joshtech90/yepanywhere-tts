@@ -79,6 +79,7 @@ import {
   projectForFolder,
   removeFavorite,
 } from "./core/projectFavorites";
+import { cockpitProjectName } from "./core/catalog";
 import { COCKPIT_UPLOAD_STALL_MS } from "./useCockpitComposer";
 import { insertDictation, useCockpitDictation } from "./useCockpitDictation";
 import { CockpitDictationButton } from "./CockpitDictationButton";
@@ -661,7 +662,7 @@ export function CockpitNewSession({
                 {projectChoice === null && <option value="" />}
                 {sortedProjects.map((project) => (
                   <option key={project.id} value={project.id}>
-                    {`${project.name} · ${shortPath(project.path)}`}
+                    {`${cockpitProjectName(project.name, project.path)} · ${shortPath(project.path)}`}
                   </option>
                 ))}
                 <option value={OTHER_FOLDER}>

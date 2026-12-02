@@ -1,11 +1,12 @@
-/* One line per session: dot, title, then time and project folder in fixed
-   columns so they line up across every row of the list. */
+/* Desktop: one line per session, dot, title, then time and project folder.
+   The time keeps its full width and the project column is fixed, so both
+   line up at the right edge across the list. Phones use two lines. */
 .row {
   display: grid;
   min-width: 0;
   min-height: 2.35rem;
   padding: 0.35rem 0.55rem;
-  grid-template-columns: auto minmax(0, 1fr) 3rem;
+  grid-template-columns: auto minmax(0, 1fr) max-content;
   align-items: center;
   column-gap: 0.4rem;
   border: 1px solid transparent;
@@ -19,7 +20,7 @@
 }
 
 .row[data-with-project="true"] {
-  grid-template-columns: auto minmax(0, 1fr) 2.35rem 4.6rem;
+  grid-template-columns: auto minmax(0, 1fr) max-content 4.6rem;
 }
 
 /* The open session keeps the hover look, so the list shows where you are
@@ -60,9 +61,10 @@
 
 .time {
   justify-content: flex-end;
+  overflow: visible;
 }
 
-.time time,
+/* The time is never cut off ("10:3…" on the phone, Joscha 01.12.2026). */
 .projectName {
   overflow: hidden;
   text-overflow: ellipsis;
@@ -72,25 +74,58 @@
   color: var(--cockpit-muted);
 }
 
+/* Time and project are separate columns on the desktop line and share the
+   second line on phones. */
+.meta {
+  display: contents;
+}
+
+/* Phones: title on top, "time · project" below, so neither the title nor
+   the time has to give way (Joscha 02.12.2026). */
 @media (width <= 700px) {
-  .row {
-    min-height: 2.65rem;
-    padding: 0.4rem;
-    grid-template-columns: auto minmax(0, 1fr) 3.3rem;
+  .row,
+  .row[data-with-project="true"] {
+    min-height: 3.4rem;
+    padding: 0.45rem 0.5rem;
+    /* The status dot fills the first free cell, beside the title. */
+    grid-template-areas:
+      "led title"
+      ". meta";
+    grid-template-columns: auto minmax(0, 1fr);
+    row-gap: 0.1rem;
     user-select: none;
   }
 
-  .row[data-with-project="true"] {
-    grid-template-columns: auto minmax(0, 1fr) 2.6rem 4.2rem;
+  .title {
+    grid-area: title;
+    font-size: var(--font-size-xl);
   }
 
-  .title {
-    font-size: var(--font-size-xl);
+  .meta {
+    display: flex;
+    min-width: 0;
+    grid-area: meta;
+    align-items: center;
+    gap: 0.35rem;
   }
 
   .time,
   .project {
     font-size: var(--font-size-base);
+  }
+
+  .time {
+    flex: none;
+  }
+
+  .time:empty {
+    display: none;
+  }
+
+  .time:not(:empty) + .project::before {
+    content: "·";
+    margin-right: 0.15rem;
+    color: var(--cockpit-faint);
   }
 }
 

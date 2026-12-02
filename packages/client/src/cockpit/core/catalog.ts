@@ -5,6 +5,38 @@ import type {
   SessionCollectionRecord,
 } from "../../lib/clientSummaryCollections";
 
+/**
+ * A project's visible name. The server names a project after its folder, so
+ * the file system root "/" arrived without one and showed as an empty row
+ * (Joscha 01.12.2026); a nameless project falls back to its path.
+ */
+export function cockpitProjectName(
+  name: string | undefined,
+  path: string | undefined,
+): string {
+  const trimmed = name?.trim();
+  if (trimmed) return trimmed;
+  if (!path) return "";
+  return path.split("/").filter(Boolean).pop()?.trim() || path;
+}
+
+/** Project ids are base64url-encoded project paths. */
+export function cockpitProjectPathFromId(
+  projectId: string,
+): string | undefined {
+  try {
+    const base64 = projectId.replace(/-/g, "+").replace(/_/g, "/");
+    return decodeURIComponent(
+      Array.from(
+        atob(base64),
+        (char) => `%${char.charCodeAt(0).toString(16).padStart(2, "0")}`,
+      ).join(""),
+    );
+  } catch {
+    return undefined;
+  }
+}
+
 export type CockpitSessionStatus =
   | "active"
   | "external"
@@ -199,7 +231,7 @@ export function createCockpitCatalog({
     groups.set(project.id, {
       key: projectKey(sourceKey, project.id),
       id: project.id,
-      name: projectDisplayName(project),
+      name: cockpitProjectName(projectDisplayName(project), project.path),
       path: project.path,
       sessions: [],
     });
@@ -214,7 +246,10 @@ export function createCockpitCatalog({
       group = {
         key: projectKey(sourceKey, projectId),
         id: projectId,
-        name: session.projectName?.trim() ?? "",
+        name: cockpitProjectName(
+          session.projectName,
+          projectId ? cockpitProjectPathFromId(projectId) : undefined,
+        ),
         path: "",
         sessions: [],
       };
