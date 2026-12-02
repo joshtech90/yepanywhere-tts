@@ -241,3 +241,45 @@ Hydrogen-Worker, Co-Review durch Claude (Opus). Bildschirmfoto:
 Zusaetzlich im Bildschirmfoto: Der Projektname in der Desktop-Kopfzeile ist
 auf „L…“ gekuerzt, und der Sitzungstitel enthaelt Anhangstext („User uploaded
 files: - [+4960…“).
+
+**Umgesetzt am 02.12.2026 auf `work/cockpit-runde3`.** Das Zahnrad am
+Fuss der Seitenleiste und des Handy-Menues oeffnet eine eigene
+Einstellungsseite. Die Schrift folgt der PocketClot-Skala, die Titel in
+der Seitenleiste nutzen 13 px. In der Desktop-Kopfzeile steht der
+Projektname ueber dem Titel. Automatische Titel aus alten und neuen
+Sitzungen lassen den Anhangsblock aus. Der Modellknopf zeigt den
+Kontextwert auch unter 70 Prozent und am Handy. Die Arbeitsanzeige bleibt
+ueber der Eingabe sichtbar und nennt den aktuellen erkennbaren Schritt.
+Der Arbeitspunkt leuchtet im hellen Modus staerker gruen.
+
+- Commits `d25e75954` (Einstellungen) und `8e105d596` (Sitzungsansicht).
+- Die Arbeitskopie liegt unter `~/.local/share/yep-arbeit/cockpit-runde3`.
+  Der Testserver mit Profil `runde3` auf Port 4410 und Vite auf Port 4412
+  nutzte 201 synthetische Sitzungen, davon eine mit 120 Nachrichtenpaaren
+  und laufenden Werkzeugen. Es wurde keine Nachricht gesendet.
+- Geprueft: Desktop (1000 × 600), Handy-Ansicht (375 × 812) und Oppo
+  (411 × 758), jeweils hell und dunkel. Aufnahmen und Messwerte liegen
+  unter `.artifacts/ui-testing/2026-12-02-runde3/`. Die Aufnahmen zeigen
+  Sitzung und Einstellungen, am Handy auch die geoeffnete Seitenleiste.
+- Browser-Tipptest in Sitzung und „Neue Sitzung“ bei beiden Breiten und
+  in beiden Farbschemata. Alle 304 einzeln getippten Zeichen und der
+  Eingabefokus blieben erhalten, auch waehrend Verlaufsupdates. Der
+  geringer ausgelastete aihub-Browser mass maximal 51 ms bis zum
+  zweiten Bildaufbau nach dem Tastendruck (`aihublauf/tipptest.json`).
+  Auf dem Mac unter Last gab es Ausreisser oberhalb von 100 ms, auch im
+  Kontrollfeld ohne Cockpit (`tipptest.json` und
+  `.artifacts/runde3-fixture/typing-control.json`).
+- Auf dem Oppo mit echter Tastatur blieb die Arbeitszeile sichtbar.
+  Der Tipptest hielt Fokus, Eingabefeld und jedes Zeichen, auch bei einer
+  Aktualisierung des Verlaufs. Die 76 Tastenanschlaege in Sitzung und
+  „Neue Sitzung“ lagen unter 40 ms (`oppo/tipptest.json`).
+- Cockpit-Vitest (446 Tests), komplette Client-Suite (7.953 Tests),
+  Typecheck, Lint, Format, Controls, i18n, CSS und PocketClot-Designabgleich
+  gruen. Im zusaetzlichen Workspace-Gesamtlauf scheiterten fuenf Server-Tests. Vier waren in der
+  Einzelwiederholung gruen. Der Test `single-flights concurrent
+  first-subscriber activation` meldete weiterhin doppelte Aufrufe im
+  unveraenderten Glossar-Code. Verwandter Befund im selben Testmodul:
+  [Glossar-Subscription](../../gaps/glossary-subscription-join-poll-count.md).
+
+**Freigabe:** Co-Review durch Claude steht aus. Die Uebernahme in
+`feat/tts-vorlesen` folgt erst nach der Freigabe.
