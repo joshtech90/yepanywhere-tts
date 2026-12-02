@@ -83,7 +83,25 @@ zweizeilige Handy-Liste, Nachricht zuerst in Neue Sitzung, alles nur einmal,
    je Layout einmal, Verbunden als Punkt, Handy-Listenkopf nur Wechsel und
    Darstellung, „Opus 5.5 · hoch“, Titel am Desktop zweizeilig. Aufnahmen
    unter `.artifacts/ui-testing/2026-12-02-design-d4/`.
-5. Menues, Dialoge, Einstellungen.
+5. Menues, Dialoge, Einstellungen. Offen: Menues und Dialoge erscheinen
+   ausserhalb der Cockpit-Wurzel noch in den Farben der klassischen
+   Oberflaeche (dunkel grau statt Cockpit-Blau), siehe Aufnahme
+   `2026-12-02-design-d3/newmode-desktop-dark.png`.
+
+**Review Durchgaenge 1 bis 4 (02.12.2026):** Sol (high, nur lesend) fand vier
+mittlere Befunde (Anbieter erneut waehlen setzte Vorgaben zurueck, Fokus-
+Umriss verschwand per `.phoneOnly`, Taste N aus offenem Menue, fokussiertes
+Menue-Element ausserhalb des Sichtbereichs) und kleinere zu Modellnamen und
+`aria-current`; alle behoben, eine gezielte Nachpruefung fand vier weitere
+Randfaelle (N bei Fokus auf dem Menueknopf, Untermenue, Handy-Blatt,
+`claude-opus-4.8`), ebenfalls behoben. Client-Testsuite komplett gruen
+(761 Dateien), Lint und Typpruefung gruen. Bewusst so gelassen: die
+Rundungsskala gilt dokumentweit, solange das Cockpit angezeigt wird.
+
+**Handy-Pruefung:** Am Oppo noch offen (Geraet am 02.12. morgens gesperrt).
+Geprueft wurde in der Handy-Ansicht (390 px, Touch) mit Playwright, inklusive
+Tipptest. Skript fuer das echte Geraet: Aufnahmen und Tipptest ueber die
+Android-Eingabe, nie senden.
 
 ## Testaufbau
 
