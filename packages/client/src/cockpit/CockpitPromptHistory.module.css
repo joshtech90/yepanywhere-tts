@@ -1,17 +1,3 @@
-.root {
-  position: relative;
-}
-
-.trigger svg {
-  width: 1rem;
-  height: 1rem;
-  fill: none;
-  stroke: currentColor;
-  stroke-linecap: round;
-  stroke-linejoin: round;
-  stroke-width: 1.7;
-}
-
 .panel {
   display: grid;
   width: min(25rem, calc(100dvw - 2rem));

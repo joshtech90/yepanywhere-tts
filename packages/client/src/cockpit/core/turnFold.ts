@@ -222,7 +222,7 @@ function foldTurn(
 export function foldCockpitTurns(
   entries: readonly CockpitTranscriptEntry[],
   { expandedFoldKeys, latestTurnOpen }: CockpitTurnFoldOptions,
-): CockpitDisplayEntry[] {
+) {
   const turns: Array<{
     prompt: CockpitTranscriptEntry | null;
     body: CockpitTranscriptEntry[];
@@ -250,15 +250,22 @@ export function foldCockpitTurns(
       firstOpenTurn -= 1;
     }
   }
-  return turns.flatMap((turn, index) => {
-    if (index >= firstOpenTurn) {
-      return turn.prompt ? [turn.prompt, ...turn.body] : turn.body;
-    }
-    return foldTurn(
-      turn.prompt,
-      turn.body,
-      expandedFoldKeys,
-      Boolean(turns[index + 1]?.prompt),
+  const firstAnswers = new Set<string>();
+  const visibleEntries = turns.flatMap((turn, index) => {
+    const rows =
+      index >= firstOpenTurn
+        ? [...(turn.prompt ? [turn.prompt] : []), ...turn.body]
+        : foldTurn(
+            turn.prompt,
+            turn.body,
+            expandedFoldKeys,
+            Boolean(turns[index + 1]?.prompt),
+          );
+    const firstAnswer = rows.find(
+      (row) => row.kind === "assistant" && row.text.length > 0,
     );
+    if (firstAnswer) firstAnswers.add(firstAnswer.key);
+    return rows;
   });
+  return { visibleEntries, firstAnswers };
 }

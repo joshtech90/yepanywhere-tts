@@ -167,6 +167,7 @@ interface CockpitShellProps extends CockpitAppearanceControlsProps {
   children?: ReactNode;
   /** Which kind of page the children are; each replaces the home canvas. */
   detailView?: "session" | "new" | "list";
+  sessionProjectId?: string;
   notice?: ReactNode;
   resolvedTheme: CockpitResolvedTheme;
   shellState: CockpitShellState;
@@ -178,6 +179,7 @@ export function CockpitShell({
   catalogData,
   children,
   detailView = "session",
+  sessionProjectId,
   notice,
   onPaletteChange,
   onThemeChange,
@@ -290,9 +292,14 @@ export function CockpitShell({
         : (drawerOpener ?? searchTriggerRef.current);
     destination?.focus({ preventScroll: true });
   }, [searchOpen]);
+  const showSessionHeader = Boolean(sessionProjectId) && !searchOpen;
   useCockpitShortcuts({
     drawerOpen,
     navigation,
+    newSessionHref:
+      showSessionHeader && sessionProjectId
+        ? navigation.newSessionIn(sessionProjectId)
+        : navigation.newSession,
     onCloseDrawer: closeDrawer,
     onCloseHelp: closeShortcuts,
     onCloseSearch: closeSearch,
@@ -326,10 +333,7 @@ export function CockpitShell({
       shortLabel: t("sidebarProjects"),
       icon: <ProjectsIcon />,
     },
-    // Desktop starts sessions from the top of the sidebar only; phones
-    // keep it in the bottom bar and the drawer (one place per layout,
-    // Joscha 02.12.2026).
-    ...(mobileLayout
+    ...(mobileLayout && !showSessionHeader
       ? [
           {
             href: navigation.newSession,
@@ -430,24 +434,24 @@ export function CockpitShell({
         inert={shortcutsOpen}
       >
         {!mobileLayout && (
-          // The two ways out of the list sit above its search (Joscha
-          // 30.09.2026); on the desktop this is the only "New Session".
           <div className={styles.sidebarTop}>
-            <Link
-              aria-current={
-                isCurrentView(navigation.newSession) ? "page" : undefined
-              }
-              aria-keyshortcuts="N"
-              aria-label={t("sidebarNewSession")}
-              className={styles.primaryAction}
-              onClick={navigateFromSearch}
-              to={navigation.newSession}
-            >
-              <NewSessionIcon />
-              <span className={styles.sidebarTopLabel}>
-                {t("sidebarNewSession")}
-              </span>
-            </Link>
+            {!showSessionHeader && (
+              <Link
+                aria-current={
+                  isCurrentView(navigation.newSession) ? "page" : undefined
+                }
+                aria-keyshortcuts="N"
+                aria-label={t("sidebarNewSession")}
+                className={styles.primaryAction}
+                onClick={navigateFromSearch}
+                to={navigation.newSession}
+              >
+                <NewSessionIcon />
+                <span className={styles.sidebarTopLabel}>
+                  {t("sidebarNewSession")}
+                </span>
+              </Link>
+            )}
             {peer && <CockpitHostSwitch peer={peer} variant="full" />}
           </div>
         )}
@@ -802,6 +806,7 @@ function CockpitSourcePage() {
       theme={appearance.theme}
       notice={<CockpitCodexUpdateNotice basePath={basePath} />}
       detailView={newSession ? "new" : listView ? "list" : "session"}
+      sessionProjectId={sessionId ? projectId : undefined}
     >
       {view === "sessions" ? (
         <CockpitSessionsView

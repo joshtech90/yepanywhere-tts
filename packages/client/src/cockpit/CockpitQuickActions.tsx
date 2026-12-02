@@ -1,7 +1,7 @@
 import type { ProviderName } from "@yep-anywhere/shared";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { Button, IconButton } from "../components/ui/Button";
+import { Button, ButtonBase } from "../components/ui/Button";
 import {
   Menu,
   MenuItem,
@@ -9,7 +9,7 @@ import {
   useMenuTrigger,
 } from "../components/ui/Menu";
 import { SegmentedControl } from "../components/ui/SegmentedControl";
-import { useMediaQuery } from "../hooks/useMediaQuery";
+import { useTextTooltipAttributes } from "../hooks/useTooltipAppearance";
 import { useModelSettings } from "../hooks/useModelSettings";
 import { useProviders } from "../hooks/useProviders";
 import { useServerSettings } from "../hooks/useServerSettings";
@@ -17,6 +17,7 @@ import { Spinner } from "../components/ui/Spinner";
 import { useI18n } from "../i18n";
 import { writeClipboardText } from "../lib/clipboard";
 import styles from "./CockpitQuickActions.module.css";
+import { PcIcon } from "./pocketclot/PcIcon";
 import { CockpitModelField, CockpitThinkingField } from "./CockpitRunSettings";
 import {
   type CockpitLaunchSelection,
@@ -37,8 +38,8 @@ export interface CockpitQuickActionsProps {
   /** Per-session auto read-aloud switch; the entry is hidden without it. */
   autoReadAloud?: { enabled: boolean; toggle: () => void };
   basePath: string;
-  /** The session in the existing view; a menu entry on phones only. */
   classicHref?: string;
+  contextDescription?: string;
   entries: readonly CockpitTranscriptEntry[];
   port: CockpitComposerSessionPort;
   projectId: string;
@@ -46,14 +47,6 @@ export interface CockpitQuickActionsProps {
   sessionTitle: string;
   /** The session is busy here or in another program; no handoff then. */
   busy: boolean;
-}
-
-function BoltIcon() {
-  return (
-    <svg viewBox="0 0 24 24" aria-hidden="true">
-      <path d="M13 3 5 13.5h6L10 21l8-10.5h-6L13 3Z" />
-    </svg>
-  );
 }
 
 /** What the last menu action reported, shown on the trigger for a moment. */
@@ -74,6 +67,7 @@ export function CockpitQuickActions({
   basePath,
   busy,
   classicHref,
+  contextDescription,
   entries,
   port,
   projectId,
@@ -82,7 +76,6 @@ export function CockpitQuickActions({
 }: CockpitQuickActionsProps) {
   const { t } = useI18n();
   const navigate = useNavigate();
-  const phoneLayout = useMediaQuery("(width <= 700px)");
   const menu = useMenuTrigger();
   const [dialogOpen, setDialogOpen] = useState(false);
   const [notice, setNotice] = useState<QuickActionNotice>("idle");
@@ -136,33 +129,31 @@ export function CockpitQuickActions({
             ? t("cockpitQuickCopyFailed")
             : "";
 
+  const label = t("cockpitQuickActions");
+  const tooltip = useTextTooltipAttributes(
+    noticeText ||
+      (autoReadAloud?.enabled
+        ? `${label} · ${t("cockpitQuickAutoReadOn")}`
+        : label),
+  );
+
   return (
     <div className={styles.root}>
-      <IconButton
+      <ButtonBase
         {...menu.triggerProps}
-        label={t("cockpitQuickActions")}
-        variant="ghost"
-        size="large"
-        touchTarget="large"
+        {...tooltip}
+        aria-label={label}
         className={styles.trigger}
         data-auto-read={autoReadAloud?.enabled ? "on" : undefined}
-        tooltip={
-          noticeText
-            ? noticeText
-            : autoReadAloud?.enabled
-              ? `${t("cockpitQuickActions")} · ${t("cockpitQuickAutoReadOn")}`
-              : t("cockpitQuickActions")
-        }
-        type="button"
       >
-        <BoltIcon />
+        <PcIcon name="more-vert" size="var(--pc-ic-lg)" />
         {autoReadAloud?.enabled && (
           <span aria-hidden="true" className={styles.autoReadBadge} />
         )}
         <span aria-live="polite" className={styles.srOnly}>
           {noticeText}
         </span>
-      </IconButton>
+      </ButtonBase>
       <Menu
         open={menu.open}
         anchorRef={menu.anchorRef}
@@ -206,7 +197,12 @@ export function CockpitQuickActions({
             {t("cockpitQuickAutoRead")}
           </MenuItem>
         )}
-        {classicHref && phoneLayout && (
+        {contextDescription && (
+          <MenuItem disabled icon={<PcIcon name="bar-chart" />}>
+            {contextDescription}
+          </MenuItem>
+        )}
+        {classicHref && (
           <MenuLinkItem
             href={classicHref}
             onNavigate={(event) => {

@@ -1,46 +1,61 @@
-.userEntry,
-.assistantEntry {
-  width: 100%;
-}
-
-/* The own message hugs its text on the right, like a chat bubble. */
 .userEntry {
+  display: flex;
   width: fit-content;
-  min-width: min(100%, 12rem);
-  max-width: min(88%, var(--cockpit-column));
-  padding: 0.8rem 1rem;
-  margin: 0 0 1.15rem auto;
-  border: 1px solid
-    color-mix(in srgb, var(--cockpit-accent) 24%, var(--cockpit-border));
-  border-radius: var(--radius-cockpit-card) var(--radius-cockpit-card)
-    var(--radius-cockpit-inner) var(--radius-cockpit-card);
-  background: var(--cockpit-accent-soft);
+  max-width: 85%;
+  margin: 0 0 20px auto;
+  flex-direction: column;
+  align-items: flex-end;
+}
+
+.userBubble {
+  max-width: 100%;
+  padding: 10px 16px;
+  border-radius: var(--radius-cockpit-bubble);
+  color: var(--pc-bubble-user-fg);
+  background: var(--pc-bubble-user);
+}
+
+html[data-pc-theme="light"] .userBubble {
+  color: var(--pc-text);
+  background: color-mix(in srgb, var(--pc-bubble-user) 12%, var(--pc-surface));
 }
 
 .assistantEntry {
-  margin: 0 auto 1.35rem 0;
+  margin: 0 0 24px;
+}
+
+.assistantIdentity {
+  display: flex;
+  margin-bottom: 8px;
+  align-items: center;
+  gap: 6px;
+  color: var(--pc-accent);
+  font-size: var(--font-size-cockpit-xs);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
 }
 
 .userAttachments {
   display: flex;
+  max-width: 100%;
   flex-wrap: wrap;
-  margin: 0.6rem 0 0;
+  margin: 6px 0 0;
   padding: 0;
-  gap: 0.35rem;
+  gap: 6px;
   list-style: none;
 }
 
 .userAttachments li {
   display: inline-flex;
+  min-width: 0;
   max-width: 100%;
-  padding: 0.28rem 0.6rem;
+  padding: 4px 8px;
   align-items: baseline;
-  gap: 0.4rem;
-  border: 1px solid var(--cockpit-border);
-  border-radius: var(--radius-full);
-  color: var(--cockpit-text);
-  background: var(--cockpit-surface);
-  font-size: var(--font-size-base);
+  gap: 6px;
+  border-radius: var(--radius-cockpit-pill);
+  color: var(--pc-text);
+  background: var(--pc-surface);
+  font-size: var(--font-size-cockpit-sm);
 }
 
 .userAttachments span {
@@ -50,142 +65,81 @@
 }
 
 .userAttachments small {
-  color: var(--cockpit-faint);
-  font-size: var(--font-size-caption);
+  color: var(--pc-text-muted);
+  font-size: var(--font-size-cockpit-xs);
 }
 
 .thinkingEntry {
-  width: min(100%, 47rem);
-  margin: -0.4rem auto 0.9rem 0;
+  margin: 0 0 12px;
 }
 
 .entryHeader {
   display: flex;
-  min-height: 1.6rem;
-  margin-bottom: 0.55rem;
-  align-items: center;
+  margin-bottom: 4px;
+  align-items: baseline;
   justify-content: space-between;
-  gap: 0.7rem;
-  color: var(--cockpit-faint);
-  font-size: var(--font-size-base);
+  gap: 8px;
+  font-size: var(--font-size-cockpit-xs);
 }
 
-.entryHeader strong {
-  color: var(--cockpit-muted);
-  font-size: var(--font-size-base);
-  font-weight: var(--cockpit-weight-medium);
-}
-
-.assistantIdentity {
-  display: flex;
-  align-items: center;
-  gap: 0.48rem;
-}
-
-/* Message actions sit quietly under the message they act on. */
 .entryFooter {
   display: flex;
-  margin: 0.35rem -0.45rem -0.4rem 0;
-  justify-content: flex-end;
-  gap: 0.1rem;
-}
-
-.entryFooter[data-align="start"] {
-  margin: 0.25rem 0 0 0.2rem;
-  justify-content: flex-start;
-}
-
-.assistantMark {
-  display: grid;
-  width: 1.65rem;
-  height: 1.65rem;
-  place-items: center;
-  border-radius: var(--radius-cockpit-inner);
-  color: var(--cockpit-on-accent);
-  background: var(--cockpit-accent);
-  font-size: var(--font-size-caption);
-  font-weight: var(--cockpit-weight-bold);
-  letter-spacing: var(--cockpit-tracking-tight);
+  margin-top: 4px;
+  gap: 2px;
 }
 
 .streamingLabel {
   display: inline-flex;
-  padding: 0.14rem 0.42rem;
-  border-radius: var(--radius-full);
-  color: var(--cockpit-accent);
-  background: var(--cockpit-accent-soft);
-  font-size: var(--font-size-caption);
-  font-weight: var(--cockpit-weight-medium);
-}
-
-.assistantBody {
-  padding: clamp(1rem, 2.6vw, 1.45rem);
-  border: 1px solid var(--cockpit-border);
-  border-radius: var(--radius-cockpit-inner) var(--radius-cockpit-card)
-    var(--radius-cockpit-card);
-  background: color-mix(
-    in srgb,
-    var(--cockpit-surface-raised) 94%,
-    transparent
-  );
-  box-shadow: var(--cockpit-elevation-low);
+  color: var(--pc-text-soft);
+  font-size: var(--font-size-cockpit-xs);
 }
 
 .userText {
+  max-width: 100%;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
   font-size: var(--font-size-cockpit-chat);
   line-height: var(--pc-lh-chat);
 }
 
-/* Sent but not yet taken: the same bubble, faded until its turn comes. */
 .outgoingEntry {
-  border-style: dashed;
-  opacity: 0.62;
+  max-width: 85%;
+  padding: 10px 16px;
+  align-items: stretch;
+  border-radius: var(--radius-cockpit-bubble);
+  border: 1px dashed var(--pc-border);
+  color: var(--pc-text);
+  background: var(--pc-surface-2);
+  opacity: 0.8;
 }
 
 .outgoingStatus {
   display: inline-flex;
   align-items: baseline;
-  gap: 0.5rem;
+  gap: 8px;
   font-style: italic;
 }
 
 .outgoingAttachmentCount {
-  margin: 0.4rem 0 0;
-  color: var(--cockpit-muted);
-  font-size: var(--font-size-base);
+  margin: 4px 0 0;
+  color: var(--pc-text-soft);
+  font-size: var(--font-size-cockpit-sm);
 }
 
 .boundary {
   display: grid;
-  width: min(100%, 47rem);
-  margin: 1.1rem auto;
+  margin: 16px auto;
   grid-template-columns: minmax(1rem, 1fr) auto minmax(1rem, 1fr);
   align-items: center;
-  gap: 0.7rem;
-  color: var(--cockpit-faint);
-  font-size: var(--font-size-caption);
-  font-weight: var(--cockpit-weight-strong);
+  gap: 12px;
+  color: var(--pc-text-muted);
+  font-size: var(--font-size-cockpit-xs);
+  font-weight: 600;
   text-align: center;
 }
 
 .boundary > span:first-child,
 .boundary > span:last-child {
   height: 1px;
-  background: var(--cockpit-border);
-}
-
-@media (width <= 700px) {
-  .userEntry {
-    max-width: 91%;
-  }
-
-  .assistantBody {
-    padding: 0.8rem;
-  }
-
-  .entryHeader {
-    align-items: flex-start;
-  }
+  background: var(--pc-border);
 }

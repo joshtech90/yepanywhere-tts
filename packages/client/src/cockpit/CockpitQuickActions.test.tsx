@@ -87,7 +87,7 @@ beforeEach(() => {
 describe("Cockpit quick actions", () => {
   it("copies the terminal command in a browser and the session id", async () => {
     renderActions(false);
-    fireEvent.click(screen.getByRole("button", { name: "Quick actions" }));
+    fireEvent.click(screen.getByRole("button", { name: "More actions" }));
     fireEvent.click(
       screen.getByRole("menuitem", { name: /Open in a terminal/ }),
     );
@@ -97,7 +97,7 @@ describe("Cockpit quick actions", () => {
       ),
     );
 
-    fireEvent.click(screen.getByRole("button", { name: "Quick actions" }));
+    fireEvent.click(screen.getByRole("button", { name: "More actions" }));
     fireEvent.click(screen.getByRole("menuitem", { name: /Copy session ID/ }));
     await vi.waitFor(() =>
       expect(mocks.writeClipboardText).toHaveBeenLastCalledWith(
@@ -113,7 +113,7 @@ describe("Cockpit quick actions", () => {
     });
     try {
       renderActions(false);
-      fireEvent.click(screen.getByRole("button", { name: "Quick actions" }));
+      fireEvent.click(screen.getByRole("button", { name: "More actions" }));
       fireEvent.click(
         screen.getByRole("menuitem", { name: /Open in a terminal/ }),
       );
@@ -133,7 +133,7 @@ describe("Cockpit quick actions", () => {
 
   it("offers the handoff only while the session is not working", () => {
     renderActions(true);
-    fireEvent.click(screen.getByRole("button", { name: "Quick actions" }));
+    fireEvent.click(screen.getByRole("button", { name: "More actions" }));
 
     const handoff = screen.getByRole("menuitem", {
       name: /New session with handoff/,
@@ -144,7 +144,7 @@ describe("Cockpit quick actions", () => {
 
   it("keeps Cancel reachable when the session asks for an approval mid-handoff", () => {
     const { rerender } = renderActions(false);
-    fireEvent.click(screen.getByRole("button", { name: "Quick actions" }));
+    fireEvent.click(screen.getByRole("button", { name: "More actions" }));
     fireEvent.click(
       screen.getByRole("menuitem", { name: /New session with handoff/ }),
     );
@@ -174,7 +174,7 @@ describe("Cockpit quick actions", () => {
     const { rerender } = render(
       actionsTree(false, "idle", { enabled: false, toggle }),
     );
-    const trigger = screen.getByRole("button", { name: "Quick actions" });
+    const trigger = screen.getByRole("button", { name: "More actions" });
     expect(trigger.getAttribute("data-auto-read")).toBeNull();
     fireEvent.click(trigger);
 
@@ -201,7 +201,7 @@ describe("Cockpit quick actions", () => {
 
   it("hides the auto read-aloud entry without a switch", () => {
     renderActions(false);
-    fireEvent.click(screen.getByRole("button", { name: "Quick actions" }));
+    fireEvent.click(screen.getByRole("button", { name: "More actions" }));
     expect(screen.queryByRole("menuitemcheckbox")).toBeNull();
   });
 });

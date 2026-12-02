@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { useI18n } from "../i18n";
 import { writeClipboardText } from "../lib/clipboard";
 import { IconButton } from "../components/ui/Button";
+import { PcIcon } from "./pocketclot/PcIcon";
 import styles from "./CockpitCopyResponseButton.module.css";
 
 export interface CockpitCopyResponseButtonProps {
@@ -10,31 +11,6 @@ export interface CockpitCopyResponseButtonProps {
 }
 
 type CopyStatus = "idle" | "copied" | "error";
-
-function CopyIcon({ status }: { status: CopyStatus }) {
-  if (status === "copied") {
-    return (
-      <svg viewBox="0 0 24 24" aria-hidden="true">
-        <path d="m5 12 4 4 10-10" />
-      </svg>
-    );
-  }
-  if (status === "error") {
-    return (
-      <svg viewBox="0 0 24 24" aria-hidden="true">
-        <path d="M12 8v5" />
-        <path d="M12 17h.01" />
-        <circle cx="12" cy="12" r="9" />
-      </svg>
-    );
-  }
-  return (
-    <svg viewBox="0 0 24 24" aria-hidden="true">
-      <rect x="9" y="9" width="11" height="11" rx="2" />
-      <path d="M15 9V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v7a2 2 0 0 0 2 2h3" />
-    </svg>
-  );
-}
 
 export function CockpitCopyResponseButton({
   text,
@@ -87,14 +63,17 @@ export function CockpitCopyResponseButton({
       }
       size="small"
       touchTarget="large"
-      className={styles.action}
       data-state={status}
       disabled={copying}
       onClick={() => void handleCopy()}
       title={label}
       type="button"
     >
-      <CopyIcon status={status} />
+      <PcIcon
+        name={
+          status === "copied" ? "check" : status === "error" ? "error" : "copy"
+        }
+      />
       <span className={styles.feedback} aria-live="polite">
         {label}
       </span>

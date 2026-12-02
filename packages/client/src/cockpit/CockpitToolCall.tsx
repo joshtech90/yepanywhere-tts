@@ -4,6 +4,7 @@ import { useI18n, type TranslationFn } from "../i18n";
 import type { CockpitToolEntry } from "./core/sessionDetail";
 import type { CockpitDiffLine, CockpitToolStatus } from "./core/toolDisplay";
 import { CockpitToolCopyButton } from "./CockpitToolCopyButton";
+import { PcIcon } from "./pocketclot/PcIcon";
 import styles from "./CockpitToolCall.module.css";
 
 export interface CockpitToolCallProps {
@@ -14,27 +15,13 @@ export interface CockpitToolCallProps {
 }
 
 function ToolIcon({ kind }: { kind: CockpitToolEntry["tool"]["kind"] }) {
-  if (kind === "shell") {
-    return (
-      <svg viewBox="0 0 24 24" aria-hidden="true">
-        <path d="m5 7 4 5-4 5M11 17h8" />
-      </svg>
-    );
-  }
-  if (kind === "files") {
-    return (
-      <svg viewBox="0 0 24 24" aria-hidden="true">
-        <path d="M7 3h7l4 4v14H7zM14 3v5h4" />
-        <path d="m10 14 2 2 4-5" />
-      </svg>
-    );
-  }
-  return (
-    <svg viewBox="0 0 24 24" aria-hidden="true">
-      <path d="M9 4h6l1 3 3 1v6l-3 1-1 3H9l-1-3-3-1V8l3-1z" />
-      <circle cx="12" cy="11" r="2.5" />
-    </svg>
-  );
+  const name =
+    kind === "shell"
+      ? "desktop-windows"
+      : kind === "files"
+        ? "file"
+        : "settings";
+  return <PcIcon name={name} />;
 }
 
 function statusLabel(status: CockpitToolStatus, t: TranslationFn) {
@@ -316,7 +303,9 @@ export function CockpitToolCall({
           {statusLabel(status, t)}
         </span>
         {time && <time dateTime={entry.timestamp}>{time}</time>}
-        <span className={styles.chevron} aria-hidden="true" />
+        <span className={styles.chevron}>
+          <PcIcon name="chevron-down" size="var(--pc-ic-sm)" />
+        </span>
       </summary>
       <div className={styles.body}>
         {entry.tool.kind === "shell" ? (

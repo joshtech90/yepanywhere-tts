@@ -6,7 +6,11 @@ import type {
   CockpitTranscriptEntry,
   CockpitUserEntry,
 } from "./sessionDetail";
-import { foldCockpitTurns } from "./turnFold";
+import { foldCockpitTurns as projectTurns } from "./turnFold";
+
+function foldCockpitTurns(...args: Parameters<typeof projectTurns>) {
+  return projectTurns(...args).visibleEntries;
+}
 
 function createUserEntry(key: string, text = "User prompt"): CockpitUserEntry {
   return {
@@ -388,12 +392,12 @@ describe("foldCockpitTurns", () => {
       finalAnswer,
     ];
 
-    const collapsedResult = foldCockpitTurns(entries, {
+    const collapsed = projectTurns(entries, {
       expandedFoldKeys: new Set(),
       latestTurnOpen: false,
     });
 
-    expect(collapsedResult).toEqual([
+    expect(collapsed.visibleEntries).toEqual([
       {
         kind: "fold",
         key: "text-asst-final\0fold",
@@ -403,13 +407,14 @@ describe("foldCockpitTurns", () => {
       },
       finalAnswer,
     ]);
+    expect(collapsed.firstAnswers).toEqual(new Set([finalAnswer.key]));
 
-    const expandedResult = foldCockpitTurns(entries, {
+    const expanded = projectTurns(entries, {
       expandedFoldKeys: new Set(["text-asst-final\0fold"]),
       latestTurnOpen: false,
     });
 
-    expect(expandedResult).toEqual([
+    expect(expanded.visibleEntries).toEqual([
       {
         kind: "fold",
         key: "text-asst-final\0fold",
@@ -421,6 +426,7 @@ describe("foldCockpitTurns", () => {
       interimNote,
       finalAnswer,
     ]);
+    expect(expanded.firstAnswers).toEqual(new Set([interimNote.key]));
   });
 
   it("does not mutate the input array", () => {

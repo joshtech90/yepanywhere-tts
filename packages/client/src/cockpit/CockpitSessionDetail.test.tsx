@@ -4,6 +4,7 @@ import {
   fireEvent,
   render,
   screen,
+  within,
 } from "@testing-library/react";
 import type { UrlProjectId } from "@yep-anywhere/shared";
 import { flushSync } from "react-dom";
@@ -13,6 +14,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { I18nProvider } from "../i18n";
 import { UI_KEYS } from "../lib/storageKeys";
 import { buildSessionDetailRenderItems } from "../lib/sessionDetail/renderItems";
+import { CockpitDrawerOpenerProvider } from "./CockpitMobileDrawer";
 import { CockpitSessionDetail } from "./CockpitSessionDetail";
 import { createCockpitTranscriptEntries } from "./core/sessionDetail";
 import type { CockpitSessionDetailData } from "./useCockpitSessionDetail";
@@ -42,12 +44,12 @@ vi.mock("./useCockpitSessionDetail", () => ({
   useCockpitSessionDetail: () => detailMocks.data,
 }));
 
-vi.mock("./CockpitComposer", () => ({
-  CockpitComposer: () => <div data-testid="cockpit-composer" />,
+vi.mock("../hooks/useVersion", () => ({
+  useVersion: () => ({ version: null }),
 }));
 
-vi.mock("./CockpitModelControls", () => ({
-  CockpitModelControls: () => <button type="button">Model controls</button>,
+vi.mock("../hooks/useProviders", () => ({
+  useProviders: () => ({ providers: [] }),
 }));
 
 function detailData(
@@ -206,7 +208,7 @@ describe("Cockpit session detail", () => {
       expect(link.getAttribute("target")).toBe("_blank");
       expect(link.getAttribute("rel")).toContain("noopener");
       expect(link.getAttribute("href")).toBe(expected);
-      expect(screen.getByTestId("cockpit-composer")).toBeTruthy();
+      expect(screen.getByPlaceholderText("…")).toBeTruthy();
     },
   );
 
@@ -263,17 +265,73 @@ describe("Cockpit session detail", () => {
       screen.getByRole("heading", { name: "Release summary", level: 3 }),
     ).toBeTruthy();
     expect(screen.getByText("Prepare the release summary.")).toBeTruthy();
+    expect(screen.getAllByText("Sonnet 4.5")).toHaveLength(2);
     expect(
       screen.getByRole("button", { name: "Read response aloud" }),
     ).toBeTruthy();
     expect(screen.getByRole("button", { name: "Copy response" })).toBeTruthy();
     expect(screen.getByRole("button", { name: "Copy prompt" })).toBeTruthy();
     expect(
+      screen.queryByRole("link", { name: "Open in existing view" }),
+    ).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "More actions" }));
+    expect(
       screen
-        .getByRole("link", { name: "Open in existing view" })
+        .getByRole("menuitem", { name: "Open in existing view" })
         .getAttribute("href"),
     ).toBe("/projects/project-1/sessions/session-1");
   });
+
+  it.each([false, true])(
+    "shows the session actions once in the header (phone: %s)",
+    (phone) => {
+      const { container } = render(
+        <CockpitDrawerOpenerProvider value={phone ? vi.fn() : null}>
+          {detailTree("/-/relay/studio")}
+        </CockpitDrawerOpenerProvider>,
+      );
+      const header = container.querySelector("article > header");
+      if (!header) throw new Error("Missing session header");
+      const actions = within(header as HTMLElement);
+      expect(
+        actions.getAllByRole("button", { name: "Model and thinking" }),
+      ).toHaveLength(1);
+      expect(
+        actions.getAllByRole("button", { name: "More actions" }),
+      ).toHaveLength(1);
+      const newSession = actions.getAllByRole("link", { name: "New Session" });
+      expect(newSession).toHaveLength(1);
+      expect(newSession[0]?.getAttribute("href")).toBe(
+        "/-/relay/studio/cockpit?view=new&project=project-1",
+      );
+    },
+  );
+
+  it.each([
+    { percentage: 69.9, inputTokens: 69_900, badge: false },
+    { percentage: 70, inputTokens: 70_000, badge: true },
+    { percentage: 120, inputTokens: 120_000, badge: false },
+  ])(
+    "moves context usage between menu and model at the threshold ($percentage%)",
+    ({ percentage, inputTokens, badge }) => {
+      const data = detailData();
+      if (!data.session) throw new Error("Missing session fixture");
+      detailMocks.data = {
+        ...data,
+        session: {
+          ...data.session,
+          contextUsage: { inputTokens, contextWindow: 100_000, percentage },
+        },
+      };
+      renderDetail();
+      const model = screen.getByRole("button", { name: "Model and thinking" });
+      expect(within(model).queryByText(/^\d+%$/) !== null).toBe(badge);
+      fireEvent.click(screen.getByRole("button", { name: "More actions" }));
+      expect(
+        screen.queryByRole("menuitem", { name: /^Context/ }) !== null,
+      ).toBe(!badge);
+    },
+  );
 
   it("keeps opened live thinking open when the answer starts streaming", () => {
     const thinkingOnly = {
@@ -582,7 +640,7 @@ describe("Cockpit session detail", () => {
     });
     renderDetail();
 
-    expect(screen.getByText("Reconnecting")).toBeTruthy();
+    expect(screen.getByRole("img", { name: "Reconnecting" })).toBeTruthy();
     expect(screen.getByText("Everything is ready.")).toBeTruthy();
   });
 
@@ -648,7 +706,14 @@ describe("Cockpit session detail", () => {
       status: { owner: "self", processId: "shared-process" },
     });
     const view = renderDetail();
-    fireEvent.click(screen.getByRole("button", { name: "Stop current turn" }));
+    const composer = screen.getByRole("region", {
+      name: "Send a message to resume...",
+    });
+    const stopButton = within(composer).getByRole("button", {
+      name: "Stop current turn",
+    });
+    expect(within(composer).queryByRole("button", { name: "Send" })).toBeNull();
+    fireEvent.click(stopButton);
     expect(await screen.findByText("Stop requested")).toBeTruthy();
 
     detailMocks.sourceKey = "relay:studio";

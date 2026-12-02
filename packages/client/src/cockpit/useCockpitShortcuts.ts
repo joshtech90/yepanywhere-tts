@@ -9,6 +9,7 @@ export interface CockpitShortcutOptions {
   /** The phone session drawer is a modal: Escape closes it, nothing else. */
   drawerOpen: boolean;
   navigation: CockpitNavigation;
+  newSessionHref?: string;
   onCloseDrawer: () => void;
   onCloseHelp: () => void;
   onCloseSearch: () => void;
@@ -22,6 +23,7 @@ export interface CockpitShortcutOptions {
 export function useCockpitShortcuts({
   drawerOpen,
   navigation,
+  newSessionHref = navigation.newSession,
   onCloseDrawer,
   onCloseHelp,
   onCloseSearch,
@@ -116,7 +118,7 @@ export function useCockpitShortcuts({
           : null;
       if (action === "help") onOpenHelp(focusOrigin);
       if (action === "search") onOpenSearch(focusOrigin);
-      if (action === "new-session") navigate(navigation.newSession);
+      if (action === "new-session") navigate(newSessionHref);
       if (action === "sessions") navigate(navigation.sessions);
       if (action === "projects") navigate(navigation.projects);
     };
@@ -130,6 +132,7 @@ export function useCockpitShortcuts({
     drawerOpen,
     navigate,
     navigation,
+    newSessionHref,
     onCloseDrawer,
     onCloseHelp,
     onCloseSearch,

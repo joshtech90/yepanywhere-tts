@@ -11,6 +11,7 @@ import {
   subscribeReadAloud,
 } from "../lib/readAloud";
 import { IconButton } from "../components/ui/Button";
+import { PcIcon } from "./pocketclot/PcIcon";
 import styles from "./CockpitReadAloudButton.module.css";
 
 export interface CockpitReadAloudButtonProps {
@@ -22,27 +23,6 @@ function readAloudSnapshot(): string {
   return `${getReadAloudState()}\0${getReadAloudToken() ?? ""}\0${
     getReadAloudFailedToken() ?? ""
   }`;
-}
-
-type SpeakerIconKind = "speaker" | "stop" | "pause" | "resume";
-
-function SpeakerIcon({ kind }: { kind: SpeakerIconKind }) {
-  return (
-    <svg viewBox="0 0 24 24" aria-hidden="true">
-      {kind === "stop" ? (
-        <rect x="7" y="7" width="10" height="10" rx="1.5" />
-      ) : kind === "pause" ? (
-        <path d="M9 6.5v11M15 6.5v11" />
-      ) : kind === "resume" ? (
-        <path d="M8.5 6.5v11l9-5.5z" />
-      ) : (
-        <>
-          <path d="M5 9.5h3.2L12 6v12l-3.8-3.5H5z" />
-          <path d="M15.2 9a4.2 4.2 0 0 1 0 6M17.6 6.7a7.3 7.3 0 0 1 0 10.6" />
-        </>
-      )}
-    </svg>
-  );
 }
 
 export function CockpitReadAloudButton({
@@ -92,7 +72,6 @@ export function CockpitReadAloudButton({
       size="small"
       touchTarget="large"
       aria-pressed={active}
-      className={styles.action}
       data-state={
         loading
           ? "loading"
@@ -108,9 +87,9 @@ export function CockpitReadAloudButton({
       title={actionLabel}
       type="button"
     >
-      <SpeakerIcon
-        kind={
-          playing ? "pause" : paused ? "resume" : loading ? "stop" : "speaker"
+      <PcIcon
+        name={
+          playing ? "pause" : paused ? "play" : loading ? "stop" : "speaker"
         }
       />
       <span className={styles.feedback} aria-live="polite">

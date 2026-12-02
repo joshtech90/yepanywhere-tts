@@ -1,4 +1,4 @@
-import { Button } from "../components/ui/Button";
+import { Button, ButtonBase } from "../components/ui/Button";
 import { Popover } from "../components/ui/Popover";
 import type {
   EffortLevel,
@@ -32,11 +32,13 @@ import {
 import { toThinkingOption } from "../lib/newSessionOptions";
 import type { SessionMetadata, SessionStatus } from "../types";
 import styles from "./CockpitModelControls.module.css";
+import { PcIcon } from "./pocketclot/PcIcon";
 import { cockpitModelName } from "./core/modelLabel";
 import { CockpitModelField, CockpitThinkingField } from "./CockpitRunSettings";
 
 export interface CockpitModelControlsProps {
   actualSessionId: string;
+  contextBadge?: { label: string; description: string };
   projectId: string;
   reconnectStream: () => void;
   session: SessionMetadata | null;
@@ -58,6 +60,7 @@ interface RunState {
  */
 export function CockpitModelControls({
   actualSessionId,
+  contextBadge,
   reconnectStream,
   session,
   setSessionModel,
@@ -261,29 +264,48 @@ export function CockpitModelControls({
 
   return (
     <div className={styles.root}>
-      <Button
-        variant="outline"
-        size="large"
-        touchTarget="large"
+      <ButtonBase
         aria-haspopup="dialog"
         aria-controls={pickerVisible ? panelId : undefined}
         aria-expanded={pickerVisible}
         aria-label={t("cockpitModelPanelTitle")}
+        aria-describedby={contextBadge ? `${panelId}-context` : undefined}
         className={styles.trigger}
         onClick={() => setOpen((value) => !value)}
         ref={triggerRef}
-        type="button"
+        title={t("cockpitModelPanelTitle")}
       >
-        {/* "Opus 5.5 · hoch": the model as people say it and the thinking
-            effort, on every screen width (Joscha 02.12.2026). */}
-        <strong>{modelName}</strong>
-        {effortLabel && <span>· {effortLabel}</span>}
-      </Button>
+        <span className={styles.mobileIcon}>
+          <PcIcon name="speed" size="var(--pc-ic-lg)" />
+        </span>
+        <span className={styles.modelLabel}>
+          <strong>{modelName}</strong>
+          {effortLabel && (
+            <span className={styles.effort}>· {effortLabel}</span>
+          )}
+          <span className={styles.chevron}>
+            <PcIcon name="chevron-down" size="var(--pc-ic-sm)" />
+          </span>
+        </span>
+        {contextBadge && (
+          <>
+            <span
+              className={styles.contextBadge}
+              title={contextBadge.description}
+            >
+              {contextBadge.label}
+            </span>
+            <span hidden id={`${panelId}-context`}>
+              {contextBadge.description}
+            </span>
+          </>
+        )}
+      </ButtonBase>
 
       <Popover
         open={pickerVisible}
         anchorRef={triggerRef}
-        placement="bottom-end"
+        placement="bottom-start"
         phoneSheet
         surface="card"
         onClose={() => setOpen(false)}

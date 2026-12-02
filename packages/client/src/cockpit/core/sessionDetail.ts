@@ -58,6 +58,7 @@ export interface CockpitAssistantEntry extends CockpitTranscriptEntryBase {
   text: CockpitTextSegment[];
   thinking: CockpitThinkingSegment[];
   spokenText: string;
+  model?: string;
   isStreaming: boolean;
 }
 
@@ -285,19 +286,29 @@ export function createCockpitTranscriptEntries(input: {
     if (assistantItems.length === 0) return;
     const first = assistantItems[0];
     if (!first) return;
-    const text = assistantItems.flatMap<CockpitTextSegment>((item) =>
-      item.type === "text" && item.text.trim()
-        ? [
-            {
-              id: item.id,
-              text: item.text,
-              ...(item.augmentHtml ? { augmentHtml: item.augmentHtml } : {}),
-              isStreaming: item.isStreaming === true,
-              abortedMidStream: item.abortedMidStream === true,
-            },
-          ]
-        : [],
-    );
+    let model: string | undefined;
+    const text = assistantItems.flatMap<CockpitTextSegment>((item) => {
+      if (item.type !== "text" || !item.text.trim()) return [];
+      if (model === undefined) {
+        const reportedModel = item.sourceMessages[0]?.message?.model;
+        if (
+          typeof reportedModel === "string" &&
+          reportedModel &&
+          reportedModel !== "<synthetic>"
+        ) {
+          model = reportedModel;
+        }
+      }
+      return [
+        {
+          id: item.id,
+          text: item.text,
+          ...(item.augmentHtml ? { augmentHtml: item.augmentHtml } : {}),
+          isStreaming: item.isStreaming === true,
+          abortedMidStream: item.abortedMidStream === true,
+        },
+      ];
+    });
     const thinking = assistantItems.flatMap<CockpitThinkingSegment>((item) =>
       item.type === "thinking" && item.thinking.trim()
         ? [{ id: item.id, text: item.thinking, status: item.status }]
@@ -310,6 +321,7 @@ export function createCockpitTranscriptEntries(input: {
         key: entryKey(input.sourceKey, input.sessionId, "assistant", first.id),
         ...(timestamp ? { timestamp } : {}),
         sourceItems: assistantItems,
+        ...(model ? { model } : {}),
         text,
         thinking,
         spokenText: text

@@ -323,11 +323,11 @@ dem Schluessel der Antwortzeile, damit deren Knopf auch diese Wiedergabe
 anzeigt und pausieren kann. Der alte `TextBlock`-Knopf kennt keine Pause und
 zeigt eine pausierte Wiedergabe als laufend; ein Klick stoppt sie.
 
-Automatisches Vorlesen ist ein Schalter pro Sitzung im Kurzbefehle-Menue
-(Blitz) der Sitzungskopfzeile, wie der Pro-Chat-Schalter in PocketClaude.
+Automatisches Vorlesen ist ein Schalter pro Sitzung im Drei-Punkte-Menue
+der Sitzungskopfzeile, wie der Pro-Chat-Schalter in PocketClot.
 Er ist standardmaessig aus, wird pro Geraet und Sitzung im `localStorage`
 gemerkt (hoechstens 200 Sitzungen) und folgt einer neuen Sitzung von ihrer
-vorlaeufigen auf die echte Sitzungs-ID. Solange er an ist, traegt der Blitz
+vorlaeufigen auf die echte Sitzungs-ID. Solange er an ist, traegt der Menueknopf
 einen Punkt. Er wirkt nur, waehrend die Sitzung im Cockpit geoeffnet ist:
 Endet dort ein Durchgang, also wechselt die Sitzung von arbeitend (hier, in
 einem anderen Programm oder auf Eingabe wartend) zu ruhend, liest der
@@ -393,7 +393,7 @@ kompakte Zeile.
 
 ### Diktieren im Composer
 
-Das Mikrofon neben der Bueroklammer nimmt per `MediaRecorder` auf und schickt
+Das Mikrofon am Eingabefeld nimmt per `MediaRecorder` auf und schickt
 die fertige Aufnahme ueber den bestehenden `/api/speech/transcribe` an das
 Server-Backend `ya-groq` (Groq Whisper, Schluesselpool aus
 `YEP_STT_GROQ_API_KEY_FILES`). Der Knopf erscheint nur, wenn der Server
@@ -530,8 +530,8 @@ lange als sparse Insel gemountet, wie mindestens einer dieser Aufklapper offen
 ist. Das Schliessen eines Geschwister-Aufklappers darf einen noch offenen
 Detailbereich weder demontieren noch seinen lokalen Offen-Zustand verlieren.
 
-Interrupt/Stop ist eine direkte Schaltflaeche im festen Sitzungskopf und damit
-nicht von Transcript-Aufklappzustand oder einem Menue abhaengig. Sie verwendet
+Interrupt/Stop uebernimmt waehrend eines stoppbaren Durchgangs den runden
+Sendeknopf im Composer. Die Schaltflaeche verwendet
 zuerst den vorhandenen sanften Interrupt und faellt bei fehlender Unterstuetzung
 oder Fehler auf den vorhandenen verifizierten Prozessabbruch zurueck. Nur ein
 bestaetigter Abbruch setzt lokalen Besitz und Prozesszustand zurueck; bei einem
@@ -719,7 +719,7 @@ farbige Logos die Liste zu unruhig machten. Es steht vor dem Projektordner, in L
 Projektspalte vor der Uhrzeit. Sitzungen ohne Anbieterangabe gelten als Claude;
 andere Anbieter haben kein Logo, stehen aber im zugaenglichen Namen.
 
-**Kurzbefehle (Blitz).** „Im Terminal oeffnen" setzt die Sitzung mit
+**Mehr.** „Im Terminal oeffnen" setzt die Sitzung mit
 `claude --resume` bzw. `codex resume` im Projektordner fort. In der Mac-App
 (`packages/mac-cockpit`) schickt die Seite nur Anbieter, Projektpfad und
 Sitzungs-ID an den Handler `yepTerminal`; die App baut den Befehl selbst aus
@@ -748,9 +748,9 @@ und die schmale Einstellungsliste zeigt dann einen Zurueck-Knopf. Das ist der
 einzige Eingriff in `SettingsLayout.tsx`.
 
 **Handy (Joscha 26.09.2026).** Maximaler Platz fuer den Sitzungstext: Die Liste
-steht ohne Karte in voller Breite; die offene Sitzung hat eine einzeilige,
-schmale Kopfzeile (kurzer Modellname, Link zur bisherigen Ansicht im
-Blitz-Menue). Die beschriftete untere Leiste entfaellt in der Sitzung. Statt
+steht ohne Karte in voller Breite. Die offene Sitzung hat eine schwebende
+Kopfzeile mit einzeiligem Titel (siehe Design-Runde). Die beschriftete untere
+Leiste entfaellt in der Sitzung. Statt
 des Zurueck-Pfeils oeffnet ein Menue-Knopf eine Seitenleiste wie in der
 ChatGPT-App (`CockpitMobileDrawer`, natives modales `dialog`): Suche,
 Ziele, Ausgeblendet und darunter die Sitzungsliste mit Favoriten. Die Shell
@@ -849,18 +849,27 @@ Leitlinie (Joscha 01.12.2026): Was jeder aus anderen Chat-Apps kennt, wird
 nicht erklaert. Bedienelemente sind Symbole; ihr Text bleibt als
 zugaenglicher Name und Tooltip erhalten.
 
-- **Composer.** Keine Hinweiszeile mehr („Nachricht senden Enter · Dateien
-  einfuegen …“). Senden, Lenken und Einreihen sind auf allen Breiten
-  quadratische Symbolknoepfe (`IconButton`).
-- **Zum Neuesten.** Der Folgen-Knopf ist ein Pfeil-Symbolknopf in der
-  gefuellten Akzentvariante mit Schatten (`primary`, `elevated`). Er gehoert
-  zum Transcript-Bereich und sitzt mittig an dessen Unterkante, also immer
-  direkt ueber Composer bzw. Rueckfrage, egal wie hoch der Entwurf waechst.
-  Vorher hing er mit festem Abstand am ganzen Artikel und lag ueber einem
-  aufgeklappten Entwurf, transparent ueber dem Text.
-- **Menue-Knopf.** Das Symbol des Seitenleisten-Oeffners in der
-  Sitzungskopfzeile wird als Linie gezeichnet; ohne eigene SVG-Regel war es
-  unsichtbar.
+- **Composer.** Eine schwebende Karte in der 768-px-Spalte mit den
+  PocketClot-Tokens fuer Rundung, Flaeche und Schatten. Das Plus-Menue bietet
+  „Datei anhaengen“ und „Fruehere Eingaben“. Neben dem Eingabefeld stehen
+  Mikrofon und runder Sendeknopf. Nach einem Umbruch wandern die Knoepfe
+  unter das Feld. Waehrend eines stoppbaren Durchgangs uebernimmt Stopp den
+  Platz von Senden. Einreihen und, bei unterstuetzenden Anbietern, Lenken
+  bleiben neben Stopp erreichbar, sobald ein Entwurf sendbar ist. Die
+  Tastenkuerzel, der Draft und die Upload-Pipeline nutzen ihre bisherigen
+  Besitzer.
+- **Zum Neuesten.** Der runde Flaechenknopf mit PocketClot-Menueschatten
+  sitzt am Desktop mittig, am Handy rechts ueber der Eingabe. Sein Abstand
+  folgt der Unterkante des Transcript-Bereichs, damit er mit der Eingabe und
+  einer offenen Rueckfrage mitwandert.
+- **Nachrichten.** Antworten stehen mit 16 px und Zeilenhoehe 1.65 auf dem
+  Hintergrund. Die erste sichtbare Textantwort eines Durchgangs traegt das
+  Anbieterlogo und den Modellnamen. Der Verlauf nutzt das Modell der
+  Antwort, sofern es vorliegt, sonst das Modell der Sitzung. Prompts stehen
+  als rechtsbuendige Blasen mit hoechstens 85 Prozent Breite. Kopieren und
+  Vorlesen sitzen unter dem Text. Die Cockpit-Zeilen fuer Werkzeugschritte,
+  ausstehende Nachrichten, Fragen, Freigaben und Fehler behalten ihre
+  bisherige Funktion und verwenden dezente PocketClot-Flaechen.
 - **Tastatur am Handy.** Die Tastatur gilt nur als offen, solange ein
   Textfeld den Fokus hat und die sichtbare Hoehe mehr als 120 px unter der
   tastaturfreien Hoehe bei derselben Bildschirmbreite liegt. Mit
@@ -910,7 +919,7 @@ zugaenglicher Name und Tooltip erhalten.
   ist einfarbig.
 - **Zwei Ueberschriftsstufen.** Seitentitel (Neue Sitzung, Listen, Suche,
   Zustandsseiten, Handy-Seitenleiste) nutzen `--font-size-cockpit-title`
-  (Desktop 27 px, Handy 22 px), Abschnitts-, Dialog- und Sitzungstitel
+  (Desktop 27 px, Handy 22 px), Abschnitts- und Dialogtitel
   `--font-size-cockpit-heading` (18 px). Ueberschriften im Markdown bleiben
   relativ zum Text.
 - **Sitzungszeilen (02.12.2026).** Am Handy (bis 700 px) hat jede Sitzung zwei
@@ -932,26 +941,31 @@ zugaenglicher Name und Tooltip erhalten.
   aktuellen Einstellungen bei. Globale Buchstabenkuerzel greifen weder
   in Feldern noch in offenen Menues. Auch das Eingabefeld der offenen
   Sitzung zeigt „…“, beim Fortsetzen ebenso wie beim Einreihen.
-- **Jede Funktion einmal (02.12.2026).** Desktop: „Neue Sitzung“ nur oben in
-  der Seitenleiste (Taste N), nicht in der Navigation unten, nicht in der
-  Kopfzeile der Startseite und nicht im Kopf von „Alle Sitzungen“; eine
-  Projektliste behaelt ihr „Neue Sitzung“ fuer genau dieses Projekt. Handy:
-  „Neu“ nur in der unteren Leiste (in der Sitzung ueber die Seitenleiste).
-  Der Handy-Listenkopf zeigt nur Rechnerwechsel und Darstellung;
-  „Ausgeblendet“ steht am Handy als Symbol im Kopf von „Alle Sitzungen“.
+- **Jede Funktion einmal (02.12.2026).** In der Sitzung oeffnet „Neue
+  Sitzung“ in der Kopfzeile das Formular fuer dasselbe Projekt, auch per N.
+  Auf der Startseite und in den Listen bleibt der allgemeine Einstieg am
+  Desktop in der Seitenleiste und am Handy in der unteren Leiste. Die
+  Projektliste behaelt ihren projektspezifischen Einstieg. Der Handy-Listenkopf
+  zeigt Rechnerwechsel und Darstellung. „Ausgeblendet“ steht am Handy als
+  Symbol im Kopf von „Alle Sitzungen“.
 - **Verbindung als Punkt.** Verbunden ist ein kleiner gruener Punkt ohne Text
   (Name als Tooltip und fuer Screenreader). Erst „Verbinde…“, „Offline“ oder
   ein Fehler zeigen den Text als Pille; am Handy erscheint sie nur bei
   „Offline“ und Fehler.
-- **Modellanzeige.** Der Modellknopf der Sitzung zeigt „Opus 5.5 · hoch“
-  (`cockpitModelName` in `core/modelLabel.ts`, Denkstufe als uebersetztes
-  Wort), am Handy nur „Opus 5.5“; die volle Kennung steht in der
-  Modellauswahl des Dialogs. Erkannt werden Claude-Familien (auch alte
-  Kennungen wie `claude-3-7-sonnet-…` als „Sonnet 3.7“) und GPT-Modelle;
-  unbekannte Kennungen bleiben unveraendert. Auch die Modellauswahl in Neue Sitzung
-  nutzt diesen Namen.
-- **Sitzungstitel.** Am Desktop bricht der Titel in der Kopfzeile auf zwei
-  Zeilen um, bevor er gekuerzt wird; am Handy bleibt eine Zeile.
+- **Sitzungskopf.** Am Handy schweben der 44-px-Menuekreis und eine Pille
+  fuer Modell, Neue Sitzung und Mehr ueber dem Verlauf. Der Titel bleibt
+  einzeilig, mit dem Zustandspunkt davor. Am Desktop steht der Modellknopf
+  links in der 52-px-Zeile, Neue Sitzung und Mehr rechts. Die Trennlinie
+  erscheint beim Scrollen. Der gedaempfte Titel mit Projektname steht
+  mittig und blendet im Desktoplayout bis einschliesslich 1024 px aus.
+  Die bisherige Ansicht liegt im Drei-Punkte-Menue.
+- **Modell und Kontext.** Am Desktop zeigt der Modellknopf „Opus 5.5 · hoch“,
+  am Handy den PocketClot-Tacho. Die vorhandene Modellwahl zeigt die volle
+  Modellkennung. Ab 70 Prozent Kontextnutzung steht eine Prozentmarke
+  am Modellknopf. Darunter und bei unbekannter Fenstergroesse stehen die
+  verfuegbaren Zahlen im Drei-Punkte-Menue. `cockpitModelName` in
+  `core/modelLabel.ts` formatiert Claude- und GPT-Kennungen auch in „Neue
+  Sitzung“. Unbekannte Kennungen bleiben erhalten.
 - **Projektname.** Ein Projekt ohne Namen (der Server benennt nach dem
   Ordner, der Wurzelordner „/“ hat keinen) zeigt seinen Pfad
   (`cockpitProjectName` in `core/catalog.ts`), in Listen, Seitenleiste,

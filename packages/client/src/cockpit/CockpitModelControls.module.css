@@ -4,26 +4,58 @@
 }
 
 .trigger {
+  position: relative;
+  display: inline-flex;
   min-width: 0;
-  max-width: 22rem;
+  max-width: min(100%, 22rem);
+  height: 38px;
+  padding-inline: 8px;
+  align-items: center;
+  gap: 6px;
+  color: var(--pc-text);
+  font-size: var(--font-size-cockpit-xl);
 }
 
-.trigger span,
-.trigger strong {
-  overflow: hidden;
-  text-overflow: ellipsis;
+.root:has(.trigger:hover, .trigger[aria-expanded="true"]) {
+  border-radius: var(--radius-cockpit-control);
+  background: var(--pc-hover);
+}
+
+.modelLabel {
+  display: inline-flex;
+  min-width: 0;
+  align-items: center;
+  gap: 6px;
   white-space: nowrap;
 }
 
-.trigger strong {
-  color: var(--cockpit-text);
-  font-weight: var(--cockpit-weight-medium);
+.modelLabel strong {
+  overflow: hidden;
+  font-weight: 600;
+  text-overflow: ellipsis;
 }
 
-/* The effort follows the model as quiet text, not as a second badge. */
-.trigger span {
+.effort,
+.chevron {
+  color: var(--pc-text-soft);
+}
+
+.chevron {
+  display: flex;
+}
+
+.mobileIcon {
+  display: none;
+}
+
+.contextBadge {
   flex: none;
-  color: var(--cockpit-muted);
+  padding: 1px 5px;
+  border-radius: var(--radius-cockpit-pill);
+  color: var(--pc-selected-fg);
+  background: var(--pc-selected-bg);
+  font-size: var(--font-size-cockpit-2xs);
+  font-variant-numeric: tabular-nums;
 }
 
 .panel {
@@ -63,13 +95,32 @@
     flex: 1;
   }
 
-  /* Phones keep the room for the session title: the model name only
-     ("Opus 5.5"); the effort is in the dialog. */
   .trigger {
-    max-width: 6.5rem;
+    width: 44px;
+    height: 44px;
+    padding: 0;
+    justify-content: center;
   }
 
-  .trigger span {
+  .root:has(.trigger:hover, .trigger[aria-expanded="true"]) {
+    border-radius: var(--radius-cockpit-pill);
+  }
+
+  .modelLabel {
     display: none;
+  }
+
+  .mobileIcon {
+    display: flex;
+  }
+
+  .trigger:has(.contextBadge) .mobileIcon {
+    transform: translateY(-4px);
+  }
+
+  .contextBadge {
+    position: absolute;
+    bottom: 1px;
+    line-height: 1.15;
   }
 }

@@ -4,6 +4,25 @@
 
 .trigger {
   position: relative;
+  display: grid;
+  width: var(--pc-control-h);
+  height: var(--pc-control-h);
+  place-items: center;
+  border-radius: var(--radius-cockpit-control);
+  color: var(--pc-text);
+}
+
+.trigger:hover,
+.trigger[aria-expanded="true"] {
+  background: var(--pc-hover);
+}
+
+@media (width <= 700px) {
+  .trigger {
+    width: 44px;
+    height: 44px;
+    border-radius: var(--radius-cockpit-pill);
+  }
 }
 
 /* Marks that this session reads its answers aloud. */
@@ -14,17 +33,8 @@
   width: 0.45rem;
   height: 0.45rem;
   border: 1.5px solid var(--cockpit-surface);
-  border-radius: var(--radius-full);
+  border-radius: var(--radius-cockpit-pill);
   background: var(--cockpit-accent);
-}
-
-.trigger svg {
-  width: 1.05rem;
-  height: 1.05rem;
-  fill: none;
-  stroke: currentColor;
-  stroke-linejoin: round;
-  stroke-width: 1.8;
 }
 
 .srOnly {
@@ -61,7 +71,7 @@
 }
 
 .dialog::backdrop {
-  background: rgb(10 14 22 / 42%);
+  background: var(--pc-scrim);
 }
 
 .dialog h2 {

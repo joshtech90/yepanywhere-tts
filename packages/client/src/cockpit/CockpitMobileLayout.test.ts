@@ -38,12 +38,15 @@ describe("Cockpit mobile navigation layout", () => {
     const css = await readFile(sessionDetailStylesheetUrl, "utf8");
     // A fixed offset from the article floated over a grown draft (Joscha
     // 01.12.2026); the transcript area is the button's containing block.
-    expect(rule(css, ".transcriptArea")).toMatch(/position:\s*relative\s*;/);
+    expect(rules(css, ".transcriptArea")[0]).toMatch(
+      /position:\s*relative\s*;/,
+    );
     const positionedRules = rules(css, ".followButton").filter((declarations) =>
       declarations.includes("bottom:"),
     );
-    expect(positionedRules.length).toBe(1);
-    expect(positionedRules[0]).toMatch(/bottom:\s*var\(--space-3\)\s*;/);
+    expect(positionedRules).toHaveLength(2);
+    expect(positionedRules[0]).toMatch(/left:\s*50%\s*;/);
+    expect(positionedRules[1]).toMatch(/right:\s*16px\s*;/);
   });
 
   it("cannot be shifted out of reach by focus or the file picker", async () => {

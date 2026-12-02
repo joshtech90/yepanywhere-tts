@@ -124,18 +124,14 @@
   display: none;
 }
 
-.thinking summary::before {
-  content: "";
-  width: 0.4rem;
-  height: 0.4rem;
-  border-right: 1.5px solid currentColor;
-  border-bottom: 1.5px solid currentColor;
-  transform: rotate(-45deg);
+.thinkingChevron {
+  display: flex;
+  transform: rotate(-90deg);
   transition: transform 120ms ease;
 }
 
-.thinking[open] summary::before {
-  transform: rotate(45deg);
+.thinking[open] .thinkingChevron {
+  transform: none;
 }
 
 .thinking summary:hover {
@@ -166,7 +162,8 @@
 .providerNotice {
   padding: 0.8rem;
   margin: 0 0 1rem;
-  border: 1px solid currentColor;
+  border: 1px solid var(--pc-border);
+  background: var(--pc-surface-2);
   border-radius: var(--radius-cockpit-control);
   color: var(--cockpit-warning);
   overflow-wrap: anywhere;

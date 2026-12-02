@@ -45,7 +45,13 @@ html[data-pc-theme]:has(.root) {
   --font-size-cockpit-title: calc(var(--font-size-2xl) * 1.5);
   --font-size-cockpit-heading: var(--font-size-2xl);
   --font-size-cockpit-chat: var(--pc-fs-lg);
+  --font-size-cockpit-2xs: var(--pc-fs-2xs);
+  --font-size-cockpit-xs: var(--pc-fs-xs);
+  --font-size-cockpit-sm: var(--pc-fs-sm);
+  --font-size-cockpit-md: var(--pc-fs-md);
+  --font-size-cockpit-xl: var(--pc-fs-xl);
   --radius-cockpit-card: var(--pc-radius-lg);
+  --radius-cockpit-bubble: var(--pc-radius-xl);
   --radius-cockpit-control: var(--pc-radius);
   --radius-cockpit-inner: var(--pc-radius-sm);
   --radius-cockpit-composer: var(--pc-radius-composer);

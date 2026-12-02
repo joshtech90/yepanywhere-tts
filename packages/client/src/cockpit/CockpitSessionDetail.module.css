@@ -4,161 +4,106 @@
   height: 100%;
   min-height: 0;
   flex-direction: column;
-  background: color-mix(in srgb, var(--cockpit-bg) 82%, transparent);
+  background: var(--pc-bg);
 }
 
 .sessionHeader {
+  position: relative;
+  z-index: 4;
   display: grid;
-  min-height: 5.2rem;
-  padding: 0.8rem clamp(1rem, 3vw, 2rem);
-  grid-template-columns: auto minmax(0, 1fr) auto;
+  height: var(--pc-topbar-h);
+  padding-inline: 10px;
+  flex: 0 0 auto;
+  grid-template-columns: minmax(0, 1fr) minmax(0, min(40%, 420px)) minmax(
+      0,
+      1fr
+    );
   align-items: center;
-  gap: 0.85rem;
-  border-bottom: 1px solid var(--cockpit-border);
-  background: color-mix(
-    in srgb,
-    var(--cockpit-surface-raised) 88%,
-    transparent
-  );
+  gap: 8px;
+  background: var(--pc-bg);
 }
 
-.backLink,
-.classicLink {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  border: 1px solid var(--cockpit-border);
-  color: var(--cockpit-text);
-  background: var(--cockpit-surface);
-  font: inherit;
-  font-weight: var(--cockpit-weight-medium);
-  text-decoration: none;
-  cursor: pointer;
-  transition:
-    color 140ms ease,
-    border-color 140ms ease,
-    background 140ms ease,
-    transform 140ms ease;
+.sessionHeader[data-scrolled] {
+  box-shadow: 0 1px 0 var(--pc-border);
 }
 
-/* The drawer opener draws its icon with strokes; without the svg rules below
-   it inherited `fill: black; stroke: none` and the button was invisible on
-   phones (Joscha 01.12.2026). */
-.menuButton svg {
-  width: 1.3rem;
-  height: 1.3rem;
-}
-
-/* Header controls share one height with the quick actions and model
-   buttons beside them. */
-.backLink {
-  width: 2.45rem;
-  height: 2.45rem;
-  border-radius: var(--radius-cockpit-control);
-  color: var(--cockpit-muted);
-}
-
-.backLink svg,
-.menuButton svg,
-.classicLink svg,
-.loadOlder svg,
-.followButton svg {
-  width: 1rem;
-  height: 1rem;
-  fill: none;
-  stroke: currentColor;
-  stroke-linecap: round;
-  stroke-linejoin: round;
-  stroke-width: 1.8;
+.drawerButton {
+  display: none;
 }
 
 .titleGroup {
-  min-width: 0;
-}
-
-.titleGroup > p {
-  margin: 0 0 0.18rem;
-  overflow: hidden;
-  color: var(--cockpit-faint);
-  font-size: var(--font-size-caption);
-  font-weight: var(--cockpit-weight-strong);
-  letter-spacing: var(--cockpit-tracking-caps);
-  text-overflow: ellipsis;
-  text-transform: uppercase;
-  white-space: nowrap;
-}
-
-/* The desktop title wraps onto a second line before it shortens ("CES Na…"
-   in a narrow window, Joscha 01.12.2026). */
-.titleGroup h2 {
-  display: -webkit-box;
-  margin: 0;
-  overflow: hidden;
-  font-size: var(--font-size-cockpit-heading);
-  line-height: 1.18;
-  letter-spacing: var(--cockpit-tracking-tight);
-  overflow-wrap: anywhere;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
-  line-clamp: 2;
-}
-
-.metadata {
   display: flex;
   min-width: 0;
-  margin-top: 0.38rem;
+  grid-column: 2;
+  grid-row: 1;
   align-items: center;
-  gap: 0.35rem;
-  overflow: hidden;
+  justify-content: center;
+  gap: 8px;
 }
 
-.metadata span {
-  max-width: 13rem;
-  padding: 0.14rem 0.42rem;
+.title,
+.projectName {
+  min-width: 0;
+  margin: 0;
   overflow: hidden;
-  border-radius: var(--radius-full);
-  color: var(--cockpit-muted);
-  background: var(--cockpit-hover);
-  font-size: var(--font-size-caption);
-  font-weight: var(--cockpit-weight-medium);
+  color: var(--pc-text-soft);
+  font-size: var(--font-size-cockpit-md);
+  font-weight: 500;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.projectName {
+  flex: 0 1 auto;
+  color: var(--pc-text-muted);
+  font-size: var(--font-size-cockpit-xs);
 }
 
 .sessionActions {
+  display: contents;
+}
+
+.modelAction {
+  min-width: 0;
+  grid-column: 1;
+  grid-row: 1;
+  justify-self: start;
+  max-width: 100%;
+}
+
+.rightActions {
   display: flex;
+  grid-column: 3;
+  grid-row: 1;
+  justify-self: end;
   align-items: center;
-  gap: 0.55rem;
+  gap: 4px;
 }
 
-.sessionState {
-  display: inline-flex;
-  min-height: 2.45rem;
-  padding: 0 0.68rem;
-  align-items: center;
-  gap: 0.42rem;
-  border: 1px solid var(--cockpit-border);
-  border-radius: var(--radius-full);
-  color: var(--cockpit-muted);
-  background: var(--cockpit-surface);
-  font-size: var(--font-size-base);
-  font-weight: var(--cockpit-weight-medium);
+.newSessionButton {
+  display: grid;
+  width: var(--pc-control-h);
+  height: var(--pc-control-h);
+  place-items: center;
+  border-radius: var(--radius-cockpit-control);
+  color: var(--pc-text);
+  text-decoration: none;
 }
 
-/* Context use is reference information: small, grey, never a badge. */
-.contextUsage {
-  color: var(--cockpit-faint);
-  font-size: var(--font-size-base);
-  font-variant-numeric: tabular-nums;
-  font-weight: var(--cockpit-weight-medium);
-  white-space: nowrap;
+.newSessionButton:hover {
+  background: var(--pc-hover);
 }
 
-/* Nothing running: the grey dot alone, without a frame. */
-.sessionState[data-state="complete"] {
-  padding: 0 0.35rem;
-  border-color: transparent;
-  background: transparent;
+.drawerButton:focus-visible,
+.newSessionButton:focus-visible {
+  outline: 2px solid var(--pc-accent);
+  outline-offset: 2px;
+}
+
+.snapshotNote {
+  margin: 0 0 12px;
+  color: var(--pc-text-soft);
+  font-size: var(--font-size-cockpit-sm);
 }
 
 .workingRow {
@@ -179,7 +124,7 @@
 .workingDots > i {
   width: 0.36rem;
   height: 0.36rem;
-  border-radius: var(--radius-full);
+  border-radius: var(--radius-cockpit-pill);
   background: var(--cockpit-working);
   opacity: 0.35;
   animation: working-dot 1.2s ease-in-out infinite;
@@ -206,25 +151,6 @@
   }
 }
 
-/* A way out used rarely (it is also in the quick actions): an icon with
-   its name as tooltip and accessible name, not a wide labelled button. */
-.classicLink {
-  position: relative;
-  width: 2.45rem;
-  height: 2.45rem;
-  border-radius: var(--radius-cockpit-control);
-  color: var(--cockpit-muted);
-}
-
-.classicLink span {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  overflow: hidden;
-  clip-path: inset(50%);
-  white-space: nowrap;
-}
-
 .inlineError {
   display: flex;
   min-height: 2.8rem;
@@ -232,8 +158,7 @@
   align-items: center;
   justify-content: center;
   gap: 0.7rem;
-  border-bottom: 1px solid
-    color-mix(in srgb, var(--cockpit-danger) 24%, var(--cockpit-border));
+  border-bottom: 1px solid var(--pc-border);
   color: var(--cockpit-danger);
   background: color-mix(in srgb, var(--cockpit-danger) 8%, transparent);
   font-size: var(--font-size-base);
@@ -253,7 +178,7 @@
 }
 
 .transcriptInner {
-  width: min(100%, calc(var(--cockpit-column) + 2 * var(--cockpit-gutter)));
+  width: min(100%, calc(var(--pc-column) + 2 * var(--cockpit-gutter)));
   min-height: 100%;
   padding: clamp(1rem, 3vw, 2rem) var(--cockpit-gutter) 1rem;
   margin: 0 auto;
@@ -285,7 +210,7 @@
   width: min(100%, 30rem);
   padding: 1.6rem;
   margin: 12vh auto 0;
-  border: 1px dashed var(--cockpit-border-strong);
+  border: 1px solid var(--pc-border);
   border-radius: var(--radius-cockpit-card);
   color: var(--cockpit-muted);
   text-align: center;
@@ -318,14 +243,7 @@
   height: 4.5rem;
   border: 1px solid var(--cockpit-border);
   border-radius: var(--radius-cockpit-card);
-  background: linear-gradient(
-    105deg,
-    var(--cockpit-surface) 35%,
-    var(--cockpit-hover) 48%,
-    var(--cockpit-surface) 61%
-  );
-  background-size: 220% 100%;
-  animation: cockpit-session-shimmer 1.5s ease-in-out infinite;
+  background: var(--pc-surface-2);
 }
 
 .skeleton i:nth-of-type(2) {
@@ -333,34 +251,41 @@
   margin-left: auto;
 }
 
-/* Centred over the conversation, clear of the cards' status column. */
-/* Positioning context for the follow button: the transcript scroller plus
-   nothing else, so the button's bottom edge is the composer's top edge. */
 .transcriptArea {
   position: relative;
   display: flex;
   min-height: 0;
   flex: 1;
   flex-direction: column;
-  /* Lets the follow button step aside when a tall draft and the keyboard
-     leave the transcript almost no height. */
   container-type: size;
 }
 
-/* Floats at the transcript's bottom edge, centred. The shared primary
-   elevated button supplies an opaque accent surface and shadow, so the
-   text below never shows through it. */
 .followButton {
   position: absolute;
-  bottom: var(--space-3);
+  bottom: 12px;
   left: 50%;
   z-index: 3;
+  display: grid;
+  width: var(--pc-control-h);
+  height: var(--pc-control-h);
+  place-items: center;
+  border-radius: var(--radius-cockpit-pill);
+  color: var(--pc-text);
+  background: var(--pc-surface);
+  box-shadow: var(--pc-menu-shadow);
   transform: translateX(-50%);
 }
 
-.followButton svg {
-  width: 1.25rem;
-  height: 1.25rem;
+.followDesktop {
+  display: flex;
+}
+
+.followMobile {
+  display: none;
+}
+
+.followButton:hover {
+  background: var(--pc-surface-2);
 }
 
 @container (height < 5.5rem) {
@@ -369,122 +294,108 @@
   }
 }
 
-.backLink:hover,
-.classicLink:hover {
-  border-color: color-mix(
-    in srgb,
-    var(--cockpit-accent) 42%,
-    var(--cockpit-border)
-  );
-  color: var(--cockpit-accent);
-  background: var(--cockpit-accent-soft);
-}
-
-.backLink:focus-visible,
-.classicLink:focus-visible {
-  outline: 3px solid var(--cockpit-accent-ring);
-  outline-offset: 2px;
-  box-shadow: 0 0 0 1px var(--cockpit-accent);
-}
-
-@keyframes cockpit-session-shimmer {
-  to {
-    background-position: -220% 0;
-  }
-}
-
-@media (width <= 760px) {
+@media (700px < width <= 1024px) {
   .sessionHeader {
-    grid-template-columns: auto minmax(0, 1fr) auto;
+    grid-template-columns: minmax(0, 1fr) auto auto;
   }
 
-  .sessionState {
-    min-width: 2.75rem;
-    padding: 0;
-    justify-content: center;
-    font-size: 0;
+  .title,
+  .projectName {
+    display: none;
   }
 }
 
 @media (width <= 700px) {
-  /* One slim row on a phone, so the conversation keeps the screen and every
-     control stays visible (Joscha 26.09.2026: the bar was cut off and
-     covered much of the text). */
-  .sessionHeader {
-    min-height: 0;
-    padding: 0.28rem 0.4rem;
-    gap: 0.3rem;
+  .sessionHeader,
+  .sessionHeader[data-scrolled] {
+    height: calc(var(--pc-topbar-h) + 12px);
+    padding-inline: 12px;
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    gap: 10px;
+    background: linear-gradient(var(--pc-bg) 75%, transparent);
+    box-shadow: none;
+    pointer-events: none;
   }
 
-  .backLink {
-    width: 1.9rem;
-    height: 1.9rem;
-    border-color: transparent;
-    background: transparent;
+  .sessionHeader + .transcriptArea {
+    margin-top: calc(-1 * (var(--pc-topbar-h) + 12px));
   }
 
-  .titleGroup > p {
-    margin: 0;
-    font-size: var(--font-size-caption);
-    letter-spacing: var(--cockpit-tracking-caps);
+  .drawerButton,
+  .newSessionButton {
+    display: grid;
+    width: 44px;
+    height: 44px;
+    place-items: center;
+    border-radius: var(--radius-cockpit-pill);
+    color: var(--pc-text);
+    text-decoration: none;
   }
 
-  /* The slim phone row keeps one line. */
-  .titleGroup h2 {
-    display: block;
-    font-size: var(--font-size-lg);
-    letter-spacing: -0.01em;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-
+  .drawerButton,
   .sessionActions {
-    gap: 0.2rem;
+    pointer-events: auto;
+    border-radius: var(--radius-cockpit-pill);
+    background: var(--pc-surface);
+    box-shadow: var(--pc-shadow);
   }
 
-  .sessionState,
-  .sessionState[data-state="complete"] {
-    width: 1.1rem;
-    height: 1.9rem;
-    min-width: 0;
-    min-height: 0;
-    padding: 0;
-    border: 0;
-    background: transparent;
+  .drawerButton:hover {
+    background: var(--pc-surface-2);
   }
 
-  .contextUsage {
-    font-size: var(--font-size-caption);
+  .titleGroup {
+    justify-content: flex-start;
+    gap: 6px;
   }
 
-  /* The existing view stays reachable through the quick actions menu. */
-  .classicLink {
+  .title {
+    color: var(--pc-text);
+    font-size: var(--font-size-cockpit-chat);
+    font-weight: 600;
+  }
+
+  .projectName {
     display: none;
   }
 
-  .metadata span {
-    max-width: 8rem;
+  .sessionActions {
+    display: flex;
+    align-items: center;
+  }
+
+  .rightActions {
+    gap: 0;
   }
 
   .transcriptInner {
-    padding: 0.7rem 0.6rem 0.5rem;
+    padding: 0.7rem 12px 0.5rem;
+  }
+
+  .sessionHeader + .transcriptArea .transcriptInner {
+    padding-top: calc(var(--pc-topbar-h) + 18px);
   }
 
   .inlineError {
     align-items: flex-start;
     flex-direction: column;
   }
-}
 
-@media (prefers-reduced-motion: reduce) {
-  .backLink,
-  .classicLink,
   .followButton {
-    transition: none;
+    right: 16px;
+    bottom: 16px;
+    left: auto;
+    width: 40px;
+    height: 40px;
+    transform: none;
   }
 
-  .skeleton i {
-    animation: none;
+  .followDesktop {
+    display: none;
+  }
+
+  .followMobile {
+    display: flex;
   }
 }
 
@@ -501,7 +412,7 @@
   align-items: center;
   gap: 0.35rem;
   border: 1px solid var(--cockpit-border);
-  border-radius: var(--radius-full);
+  border-radius: var(--radius-cockpit-pill);
   color: var(--cockpit-muted);
   background: transparent;
   font: inherit;
@@ -525,11 +436,6 @@
 .foldToggle svg {
   width: 0.9rem;
   height: 0.9rem;
-  fill: none;
-  stroke: currentColor;
-  stroke-linecap: round;
-  stroke-linejoin: round;
-  stroke-width: 1.8;
   transform: rotate(-90deg);
   transition: transform 140ms ease;
 }

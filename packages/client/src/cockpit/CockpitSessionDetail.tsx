@@ -1,4 +1,4 @@
-import { Button, ButtonBase, IconButton } from "../components/ui/Button";
+import { Button, ButtonBase } from "../components/ui/Button";
 import {
   memo,
   useCallback,
@@ -28,7 +28,13 @@ import { CockpitComposer } from "./CockpitComposer";
 import { CockpitModelControls } from "./CockpitModelControls";
 import { CockpitQuickActions } from "./CockpitQuickActions";
 import { CockpitStatusLed } from "./CockpitStatusLed";
-import { CockpitStopButton } from "./CockpitStopButton";
+import {
+  CockpitProviderLogo,
+  cockpitProviderBrand,
+  cockpitProviderBrandName,
+} from "./CockpitProviderLogo";
+import { PcIcon } from "./pocketclot/PcIcon";
+import { cockpitModelName } from "./core/modelLabel";
 import { CockpitTranscriptWindow } from "./CockpitTranscriptWindow";
 import contentStyles from "./CockpitSessionContent.module.css";
 import styles from "./CockpitSessionDetail.module.css";
@@ -62,35 +68,6 @@ export interface CockpitSessionDetailProps {
   projectId: string;
   sessionId: string;
   shellKind: CockpitShellState["kind"];
-}
-
-function ArrowIcon({ direction }: { direction: "left" | "down" }) {
-  return (
-    <svg viewBox="0 0 24 24" aria-hidden="true">
-      {direction === "left" ? (
-        <path d="m15 6-6 6 6 6" />
-      ) : (
-        <path d="m7 10 5 5 5-5" />
-      )}
-    </svg>
-  );
-}
-
-function MenuIcon() {
-  return (
-    <svg viewBox="0 0 24 24" aria-hidden="true">
-      <path d="M4.5 8h15M4.5 16h9" />
-    </svg>
-  );
-}
-
-function ExternalIcon() {
-  return (
-    <svg viewBox="0 0 24 24" aria-hidden="true">
-      <path d="M14 5h5v5M19 5l-8 8" />
-      <path d="M17 13v5a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1V8a1 1 0 0 1 1-1h5" />
-    </svg>
-  );
 }
 
 function sessionStateLabel(state: CockpitSessionState, t: TranslationFn) {
@@ -149,6 +126,9 @@ function AssistantContent({
       {entry.thinking.map((thinking) => (
         <details className={contentStyles.thinking} key={thinking.id}>
           <summary>
+            <span className={contentStyles.thinkingChevron}>
+              <PcIcon name="chevron-down" size="var(--pc-ic-sm)" />
+            </span>
             <span>{t("cockpitSessionThinking")}</span>
             {thinking.status === "streaming" && (
               <span className={entryStyles.streamingLabel}>
@@ -306,7 +286,7 @@ function FoldRow({
         title={entry.expanded ? t("cockpitFoldHide") : t("cockpitFoldShow")}
         type="button"
       >
-        <ArrowIcon direction="down" />
+        <PcIcon name="chevron-down" />
         <span>{foldLabel(entry, t)}</span>
       </ButtonBase>
     </div>
@@ -318,6 +298,9 @@ const TranscriptEntry = memo(function TranscriptEntry({
   locale,
   onToggleFold,
   sessionWorking,
+  showAssistantIdentity,
+  provider,
+  sessionModel,
   basePath,
   projectId,
   sessionId,
@@ -328,6 +311,9 @@ const TranscriptEntry = memo(function TranscriptEntry({
   locale: string;
   onToggleFold: (key: string) => void;
   sessionWorking: boolean;
+  showAssistantIdentity: boolean;
+  provider?: string;
+  sessionModel?: string;
   basePath: string;
   projectId: string;
   sessionId: string;
@@ -367,28 +353,29 @@ const TranscriptEntry = memo(function TranscriptEntry({
   if (entry.kind === "user") {
     return (
       <article
+        aria-label={t("cockpitSessionUser")}
         className={entryStyles.userEntry}
         data-cockpit-entry-key={entry.key}
         data-entry-kind="user"
       >
-        <header className={entryStyles.entryHeader}>
-          <strong>{t("cockpitSessionUser")}</strong>
-          {time && <time dateTime={entry.timestamp}>{time}</time>}
-        </header>
-        {entry.text && <div className={entryStyles.userText}>{entry.text}</div>}
-        {entry.attachments && entry.attachments.length > 0 && (
-          <ul
-            aria-label={t("cockpitSessionAttachments")}
-            className={entryStyles.userAttachments}
-          >
-            {entry.attachments.map((file, index) => (
-              <li key={`${file.name}\0${index}`}>
-                <span>{file.name}</span>
-                <small>{file.size}</small>
-              </li>
-            ))}
-          </ul>
-        )}
+        <div className={entryStyles.userBubble}>
+          {entry.text && (
+            <div className={entryStyles.userText}>{entry.text}</div>
+          )}
+          {entry.attachments && entry.attachments.length > 0 && (
+            <ul
+              aria-label={t("cockpitSessionAttachments")}
+              className={entryStyles.userAttachments}
+            >
+              {entry.attachments.map((file, index) => (
+                <li key={`${file.name}\0${index}`}>
+                  <span>{file.name}</span>
+                  <small>{file.size}</small>
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
         {entry.text && (
           <footer className={entryStyles.entryFooter}>
             <CockpitCopyResponseButton text={entry.text} target="prompt" />
@@ -412,6 +399,10 @@ const TranscriptEntry = memo(function TranscriptEntry({
   // Both shapes share one element tree, so thinking the reader opened stays
   // open when the answer starts to stream below it.
   const thinkingOnly = entry.text.length === 0 && entry.thinking.length > 0;
+  const brand = cockpitProviderBrand(provider);
+  const model = showAssistantIdentity
+    ? (entry.model ?? sessionModel)
+    : undefined;
   return (
     <article
       className={
@@ -420,34 +411,37 @@ const TranscriptEntry = memo(function TranscriptEntry({
       data-cockpit-entry-key={entry.key}
       data-entry-kind="assistant"
     >
-      {!thinkingOnly && (
-        <header className={entryStyles.entryHeader}>
-          <span className={entryStyles.assistantIdentity}>
-            <span className={entryStyles.assistantMark} aria-hidden="true">
-              AI
-            </span>
-            <strong>{t("cockpitSessionAssistant")}</strong>
-            {entry.isStreaming && (
-              <span className={entryStyles.streamingLabel}>
-                {t("cockpitSessionStreaming")}
-              </span>
-            )}
-          </span>
-          {time && <time dateTime={entry.timestamp}>{time}</time>}
+      {showAssistantIdentity && (
+        <header className={entryStyles.assistantIdentity}>
+          {brand ? (
+            <CockpitProviderLogo brand={brand} />
+          ) : (
+            <PcIcon name="smart-toy" size="var(--pc-ic-xs)" />
+          )}
+          <strong>
+            {model
+              ? cockpitModelName(model)
+              : brand
+                ? cockpitProviderBrandName(brand)
+                : (provider ?? t("cockpitSessionAssistant"))}
+          </strong>
         </header>
       )}
-      <div className={thinkingOnly ? undefined : entryStyles.assistantBody}>
-        <AssistantContent
-          entry={entry}
-          basePath={basePath}
-          projectId={projectId}
-          sessionId={sessionId}
-          onVisualizationToggle={onVisualizationToggle}
-          visualizationsEnabled={visualizationsEnabled}
-        />
-      </div>
+      <AssistantContent
+        entry={entry}
+        basePath={basePath}
+        projectId={projectId}
+        sessionId={sessionId}
+        onVisualizationToggle={onVisualizationToggle}
+        visualizationsEnabled={visualizationsEnabled}
+      />
+      {entry.isStreaming && !thinkingOnly && (
+        <span className={entryStyles.streamingLabel}>
+          {t("cockpitSessionStreaming")}
+        </span>
+      )}
       {entry.spokenText && !entry.isStreaming && (
-        <footer className={entryStyles.entryFooter} data-align="start">
+        <footer className={entryStyles.entryFooter}>
           <CockpitCopyResponseButton text={entry.spokenText} />
           <CockpitReadAloudButton id={entry.key} text={entry.spokenText} />
         </footer>
@@ -513,6 +507,7 @@ export function CockpitSessionDetail({
     sessionId,
   ]);
   const scrollRef = useRef<HTMLDivElement>(null);
+  const headerRef = useRef<HTMLElement>(null);
   const followingRef = useRef(true);
   const prependRef = useRef<{
     /** First real visible row; its position is restored after the prepend. */
@@ -589,7 +584,7 @@ export function CockpitSessionDetail({
     if (following || sessionWorking) setLatestTurnHeldOpen(false);
   }, [following, sessionWorking]);
 
-  const visibleEntries = useMemo(
+  const { visibleEntries, firstAnswers } = useMemo(
     () =>
       foldCockpitTurns(transcriptEntries, {
         expandedFoldKeys,
@@ -634,6 +629,8 @@ export function CockpitSessionDetail({
     [holdTranscriptPosition],
   );
 
+  const provider = detail.session?.provider;
+  const sessionModel = detail.session?.model;
   const renderTranscriptEntry = useCallback(
     (entry: CockpitDisplayEntry) => (
       <TranscriptEntry
@@ -641,6 +638,9 @@ export function CockpitSessionDetail({
         locale={locale}
         onToggleFold={toggleFold}
         sessionWorking={sessionWorking}
+        showAssistantIdentity={firstAnswers.has(entry.key)}
+        provider={provider}
+        sessionModel={sessionModel}
         basePath={basePath}
         projectId={projectId}
         sessionId={actualSessionId ?? sessionId}
@@ -651,6 +651,9 @@ export function CockpitSessionDetail({
     [
       locale,
       sessionWorking,
+      firstAnswers,
+      provider,
+      sessionModel,
       toggleFold,
       basePath,
       projectId,
@@ -664,6 +667,7 @@ export function CockpitSessionDetail({
   // biome-ignore lint/correctness/useExhaustiveDependencies: A source/session identity change resets local interaction state.
   useLayoutEffect(() => {
     prependRef.current = null;
+    headerRef.current?.removeAttribute("data-scrolled");
     followingRef.current = true;
     setFollowing(true);
     setPinnedEntryKey(null);
@@ -779,6 +783,10 @@ export function CockpitSessionDetail({
     if (!container) return;
     const distance =
       container.scrollHeight - container.scrollTop - container.clientHeight;
+    headerRef.current?.toggleAttribute(
+      "data-scrolled",
+      container.scrollTop > 0,
+    );
     const movedUp = container.scrollTop < lastScrollTopRef.current;
     lastScrollTopRef.current = container.scrollTop;
     // Any step up from the end leaves it, however small. One wheel or touch
@@ -854,10 +862,19 @@ export function CockpitSessionDetail({
     projectLabelFromId(projectId) ||
     t("cockpitUnknownProject");
   const classicHref = navigation.classicSession(projectId, sessionId);
-  const contextUsage = cockpitContextUsage(
-    detail.session?.contextUsage,
-    locale,
-  );
+  const rawContextUsage = detail.session?.contextUsage;
+  const contextUsage = cockpitContextUsage(rawContextUsage, locale);
+  const contextPercent =
+    (rawContextUsage?.percentage ?? 0) >= 70 ? contextUsage?.percent : null;
+  const contextDescription = contextUsage
+    ? contextUsage.percent === null
+      ? t("cockpitSessionContextTokensTitle", { used: contextUsage.used })
+      : t("cockpitSessionContextUsageTitle", {
+          percent: contextUsage.percent,
+          used: contextUsage.used,
+          window: contextUsage.window,
+        })
+    : undefined;
 
   return (
     <article
@@ -866,115 +883,91 @@ export function CockpitSessionDetail({
       className={styles.root}
       data-dragging-files={sessionDrop.draggingFiles || undefined}
     >
-      <header className={styles.sessionHeader}>
+      <header className={styles.sessionHeader} ref={headerRef}>
         {openDrawer ? (
-          <IconButton
-            variant="ghost"
-            size="large"
-            touchTarget="large"
+          <ButtonBase
             aria-haspopup="dialog"
-            className={styles.menuButton}
-            label={t("cockpitMenuOpen")}
+            aria-label={t("cockpitMenuOpen")}
+            className={styles.drawerButton}
             data-cockpit-drawer-opener=""
             onClick={openDrawer}
-            type="button"
+            title={t("cockpitMenuOpen")}
           >
-            <MenuIcon />
-          </IconButton>
+            <PcIcon name="menu-short" size="var(--pc-ic-lg)" />
+          </ButtonBase>
         ) : (
           <Link
             aria-label={t("cockpitSessionBack")}
-            className={styles.backLink}
+            className={styles.drawerButton}
             to={navigation.cockpit}
           >
-            <ArrowIcon direction="left" />
+            <PcIcon name="arrow-back" size="var(--pc-ic-lg)" />
           </Link>
         )}
         <div className={styles.titleGroup}>
-          <p>{projectName}</p>
-          <h2 id="cockpit-session-title" title={title}>
-            {title}
-          </h2>
-          {detail.restoredFromSnapshot && detail.loading && (
-            <div className={styles.metadata}>
-              <span>{t("cockpitSessionWarm")}</span>
-            </div>
-          )}
-        </div>
-        <div className={styles.sessionActions}>
-          <CockpitStopButton
-            interruptible={detail.attention.interruptible}
-            key={`${interactionKey}:${
-              detail.status.owner === "self"
-                ? detail.status.processId
-                : "cockpit-stop-idle"
-            }`}
-            stop={stopTurn}
-          />
-          <CockpitQuickActions
-            autoReadAloud={autoReadAloud}
-            basePath={basePath}
-            classicHref={classicHref}
-            busy={
-              state === "active" ||
-              state === "external" ||
-              state === "waiting" ||
-              detail.processState !== "idle"
-            }
-            entries={detail.entries}
-            port={detail.composer}
-            projectId={projectId}
-            sessionId={sessionId}
-            sessionTitle={title}
-          />
-          <CockpitModelControls
-            actualSessionId={detail.composer.actualSessionId}
-            projectId={projectId}
-            reconnectStream={detail.composer.reconnectStream}
-            session={detail.session}
-            setSessionModel={detail.setSessionModel}
-            setStatus={detail.composer.setStatus}
-            status={detail.status}
-          />
-          {contextUsage && (
-            <span
-              className={styles.contextUsage}
-              title={
-                contextUsage.percent === null
-                  ? t("cockpitSessionContextTokensTitle", {
-                      used: contextUsage.used,
-                    })
-                  : t("cockpitSessionContextUsageTitle", {
-                      percent: contextUsage.percent,
-                      used: contextUsage.used,
-                      window: contextUsage.window,
-                    })
-              }
-            >
-              {contextUsage.percent === null
-                ? contextUsage.short
-                : t("cockpitSessionContextUsage", {
-                    percent: contextUsage.percent,
-                  })}
-            </span>
-          )}
-          <span
-            aria-live="polite"
-            className={styles.sessionState}
-            data-state={state}
-          >
+          <span aria-live="polite">
             <CockpitStatusLed
               label={sessionStateLabel(state, t)}
               tone={cockpitLedToneForState(state)}
             />
-            {state !== "complete" && (
-              <span aria-hidden="true">{sessionStateLabel(state, t)}</span>
-            )}
           </span>
-          <Link className={styles.classicLink} to={classicHref}>
-            <ExternalIcon />
-            <span>{t("cockpitSessionClassic")}</span>
-          </Link>
+          <span className={styles.projectName}>{projectName}</span>
+          <h2 className={styles.title} id="cockpit-session-title" title={title}>
+            {title}
+          </h2>
+        </div>
+        <div className={styles.sessionActions}>
+          <div className={styles.modelAction}>
+            <CockpitModelControls
+              actualSessionId={detail.composer.actualSessionId}
+              contextBadge={
+                contextPercent != null && contextDescription
+                  ? {
+                      label: t("cockpitSessionContextUsage", {
+                        percent: contextPercent,
+                      }),
+                      description: contextDescription,
+                    }
+                  : undefined
+              }
+              projectId={projectId}
+              reconnectStream={detail.composer.reconnectStream}
+              session={detail.session}
+              setSessionModel={detail.setSessionModel}
+              setStatus={detail.composer.setStatus}
+              status={detail.status}
+            />
+          </div>
+          <div className={styles.rightActions}>
+            <Link
+              aria-keyshortcuts="N"
+              aria-label={t("sidebarNewSession")}
+              className={styles.newSessionButton}
+              title={t("sidebarNewSession")}
+              to={navigation.newSessionIn(projectId)}
+            >
+              <PcIcon name="new-chat" size="var(--pc-ic-lg)" />
+            </Link>
+            <CockpitQuickActions
+              autoReadAloud={autoReadAloud}
+              basePath={basePath}
+              classicHref={classicHref}
+              contextDescription={
+                contextPercent == null ? contextDescription : undefined
+              }
+              busy={
+                state === "active" ||
+                state === "external" ||
+                state === "waiting" ||
+                detail.processState !== "idle"
+              }
+              entries={detail.entries}
+              port={detail.composer}
+              projectId={projectId}
+              sessionId={sessionId}
+              sessionTitle={title}
+            />
+          </div>
         </div>
       </header>
 
@@ -1028,6 +1021,11 @@ export function CockpitSessionDetail({
             }
             beforeRows={
               <>
+                {detail.restoredFromSnapshot && detail.loading && (
+                  <p className={styles.snapshotNote} role="status">
+                    {t("cockpitSessionWarm")}
+                  </p>
+                )}
                 {detail.hasOlderMessages && (
                   <Button
                     variant="outline"
@@ -1038,7 +1036,7 @@ export function CockpitSessionDetail({
                     onClick={() => void loadOlder()}
                     type="button"
                   >
-                    <ArrowIcon direction="down" />
+                    <PcIcon name="expand-less" />
                     {detail.loadingOlder
                       ? t("cockpitSessionLoadingOlder")
                       : t("cockpitSessionLoadOlder")}
@@ -1106,18 +1104,19 @@ export function CockpitSessionDetail({
           01.12.2026: it used to float over an expanded draft). An arrow says
           enough; the name stays as tooltip and accessible label. */}
         {!following && hasEntries && (
-          <IconButton
-            variant="primary"
-            size="large"
-            touchTarget="large"
-            elevated
+          <ButtonBase
+            aria-label={t("cockpitSessionGoLatest")}
             className={styles.followButton}
-            label={t("cockpitSessionGoLatest")}
             onClick={followLatest}
-            type="button"
+            title={t("cockpitSessionGoLatest")}
           >
-            <ArrowIcon direction="down" />
-          </IconButton>
+            <span className={styles.followDesktop}>
+              <PcIcon name="arrow-downward" size="var(--pc-ic-lg)" />
+            </span>
+            <span className={styles.followMobile}>
+              <PcIcon name="chevron-down" size="var(--pc-ic-lg)" />
+            </span>
+          </ButtonBase>
         )}
       </div>
 
@@ -1134,6 +1133,8 @@ export function CockpitSessionDetail({
         projectId={projectId}
         sessionId={sessionId}
         sessionPort={detail.composer}
+        interruptible={detail.attention.interruptible}
+        stop={stopTurn}
       />
 
       <CockpitAttachmentDropCue

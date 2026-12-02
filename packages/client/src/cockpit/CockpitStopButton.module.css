@@ -3,56 +3,39 @@
   display: inline-flex;
 }
 
-.icon {
-  width: 0.68rem;
-  height: 0.68rem;
-  flex: 0 0 auto;
-  /* Icon geometry, not a surface: the stop square keeps its corners. */
-  border-radius: var(--radius-xs);
-  background: currentColor;
+.wrapper .stop {
+  color: var(--pc-bg);
+  background: var(--pc-text);
+}
+
+.stop:hover {
+  opacity: 0.88;
+}
+
+.stop:disabled {
+  opacity: 0.6;
+}
+
+.feedback {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
 }
 
 .error {
   position: absolute;
   right: 0;
-  top: calc(100% + 0.35rem);
+  bottom: calc(100% + 10px);
   z-index: 4;
+  width: max-content;
   max-width: min(24rem, calc(100dvw - 2rem));
   padding: 0.45rem 0.65rem;
-  border: 1px solid
-    color-mix(in srgb, var(--cockpit-danger) 42%, var(--cockpit-border));
   border-radius: var(--radius-cockpit-control);
-  color: var(--cockpit-danger);
-  background: var(--cockpit-surface-raised);
-  box-shadow: var(--cockpit-elevation-float);
-  font-size: var(--font-size-base);
-}
-
-@media (width <= 760px) {
-  .button {
-    width: 2.75rem;
-  }
-
-  .label {
-    position: absolute;
-    width: 1px;
-    height: 1px;
-    padding: 0;
-    overflow: hidden;
-    clip-path: inset(50%);
-    border: 0;
-    margin: -1px;
-    white-space: nowrap;
-  }
-}
-
-@media (width <= 700px) {
-  /* Anchored to the button mid-header, the message ran off the left edge. */
-  .error {
-    position: fixed;
-    top: calc(var(--cockpit-viewport-offset-top, 0px) + 2.8rem);
-    right: 0.5rem;
-    left: 0.5rem;
-    max-width: none;
-  }
+  color: var(--pc-danger);
+  background: var(--pc-surface);
+  box-shadow: var(--pc-menu-shadow);
+  font-size: var(--font-size-cockpit-sm);
 }

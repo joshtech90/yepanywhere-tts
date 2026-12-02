@@ -3,8 +3,10 @@ import {
   useEffect,
   useLayoutEffect,
   useRef,
+  useState,
 } from "react";
-import { Button, IconButton } from "../components/ui/Button";
+import { Button, ButtonBase, IconButton } from "../components/ui/Button";
+import { Menu, MenuItem, useMenuTrigger } from "../components/ui/Menu";
 import { Textarea } from "../components/ui/Field";
 import { useCurrentSourceRuntime } from "../contexts/SourceRuntimeContext";
 import { useI18n } from "../i18n";
@@ -15,6 +17,9 @@ import {
 } from "./CockpitAttachmentDropTarget";
 import { CockpitDictationButton } from "./CockpitDictationButton";
 import { CockpitPromptHistory } from "./CockpitPromptHistory";
+import { CockpitStopButton } from "./CockpitStopButton";
+import { PcIcon } from "./pocketclot/PcIcon";
+import type { CockpitAttentionPort } from "./useCockpitAttention";
 import type { CockpitComposerSessionPort } from "./useCockpitComposer";
 import { useCockpitComposer } from "./useCockpitComposer";
 import { insertDictation, useCockpitDictation } from "./useCockpitDictation";
@@ -30,6 +35,8 @@ export interface CockpitComposerProps {
   projectId: string;
   sessionId: string;
   sessionPort: CockpitComposerSessionPort;
+  interruptible?: boolean;
+  stop?: CockpitAttentionPort["stop"];
 }
 
 function actionLabel(
@@ -43,21 +50,21 @@ function actionLabel(
   return t("toolbarSend");
 }
 
-/** Phones show the send actions as icons; the label stays the name. */
 function ActionIcon({ action }: { action: "send" | "steer" | "queue" }) {
+  const name =
+    action === "queue" ? "history" : action === "steer" ? "tune" : "arrow-up";
+  return <PcIcon name={name} size="var(--pc-ic-lg)" />;
+}
+
+function wrapsComposerInput(input: HTMLTextAreaElement) {
+  const style = window.getComputedStyle(input);
+  const singleLineHeight =
+    parseFloat(style.lineHeight) +
+    parseFloat(style.paddingTop) +
+    parseFloat(style.paddingBottom);
   return (
-    <svg aria-hidden="true" className={styles.actionIcon} viewBox="0 0 24 24">
-      {action === "queue" ? (
-        <>
-          <circle cx="12" cy="12" r="7.5" />
-          <path d="M12 8v4.2l2.8 1.8" />
-        </>
-      ) : action === "steer" ? (
-        <path d="M6 19v-4.5A5.5 5.5 0 0 1 11.5 9H18M14.5 5.5 18 9l-3.5 3.5" />
-      ) : (
-        <path d="M12 19V5.5M6.5 11 12 5.5l5.5 5.5" />
-      )}
-    </svg>
+    input.scrollHeight >
+    Math.max(singleLineHeight, parseFloat(style.minHeight)) + 1
   );
 }
 
@@ -65,7 +72,10 @@ function CockpitComposerSession(props: CockpitComposerProps) {
   const { t } = useI18n();
   const composerInputRef = useRef<HTMLTextAreaElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
-  const restoreComposerFocusRef = useRef(false);
+  const [expanded, setExpanded] = useState(false);
+  const [historyOpen, setHistoryOpen] = useState(false);
+  const restoreMenuFocusRef = useRef(false);
+  const insertMenu = useMenuTrigger();
   const composer = useCockpitComposer(
     props.projectId,
     props.sessionId,
@@ -95,10 +105,9 @@ function CockpitComposerSession(props: CockpitComposerProps) {
   const hasBlockedAttachment = composer.attachments.some(
     (attachment) => attachment.status !== "ready",
   );
-  const canSubmit =
-    !composer.submitting &&
-    !hasBlockedAttachment &&
-    (composer.draft.trim().length > 0 || composer.attachments.length > 0);
+  const hasContent =
+    composer.draft.trim().length > 0 || composer.attachments.length > 0;
+  const canSubmit = !composer.submitting && !hasBlockedAttachment && hasContent;
   const attachmentDrop = useCockpitAttachmentDropTarget(composer.attachFiles);
   const dropTargetRef = props.dropTargetRef;
   useEffect(() => {
@@ -112,17 +121,55 @@ function CockpitComposerSession(props: CockpitComposerProps) {
   const dropHandlers = dropTargetRef
     ? { onPaste: attachmentDrop.handlers.onPaste }
     : attachmentDrop.handlers;
+  const draft = composer.draft;
+  const stop = props.interruptible ? props.stop : undefined;
+  const processId =
+    props.sessionPort.status.owner === "self"
+      ? props.sessionPort.status.processId
+      : undefined;
+  const primaryAction = composer.actions.primary;
   const primaryLabel = composer.submitting
     ? t("pushToggleSending")
-    : actionLabel(composer.actions.primary, t);
+    : actionLabel(primaryAction, t);
 
-  useLayoutEffect(() => {
-    if (!restoreComposerFocusRef.current || composer.promptHistory.length > 0) {
+  useEffect(() => {
+    if (!draft) {
+      if (expanded) setExpanded(false);
       return;
     }
-    restoreComposerFocusRef.current = false;
-    composerInputRef.current?.focus({ preventScroll: true });
-  }, [composer.promptHistory.length]);
+    if (expanded) return;
+    if (draft.includes("\n")) {
+      setExpanded(true);
+      return;
+    }
+    if (
+      typeof ResizeObserver !== "undefined" &&
+      globalThis.CSS?.supports("field-sizing", "content")
+    ) {
+      return;
+    }
+    const frame = requestAnimationFrame(() => {
+      const input = composerInputRef.current;
+      if (input && wrapsComposerInput(input)) setExpanded(true);
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [draft, expanded]);
+
+  useEffect(() => {
+    const input = composerInputRef.current;
+    if (expanded || !input || typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(() => {
+      if (input.value && wrapsComposerInput(input)) setExpanded(true);
+    });
+    observer.observe(input);
+    return () => observer.disconnect();
+  }, [expanded]);
+
+  useLayoutEffect(() => {
+    if (historyOpen || !restoreMenuFocusRef.current) return;
+    restoreMenuFocusRef.current = false;
+    insertMenu.anchorRef.current?.focus({ preventScroll: true });
+  }, [historyOpen, insertMenu.anchorRef]);
 
   return (
     <section
@@ -135,8 +182,8 @@ function CockpitComposerSession(props: CockpitComposerProps) {
         <ul className={styles.attachments}>
           {composer.attachments.map((attachment) => (
             <li key={attachment.id} data-status={attachment.status}>
-              <span className={styles.fileMark} aria-hidden="true">
-                +
+              <span className={styles.fileMark}>
+                <PcIcon name="attach" />
               </span>
               <span className={styles.fileName} title={attachment.name}>
                 {attachment.name}
@@ -167,15 +214,94 @@ function CockpitComposerSession(props: CockpitComposerProps) {
                 size="small"
                 touchTarget="large"
               >
-                ×
+                <PcIcon name="close" />
               </IconButton>
             </li>
           ))}
         </ul>
       )}
 
-      <div className={styles.composerBox}>
+      <div
+        className={
+          expanded
+            ? `${styles.composerBox} ${styles.expanded}`
+            : styles.composerBox
+        }
+      >
+        <div className={styles.insertActions}>
+          <input
+            className={styles.fileInput}
+            multiple
+            onChange={(event) => {
+              const files = Array.from(event.target.files ?? []);
+              if (files.length) composer.attachFiles(files);
+              event.target.value = "";
+            }}
+            ref={fileInputRef}
+            type="file"
+          />
+          <IconButton
+            {...insertMenu.triggerProps}
+            label={t("cockpitComposerInsert")}
+            onClick={() => {
+              setHistoryOpen(false);
+              insertMenu.setOpen(!insertMenu.open);
+            }}
+            onKeyDown={(event) => {
+              if (event.key === "ArrowDown") setHistoryOpen(false);
+              insertMenu.triggerProps.onKeyDown(event);
+            }}
+            size="large"
+            touchTarget="large"
+            variant="ghost"
+          >
+            <PcIcon name="add-large" size="var(--pc-ic-lg)" />
+          </IconButton>
+          <Menu
+            aria-label={t("cockpitComposerInsert")}
+            anchorRef={insertMenu.anchorRef}
+            onClose={insertMenu.close}
+            open={insertMenu.open}
+            placement="top-start"
+          >
+            <MenuItem
+              icon={<PcIcon name="attach" />}
+              onSelect={() => fileInputRef.current?.click()}
+              tooltip={t("cockpitComposerAttachmentHint")}
+            >
+              {t("cockpitComposerAttachFile")}
+            </MenuItem>
+            <MenuItem
+              icon={<PcIcon name="history" />}
+              onSelect={() => setHistoryOpen(true)}
+            >
+              {t("cockpitPromptHistoryOpen")}
+            </MenuItem>
+          </Menu>
+          <CockpitPromptHistory
+            anchorRef={insertMenu.anchorRef}
+            entries={composer.promptHistory}
+            frequent={composer.frequentPrompts}
+            onClose={(restoreFocus) => {
+              restoreMenuFocusRef.current = restoreFocus;
+              setHistoryOpen(false);
+            }}
+            onRemove={(text) => {
+              composer.removePrompt(text);
+              if (composer.promptHistory.length === 1) {
+                setHistoryOpen(false);
+                composerInputRef.current?.focus({ preventScroll: true });
+              }
+            }}
+            onUse={(text) => {
+              composer.setDraft(text);
+              composerInputRef.current?.focus({ preventScroll: true });
+            }}
+            open={historyOpen}
+          />
+        </div>
         <Textarea
+          className={styles.input}
           aria-label={t("sessionPlaceholderResume")}
           variant="composer"
           aria-keyshortcuts="R"
@@ -221,88 +347,60 @@ function CockpitComposerSession(props: CockpitComposerProps) {
           }}
           placeholder="…"
           ref={composerInputRef}
-          rows={2}
-          value={composer.draft}
+          rows={expanded ? 3 : 1}
+          value={draft}
         />
         <div className={styles.actions}>
-          <input
-            className={styles.fileInput}
-            multiple
-            onChange={(event) => {
-              const files = Array.from(event.target.files ?? []);
-              if (files.length) composer.attachFiles(files);
-              event.target.value = "";
-            }}
-            ref={fileInputRef}
-            type="file"
-          />
-          <IconButton
-            label={t("toolbarAttachFiles")}
-            onClick={() => fileInputRef.current?.click()}
-            tooltip={t("cockpitComposerAttachmentHint")}
-            touchTarget="large"
-            variant="outline"
-          >
-            {/* A paper clip: the toolbar's navigation has its own plus for a
-                new session. */}
-            <svg
-              aria-hidden="true"
-              className={styles.toolIcon}
-              viewBox="0 0 24 24"
-            >
-              <path d="m19 11.5-7.1 7.1a4.6 4.6 0 0 1-6.5-6.5l7.8-7.8a3.1 3.1 0 0 1 4.4 4.4l-7.8 7.8a1.5 1.5 0 0 1-2.1-2.1l7.1-7.1" />
-            </svg>
-          </IconButton>
           <CockpitDictationButton
             className={styles.dictationButton}
             dictation={dictation}
+            variant="ghost"
           />
-          <CockpitPromptHistory
-            entries={composer.promptHistory}
-            frequent={composer.frequentPrompts}
-            onRemove={(text) => {
-              restoreComposerFocusRef.current =
-                composer.promptHistory.length === 1;
-              composer.removePrompt(text);
-            }}
-            onUse={composer.setDraft}
-          />
-          {/* Spacer that keeps the send actions right-aligned. Enter and
-              file drop are what everyone expects; no hint text. */}
-          <span aria-hidden="true" className={styles.spacer} />
           {composer.actions.canQueue &&
-            composer.actions.primary !== "queue" && (
+            (stop || primaryAction !== "queue") &&
+            hasContent && (
               <IconButton
                 aria-keyshortcuts="Control+Enter Meta+Enter"
-                className={styles.secondaryAction}
                 data-cockpit-shortcut="queue"
                 disabled={!canSubmit}
                 label={t("toolbarQueueLabel")}
                 onClick={() => void composer.submit("queue")}
                 touchTarget="large"
-                variant="outline"
               >
                 <ActionIcon action="queue" />
               </IconButton>
             )}
-          <IconButton
-            aria-keyshortcuts={
-              composer.actions.primary === "queue"
-                ? "Control+Enter Meta+Enter"
-                : undefined
-            }
-            className={styles.primaryAction}
-            data-cockpit-shortcut={
-              composer.actions.primary === "queue" ? "queue" : undefined
-            }
-            disabled={!canSubmit}
-            label={primaryLabel}
-            onClick={() => void composer.submit()}
-            touchTarget="large"
-            variant="primary"
-          >
-            <ActionIcon action={composer.actions.primary} />
-          </IconButton>
+          {stop && primaryAction === "steer" && hasContent && (
+            <IconButton
+              disabled={!canSubmit}
+              label={actionLabel("steer", t)}
+              onClick={() => void composer.submit("steer")}
+              touchTarget="large"
+            >
+              <ActionIcon action="steer" />
+            </IconButton>
+          )}
+          {stop ? (
+            <CockpitStopButton interruptible key={processId} stop={stop} />
+          ) : (
+            <ButtonBase
+              aria-keyshortcuts={
+                primaryAction === "queue"
+                  ? "Control+Enter Meta+Enter"
+                  : undefined
+              }
+              aria-label={primaryLabel}
+              className={styles.roundAction}
+              data-cockpit-shortcut={
+                primaryAction === "queue" ? "queue" : undefined
+              }
+              disabled={!canSubmit}
+              onClick={() => void composer.submit()}
+              title={primaryLabel}
+            >
+              <ActionIcon action={primaryAction} />
+            </ButtonBase>
+          )}
         </div>
       </div>
 

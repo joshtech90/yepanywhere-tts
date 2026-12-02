@@ -1,4 +1,4 @@
-import { Button } from "../components/ui/Button";
+import { ButtonBase } from "../components/ui/Button";
 import { useEffect, useRef, useState } from "react";
 import { useI18n } from "../i18n";
 import type {
@@ -6,6 +6,8 @@ import type {
   CockpitAttentionPort,
 } from "./useCockpitAttention";
 import styles from "./CockpitStopButton.module.css";
+import composerStyles from "./CockpitComposer.module.css";
+import { PcIcon } from "./pocketclot/PcIcon";
 
 export function CockpitStopButton({
   interruptible,
@@ -48,29 +50,28 @@ export function CockpitStopButton({
     }
   };
 
+  const label = t("cockpitStopAction");
+  const feedback = pending
+    ? t("cockpitStopPending")
+    : result?.kind === "accepted"
+      ? t("cockpitStopAccepted")
+      : "";
   return (
     <span className={styles.wrapper}>
-      <Button
-        variant="danger-outline"
-        size="large"
-        touchTarget="large"
-        aria-label={t("cockpitStopAction")}
-        className={styles.button}
+      <ButtonBase
+        aria-label={label}
         aria-keyshortcuts="Escape"
+        className={`${composerStyles.roundAction} ${styles.stop}`}
         data-cockpit-shortcut="stop"
         disabled={pending}
         onClick={() => void handleStop()}
-        type="button"
+        title={feedback || label}
       >
-        <span aria-hidden="true" className={styles.icon} />
-        <span className={styles.label}>
-          {pending
-            ? t("cockpitStopPending")
-            : result?.kind === "accepted"
-              ? t("cockpitStopAccepted")
-              : t("cockpitStopAction")}
-        </span>
-      </Button>
+        <PcIcon name="stop" size="var(--pc-ic-lg)" />
+      </ButtonBase>
+      <span className={styles.feedback} role="status">
+        {feedback}
+      </span>
       {result?.kind === "error" && (
         <span className={styles.error} role="alert">
           {t("cockpitStopFailed", {

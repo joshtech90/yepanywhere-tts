@@ -145,7 +145,27 @@ beforeEach(() => {
   runtime.transport.fetch.mockReset();
 });
 
+function openPromptHistory() {
+  fireEvent.click(screen.getByRole("button", { name: "Add to message" }));
+  fireEvent.click(screen.getByRole("menuitem", { name: "Previous prompts" }));
+}
+
 describe("Cockpit composer", () => {
+  it("opens the file picker from the add menu while keeping history reachable", () => {
+    const view = render(composer());
+    const file =
+      view.container.querySelector<HTMLInputElement>('input[type="file"]');
+    if (!file) throw new Error("Missing file input");
+    const chooseFile = vi.spyOn(file, "click").mockImplementation(() => {});
+    fireEvent.click(screen.getByRole("button", { name: "Add to message" }));
+    expect(
+      screen.getByRole("menuitem", { name: "Previous prompts" }),
+    ).toBeTruthy();
+    fireEvent.click(screen.getByRole("menuitem", { name: "Attach file" }));
+    expect(chooseFile).toHaveBeenCalledOnce();
+    expect(screen.queryByRole("menu")).toBeNull();
+  });
+
   it("acknowledges every sequential character while parent updates continue", () => {
     const port = sessionPort();
     const view = render(composer(port));
@@ -720,9 +740,7 @@ describe("Cockpit composer", () => {
     rememberCockpitPrompt("local", "Summarize the fictional release notes.");
     render(composer());
 
-    fireEvent.click(
-      screen.getByRole("button", { name: "Open prompt history" }),
-    );
+    openPromptHistory();
     expect(screen.getByText("Frequently used")).toBeTruthy();
     const promptButton = screen.getAllByRole("button", {
       name: /Summarize the fictional release notes/,
@@ -740,9 +758,7 @@ describe("Cockpit composer", () => {
     rememberCockpitPrompt("local", "Summarize the fictional release notes.");
     render(composer());
 
-    fireEvent.click(
-      screen.getByRole("button", { name: "Open prompt history" }),
-    );
+    openPromptHistory();
     const filter = screen.getByRole("searchbox", {
       name: "Filter prompt history",
     }) as HTMLInputElement;
@@ -779,9 +795,7 @@ describe("Cockpit composer", () => {
     rememberCockpitPrompt("local", "Review the fictional release notes.");
     render(composer());
 
-    fireEvent.click(
-      screen.getByRole("button", { name: "Open prompt history" }),
-    );
+    openPromptHistory();
     const filter = screen.getByRole("searchbox", {
       name: "Filter prompt history",
     });
@@ -820,9 +834,7 @@ describe("Cockpit composer", () => {
       name: "Send a message to resume...",
     });
 
-    fireEvent.click(
-      screen.getByRole("button", { name: "Open prompt history" }),
-    );
+    openPromptHistory();
     fireEvent.click(
       screen.getByRole("button", {
         name: "Remove prompt: Review the fictional launch checklist.",
@@ -833,12 +845,31 @@ describe("Cockpit composer", () => {
     expect(document.activeElement).toBe(composerInput);
   });
 
+  it("puts a chosen earlier prompt into the message field with focus", () => {
+    rememberCockpitPrompt("local", "Review the fictional launch checklist.");
+    render(composer());
+    const composerInput = screen.getByRole("textbox", {
+      name: "Send a message to resume...",
+    }) as HTMLTextAreaElement;
+
+    openPromptHistory();
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: "Review the fictional launch checklist.",
+      }),
+    );
+
+    expect(screen.queryByRole("dialog", { name: "Recent prompts" })).toBeNull();
+    expect(composerInput.value).toBe("Review the fictional launch checklist.");
+    expect(document.activeElement).toBe(composerInput);
+  });
+
   it("dismisses prompt history without leaking Escape to global shortcuts", () => {
     rememberCockpitPrompt("local", "Review the fictional launch checklist.");
     render(composer());
-    const trigger = screen.getByRole("button", { name: "Open prompt history" });
+    const trigger = screen.getByRole("button", { name: "Add to message" });
 
-    fireEvent.click(trigger);
+    openPromptHistory();
     const dialog = screen.getByRole("dialog", { name: "Recent prompts" });
     expect(
       screen.getByRole("button", {
@@ -860,7 +891,7 @@ describe("Cockpit composer", () => {
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(document.activeElement).toBe(trigger);
 
-    fireEvent.click(trigger);
+    openPromptHistory();
     const reopened = screen.getByRole("dialog", { name: "Recent prompts" });
     const input = screen.getByRole("textbox");
     input.focus();
@@ -878,7 +909,7 @@ describe("Cockpit composer", () => {
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(document.activeElement).toBe(trigger);
 
-    fireEvent.click(trigger);
+    openPromptHistory();
     const reopenedForPointer = screen.getByRole("dialog", {
       name: "Recent prompts",
     });
