@@ -157,4 +157,29 @@ der Eingabe, `palettes.css`). Vorgeschlagene Durchgaenge: D1 Neue Sitzung
 Blaetter, Listen. Offene Entscheidungen (Farben, Nachrichtenoptik,
 Handy-Navigation, Modell und Kontext in der Kopfzeile, Eingabeknoepfe,
 Desktop) im Bogen `00 HTML/2026-12-02_1042_cockpit-pocketclot-optik.html`.
-Wartet auf Joschas Antwort.
+
+**Entscheidung (Joscha 02.12.2026 ~10:45, Bogen damit erledigt):** „Übernimm
+einfach alles so von diesem PocketClot-Design, damit die zwei sich möglichst
+synchron verhalten“; Abweichungen nur als Usability-Anpassung fuer
+Cockpit-eigene Funktionen. Beide Apps sollen kuenftig gemeinsam weiter-
+entwickelt werden. Daraus folgt: PocketClot-Farbschemata (statt
+Cockpit-Akzentfarben), PocketClot-Formen, Symbole, Nachrichtenoptik,
+Kopfzeile, Eingabe, Pfeil, Menues und Navigation; Desktop nach der
+PocketClot-Weboberflaeche. Gebaut wird mit Sol (Joscha: kein Hydrogen, keine
+Worker fuer diese Aufgabe), Review durch Opus.
+
+Pakete:
+
+- **P1 Grundlage und Neue Sitzung:** PocketClot-Paletten, Tokens und Symbole
+  generiert unter `packages/client/src/cockpit/pocketclot/`, Abgleich per
+  `pnpm design:pocketclot` (Pruefung `:check`), Cockpit-Farben und Rundungen
+  darauf abgebildet, Farbschema-Wahl wie PocketClot; Neue Sitzung mit den
+  alten klaren Feldern unter der Nachricht; Platzhalter nur „…“.
+- **P2 Sitzung:** Kopfzeile (Handy schwebend: Menue-Kreis, Titel, Pille mit
+  Modell, Neue Sitzung, Drei-Punkte-Menue aus dem Blitz-Menue; Desktop wie
+  PocketClot-Web: Modellknopf links, Titel mittig, Drei-Punkte rechts),
+  Eingabe-Pille, runder Nach-unten-Pfeil, Antworten ohne Karte, eigene
+  Nachricht als Blase.
+- **P3 Menues, Blaetter, Navigation:** Menues einzeilig mit Symbol,
+  Modellwahl als Blatt (Handy) bzw. Popover (Desktop), Handy-Navigation ueber
+  das Seitenmenue mit schwebendem „Neue Sitzung“ wie PocketClot.
