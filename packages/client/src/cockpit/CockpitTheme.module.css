@@ -43,13 +43,6 @@ html[data-pc-theme]:has(.root) {
   --cockpit-weight-bold: 700;
   --cockpit-tracking-caps: 0.08em;
   --cockpit-tracking-tight: -0.02em;
-  --font-size-xs: var(--pc-fs-xs);
-  --font-size-sm: var(--pc-fs-md);
-  --font-size-caption: var(--pc-fs-xs);
-  --font-size-base: var(--pc-fs-md);
-  --font-size-lg: var(--pc-fs-md);
-  --font-size-xl: var(--font-size-cockpit-chat);
-  --font-size-2xl: var(--pc-fs-xl);
   --font-size-cockpit-title: var(--pc-fs-3xl);
   --font-size-cockpit-heading: var(--pc-fs-xl);
   --font-size-cockpit-chat: var(--pc-fs-lg);
@@ -89,6 +82,18 @@ html[data-pc-theme]:has(.root) {
   --shadow-sm: var(--cockpit-elevation-low);
   --shadow-md: var(--cockpit-shadow);
   --shadow-lg: var(--cockpit-elevation-float);
+}
+
+/* The classic font scale is inline on html. Controls in the shell and
+   portals inherit the PocketClot scale from body while the Cockpit is open. */
+html[data-pc-theme]:has(.root) > body {
+  --font-size-xs: var(--font-size-cockpit-xs);
+  --font-size-sm: var(--font-size-cockpit-md);
+  --font-size-caption: var(--font-size-cockpit-xs);
+  --font-size-base: var(--font-size-cockpit-md);
+  --font-size-lg: var(--font-size-cockpit-md);
+  --font-size-xl: var(--font-size-cockpit-chat);
+  --font-size-2xl: var(--font-size-cockpit-xl);
 }
 
 /* Shared Menu/Popover inherits Cockpit's surface, shadow and corner tokens. */

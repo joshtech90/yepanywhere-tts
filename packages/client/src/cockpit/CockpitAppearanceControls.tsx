@@ -70,7 +70,6 @@ export function CockpitAppearanceControls({
                 aria-pressed={palettes[mode] === id}
                 key={id}
                 onClick={() => onPaletteChange(mode, id)}
-                size="small"
                 textFlow="wrap"
                 touchTarget="large"
                 type="button"
