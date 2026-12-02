@@ -136,21 +136,6 @@
   white-space: nowrap;
 }
 
-.mobileHiddenLink svg {
-  width: 1.05rem;
-  height: 1.05rem;
-  flex: none;
-  fill: none;
-  stroke: currentColor;
-  stroke-linecap: round;
-  stroke-linejoin: round;
-  stroke-width: 1.7;
-}
-
-.mobileHiddenLink {
-  display: none;
-}
-
 .desktopAppearanceTrigger::-webkit-details-marker {
   display: none;
 }
@@ -380,7 +365,6 @@
 
 .navigationItem:focus-visible,
 .footerLink:focus-visible,
-.mobileHiddenLink:focus-visible,
 .primaryAction:focus-visible,
 .secondaryAction:focus-visible,
 .desktopAppearanceTrigger:focus-visible,
@@ -408,17 +392,6 @@
   .sidebarFooter,
   .desktopCatalog {
     display: none;
-  }
-
-  .mobileHiddenLink {
-    display: grid;
-    width: 2.3rem;
-    height: 2.3rem;
-    place-items: center;
-    border: 1px solid var(--cockpit-border);
-    border-radius: var(--radius-cockpit-control);
-    color: var(--cockpit-muted);
-    background: var(--cockpit-surface);
   }
 
   .navigation {

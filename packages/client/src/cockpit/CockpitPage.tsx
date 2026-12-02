@@ -627,7 +627,7 @@ export function CockpitShell({
               aria-label={stateCopy.status}
               className={statusStyles.connectionStatus}
               data-state={shellState.kind}
-              role="status"
+              role="img"
               title={stateCopy.status}
             >
               <span aria-hidden="true" />

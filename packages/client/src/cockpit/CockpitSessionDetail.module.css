@@ -88,14 +88,19 @@
   white-space: nowrap;
 }
 
+/* The desktop title wraps onto a second line before it shortens ("CES Na…"
+   in a narrow window, Joscha 01.12.2026). */
 .titleGroup h2 {
+  display: -webkit-box;
   margin: 0;
   overflow: hidden;
   font-size: var(--font-size-cockpit-heading);
   line-height: 1.18;
   letter-spacing: var(--cockpit-tracking-tight);
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
 }
 
 .metadata {
@@ -424,9 +429,13 @@
     letter-spacing: var(--cockpit-tracking-caps);
   }
 
+  /* The slim phone row keeps one line. */
   .titleGroup h2 {
+    display: block;
     font-size: var(--font-size-lg);
     letter-spacing: -0.01em;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
 
   .sessionActions {

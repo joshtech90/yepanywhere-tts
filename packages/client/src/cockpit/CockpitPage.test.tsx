@@ -349,9 +349,9 @@ describe("Cockpit shell", () => {
 
     expect(
       within(sidebar)
-        .getByRole("link", { name: "New Session" })
+        .getByRole("link", { name: "Projects" })
         .getAttribute("aria-current"),
-    ).toBe("page");
+    ).toBeNull();
     expect(
       within(sidebar)
         .getByRole("link", { name: "All Sessions" })
@@ -365,7 +365,7 @@ describe("Cockpit shell", () => {
       "navigation",
     );
 
-    for (const name of ["All Sessions", "Projects", "New Session"]) {
+    for (const name of ["All Sessions", "Projects"]) {
       expect(
         within(sidebar)
           .getByRole("link", { name })
@@ -374,15 +374,13 @@ describe("Cockpit shell", () => {
     }
   });
 
-  it("offers New Session above the sidebar search as well as below", () => {
+  it("offers New Session only above the sidebar search on the desktop", () => {
     renderShell();
     const sidebar = screen.getByRole("complementary");
     const links = within(sidebar).getAllByRole("link", { name: "New Session" });
     const search = within(sidebar).getByRole("searchbox", { name: "Sessions" });
 
-    expect(links).toHaveLength(2);
     expect(links.map((link) => link.getAttribute("href"))).toEqual([
-      "/-/relay/studio/cockpit?view=new",
       "/-/relay/studio/cockpit?view=new",
     ]);
     const [top] = links;
@@ -390,6 +388,11 @@ describe("Cockpit shell", () => {
     expect(
       top.compareDocumentPosition(search) & Node.DOCUMENT_POSITION_FOLLOWING,
     ).toBeTruthy();
+    expect(
+      within(screen.getByRole("banner")).queryByRole("link", {
+        name: "New Session",
+      }),
+    ).toBeNull();
   });
 
   it("shows no machine switch unless the deployment names another Cockpit", async () => {
@@ -418,7 +421,7 @@ describe("Cockpit shell", () => {
     );
   });
 
-  it("puts the machine switch and New Session into the phone header", async () => {
+  it("keeps the phone header to the machine switch and appearance", async () => {
     stubCockpitPeer();
     const restore = mockPhoneLayout();
     try {
@@ -431,8 +434,9 @@ describe("Cockpit shell", () => {
         }),
       ).toBeTruthy();
       expect(
-        within(header).getByRole("link", { name: "New Session" }),
-      ).toBeTruthy();
+        within(header).queryByRole("link", { name: "New Session" }),
+      ).toBeNull();
+      expect(within(header).queryByRole("link", { name: "Hidden" })).toBeNull();
       expect(
         within(screen.getByRole("complementary")).queryByRole("link", {
           name: "Switch to the Cockpit on aihub",
@@ -452,7 +456,9 @@ describe("Cockpit shell", () => {
     expect((await screen.findAllByText("Akzentfarbe")).length).toBeGreaterThan(
       0,
     );
-    expect(screen.getAllByText("Verbunden").length).toBeGreaterThan(0);
+    // Connected is a dot that names its state only to assistive tech.
+    expect(screen.getByRole("img", { name: "Verbunden" })).toBeTruthy();
+    expect(screen.queryByText("Verbunden")).toBeNull();
   });
 
   it("exposes browser-local theme and accent choices as pressed buttons", () => {

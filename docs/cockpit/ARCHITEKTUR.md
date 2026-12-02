@@ -764,11 +764,11 @@ Desktop-Inhalt zeigt ein wechselndes Zitat aus der deutschen Literatur
 ### Seitenleisten-Kopf und Rechnerwechsel (30.09.2026)
 
 Ueber der Suche der Seitenleiste stehen „Neue Sitzung“ und, falls die
-Installation ein zweites Cockpit nennt, der Wechsel dorthin. „Neue Sitzung“
-bleibt zusaetzlich in der Navigation unten. Am Handy stehen beide als kurze
-Knoepfe in der Kopfzeile ueber der Liste (Wechsel als Symbol mit
-Pfeil-Abzeichen, „Neu“ in Akzentfarbe); in der offenen Sitzung bleibt die
-Kopfzeile unveraendert.
+Installation ein zweites Cockpit nennt, der Wechsel dorthin. Am Desktop ist
+das die einzige „Neue Sitzung“ (Design-Runde 02.12.2026: jede Funktion nur
+einmal je Layout). Am Handy steht der Wechsel als Symbol mit Pfeil-Abzeichen
+in der Kopfzeile ueber der Liste, „Neu“ nur in der unteren Leiste und, in der
+offenen Sitzung ohne Leiste, in der Seitenleiste.
 
 Das Gegenueber beschreibt `cockpit-peer.json` neben dem gebauten Client
 (`{"label", "url", "icon"}`), die `core/peer.ts` prueft. Fehlt die Datei oder
@@ -916,6 +916,23 @@ zugaenglicher Name und Tooltip erhalten.
   Das Projektmenue fuehrt zusaetzlich „Ordner waehlen…“, „Anderer Ordner“
   (Pfadfeld unter den Knoepfen) und den Favoriten-Stern. Keine Ueberschriften
   ueber Feldern, kein Banner „Sitzung starten“, kein Hinweis unter dem Modus.
+- **Jede Funktion einmal (02.12.2026).** Desktop: „Neue Sitzung“ nur oben in
+  der Seitenleiste (Taste N), nicht in der Navigation unten, nicht in der
+  Kopfzeile der Startseite und nicht im Kopf von „Alle Sitzungen“; eine
+  Projektliste behaelt ihr „Neue Sitzung“ fuer genau dieses Projekt. Handy:
+  „Neu“ nur in der unteren Leiste (in der Sitzung ueber die Seitenleiste).
+  Der Handy-Listenkopf zeigt nur Rechnerwechsel und Darstellung;
+  „Ausgeblendet“ steht am Handy als Symbol im Kopf von „Alle Sitzungen“.
+- **Verbindung als Punkt.** Verbunden ist ein kleiner gruener Punkt ohne Text
+  (Name als Tooltip und fuer Screenreader). Erst „Verbinde…“, „Offline“ oder
+  ein Fehler zeigen den Text als Pille; am Handy erscheint sie nur bei
+  „Offline“ und Fehler.
+- **Modellanzeige.** Der Modellknopf der Sitzung zeigt „Opus 5.5 · hoch“
+  (`cockpitModelName` in `core/modelLabel.ts`, Denkstufe als uebersetztes
+  Wort), am Handy nur „Opus 5.5“; Anbieter und Kennung stehen im Dialog.
+  Auch der Modell-Knopf in Neue Sitzung nutzt diesen Namen.
+- **Sitzungstitel.** Am Desktop bricht der Titel in der Kopfzeile auf zwei
+  Zeilen um, bevor er gekuerzt wird; am Handy bleibt eine Zeile.
 - **Projektname.** Ein Projekt ohne Namen (der Server benennt nach dem
   Ordner, der Wurzelordner „/“ hat keinen) zeigt seinen Pfad
   (`cockpitProjectName` in `core/catalog.ts`), in Listen, Seitenleiste,

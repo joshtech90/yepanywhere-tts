@@ -79,7 +79,10 @@ zweizeilige Handy-Liste, Nachricht zuerst in Neue Sitzung, alles nur einmal,
    als Auswahlknoepfe mit Menue darunter, Banner, Feldtitel und Hinweise weg.
    Tipptest (Playwright, Zeichen fuer Zeichen): alle Zeichen, Median 3 bis
    5 ms. Aufnahmen unter `.artifacts/ui-testing/2026-12-02-design-d3/`.
-4. Sitzungsansicht (Kopfzeile, Modellname).
+4. ~~Sitzungsansicht und Doppeltes~~ **erledigt 02.12.2026:** Neue Sitzung
+   je Layout einmal, Verbunden als Punkt, Handy-Listenkopf nur Wechsel und
+   Darstellung, „Opus 5.5 · hoch“, Titel am Desktop zweizeilig. Aufnahmen
+   unter `.artifacts/ui-testing/2026-12-02-design-d4/`.
 5. Menues, Dialoge, Einstellungen.
 
 ## Testaufbau
