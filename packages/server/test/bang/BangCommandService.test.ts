@@ -4,7 +4,6 @@
  * restart recovery. Contract: topics/bang-commands.md.
  */
 
-import { execSync } from "node:child_process";
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
@@ -16,6 +15,7 @@ import {
   BangCommandService,
   type BangCommandServiceOptions,
 } from "../../src/services/BangCommandService.js";
+import { quoteShellWord } from "../../src/utils/posixShell.js";
 import {
   closeTestDiscoveryDatabases,
   createTestSessionMetadataService,
@@ -203,8 +203,9 @@ describe("BangCommandService", () => {
 
   it("resolves bare names from the project directory (implicit PATH tail)", async () => {
     const toolPath = path.join(projectDir, "mytool");
-    await fs.writeFile(toolPath, "#!/usr/bin/env bash\necho from-project\n");
-    execSync(`chmod +x ${toolPath}`);
+    await fs.writeFile(toolPath, "#!/usr/bin/env bash\necho from-project\n", {
+      mode: 0o755,
+    });
     const service = createService();
     const { completion } = await service.run({
       sessionId: SESSION,
@@ -485,19 +486,20 @@ describe("BangCommandService", () => {
 
   it("runs the harness-check acli fixture end to end", async () => {
     const fixtures = path.join(__dirname, "fixtures");
-    for (const name of ["harness-check"]) {
-      await fs.copyFile(path.join(fixtures, name), path.join(projectDir, name));
-      execSync(`chmod +x ${path.join(projectDir, name)}`);
-    }
+    const toolPath = path.join(projectDir, "harness-check");
+    await fs.copyFile(path.join(fixtures, "harness-check"), toolPath);
+    await fs.chmod(toolPath, 0o755);
+    const bin = quoteShellWord(path.join(fixtures, "bin"));
+    const registry = quoteShellWord(path.join(fixtures, "registry.json"));
     const service = createService();
     const { completion } = await service.run({
       sessionId: SESSION,
       projectPath: projectDir,
-      command: `PATH="${path.join(fixtures, "bin")}:$PATH" harness-check --md --registry ${path.join(fixtures, "registry.json")} --harnesses claude,codex`,
+      command: `PATH=${bin}:"$PATH" harness-check --md --registry ${registry} --harnesses claude,codex`,
       placementAfterMessageId: "",
     });
     const final = await completion;
-    expect(final.exitCode).toBe(0);
+    expect(final.exitCode, final.stderrPreview).toBe(0);
     expect(final.stdoutPreview).toContain("## Harness updates");
     expect(final.stdoutPreview).toContain("update-available");
   });
