@@ -108,11 +108,6 @@ function focusItem(item: HTMLElement | undefined, menu: HTMLElement | null) {
   item.focus({ preventScroll: true });
   if (!menu) return;
   revealItem(item, menu);
-  // A phone sheet takes its final, shorter layout a frame later; measure
-  // again then, while the item still has focus.
-  requestAnimationFrame(() => {
-    if (document.activeElement === item) revealItem(item, menu);
-  });
 }
 
 function revealItem(item: HTMLElement, menu: HTMLElement) {
@@ -168,6 +163,21 @@ export function Menu({
     );
     focusItem(checked ?? items[0], menuRef.current);
   }, [open, autoFocus]);
+
+  // A phone sheet settles into its final, shorter layout after the first
+  // focus; keep the focused item in view whenever the menu changes size.
+  useLayoutEffect(() => {
+    const menu = menuRef.current;
+    if (!open || !menu || typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(() => {
+      const active = document.activeElement;
+      if (active instanceof HTMLElement && menu.contains(active)) {
+        revealItem(active, menu);
+      }
+    });
+    observer.observe(menu);
+    return () => observer.disconnect();
+  }, [open]);
 
   // Opened by pointer, the menu does not hold focus; the first arrow key
   // (outside a text field) brings it in.

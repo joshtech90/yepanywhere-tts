@@ -1,1 +1,2 @@
 - [auftrag-upstream-merge-2026-09-30](auftrag-upstream-merge-2026-09-30.md)
+- [Server-Tests Umgebungsfehler Mac](server-tests-umgebungsfehler-mac.md) — zwei Tests scheitern auch auf upstream, blockieren Merge-Gate
