@@ -251,6 +251,12 @@ describe("TtsService with the Gemini read-aloud service", () => {
     const tts = new TtsService({ dataDir, serviceAccountPath });
     await tts.initialize();
 
+    const exactLimit = `${prefix}ab`;
+    await tts.synthesizeAudio(exactLimit, true);
+    expect(synthesizeSpeech).toHaveBeenLastCalledWith(
+      expect.objectContaining({ input: { text: exactLimit } }),
+    );
+
     await expect(tts.synthesizeAudio(`${prefix}𠮷x`, true)).resolves.toEqual({
       audio: Buffer.from("ID3-fake-cloud-audio"),
       mimeType: "audio/mpeg",

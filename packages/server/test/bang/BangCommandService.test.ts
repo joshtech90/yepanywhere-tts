@@ -489,8 +489,10 @@ describe("BangCommandService", () => {
     const toolPath = path.join(projectDir, "harness-check");
     await fs.copyFile(path.join(fixtures, "harness-check"), toolPath);
     await fs.chmod(toolPath, 0o755);
+    const registryPath = path.join(projectDir, "harness registry.json");
+    await fs.copyFile(path.join(fixtures, "registry.json"), registryPath);
     const bin = quoteShellWord(path.join(fixtures, "bin"));
-    const registry = quoteShellWord(path.join(fixtures, "registry.json"));
+    const registry = quoteShellWord(registryPath);
     const service = createService();
     const { completion } = await service.run({
       sessionId: SESSION,
