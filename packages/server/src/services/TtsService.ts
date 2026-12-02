@@ -30,7 +30,8 @@ const logger = getLogger();
 
 const VOICE_NAME = "de-DE-Chirp3-HD-Algenib";
 const LANGUAGE_CODE = "de-DE";
-const MAX_TEXT_LENGTH = 5000;
+const CLOUD_MAX_TEXT_BYTES = 5000;
+const CLOUD_PLAN_MAX_TEXT_LENGTH = 5000;
 const WEB_MAX_TEXT_LENGTH = 20000;
 const WEB_TIMEOUT_MS = 120_000;
 const WEB_HEALTH_TTL_MS = 60_000;
@@ -136,6 +137,17 @@ class WebReadAloud {
 
 function serviceUrl(value: string | undefined, fallback: string): string {
   return (value || fallback).replace(/\/+$/, "");
+}
+
+function limitCloudText(text: string): string {
+  let bytes = 0;
+  let end = 0;
+  for (const character of text) {
+    bytes += Buffer.byteLength(character, "utf8");
+    if (bytes > CLOUD_MAX_TEXT_BYTES) break;
+    end += character.length;
+  }
+  return text.slice(0, end);
 }
 
 export class TtsService {
@@ -304,9 +316,7 @@ export class TtsService {
     if (!this.client) {
       throw new Error(this.initError ?? "TTS not configured");
     }
-    const cleaned = preCleaned
-      ? text.slice(0, MAX_TEXT_LENGTH)
-      : stripForTts(text).slice(0, MAX_TEXT_LENGTH);
+    const cleaned = limitCloudText(preCleaned ? text : stripForTts(text));
     if (!cleaned) {
       throw new Error("Nothing to read aloud after cleaning the text");
     }
@@ -337,7 +347,7 @@ export class TtsService {
   planChunks(text: string): string[] {
     const limit = this.services.some((s) => s.isHealthy)
       ? WEB_MAX_TEXT_LENGTH
-      : MAX_TEXT_LENGTH;
+      : CLOUD_PLAN_MAX_TEXT_LENGTH;
     const cleaned = stripForTts(text).slice(0, limit);
     if (!cleaned) return [];
     if (cleaned.length < CHUNKING_MIN_TOTAL_CHARS) return [cleaned];

@@ -6,6 +6,16 @@ import * as path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { TtsService } from "../../src/services/TtsService.js";
 
+const { synthesizeSpeech } = vi.hoisted(() => ({
+  synthesizeSpeech: vi.fn(),
+}));
+
+vi.mock("@google-cloud/text-to-speech", () => ({
+  TextToSpeechClient: class {
+    synthesizeSpeech = synthesizeSpeech;
+  },
+}));
+
 interface Stub {
   server: Server;
   url: string;
@@ -227,6 +237,27 @@ describe("TtsService with the Gemini read-aloud service", () => {
     const long = "Satz eins. ".repeat(1000); // ~11000 chars
     const joined = tts.planChunks(long).join(" ");
     expect(joined.length).toBeGreaterThan(5000);
+  });
+
+  it("keeps Cloud synthesis within 5000 UTF-8 bytes", async () => {
+    const serviceAccountPath = path.join(dataDir, "cloud-fixture.json");
+    await writeFile(serviceAccountPath, "{}");
+    const prefix = "ä".repeat(2499);
+    synthesizeSpeech.mockImplementation(async ({ input }) => {
+      if (Buffer.byteLength(input.text, "utf8") > 5000)
+        throw new Error("Cloud text exceeds 5000 bytes");
+      return [{ audioContent: Buffer.from("ID3-fake-cloud-audio") }];
+    });
+    const tts = new TtsService({ dataDir, serviceAccountPath });
+    await tts.initialize();
+
+    await expect(tts.synthesizeAudio(`${prefix}𠮷x`, true)).resolves.toEqual({
+      audio: Buffer.from("ID3-fake-cloud-audio"),
+      mimeType: "audio/mpeg",
+    });
+    expect(synthesizeSpeech).toHaveBeenLastCalledWith(
+      expect.objectContaining({ input: { text: prefix } }),
+    );
   });
 
   it("joins a pending recovery check before choosing the synthesis backend", async () => {
