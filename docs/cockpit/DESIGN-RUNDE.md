@@ -237,6 +237,10 @@ Hydrogen-Worker, Co-Review durch Claude (Opus). Bildschirmfoto:
    und dunkel, Tasten, Ausgeblendet, Weg zu den bisherigen Einstellungen).
 6. **Sitzungsnamen in der Seitenleiste:** kleiner und harmonischer mit den
    Anzeigeelementen (Punkt, Uhrzeit, Projekt).
+7. **Sitzungsmenü mobil (Joscha 02.12.2026 12:45, nachgetragen aus der
+   Optimierungs-Sitzung):** Das rechts ausgeklappte Sitzungsmenü sieht auf dem
+   Handy „extrem sloppy“ aus. Ausrichtung, Abstände und Größen dort sauber an
+   die Schriftskala aus Punkt 1 angleichen; vorher/nachher als Handy-Screenshot.
 
 Zusaetzlich im Bildschirmfoto: Der Projektname in der Desktop-Kopfzeile ist
 auf „L…“ gekuerzt, und der Sitzungstitel enthaelt Anhangstext („User uploaded
