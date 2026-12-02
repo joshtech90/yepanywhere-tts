@@ -195,6 +195,13 @@ Lint, Format, controls, i18n, css und `design:pocketclot:check` gruen.
 Tipptest (Playwright, Zeichen fuer Zeichen, Desktop und Handy-Ansicht,
 Sitzung und Neue Sitzung): alle Zeichen, Fokus bleibt, Median 7 bis 14 ms,
 Ausreisser bis ~110 ms im Vite-Entwicklungsserver. Aufnahmen unter
-`.artifacts/ui-testing/2026-12-02-pc-p1|p2|p3/`. Offen: Pruefung am echten
-Handy (vivo war gesperrt), danach Ausrollen auf Mac und aihub und Meldung in
-der Telegram-Gruppe.
+`.artifacts/ui-testing/2026-12-02-pc-p1|p2|p3/`. Handy-Pruefung (vivo, 02.12.2026 ~13:05, Chrome gegen den Testserver):
+Liste mit schwebender Kopfzeile, Seitenmenue mit schwebendem „Neue Sitzung“,
+Neue Sitzung mit Tipptest (Fingertipp und Android-Eingabe, alle Zeichen,
+Start-Pfeil ueber der Tastatur), Sitzung mit Drei-Punkte-Menue, Modellblatt
+von unten und rundem Pfeil nach unten. Gefunden und behoben: „Opus 5.5“
+doppelt und rohe Namen „default“/„best“ im Modellblatt (Alias mit Haken,
+„Automatisch“), langer Platzhalter im Suchfeld (jetzt „Suchen“). Die
+Nachpruefung lief in der Handy-Emulation, weil das vivo abgesteckt wurde
+und auf dem Oppo jemand anderes Instagram bediente (sofort abgebrochen).
+Ausrollen laeuft automatisch, sobald keine Sitzung arbeitet.
