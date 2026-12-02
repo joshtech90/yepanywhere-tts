@@ -19,10 +19,3 @@
 .segments {
   flex-wrap: wrap;
 }
-
-.hint {
-  margin: 0;
-  color: var(--cockpit-faint);
-  font-size: var(--font-size-base);
-  line-height: 1.45;
-}

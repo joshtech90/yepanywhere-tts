@@ -7,18 +7,18 @@ import type {
   ThinkingMode,
 } from "@yep-anywhere/shared";
 import { useId } from "react";
-import { useI18n } from "../i18n";
+import { type TranslationFn, useI18n } from "../i18n";
 import type { EffortLevelOption } from "../lib/effortLevels";
 import styles from "./CockpitRunSettings.module.css";
 
-interface SegmentOption<T extends string> {
+export interface SegmentOption<T extends string> {
   value: T;
   label: string;
   tooltip?: string;
 }
 
 /** "GPT-6-Luna · gpt-6-luna" says the same thing twice; keep one. */
-function modelLabel(model: ModelInfo): string {
+export function cockpitModelOptionLabel(model: ModelInfo): string {
   if (!model.name || model.name.toLowerCase() === model.id.toLowerCase()) {
     return model.name || model.id;
   }
@@ -61,7 +61,7 @@ export function CockpitModelField({
         {!listed && value !== null && <option value={value}>{value}</option>}
         {models.map((model) => (
           <option key={model.id} value={model.id}>
-            {modelLabel(model)}
+            {cockpitModelOptionLabel(model)}
           </option>
         ))}
       </Select>
@@ -80,19 +80,15 @@ export interface CockpitThinkingFieldProps {
 }
 
 /**
- * Thinking as one row: Off, Auto, then the effort levels directly. Choosing a
- * level means "think at this level", so a separate On switch is not needed.
+ * Thinking as one choice: Off, Auto, then the effort levels directly.
+ * Choosing a level means "think at this level", so a separate On switch is
+ * not needed.
  */
-export function CockpitThinkingField({
-  disabled,
-  effort,
-  effortOptions,
-  mode,
-  modes,
-  onEffortChange,
-  onModeChange,
-}: CockpitThinkingFieldProps) {
-  const { t } = useI18n();
+export function cockpitThinkingOptions(
+  modes: ThinkingMode[],
+  effortOptions: EffortLevelOption[],
+  t: TranslationFn,
+): SegmentOption<string>[] {
   const options: SegmentOption<string>[] = [];
   if (modes.includes("off")) {
     options.push({ value: "off", label: t("modelSettingsThinkingOffLabel") });
@@ -109,7 +105,40 @@ export function CockpitThinkingField({
       });
     }
   }
-  const value = mode === "on" ? `on:${effort}` : mode;
+  return options;
+}
+
+export function cockpitThinkingValue(
+  mode: ThinkingMode,
+  effort: EffortLevel,
+): string {
+  return mode === "on" ? `on:${effort}` : mode;
+}
+
+/** Applies a choice from `cockpitThinkingOptions`. */
+export function applyCockpitThinking(
+  next: string,
+  onModeChange: (mode: ThinkingMode) => void,
+  onEffortChange: (effort: EffortLevel) => void,
+) {
+  if (next === "off" || next === "auto") {
+    onModeChange(next);
+    return;
+  }
+  onModeChange("on");
+  onEffortChange(next.slice(3) as EffortLevel);
+}
+
+export function CockpitThinkingField({
+  disabled,
+  effort,
+  effortOptions,
+  mode,
+  modes,
+  onEffortChange,
+  onModeChange,
+}: CockpitThinkingFieldProps) {
+  const { t } = useI18n();
   return (
     <div className={styles.field}>
       <span className={styles.label}>{t("cockpitRunThinkingLabel")}</span>
@@ -117,35 +146,21 @@ export function CockpitThinkingField({
         aria-label={t("cockpitRunThinkingLabel")}
         className={styles.segments}
         disabled={disabled}
-        onChange={(next) => {
-          if (next === "off" || next === "auto") {
-            onModeChange(next);
-            return;
-          }
-          onModeChange("on");
-          onEffortChange(next.slice(3) as EffortLevel);
-        }}
-        options={options}
-        value={value}
+        onChange={(next) =>
+          applyCockpitThinking(next, onModeChange, onEffortChange)
+        }
+        options={cockpitThinkingOptions(modes, effortOptions, t)}
+        value={cockpitThinkingValue(mode, effort)}
       />
     </div>
   );
 }
 
-export interface CockpitPermissionFieldProps {
-  disabled?: boolean;
-  modes: PermissionMode[];
-  onChange: (mode: PermissionMode) => void;
-  value: PermissionMode;
-}
-
-export function CockpitPermissionField({
-  disabled,
-  modes,
-  onChange,
-  value,
-}: CockpitPermissionFieldProps) {
-  const { t } = useI18n();
+/** Permission modes with their explanations, which belong in the menu. */
+export function cockpitPermissionOptions(
+  modes: PermissionMode[],
+  t: TranslationFn,
+): SegmentOption<PermissionMode>[] {
   const labels: Record<PermissionMode, string> = {
     default: t("modeDefaultLabel"),
     acceptEdits: t("modeAcceptEditsLabel"),
@@ -160,22 +175,9 @@ export function CockpitPermissionField({
     bypassPermissions: t("modeBypassPermissionsDescription"),
     auto: t("modeAutoDescription"),
   };
-  return (
-    <div className={styles.field}>
-      <span className={styles.label}>{t("newSessionModeTitle")}</span>
-      <SegmentedControl
-        aria-label={t("newSessionModeTitle")}
-        className={styles.segments}
-        disabled={disabled}
-        onChange={onChange}
-        options={modes.map((mode) => ({
-          value: mode,
-          label: labels[mode],
-          tooltip: descriptions[mode],
-        }))}
-        value={value}
-      />
-      <p className={styles.hint}>{descriptions[value]}</p>
-    </div>
-  );
+  return modes.map((mode) => ({
+    value: mode,
+    label: labels[mode],
+    tooltip: descriptions[mode],
+  }));
 }
