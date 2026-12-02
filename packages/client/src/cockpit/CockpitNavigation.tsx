@@ -1,25 +1,13 @@
-import {
-  type ReactNode,
-  type RefObject,
-  useLayoutEffect,
-  useRef,
-  useState,
-} from "react";
+import type { ReactNode, RefObject } from "react";
 import { Link } from "react-router-dom";
-import { Button, ButtonBase } from "../components/ui/Button";
-import { Popover } from "../components/ui/Popover";
+import { Button } from "../components/ui/Button";
 import { useI18n } from "../i18n";
-import {
-  CockpitAppearanceControls,
-  type CockpitAppearanceControlsProps,
-} from "./CockpitAppearanceControls";
 import { CockpitSearchPanel } from "./CockpitSearchPanel";
 import { PcIcon } from "./pocketclot/PcIcon";
 import type { createCockpitNavigation } from "./core/navigation";
 import styles from "./CockpitPageDrawer.module.css";
 
 interface CockpitNavigationProps {
-  appearance: CockpitAppearanceControlsProps;
   catalog: ReactNode;
   hostSwitch: ReactNode;
   isCurrentView: (href: string) => boolean;
@@ -28,16 +16,13 @@ interface CockpitNavigationProps {
   newSession: boolean;
   onNavigate: () => void;
   onSearch: () => void;
-  onSettings: () => void;
-  onShortcuts: (origin: HTMLElement | null) => void;
   searchOpen: boolean;
   searchRef: RefObject<HTMLButtonElement | null>;
-  footerRef: RefObject<HTMLButtonElement | null>;
+  footerRef: RefObject<HTMLAnchorElement | null>;
   basePath: string;
 }
 
 export function CockpitNavigation({
-  appearance,
   basePath,
   catalog,
   footerRef,
@@ -48,18 +33,11 @@ export function CockpitNavigation({
   newSession,
   onNavigate,
   onSearch,
-  onSettings,
-  onShortcuts,
   searchOpen,
   searchRef,
 }: CockpitNavigationProps) {
   const { t } = useI18n();
-  const [footerOpen, setFooterOpen] = useState(false);
-  const menuLabel = t("cockpitNavigationMore");
-  const settingsRef = useRef<HTMLAnchorElement>(null);
-  useLayoutEffect(() => {
-    if (footerOpen) settingsRef.current?.focus({ preventScroll: true });
-  }, [footerOpen]);
+  const settingsLabel = t("cockpitSettingsTitle");
   const current = (href: string) => (isCurrentView(href) ? "page" : undefined);
   const newSessionLink = (className: string | undefined) => (
     <Link
@@ -165,89 +143,17 @@ export function CockpitNavigation({
       )}
       <div className={styles.footer}>
         {mobile && newSessionLink(styles.newSession)}
-        {mobile ? (
-          <ButtonBase
-            aria-expanded={footerOpen}
-            aria-haspopup="dialog"
-            aria-label={menuLabel}
-            className={styles.footerCircle}
-            onClick={() => setFooterOpen((open) => !open)}
-            ref={footerRef}
-            title={menuLabel}
-          >
-            <PcIcon name="more" size="var(--pc-ic-lg)" />
-          </ButtonBase>
-        ) : (
-          <Button
-            aria-expanded={footerOpen}
-            aria-haspopup="dialog"
-            className={styles.action}
-            onClick={() => setFooterOpen((open) => !open)}
-            ref={footerRef}
-            size="large"
-            variant="ghost"
-          >
-            <PcIcon name="more" />
-            <span className={styles.actionLabel}>{menuLabel}</span>
-          </Button>
-        )}
-        <Popover
-          anchorRef={footerRef}
-          aria-label={menuLabel}
-          className={styles.footerMenu}
-          onClose={() => setFooterOpen(false)}
-          open={footerOpen}
-          placement={mobile ? "top-end" : "top-start"}
-          role="dialog"
-          surface="plain"
+        <Link
+          aria-current={current(navigation.cockpitSettings)}
+          aria-label={settingsLabel}
+          className={mobile ? styles.footerCircle : styles.settingsLink}
+          onClick={onNavigate}
+          ref={footerRef}
+          title={settingsLabel}
+          to={navigation.cockpitSettings}
         >
-          <Link
-            aria-label={mobile ? undefined : t("cockpitSettingsNewTab")}
-            className={styles.item}
-            onClick={() => {
-              setFooterOpen(false);
-              if (mobile) onSettings();
-            }}
-            ref={settingsRef}
-            rel={mobile ? undefined : "noopener"}
-            target={mobile ? undefined : "_blank"}
-            to={navigation.settings}
-          >
-            <PcIcon name="settings" />
-            {t("sidebarSettings")}
-          </Link>
-          <div className={styles.appearance}>
-            <CockpitAppearanceControls {...appearance} />
-          </div>
-          <Button
-            aria-keyshortcuts="?"
-            className={styles.action}
-            onClick={() => {
-              setFooterOpen(false);
-              onShortcuts(footerRef.current);
-            }}
-            size="large"
-            touchTarget="large"
-            variant="ghost"
-          >
-            <PcIcon name="key" />
-            <span className={styles.actionLabel}>
-              {t("cockpitShortcutsNav")}
-            </span>
-          </Button>
-          <Link
-            aria-current={current(navigation.hidden)}
-            className={styles.item}
-            onClick={() => {
-              setFooterOpen(false);
-              onNavigate();
-            }}
-            to={navigation.hidden}
-          >
-            <PcIcon name="visibility-off" />
-            {t("cockpitHiddenNav")}
-          </Link>
-        </Popover>
+          <PcIcon name="settings" size="var(--pc-ic-lg)" />
+        </Link>
       </div>
     </div>
   );

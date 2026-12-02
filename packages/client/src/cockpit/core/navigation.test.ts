@@ -12,6 +12,7 @@ describe("Cockpit navigation", () => {
       hidden: "/cockpit?view=hidden",
       newSession: "/cockpit?view=new",
       settings: "/settings",
+      cockpitSettings: "/cockpit?view=settings",
     });
     expect(navigation.project("project one")).toBe(
       "/cockpit?view=sessions&project=project%20one",
@@ -37,6 +38,7 @@ describe("Cockpit navigation", () => {
       hidden: "/-/relay/studio/cockpit?view=hidden",
       newSession: "/-/relay/studio/cockpit?view=new",
       settings: "/-/relay/studio/settings",
+      cockpitSettings: "/-/relay/studio/cockpit?view=settings",
     });
     expect(navigation.project("project one")).toBe(
       "/-/relay/studio/cockpit?view=sessions&project=project%20one",

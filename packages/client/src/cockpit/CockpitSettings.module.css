@@ -1,0 +1,54 @@
+.root {
+  display: flex;
+  width: min(100%, 600px);
+  height: 100%;
+  margin-inline: auto;
+  padding: clamp(16px, 4vw, 32px);
+  padding-bottom: max(24px, env(safe-area-inset-bottom));
+  flex-direction: column;
+  gap: 20px;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+
+.root h1 {
+  margin: 0;
+  color: var(--pc-text);
+  font-size: var(--font-size-cockpit-title);
+  letter-spacing: var(--cockpit-tracking-tight);
+}
+
+.root h1:focus {
+  outline: none;
+}
+
+.actions {
+  display: flex;
+  padding-top: 16px;
+  flex-wrap: wrap;
+  gap: 8px;
+  border-top: 1px solid var(--pc-border);
+}
+
+.link {
+  display: inline-flex;
+  min-height: 36px;
+  padding-inline: 10px;
+  align-items: center;
+  gap: 6px;
+  border: 1px solid var(--pc-border-strong);
+  border-radius: var(--radius-cockpit-control);
+  color: var(--pc-text);
+  font-size: var(--font-size-cockpit-md);
+  text-decoration: none;
+}
+
+.link:hover {
+  background: var(--pc-hover);
+}
+
+@media (width <= 700px) {
+  .link {
+    min-height: 44px;
+  }
+}

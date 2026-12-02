@@ -23,3 +23,14 @@ above the content, on desktop and phone, including standalone file pages.
 It returns to the stored Cockpit destination for the same direct/relay base,
 or to that base's Cockpit entry when no matching destination is stored.
 Public shares do not acquire the authenticated navigation shell.
+
+## Cockpit-Einstellungen
+
+The gear at the foot of the sidebar and the phone drawer opens
+`/cockpit?view=settings` within the current source, including relay sources.
+The page offers System, Light and Dark, separate saved palettes for Light and
+Dark, keyboard shortcuts, the hidden sessions list and the existing settings.
+The existing settings open in a new tab on desktop. On phones they open in
+the same window, and the Cockpit return link leads back to the Cockpit
+settings page on the same source. The gear identifies the current page while
+the settings page is open.

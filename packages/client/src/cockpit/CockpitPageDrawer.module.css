@@ -93,7 +93,6 @@
 .shortcut {
   margin-inline-start: auto;
   color: var(--pc-text-muted);
-  font-family: var(--font-mono);
   font-size: var(--font-size-cockpit-xs);
 }
 
@@ -126,20 +125,19 @@
   border-top: 1px solid var(--pc-border);
 }
 
-.footerMenu {
+.settingsLink {
   display: grid;
-  width: min(272px, calc(100dvw - 16px));
-  padding: 4px;
-  border-radius: var(--radius-cockpit-card);
-  color: var(--pc-text);
-  background: var(--pc-surface);
-  box-shadow: var(--pc-menu-shadow);
+  width: var(--pc-control-h);
+  height: var(--pc-control-h);
+  place-items: center;
+  border-radius: var(--radius-cockpit-inner);
+  color: var(--pc-text-soft);
 }
 
-.appearance {
-  margin-block: 4px;
-  padding: 8px;
-  border-block: 1px solid var(--pc-border);
+.settingsLink:hover,
+.settingsLink[aria-current="page"] {
+  color: var(--pc-selected-fg);
+  background: var(--pc-selected-bg);
 }
 
 .navigation[data-layout="drawer"] .top {
@@ -196,12 +194,6 @@
 }
 
 .footerCircle:hover,
-.footerCircle[aria-expanded="true"] {
+.footerCircle[aria-current="page"] {
   background: var(--pc-surface-2);
-}
-
-@media (width <= 700px) {
-  .footerMenu > .item {
-    min-height: 44px;
-  }
 }

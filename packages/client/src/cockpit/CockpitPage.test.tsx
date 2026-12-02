@@ -230,17 +230,16 @@ describe("Cockpit shell", () => {
         within(drawer).getByRole("searchbox", { name: "Search all sessions" }),
       ).toBeTruthy();
       fireEvent.click(
-        within(drawer).getByRole("button", { name: "More options" }),
+        within(drawer).getByRole("link", { name: "Cockpit settings" }),
       );
-      const settings = within(drawer).getByRole("link", { name: "Settings" });
+      expect(screen.queryByRole("dialog")).toBeNull();
+      const settings = screen.getByRole("link", { name: "Existing settings" });
       expect(settings.getAttribute("href")).toBe("/settings");
       // An installed phone app has no tabs: the settings stay in the window.
       expect(settings.getAttribute("target")).toBeNull();
 
       fireEvent.click(settings);
-      expect(readCockpitReturn()?.path).toBe(
-        "/cockpit/projects/p/sessions/s?keep=1",
-      );
+      expect(readCockpitReturn()?.path).toBe("/cockpit?view=settings");
       // Navigating closes the drawer.
       expect(screen.queryByRole("dialog")).toBeNull();
     } finally {
@@ -334,12 +333,6 @@ describe("Cockpit shell", () => {
     expect(
       screen.getByRole("link", { name: "Projects" }).getAttribute("href"),
     ).toBe("/-/relay/studio/cockpit?view=projects");
-    fireEvent.click(screen.getByRole("button", { name: "More options" }));
-    const settings = screen.getByRole("link", {
-      name: "Settings (opens the existing view in a new tab)",
-    });
-    expect(settings.getAttribute("href")).toBe("/-/relay/studio/settings");
-    expect(settings.getAttribute("target")).toBe("_blank");
     const quote = screen.getByRole("figure", { name: "Quote" });
     const first = quote.textContent;
     expect(first).toBeTruthy();
@@ -347,6 +340,12 @@ describe("Cockpit shell", () => {
     expect(screen.getByRole("figure", { name: "Quote" }).textContent).not.toBe(
       first,
     );
+    fireEvent.click(screen.getByRole("link", { name: "Cockpit settings" }));
+    const settings = screen.getByRole("link", {
+      name: "Existing settings (opens in a new tab)",
+    });
+    expect(settings.getAttribute("href")).toBe("/-/relay/studio/settings");
+    expect(settings.getAttribute("target")).toBe("_blank");
   });
 
   it("marks the view on screen in the sidebar, also with a project filter", () => {
@@ -474,31 +473,31 @@ describe("Cockpit shell", () => {
             : inside.getAllByRole("button", { name: "Search" }),
         ).toHaveLength(1);
 
-        fireEvent.click(inside.getByRole("button", { name: "More options" }));
-        const menu = within(
-          screen.getByRole("dialog", { name: "More options" }),
+        fireEvent.click(inside.getByRole("link", { name: "Cockpit settings" }));
+        const page = within(
+          screen.getByRole("region", { name: "Cockpit settings" }),
         );
-        expect(menu.getAllByRole("link", { name: /^Settings/ })).toHaveLength(
-          1,
-        );
-        expect(menu.getAllByRole("link", { name: "Hidden" })).toHaveLength(1);
-        expect(menu.getAllByRole("button", { name: "Shortcuts" })).toHaveLength(
+        expect(
+          page.getAllByRole("link", { name: /^Existing settings/ }),
+        ).toHaveLength(1);
+        expect(page.getAllByRole("link", { name: "Hidden" })).toHaveLength(1);
+        expect(page.getAllByRole("button", { name: "Shortcuts" })).toHaveLength(
           1,
         );
         expect(
-          menu.getAllByRole("radiogroup", { name: "Appearance" }),
+          page.getAllByRole("radiogroup", { name: "Appearance" }),
         ).toHaveLength(1);
 
         if (phone) {
-          fireEvent.click(menu.getByRole("button", { name: "Shortcuts" }));
+          expect(screen.queryByRole("dialog")).toBeNull();
+          const shortcuts = page.getByRole("button", { name: "Shortcuts" });
+          fireEvent.click(shortcuts);
           const help = screen.getByRole("dialog", {
             name: "Keyboard shortcuts",
           });
           fireEvent.keyDown(help, { key: "Escape" });
           expect(screen.queryByRole("dialog")).toBeNull();
-          expect(screen.getByRole("button", { name: "Open menu" })).toBe(
-            document.activeElement,
-          );
+          expect(document.activeElement).toBe(shortcuts);
         }
       } finally {
         restore();
@@ -512,13 +511,15 @@ describe("Cockpit shell", () => {
 
     expect(await screen.findByText("Nächstes Zitat")).toBeTruthy();
     expect(screen.getByRole("button", { name: "Suche" })).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: "Weitere Optionen" }));
-    expect(
-      (await screen.findAllByText("Farbschema hell")).length,
-    ).toBeGreaterThan(0);
     // Connected is a dot that names its state only to assistive tech.
     expect(screen.getByRole("img", { name: "Verbunden" })).toBeTruthy();
     expect(screen.queryByText("Verbunden")).toBeNull();
+    fireEvent.click(
+      screen.getByRole("link", { name: "Cockpit-Einstellungen" }),
+    );
+    expect(
+      (await screen.findAllByText("Farbschema hell")).length,
+    ).toBeGreaterThan(0);
   });
 
   it("applies separate saved palettes to the document and clears them on exit", () => {
@@ -539,7 +540,7 @@ describe("Cockpit shell", () => {
     expect(html.dataset.pcTheme).toBe("light");
     expect(html.dataset.pcPalette).toBe("nordic_blue");
 
-    fireEvent.click(screen.getByRole("button", { name: "More options" }));
+    fireEvent.click(screen.getByRole("link", { name: "Cockpit settings" }));
     const [light] = screen.getAllByRole("group", {
       name: "Colour scheme, light",
     });
@@ -573,22 +574,22 @@ describe("Cockpit shell", () => {
     mountCockpit();
     expect(html.dataset.pcTheme).toBe("dark");
     expect(html.dataset.pcPalette).toBe("plum_dusk");
-    fireEvent.click(screen.getByRole("button", { name: "More options" }));
+    fireEvent.click(screen.getByRole("link", { name: "Cockpit settings" }));
     const [lightTheme] = screen.getAllByRole("radio", { name: "Light" });
     if (!lightTheme) throw new Error("Missing light theme control");
     fireEvent.click(lightTheme);
     expect(html.dataset.pcPalette).toBe("forest_sage");
   });
 
-  it("keeps desktop appearance controls collapsed so the catalog can grow", () => {
+  it("keeps appearance controls out of the desktop sidebar", () => {
     renderShell();
 
     expect(screen.queryByRole("radiogroup", { name: "Appearance" })).toBeNull();
     expect(
       screen
-        .getByRole("button", { name: "More options" })
-        .getAttribute("aria-expanded"),
-    ).toBe("false");
+        .getByRole("link", { name: "Cockpit settings" })
+        .getAttribute("href"),
+    ).toBe("/-/relay/studio/cockpit?view=settings");
   });
 
   it("makes the Cockpit surface inert while shortcut help is modal", () => {
@@ -599,9 +600,9 @@ describe("Cockpit shell", () => {
       (child) => child.tagName === "SECTION",
     );
     if (!sidebar || !workspace) throw new Error("Cockpit surface missing");
-    const trigger = screen.getByRole("button", { name: "More options" });
+    fireEvent.click(screen.getByRole("link", { name: "Cockpit settings" }));
+    const trigger = screen.getByRole("button", { name: "Shortcuts" });
     fireEvent.click(trigger);
-    fireEvent.click(screen.getByRole("button", { name: "Shortcuts" }));
 
     expect(sidebar.hasAttribute("inert")).toBe(true);
     expect(workspace.hasAttribute("inert")).toBe(true);

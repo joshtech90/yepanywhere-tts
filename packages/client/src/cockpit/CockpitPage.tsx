@@ -44,6 +44,7 @@ import styles from "./CockpitPage.module.css";
 import stateStyles from "./CockpitPageState.module.css";
 import { CockpitSearchPanel } from "./CockpitSearchPanel";
 import { CockpitSessionDetail } from "./CockpitSessionDetail";
+import { CockpitSettings } from "./CockpitSettings";
 import { CockpitShortcutDialog } from "./CockpitShortcutHelp";
 import type { CockpitResolvedTheme } from "./core/appearance";
 import { markCockpitSessionWorkingElsewhere } from "./core/catalogSections";
@@ -138,7 +139,7 @@ export function CockpitShell({
   const searchTriggerRef = useRef<HTMLButtonElement>(null);
   const searchFocusReturnRef = useRef<HTMLElement | null>(null);
   const searchWasOpenRef = useRef(false);
-  const footerRef = useRef<HTMLButtonElement>(null);
+  const footerRef = useRef<HTMLAnchorElement>(null);
   const drawerTriggerRef = useRef<HTMLElement>(null);
   const shortcutFocusReturnRef = useRef<HTMLElement | null>(null);
   const navigation = useMemo(
@@ -243,26 +244,20 @@ export function CockpitShell({
     shortcutsOpen,
   });
   const hasCatalog = catalogData.catalog.projects.length > 0;
-  const hasDetail = children !== undefined && children !== null;
+  const pathname = location.pathname.replace(/\/$/, "");
+  const currentView = new URLSearchParams(location.search).get("view");
+  const settingsOpen =
+    pathname === navigation.cockpit && currentView === "settings";
+  const hasDetail =
+    settingsOpen || (children !== undefined && children !== null);
   // The sidebar marks the view on screen, like the search button does, also
   // when the view carries a project filter (?view=new&project=...).
-  const currentView = new URLSearchParams(location.search).get("view");
   const isCurrentView = (href: string) => {
     const target = new URL(href, "https://cockpit.invalid");
     const view = target.searchParams.get("view");
     return (
-      view !== null &&
-      view === currentView &&
-      target.pathname === location.pathname
+      view !== null && view === currentView && target.pathname === pathname
     );
-  };
-  const openShortcutsFromNavigation = (origin: HTMLElement | null) => {
-    if (mobileLayout) {
-      closeDrawer();
-      openShortcuts(drawerTriggerRef.current);
-    } else {
-      openShortcuts(origin);
-    }
   };
   const finishNavigation = () => {
     closeDrawer();
@@ -290,7 +285,6 @@ export function CockpitShell({
   );
   const navigationContent = (
     <CockpitNavigation
-      appearance={{ palettes, theme, onPaletteChange, onThemeChange }}
       basePath={basePath}
       catalog={catalog}
       footerRef={footerRef}
@@ -301,8 +295,6 @@ export function CockpitShell({
       newSession={!showSessionHeader}
       onNavigate={finishNavigation}
       onSearch={() => openSearch(true, searchTriggerRef.current)}
-      onSettings={leaveCockpit}
-      onShortcuts={openShortcutsFromNavigation}
       searchOpen={searchOpen}
       searchRef={searchTriggerRef}
     />
@@ -418,7 +410,15 @@ export function CockpitShell({
 
           <div
             className={styles.canvas}
-            data-view={searchOpen ? "search" : hasDetail ? detailView : "home"}
+            data-view={
+              searchOpen
+                ? "search"
+                : settingsOpen
+                  ? "list"
+                  : hasDetail
+                    ? detailView
+                    : "home"
+            }
           >
             {searchOpen ? (
               <CockpitSearchPanel
@@ -426,6 +426,14 @@ export function CockpitShell({
                 focusOnOpen={searchFocusRequested}
                 onClose={closeSearch}
                 onNavigate={navigateFromSearch}
+              />
+            ) : settingsOpen ? (
+              <CockpitSettings
+                appearance={{ palettes, theme, onPaletteChange, onThemeChange }}
+                mobile={mobileLayout}
+                navigation={navigation}
+                onLeave={leaveCockpit}
+                onOpenShortcuts={openShortcuts}
               />
             ) : hasDetail ? (
               children

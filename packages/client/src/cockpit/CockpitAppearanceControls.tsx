@@ -45,7 +45,12 @@ export function CockpitAppearanceControls({
           onChange={onThemeChange}
           options={COCKPIT_THEMES.map((value) => ({
             value,
-            label: <PcIcon name={themeOptions[value].icon} />,
+            label: (
+              <span className={styles.choiceLabel}>
+                <PcIcon name={themeOptions[value].icon} />
+                {themeOptions[value].label}
+              </span>
+            ),
             ariaLabel: themeOptions[value].label,
             tooltip: themeOptions[value].label,
           }))}
@@ -71,13 +76,15 @@ export function CockpitAppearanceControls({
                 type="button"
                 variant="outline"
               >
-                <span
-                  aria-hidden="true"
-                  className={`${styles.paletteSwatch} ${paletteStyles.palettePreview}`}
-                  data-pc-theme={mode}
-                  data-pc-palette={id}
-                />
-                {name}
+                <span className={styles.choiceLabel}>
+                  <span
+                    aria-hidden="true"
+                    className={`${styles.paletteSwatch} ${paletteStyles.palettePreview}`}
+                    data-pc-theme={mode}
+                    data-pc-palette={id}
+                  />
+                  {name}
+                </span>
               </Button>
             ))}
           </div>

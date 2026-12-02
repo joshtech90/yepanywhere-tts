@@ -7,6 +7,7 @@ export interface CockpitNavigation {
   hidden: string;
   newSession: string;
   newSessionIn: (projectId: string) => string;
+  cockpitSettings: string;
   settings: string;
   project: (projectId: string) => string;
   session: (projectId: string, sessionId: string) => string;
@@ -42,6 +43,7 @@ export function createCockpitNavigation(basePath: string): CockpitNavigation {
         basePath,
         `/cockpit?view=new&project=${encodeURIComponent(projectId)}`,
       ),
+    cockpitSettings: withBasePath(basePath, "/cockpit?view=settings"),
     settings: withBasePath(basePath, "/settings"),
     project: (projectId) =>
       withBasePath(

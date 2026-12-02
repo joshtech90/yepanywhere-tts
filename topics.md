@@ -522,3 +522,4 @@
 - session-boot-instructions - v0 apiClient and bootInstructions creation fields: virgin sessions, client-supplied user-level instructions, per-client Codex boot homes and API-client sidebar sections.
 - aar-binding-transport - AAR describes each binding's inference transport; YA launches from it (plan 198).
 - relay-fleet - Regional relay nodes, username ownership, and compatibility.
+- cockpit-design-round-3 - PocketClot typography, visible context and working status, session labels, and Cockpit settings navigation.

@@ -7,7 +7,7 @@ export interface CockpitShortcutDialogProps {
   focusReturnRef: RefObject<HTMLElement | null>;
   onClose: () => void;
   open: boolean;
-  triggerRef: RefObject<HTMLButtonElement | null>;
+  triggerRef: RefObject<HTMLElement | null>;
 }
 
 export function CockpitShortcutDialog({

@@ -14,17 +14,22 @@
 
 .controlLabel {
   padding: 0;
-  color: var(--cockpit-faint);
-  font-size: var(--font-size-caption);
+  margin-bottom: 4px;
+  color: var(--pc-text);
+  font-size: var(--font-size-cockpit-md);
   font-weight: var(--cockpit-weight-strong);
-  letter-spacing: var(--cockpit-tracking-caps);
-  text-transform: uppercase;
 }
 
 .paletteChoices {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(9rem, 100%), 1fr));
   gap: 0.35rem;
+}
+
+.choiceLabel {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
 }
 
 .paletteSwatch {
