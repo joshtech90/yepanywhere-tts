@@ -1,7 +1,9 @@
+import type { ReactNode } from "react";
 import { useI18n, type TranslationFn } from "../i18n";
 import { CockpitStatusLed } from "./CockpitStatusLed";
 import styles from "./CockpitWorkingStatus.module.css";
-import type { CockpitTranscriptEntry } from "./core/sessionDetail";
+import type { CockpitSessionState, CockpitTranscriptEntry } from "./core/sessionDetail";
+import { cockpitLedToneForState } from "./core/statusLed";
 
 function currentStep(
   entries: readonly CockpitTranscriptEntry[],
@@ -31,28 +33,31 @@ function currentStep(
 
 export function CockpitWorkingStatus({
   entries,
-  elsewhere,
+  state,
+  stateLabel,
+  action,
 }: {
   entries: readonly CockpitTranscriptEntry[];
-  elsewhere: boolean;
+  state: CockpitSessionState;
+  stateLabel: string;
+  action: ReactNode;
 }) {
   const { t } = useI18n();
-  const step = currentStep(entries, t);
+  const working = state === "active" || state === "external";
+  const step = working ? currentStep(entries, t) : null;
+  const label = working
+    ? t(state === "external" ? "cockpitSessionWorkingElsewhere" : "cockpitSessionWorking")
+    : stateLabel;
   return (
-    <div className={styles.row} role="status">
-      <span aria-hidden="true">
-        <CockpitStatusLed label="" tone="working" />
-      </span>
-      <strong>
-        {t(
-          elsewhere
-            ? "cockpitSessionWorkingElsewhere"
-            : "cockpitSessionWorking",
-        )}
-      </strong>
-      <span className={styles.step} title={step}>
-        {step}
-      </span>
+    <div className={styles.row}>
+      <div className={styles.status} role="status">
+        <span aria-hidden="true">
+          <CockpitStatusLed label="" tone={cockpitLedToneForState(state)} />
+        </span>
+        <strong>{label}</strong>
+        {step && <span className={styles.step} title={step}>{step}</span>}
+      </div>
+      {action}
     </div>
   );
 }

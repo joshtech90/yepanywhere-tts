@@ -1,19 +1,7 @@
 .wrapper {
   position: relative;
   display: inline-flex;
-}
-
-.wrapper .stop {
-  color: var(--pc-bg);
-  background: var(--pc-text);
-}
-
-.stop:hover {
-  opacity: 0.88;
-}
-
-.stop:disabled {
-  opacity: 0.6;
+  flex: none;
 }
 
 .feedback {

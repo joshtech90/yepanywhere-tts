@@ -1,4 +1,4 @@
-import { ButtonBase } from "../components/ui/Button";
+import { Button } from "../components/ui/Button";
 import { useEffect, useRef, useState } from "react";
 import { useI18n } from "../i18n";
 import type {
@@ -6,7 +6,6 @@ import type {
   CockpitAttentionPort,
 } from "./useCockpitAttention";
 import styles from "./CockpitStopButton.module.css";
-import composerStyles from "./CockpitComposer.module.css";
 import { PcIcon } from "./pocketclot/PcIcon";
 
 export function CockpitStopButton({
@@ -58,17 +57,19 @@ export function CockpitStopButton({
       : "";
   return (
     <span className={styles.wrapper}>
-      <ButtonBase
+      <Button
         aria-label={label}
         aria-keyshortcuts="Escape"
-        className={`${composerStyles.roundAction} ${styles.stop}`}
         data-cockpit-shortcut="stop"
         disabled={pending}
         onClick={() => void handleStop()}
+        touchTarget="large"
+        variant="ghost"
         title={feedback || label}
       >
-        <PcIcon name="stop" size="var(--pc-ic-lg)" />
-      </ButtonBase>
+        <PcIcon name="stop" size="var(--pc-ic-sm)" />
+        {t("toolbarStop")}
+      </Button>
       <span className={styles.feedback} role="status">
         {feedback}
       </span>

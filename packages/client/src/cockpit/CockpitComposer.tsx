@@ -17,9 +17,7 @@ import {
 } from "./CockpitAttachmentDropTarget";
 import { CockpitDictationButton } from "./CockpitDictationButton";
 import { CockpitPromptHistory } from "./CockpitPromptHistory";
-import { CockpitStopButton } from "./CockpitStopButton";
 import { PcIcon } from "./pocketclot/PcIcon";
-import type { CockpitAttentionPort } from "./useCockpitAttention";
 import type { CockpitComposerSessionPort } from "./useCockpitComposer";
 import { useCockpitComposer } from "./useCockpitComposer";
 import { insertDictation, useCockpitDictation } from "./useCockpitDictation";
@@ -35,8 +33,6 @@ export interface CockpitComposerProps {
   projectId: string;
   sessionId: string;
   sessionPort: CockpitComposerSessionPort;
-  interruptible?: boolean;
-  stop?: CockpitAttentionPort["stop"];
 }
 
 function actionLabel(
@@ -48,12 +44,6 @@ function actionLabel(
   }
   if (action === "queue") return t("toolbarQueueLabel");
   return t("toolbarSend");
-}
-
-function ActionIcon({ action }: { action: "send" | "steer" | "queue" }) {
-  const name =
-    action === "queue" ? "history" : action === "steer" ? "tune" : "arrow-up";
-  return <PcIcon name={name} size="var(--pc-ic-lg)" />;
 }
 
 function wrapsComposerInput(input: HTMLTextAreaElement) {
@@ -122,11 +112,6 @@ function CockpitComposerSession(props: CockpitComposerProps) {
     ? { onPaste: attachmentDrop.handlers.onPaste }
     : attachmentDrop.handlers;
   const draft = composer.draft;
-  const stop = props.interruptible ? props.stop : undefined;
-  const processId =
-    props.sessionPort.status.owner === "self"
-      ? props.sessionPort.status.processId
-      : undefined;
   const primaryAction = composer.actions.primary;
   const primaryLabel = composer.submitting
     ? t("pushToggleSending")
@@ -356,9 +341,7 @@ function CockpitComposerSession(props: CockpitComposerProps) {
             dictation={dictation}
             variant="ghost"
           />
-          {composer.actions.canQueue &&
-            (stop || primaryAction !== "queue") &&
-            hasContent && (
+          {composer.actions.canQueue && primaryAction !== "queue" && (
               <IconButton
                 aria-keyshortcuts="Control+Enter Meta+Enter"
                 data-cockpit-shortcut="queue"
@@ -367,23 +350,10 @@ function CockpitComposerSession(props: CockpitComposerProps) {
                 onClick={() => void composer.submit("queue")}
                 touchTarget="large"
               >
-                <ActionIcon action="queue" />
+                <PcIcon name="history" />
               </IconButton>
             )}
-          {stop && primaryAction === "steer" && hasContent && (
-            <IconButton
-              disabled={!canSubmit}
-              label={actionLabel("steer", t)}
-              onClick={() => void composer.submit("steer")}
-              touchTarget="large"
-            >
-              <ActionIcon action="steer" />
-            </IconButton>
-          )}
-          {stop ? (
-            <CockpitStopButton interruptible key={processId} stop={stop} />
-          ) : (
-            <ButtonBase
+          <ButtonBase
               aria-keyshortcuts={
                 primaryAction === "queue"
                   ? "Control+Enter Meta+Enter"
@@ -398,9 +368,8 @@ function CockpitComposerSession(props: CockpitComposerProps) {
               onClick={() => void composer.submit()}
               title={primaryLabel}
             >
-              <ActionIcon action={primaryAction} />
-            </ButtonBase>
-          )}
+            <PcIcon name="arrow-up" size="var(--pc-ic-lg)" />
+          </ButtonBase>
         </div>
       </div>
 

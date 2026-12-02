@@ -28,6 +28,7 @@ import { CockpitComposer } from "./CockpitComposer";
 import { CockpitModelControls } from "./CockpitModelControls";
 import { CockpitQuickActions } from "./CockpitQuickActions";
 import { CockpitStatusLed } from "./CockpitStatusLed";
+import { CockpitStopButton } from "./CockpitStopButton";
 import {
   CockpitProviderLogo,
   cockpitProviderBrand,
@@ -1104,10 +1105,21 @@ export function CockpitSessionDetail({
         />
       )}
 
-      {(state === "active" || workingElsewhere) && (
+      {(state === "active" || workingElsewhere || detail.attention.interruptible) && (
         <CockpitWorkingStatus
           entries={transcriptEntries}
-          elsewhere={workingElsewhere}
+          state={state}
+          stateLabel={sessionStateLabel(state, t)}
+          action={
+            <CockpitStopButton
+              interruptible={detail.attention.interruptible}
+              key={JSON.stringify([
+                interactionKey,
+                detail.status.owner === "self" ? detail.status.processId : null,
+              ])}
+              stop={stopTurn}
+            />
+          }
         />
       )}
 
@@ -1116,8 +1128,6 @@ export function CockpitSessionDetail({
         projectId={projectId}
         sessionId={sessionId}
         sessionPort={detail.composer}
-        interruptible={detail.attention.interruptible}
-        stop={stopTurn}
       />
 
       <CockpitAttachmentDropCue

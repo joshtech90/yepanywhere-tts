@@ -3,7 +3,7 @@
   width: min(calc(100% - 2 * var(--cockpit-gutter)), var(--pc-column));
   min-height: 34px;
   margin: 0 auto 6px;
-  padding: 4px 12px;
+  padding: 0 6px 0 12px;
   flex: none;
   align-items: center;
   gap: 8px;
@@ -14,7 +14,16 @@
   font-size: var(--font-size-cockpit-sm);
 }
 
-.row strong {
+.status {
+  display: flex;
+  min-width: 0;
+  flex: 1;
+  align-items: center;
+  gap: 8px;
+  padding-block: 4px;
+}
+
+.status strong {
   flex: none;
   font-weight: var(--cockpit-weight-strong);
 }
@@ -29,8 +38,11 @@
 
 @media (width <= 700px) {
   .row {
-    display: grid;
     width: calc(100% - 24px);
+  }
+
+  .status {
+    display: grid;
     grid-template-columns: auto minmax(0, 1fr);
     gap: 0 8px;
   }
