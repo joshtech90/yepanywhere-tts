@@ -512,7 +512,7 @@ describe("Cockpit shell", () => {
 
     expect(await screen.findByText("Nächstes Zitat")).toBeTruthy();
     expect(screen.getByRole("button", { name: "Suche" })).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: "More options" }));
+    fireEvent.click(screen.getByRole("button", { name: "Weitere Optionen" }));
     expect(
       (await screen.findAllByText("Farbschema hell")).length,
     ).toBeGreaterThan(0);

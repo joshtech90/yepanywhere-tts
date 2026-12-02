@@ -23,7 +23,8 @@
       "!**/branding",
       "!**/packages/desktop",
       "!**/packages/server/generated/codex-app-server",
-      "!**/packages/server/src/sdk/providers/codex-protocol/generated"
+      "!**/packages/server/src/sdk/providers/codex-protocol/generated",
+      "!**/packages/client/src/cockpit/pocketclot/*.module.css"
     ]
   },
   "overrides": [
