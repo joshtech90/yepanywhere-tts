@@ -66,9 +66,10 @@ zweizeilige Handy-Liste, Nachricht zuerst in Neue Sitzung, alles nur einmal,
 
 ## Offene Pakete nach der Entscheidung
 
-1. Skala: Rundungs- und Abstandstoken im Cockpit-Theme, alle
-   `calc(var(--radius-lg) * n)` darauf umstellen; Ueberschriften auf zwei
-   Stufen.
+1. ~~Skala~~ **erledigt 02.12.2026:** Rundung 14/10/6 als Cockpit-Token
+   (auch fuer geteilte Controls und Menues), Ueberschriften auf zwei Stufen
+   (Vertrag in ARCHITEKTUR.md). Aufnahmen Desktop und Handy-Ansicht hell/dunkel
+   unter `.artifacts/ui-testing/2026-12-02-design-d1/`.
 2. Liste und Seitenleiste (Handy zweizeilig, Uhrzeit nie abschneiden,
    Projekt ohne Namen).
 3. Neue Sitzung (Aufbau, Texte weg).

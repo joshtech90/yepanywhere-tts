@@ -884,6 +884,21 @@ zugaenglicher Name und Tooltip erhalten.
 - **Beschriftungen der Navigation.** Suche und Tasten sind geteilte Buttons
   und uebernehmen die Schriftgroesse der Navigationslinks, statt kleiner
   (Desktop) bzw. groesser (Handy) zu erscheinen.
+- **Eine Rundungsskala (02.12.2026, „ruhig“).** Karten, Panels, Dialoge,
+  Composer und Sprechblasen runden mit `--radius-cockpit-card` (14 px);
+  Felder, Knoepfe, Zeilen, Chips und eingebettete Bloecke mit
+  `--radius-cockpit-control` (10 px); kleine Marken darin (Inline-Code,
+  Tasten, Farbfelder) mit `--radius-cockpit-inner` (6 px). Punkte und Pillen
+  bleiben `--radius-full`. Die Werte stehen in `CockpitTheme.module.css` auf
+  `html:has(.root)`, weil Menues und Dialoge ausserhalb der Cockpit-Wurzel
+  gerendert werden; dort folgen auch die geteilten Token (`--radius-sm/md/lg`
+  = 6/10/14), sodass geteilte Buttons, Felder und Menues ohne Aufrufer-Klassen
+  passen. Keine `calc(var(--radius-lg) * n)` mehr im Cockpit.
+- **Zwei Ueberschriftsstufen.** Seitentitel (Neue Sitzung, Listen, Suche,
+  Zustandsseiten, Handy-Seitenleiste) nutzen `--font-size-cockpit-title`
+  (Desktop 27 px, Handy 22 px), Abschnitts-, Dialog- und Sitzungstitel
+  `--font-size-cockpit-heading` (18 px). Ueberschriften im Markdown bleiben
+  relativ zum Text.
 
 ### Android-App „Yep Cockpit“ (22.10.2026)
 
