@@ -239,7 +239,9 @@ export function normalizeGeneratedSessionTitle(
   if (cleaned.length <= limit) return cleaned;
 
   // Prefer cutting at a word boundary so a clipped title still reads as words.
-  const hardCut = cleaned.slice(0, limit);
+  const end =
+    (cleaned.codePointAt(limit - 1) ?? 0) > 0xffff ? limit - 1 : limit;
+  const hardCut = cleaned.slice(0, end);
   const lastSpace = hardCut.lastIndexOf(" ");
   const trimmed = (
     lastSpace >= Math.floor(limit * 0.6) ? hardCut.slice(0, lastSpace) : hardCut
