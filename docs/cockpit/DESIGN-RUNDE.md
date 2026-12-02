@@ -47,7 +47,17 @@ begruendet entschieden (Drehung startet als „geschlossen“).
   „Claude claude-opus-5-5 high“, am Handy „opus-…“.
 - Sitzungskopfzeile am Desktop kuerzt den Titel zu frueh („CES Na…“).
 
-**Paket C, wartet auf Joscha:** Entscheidungsbogen
+**Paket C, entschieden (Joscha 02.12.2026, alle Empfehlungen ohne
+Kommentar):** Rundung „ruhig“ (Karten 14 px, Felder, Knoepfe und Chips
+10 px); Handy-Sitzungsliste zweizeilig (Titel oben, „Zeit · Projekt“
+darunter); Neue Sitzung mit der Nachricht zuerst und den Einstellungen
+kompakt darunter, ohne Banner und Erklaertexte; jede Funktion nur einmal
+(„Neue Sitzung“ am Desktop nur oben in der Seitenleiste, am Handy nur unten
+in der Leiste, „Verbunden“ nur als Punkt, Handy-Listenkopf nur Rechnerwechsel
+und Darstellung); Modellanzeige „Opus 5.5 · hoch“; Umsetzung in Durchgaengen
+mit Handy-Pruefung, danach ausrollen.
+
+Bogen (Historie):
 `00 HTML/2026-12-01_2315_cockpit-design-runde.html` (Rundungsskala,
 Handy-Liste, Aufbau Neue Sitzung, doppelte Knoepfe, Modell-Anzeige,
 Vorgehen). Empfehlungen: Rundung „ruhig“ (Karten 14, Felder/Knoepfe 10),
