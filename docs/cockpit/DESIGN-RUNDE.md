@@ -287,3 +287,39 @@ Der Arbeitspunkt leuchtet im hellen Modus staerker gruen.
 
 **Freigabe:** Co-Review durch Claude steht aus. Die Uebernahme in
 `feat/tts-vorlesen` folgt erst nach der Freigabe.
+
+### Nachbesserung nach dem Co-Review
+
+`origin/feat/tts-vorlesen` mit dem nachgetragenen Punkt 7
+(`9f3282145`) wurde in den Arbeitszweig uebernommen. Die Korrekturen
+stehen in `594b30aeb`.
+
+- Das Drei-Punkte-Menue sitzt rechtsbuendig unter dem Ausloeser. Seine
+  Symbole und 14-px-Texte stehen auf einer Linie, die Zeilen sind
+  mindestens 44 px hoch. Der Haken fuer automatisches Vorlesen sitzt
+  rechts. Die Menueflaeche folgt dem Cockpit-Farbschema.
+- „Neue Sitzung“ steht in jeder Desktop-Ansicht an derselben Stelle der
+  Seitenleiste. Das Symbol in der Sitzungskopfzeile startet im aktuellen
+  Projekt. Handy-Titel haben 16 px, Uhrzeit und Projekt 13 px. Am Desktop
+  verwenden die Sitzungszeilen 13 und 12 px.
+- Die Kontextmarke erscheint bei bekanntem Prozentsatz. Andernfalls steht
+  die Tokenzahl, falls vorhanden, oder ein Hinweis im Tooltip. Der
+  gruene Punkt und sein Halo im hellen Modus verwenden Cockpit-Farbtokens.
+- Vorher und nachher in Handybreite (375 × 812), nachher am Desktop
+  (1000 × 600) und auf dem Oppo (411 × 758), jeweils hell und dunkel.
+  Die Aufnahmen liegen unter
+  `.artifacts/ui-testing/2026-12-02-runde3/co-review-2/` in `vorher/`,
+  `nachher/` und `oppo/`. Auf dem Oppo sind auch Seitenmenue und
+  Sitzungsliste aufgenommen.
+- Im Tipptest blieb jedes Zeichen samt Fokus und Eingabefeld erhalten,
+  auch bei laufenden Verlaufsupdates. Auf aihub waren es 304 Zeichen in
+  beiden Breiten und Farbschemata, maximal 43,5 ms. Auf dem Oppo waren
+  es 76 Zeichen, maximal 27,7 ms. Messwerte in den Unterordnern
+  `aihublauf/tipptest.json` und `oppo/tipptest.json`. Getestet wurde
+  mit Test-Sitzungen im isolierten Profil `runde3`.
+- 459 Cockpit- und Menue-Tests sowie die komplette Client-Suite mit
+  7.954 Tests gruen. Typecheck, Lint, Format, Controls, i18n, CSS und
+  PocketClot-Designabgleich gruen. Console-Scan im Budget.
+
+Der Arbeitszweig wartet auf den zweiten Co-Review. Joscha uebernimmt
+den Stand nach der Freigabe.
