@@ -894,7 +894,9 @@ zugaenglicher Name und Tooltip erhalten.
   `html:has(.root)`, weil Menues und Dialoge ausserhalb der Cockpit-Wurzel
   gerendert werden; dort folgen auch die geteilten Token (`--radius-sm/md/lg`
   = 6/10/14), sodass geteilte Buttons, Felder und Menues ohne Aufrufer-Klassen
-  passen. Keine `calc(var(--radius-lg) * n)` mehr im Cockpit.
+  passen. Keine `calc(var(--radius-lg) * n)` mehr im Cockpit. Solange das
+  Cockpit angezeigt wird, gilt die Skala dokumentweit (auch fuer Banner ueber
+  dem Cockpit); die uebrige Oberflaeche unter `/projects` bleibt unberuehrt.
 - **Zwei Ueberschriftsstufen.** Seitentitel (Neue Sitzung, Listen, Suche,
   Zustandsseiten, Handy-Seitenleiste) nutzen `--font-size-cockpit-title`
   (Desktop 27 px, Handy 22 px), Abschnitts-, Dialog- und Sitzungstitel
@@ -916,6 +918,11 @@ zugaenglicher Name und Tooltip erhalten.
   Das Projektmenue fuehrt zusaetzlich „Ordner waehlen…“, „Anderer Ordner“
   (Pfadfeld unter den Knoepfen) und den Favoriten-Stern. Keine Ueberschriften
   ueber Feldern, kein Banner „Sitzung starten“, kein Hinweis unter dem Modus.
+  Die schon gewaehlte Option erneut zu waehlen aendert nichts (sonst luede
+  ein Anbieter seine gespeicherten Vorgaben neu). Tasten in einem offenen
+  Menue gehoeren dem Menue (Tippen waehlt aus); die globale Taste N greift
+  dort nicht. Das geteilte Menue holt das fokussierte Element in seinem
+  eigenen Scrollbereich ins Bild (End, Pfeile, Oeffnen auf der Auswahl).
 - **Jede Funktion einmal (02.12.2026).** Desktop: „Neue Sitzung“ nur oben in
   der Seitenleiste (Taste N), nicht in der Navigation unten, nicht in der
   Kopfzeile der Startseite und nicht im Kopf von „Alle Sitzungen“; eine
@@ -929,8 +936,11 @@ zugaenglicher Name und Tooltip erhalten.
   „Offline“ und Fehler.
 - **Modellanzeige.** Der Modellknopf der Sitzung zeigt „Opus 5.5 · hoch“
   (`cockpitModelName` in `core/modelLabel.ts`, Denkstufe als uebersetztes
-  Wort), am Handy nur „Opus 5.5“; Anbieter und Kennung stehen im Dialog.
-  Auch der Modell-Knopf in Neue Sitzung nutzt diesen Namen.
+  Wort), am Handy nur „Opus 5.5“; die volle Kennung steht in der
+  Modellauswahl des Dialogs. Erkannt werden Claude-Familien (auch alte
+  Kennungen wie `claude-3-7-sonnet-…` als „Sonnet 3.7“) und GPT-Modelle;
+  unbekannte Kennungen bleiben unveraendert. Auch der Modell-Knopf in Neue
+  Sitzung nutzt diesen Namen.
 - **Sitzungstitel.** Am Desktop bricht der Titel in der Kopfzeile auf zwei
   Zeilen um, bevor er gekuerzt wird; am Handy bleibt eine Zeile.
 - **Projektname.** Ein Projekt ohne Namen (der Server benennt nach dem
