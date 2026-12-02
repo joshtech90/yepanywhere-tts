@@ -98,10 +98,12 @@ Randfaelle (N bei Fokus auf dem Menueknopf, Untermenue, Handy-Blatt,
 (761 Dateien), Lint und Typpruefung gruen. Bewusst so gelassen: die
 Rundungsskala gilt dokumentweit, solange das Cockpit angezeigt wird.
 
-**Handy-Pruefung:** Am Oppo noch offen (Geraet am 02.12. morgens gesperrt).
-Geprueft wurde in der Handy-Ansicht (390 px, Touch) mit Playwright, inklusive
-Tipptest. Skript fuer das echte Geraet: Aufnahmen und Tipptest ueber die
-Android-Eingabe, nie senden.
+**Handy-Pruefung (Oppo, 02.12.2026 08:08):** Startseite, Alle Sitzungen,
+Neue Sitzung und Sitzung hell und dunkel aufgenommen. Tipptest mit echtem
+Fingertipp und Android-Eingabe: alle Zeichen, Fokus bleibt im Feld, untere
+Leiste weg, Start-Pfeil ueber der Tastatur sichtbar. Projektmenue oeffnet als
+Blatt von unten und schliesst mit Escape. Aufnahmen unter
+`.artifacts/ui-testing/2026-12-02-design-oppo/`. Nichts gesendet.
 
 ## Testaufbau
 
