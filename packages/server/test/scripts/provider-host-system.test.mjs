@@ -5,19 +5,13 @@ import { createRequire } from "node:module";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
-import { fileURLToPath, pathToFileURL } from "node:url";
+import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { requestProviderHost } from "../../../../scripts/provider-runtime-discovery.mjs";
 import { processGroupAlive } from "../../../../scripts/provider-process-identity.mjs";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "../../../..");
-const tsxLoader = pathToFileURL(
-  createRequire(import.meta.url).resolve("tsx"),
-).href;
-const fixturePreload = new URL(
-  "./fixtures/provider-host-preload.mjs",
-  import.meta.url,
-).href;
+const tsxLoader = createRequire(import.meta.url).resolve("tsx");
 async function freePort() {
   const server = createServer();
   await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
@@ -53,7 +47,7 @@ describe.skipIf(!["linux", "darwin"].includes(process.platform))(
       const vitePort = await freePort();
       const env = {
         ...process.env,
-        NODE_OPTIONS: `--import ${tsxLoader} --import ${fixturePreload}`,
+        NODE_OPTIONS: `--import ${tsxLoader} --import ${join(root, "packages/server/test/scripts/fixtures/provider-host-preload.mjs")}`,
         YA_HOST_TEST_ROOT: directory,
         YEP_DATA_DIR: join(directory, "data"),
         YEP_PROVIDER_HOST_ENABLED: "true",
@@ -483,9 +477,8 @@ describe.skipIf(!["linux", "darwin"].includes(process.platform))(
           (await api(`/sessions/${session.sessionId}/process`)).process,
         ).toBeNull();
       } catch (error) {
-        const recordedBarriers = await barriers().catch(() => undefined);
         throw new Error(
-          `${error.stack}\n${JSON.stringify({ lastPendingStatus, barriers: recordedBarriers }, null, 2)}\n${output.slice(-16000)}`,
+          `${error.stack}\n${JSON.stringify({ lastPendingStatus, barriers: await barriers() }, null, 2)}\n${output.slice(-16000)}`,
         );
       } finally {
         if (occupied) await new Promise((resolve) => occupied.close(resolve));

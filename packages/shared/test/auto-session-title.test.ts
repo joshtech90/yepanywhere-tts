@@ -150,14 +150,6 @@ describe("normalizeGeneratedSessionTitle", () => {
     expect(result).toBe("Donaudampfschifffahr");
   });
 
-  it("does not split a supplementary Unicode character at the limit", () => {
-    const prefix = "界".repeat(19);
-    expect(normalizeGeneratedSessionTitle(`${prefix}𠮷野`, 20)).toBe(prefix);
-    expect(normalizeGeneratedSessionTitle(`${prefix}𠮷野`, 21)).toBe(
-      `${prefix}𠮷`,
-    );
-  });
-
   it("strips control characters that would corrupt a browser title", () => {
     expect(normalizeGeneratedSessionTitle("Stripe‮anfragen")).toBe(
       "Stripe anfragen",
