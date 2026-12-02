@@ -41,7 +41,7 @@
   grid-template-columns: minmax(7rem, 0.44fr) minmax(0, 1fr);
   align-items: center;
   gap: 0.75rem;
-  border-radius: calc(var(--radius-lg) * 1.5);
+  border-radius: var(--radius-cockpit-control);
 }
 
 .panel dl > div:nth-child(odd) {
@@ -59,7 +59,7 @@
   padding: 0.18rem 0.38rem;
   border: 1px solid var(--border-input);
   border-bottom-width: 2px;
-  border-radius: var(--radius-md);
+  border-radius: var(--radius-cockpit-inner);
   color: var(--text-primary);
   background: var(--bg-surface);
   font: 700 var(--font-size-sm) / 1.25 var(--font-mono);

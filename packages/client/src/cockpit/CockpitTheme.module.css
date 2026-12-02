@@ -35,6 +35,9 @@
   --cockpit-weight-bold: 700;
   --cockpit-tracking-caps: 0.08em;
   --cockpit-tracking-tight: -0.02em;
+  /* Two heading steps: page titles and section or dialog titles. */
+  --font-size-cockpit-title: calc(var(--font-size-2xl) * 1.5);
+  --font-size-cockpit-heading: var(--font-size-2xl);
   --cockpit-elevation-low: 0 1px 2px
     color-mix(in srgb, var(--cockpit-shadow) 60%, transparent);
   --cockpit-elevation-float: 0 12px 32px var(--cockpit-shadow);
@@ -74,6 +77,20 @@
     ),
     var(--cockpit-bg);
   font-family: var(--font-ui);
+}
+
+/* One calm corner scale for every Cockpit surface (Joscha 02.12.2026):
+   cards, panels and dialogs 14 px; fields, buttons, rows and chips 10 px;
+   small marks inside them 6 px. The shared control tokens follow it, so
+   buttons, fields and menus match without caller overrides. It sits on the
+   document because menus and dialogs render outside the Cockpit root. */
+html:has(.root) {
+  --radius-cockpit-card: 14px;
+  --radius-cockpit-control: 10px;
+  --radius-cockpit-inner: 6px;
+  --radius-sm: var(--radius-cockpit-inner);
+  --radius-md: var(--radius-cockpit-control);
+  --radius-lg: var(--radius-cockpit-card);
 }
 
 /* The Cockpit is a fixed app shell; the document itself never scrolls. In
@@ -202,5 +219,6 @@
     overflow: hidden;
     /* iOS zooms text entry below 16 px. */
     --font-size-sm: var(--font-size-xl);
+    --font-size-cockpit-title: calc(var(--font-size-2xl) * 1.22);
   }
 }

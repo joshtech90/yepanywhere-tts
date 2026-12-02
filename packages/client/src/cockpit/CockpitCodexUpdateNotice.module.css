@@ -38,7 +38,7 @@
   min-height: 2.25rem;
   padding: 0 0.75rem;
   border: 1px solid var(--cockpit-border-strong);
-  border-radius: var(--radius-lg);
+  border-radius: var(--radius-cockpit-control);
   color: var(--cockpit-text);
   background: var(--cockpit-surface);
   font: inherit;

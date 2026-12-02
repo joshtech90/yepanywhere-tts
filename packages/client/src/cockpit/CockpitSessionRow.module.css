@@ -9,7 +9,7 @@
   align-items: center;
   column-gap: 0.4rem;
   border: 1px solid transparent;
-  border-radius: calc(var(--radius-lg) * 1.5);
+  border-radius: var(--radius-cockpit-control);
   color: var(--cockpit-text);
   text-decoration: none;
   -webkit-touch-callout: none;

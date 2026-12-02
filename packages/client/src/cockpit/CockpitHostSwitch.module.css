@@ -8,7 +8,7 @@
   align-items: center;
   gap: 0.45rem;
   border: 1px solid var(--cockpit-border-strong);
-  border-radius: calc(var(--radius-lg) * 1.5);
+  border-radius: var(--radius-cockpit-control);
   color: var(--cockpit-text);
   background: var(--cockpit-surface);
   box-shadow: var(--cockpit-elevation-low);
@@ -48,7 +48,7 @@
   width: 1.3rem;
   height: 1.3rem;
   flex: none;
-  border-radius: var(--radius-md);
+  border-radius: var(--radius-cockpit-inner);
   object-fit: contain;
 }
 

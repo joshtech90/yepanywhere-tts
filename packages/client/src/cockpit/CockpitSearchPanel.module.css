@@ -27,7 +27,7 @@
 
 .header h1 {
   margin: 0;
-  font-size: calc(var(--font-size-2xl) * 1.75);
+  font-size: var(--font-size-cockpit-title);
   letter-spacing: var(--cockpit-tracking-tight);
 }
 
@@ -52,7 +52,7 @@
   padding: clamp(0.85rem, 2vw, 1.2rem);
   gap: 0.9rem;
   border: 1px solid var(--cockpit-border);
-  border-radius: calc(var(--radius-lg) * 2.25);
+  border-radius: var(--radius-cockpit-control);
   background: color-mix(
     in srgb,
     var(--cockpit-surface-raised) 92%,
@@ -109,7 +109,7 @@
   margin-top: 0.75rem;
   margin-bottom: 0;
   padding: 0.72rem 0.85rem;
-  border-radius: calc(var(--radius-lg) * 1.5);
+  border-radius: var(--radius-cockpit-card);
   font-size: var(--font-size-base);
   line-height: 1.5;
 }
@@ -165,7 +165,7 @@
 
 .result {
   border: 1px solid var(--cockpit-border);
-  border-radius: calc(var(--radius-lg) * 2.25);
+  border-radius: var(--radius-cockpit-card);
   background: var(--cockpit-surface-raised);
   box-shadow: var(--cockpit-elevation-low);
   transition:
@@ -270,7 +270,7 @@
 .empty {
   padding: 2.4rem 1rem;
   border: 1px dashed var(--cockpit-border-strong);
-  border-radius: calc(var(--radius-lg) * 2.25);
+  border-radius: var(--radius-cockpit-card);
   color: var(--cockpit-muted);
   text-align: center;
 }
@@ -278,7 +278,7 @@
 .empty h2 {
   margin: 0;
   color: var(--cockpit-text);
-  font-size: var(--font-size-2xl);
+  font-size: var(--font-size-cockpit-heading);
 }
 
 .empty p {
@@ -305,7 +305,7 @@
 
   .searchBox {
     padding: 0.75rem;
-    border-radius: calc(var(--radius-lg) * 2.25);
+    border-radius: var(--radius-cockpit-control);
   }
 
   .fields {

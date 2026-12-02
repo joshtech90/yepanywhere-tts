@@ -67,7 +67,7 @@
   padding: 0.85rem;
   overflow: auto;
   border: 1px solid var(--cockpit-border);
-  border-radius: calc(var(--radius-lg) * 1.5);
+  border-radius: var(--radius-cockpit-control);
   background: color-mix(in srgb, var(--cockpit-bg) 76%, transparent);
   font-size: 0.82em;
   line-height: 1.55;
@@ -75,7 +75,7 @@
 
 .renderedMarkdown :not(pre) > code {
   padding: 0.12em 0.32em;
-  border-radius: var(--radius-md);
+  border-radius: var(--radius-cockpit-inner);
   background: var(--cockpit-hover);
   font-size: 0.88em;
 }
@@ -113,7 +113,7 @@
   padding: 0 0.3rem;
   align-items: center;
   gap: 0.4rem;
-  border-radius: var(--radius-md);
+  border-radius: var(--radius-cockpit-inner);
   font-size: var(--font-size-base);
   font-weight: var(--cockpit-weight-medium);
   cursor: pointer;
@@ -167,7 +167,7 @@
   padding: 0.8rem;
   margin: 0 0 1rem;
   border: 1px solid currentColor;
-  border-radius: var(--radius-lg);
+  border-radius: var(--radius-cockpit-control);
   color: var(--cockpit-warning);
   overflow-wrap: anywhere;
   white-space: pre-wrap;

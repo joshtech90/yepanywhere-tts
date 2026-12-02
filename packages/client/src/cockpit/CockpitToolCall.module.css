@@ -4,7 +4,7 @@
   width: min(100%, 47rem);
   margin: 0 auto 0.5rem 0;
   border: 1px solid var(--cockpit-border);
-  border-radius: calc(var(--radius-lg) * 2.25);
+  border-radius: var(--radius-cockpit-card);
   background: color-mix(
     in srgb,
     var(--cockpit-surface-raised) 91%,
@@ -44,7 +44,7 @@
   width: 1.75rem;
   height: 1.75rem;
   place-items: center;
-  border-radius: var(--radius-lg);
+  border-radius: var(--radius-cockpit-inner);
   color: var(--cockpit-accent);
   background: var(--cockpit-accent-soft);
 }
@@ -204,7 +204,7 @@
   margin: 0;
   overflow: auto;
   border: 1px solid var(--cockpit-border);
-  border-radius: calc(var(--radius-lg) * 1.5);
+  border-radius: var(--radius-cockpit-control);
   color: var(--cockpit-text);
   background: var(--cockpit-surface);
   font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
@@ -237,7 +237,7 @@
   padding: 0.62rem 0.72rem;
   border: 1px solid
     color-mix(in srgb, var(--cockpit-warning) 28%, var(--cockpit-border));
-  border-radius: calc(var(--radius-lg) * 1.5);
+  border-radius: var(--radius-cockpit-control);
   background: color-mix(in srgb, var(--cockpit-warning) 8%, transparent);
 }
 
@@ -306,7 +306,7 @@
   max-height: 28rem;
   overflow: auto;
   border: 1px solid var(--cockpit-border);
-  border-radius: calc(var(--radius-lg) * 1.5);
+  border-radius: var(--radius-cockpit-control);
   background: var(--cockpit-surface);
   font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
   font-size: var(--font-size-base);

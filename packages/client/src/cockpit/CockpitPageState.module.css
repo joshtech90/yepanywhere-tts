@@ -15,7 +15,7 @@
   justify-items: center;
   gap: 1.15rem;
   border: 1px solid var(--cockpit-border);
-  border-radius: calc(var(--radius-lg) * 3);
+  border-radius: var(--radius-cockpit-card);
   background: color-mix(
     in srgb,
     var(--cockpit-surface-raised) 90%,
@@ -30,7 +30,7 @@
   width: 3.5rem;
   height: 3.5rem;
   place-items: center;
-  border-radius: calc(var(--radius-lg) * 2.25);
+  border-radius: var(--radius-cockpit-card);
   color: var(--cockpit-accent);
   background: var(--cockpit-accent-soft);
 }
@@ -51,7 +51,7 @@
 
 .statePanel h2 {
   margin: 0.4rem 0 0;
-  font-size: calc(var(--font-size-2xl) * 1.65);
+  font-size: var(--font-size-cockpit-title);
   letter-spacing: var(--cockpit-tracking-tight);
 }
 
@@ -68,7 +68,7 @@
     width: 100%;
     margin: auto 0;
     padding: 1.5rem 1.1rem;
-    border-radius: calc(var(--radius-lg) * 2.25);
+    border-radius: var(--radius-cockpit-card);
   }
 
   .statePanel[data-catalog="true"][data-state="empty"] {

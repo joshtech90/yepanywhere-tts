@@ -7,7 +7,7 @@
   place-items: center;
   padding: 1rem;
   border: 2px dashed var(--cockpit-accent);
-  border-radius: calc(var(--radius-lg) * 2.25);
+  border-radius: var(--radius-cockpit-card);
   color: var(--cockpit-accent);
   background: color-mix(
     in srgb,

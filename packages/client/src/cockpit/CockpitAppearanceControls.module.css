@@ -27,7 +27,7 @@
   grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 0.15rem;
   border: 1px solid var(--cockpit-border);
-  border-radius: calc(var(--radius-lg) * 1.5);
+  border-radius: var(--radius-cockpit-control);
   background: var(--cockpit-bg);
 }
 
@@ -45,7 +45,7 @@
   display: block;
   width: 1.4rem;
   height: 1.4rem;
-  border-radius: var(--radius-md);
+  border-radius: var(--radius-cockpit-inner);
   background: var(--accent-choice);
 }
 

@@ -35,7 +35,7 @@
   margin: 0 0 0.55rem;
   padding: 0.55rem 0.65rem;
   border: 1px solid color-mix(in srgb, var(--cockpit-danger) 28%, transparent);
-  border-radius: var(--radius-lg);
+  border-radius: var(--radius-cockpit-control);
   color: var(--cockpit-danger);
   background: color-mix(in srgb, var(--cockpit-danger) 8%, transparent);
 }
@@ -52,7 +52,7 @@
   margin: 0.8rem 0;
   padding: 1rem;
   border: 1px dashed var(--cockpit-border-strong);
-  border-radius: calc(var(--radius-lg) * 1.5);
+  border-radius: var(--radius-cockpit-control);
   text-align: center;
 }
 

@@ -4,7 +4,7 @@
   max-height: min(40rem, calc(100dvh - 2rem));
   padding: 0;
   border: 1px solid var(--cockpit-border);
-  border-radius: calc(var(--radius-lg) * 2.25);
+  border-radius: var(--radius-cockpit-card);
   color: var(--cockpit-text);
   background: var(--cockpit-surface);
   box-shadow: var(--cockpit-elevation-dialog);
@@ -29,7 +29,7 @@
 
 .header h2 {
   margin: 0;
-  font-size: var(--font-size-2xl);
+  font-size: var(--font-size-cockpit-heading);
   letter-spacing: var(--cockpit-tracking-tight);
 }
 

@@ -54,7 +54,7 @@
 .backLink {
   width: 2.45rem;
   height: 2.45rem;
-  border-radius: calc(var(--radius-lg) * 1.5);
+  border-radius: var(--radius-cockpit-control);
   color: var(--cockpit-muted);
 }
 
@@ -91,7 +91,7 @@
 .titleGroup h2 {
   margin: 0;
   overflow: hidden;
-  font-size: calc(var(--font-size-2xl) * 1.15);
+  font-size: var(--font-size-cockpit-heading);
   line-height: 1.18;
   letter-spacing: var(--cockpit-tracking-tight);
   text-overflow: ellipsis;
@@ -207,7 +207,7 @@
   position: relative;
   width: 2.45rem;
   height: 2.45rem;
-  border-radius: calc(var(--radius-lg) * 1.5);
+  border-radius: var(--radius-cockpit-control);
   color: var(--cockpit-muted);
 }
 
@@ -281,7 +281,7 @@
   padding: 1.6rem;
   margin: 12vh auto 0;
   border: 1px dashed var(--cockpit-border-strong);
-  border-radius: calc(var(--radius-lg) * 2.25);
+  border-radius: var(--radius-cockpit-card);
   color: var(--cockpit-muted);
   text-align: center;
 }
@@ -289,7 +289,7 @@
 .emptyState h3 {
   margin: 0;
   color: var(--cockpit-text);
-  font-size: var(--font-size-2xl);
+  font-size: var(--font-size-cockpit-heading);
 }
 
 .emptyState p {
@@ -312,7 +312,7 @@
   display: block;
   height: 4.5rem;
   border: 1px solid var(--cockpit-border);
-  border-radius: calc(var(--radius-lg) * 2.25);
+  border-radius: var(--radius-cockpit-card);
   background: linear-gradient(
     105deg,
     var(--cockpit-surface) 35%,

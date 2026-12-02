@@ -12,8 +12,8 @@
   margin: 0 0 1.15rem auto;
   border: 1px solid
     color-mix(in srgb, var(--cockpit-accent) 24%, var(--cockpit-border));
-  border-radius: calc(var(--radius-lg) * 2.25) calc(var(--radius-lg) * 2.25)
-    var(--radius-md) calc(var(--radius-lg) * 2.25);
+  border-radius: var(--radius-cockpit-card) var(--radius-cockpit-card)
+    var(--radius-cockpit-inner) var(--radius-cockpit-card);
   background: var(--cockpit-accent-soft);
 }
 
@@ -100,7 +100,7 @@
   width: 1.65rem;
   height: 1.65rem;
   place-items: center;
-  border-radius: var(--radius-lg);
+  border-radius: var(--radius-cockpit-inner);
   color: var(--cockpit-on-accent);
   background: var(--cockpit-accent);
   font-size: var(--font-size-caption);
@@ -121,8 +121,8 @@
 .assistantBody {
   padding: clamp(1rem, 2.6vw, 1.45rem);
   border: 1px solid var(--cockpit-border);
-  border-radius: var(--radius-md) calc(var(--radius-lg) * 2.25)
-    calc(var(--radius-lg) * 2.25);
+  border-radius: var(--radius-cockpit-inner) var(--radius-cockpit-card)
+    var(--radius-cockpit-card);
   background: color-mix(
     in srgb,
     var(--cockpit-surface-raised) 94%,

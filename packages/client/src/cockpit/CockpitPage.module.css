@@ -24,7 +24,7 @@
   display: flex;
   align-items: center;
   gap: 0.7rem;
-  border-radius: calc(var(--radius-lg) * 1.5);
+  border-radius: var(--radius-cockpit-control);
   font-weight: var(--cockpit-weight-medium);
   text-decoration: none;
   transition:
@@ -114,7 +114,7 @@
   padding: 0 0.55rem;
   align-items: center;
   gap: 0.7rem;
-  border-radius: calc(var(--radius-lg) * 1.5);
+  border-radius: var(--radius-cockpit-control);
   color: var(--cockpit-muted);
   font-size: var(--font-size-base);
   font-weight: var(--cockpit-weight-medium);
@@ -163,7 +163,7 @@
   z-index: 6;
   padding: 0.85rem;
   border: 1px solid var(--cockpit-border);
-  border-radius: calc(var(--radius-lg) * 2.25);
+  border-radius: var(--radius-cockpit-card);
   background: var(--cockpit-surface-raised);
   box-shadow: var(--cockpit-elevation-float);
 }
@@ -241,7 +241,7 @@
 
 .header h1 {
   margin: 0;
-  font-size: calc(var(--font-size-2xl) * 1.55);
+  font-size: var(--font-size-cockpit-title);
   line-height: 1.05;
   letter-spacing: var(--cockpit-tracking-tight);
 }
@@ -299,7 +299,7 @@
   height: 2.75rem;
   place-items: center;
   border: 1px solid var(--cockpit-border);
-  border-radius: calc(var(--radius-lg) * 1.5);
+  border-radius: var(--radius-cockpit-control);
   color: var(--cockpit-muted);
   background: var(--cockpit-surface);
   cursor: pointer;
@@ -340,7 +340,7 @@
   width: min(18rem, calc(100dvw - 2rem));
   padding: 0.9rem;
   border: 1px solid var(--cockpit-border);
-  border-radius: calc(var(--radius-lg) * 2.25);
+  border-radius: var(--radius-cockpit-card);
   background: var(--cockpit-surface-raised);
   box-shadow: var(--cockpit-elevation-float);
 }
@@ -416,7 +416,7 @@
     height: 2.3rem;
     place-items: center;
     border: 1px solid var(--cockpit-border);
-    border-radius: calc(var(--radius-lg) * 1.5);
+    border-radius: var(--radius-cockpit-control);
     color: var(--cockpit-muted);
     background: var(--cockpit-surface);
   }
@@ -480,10 +480,6 @@
   .header {
     min-height: 0;
     padding: 0.55rem 0.78rem;
-  }
-
-  .header h1 {
-    font-size: calc(var(--font-size-2xl) * 1.22);
   }
 
   .headerActions {

@@ -11,7 +11,7 @@
 .header h2 {
   margin: 0.2rem 0 0;
   color: var(--cockpit-text);
-  font-size: calc(var(--font-size-2xl) * 1.6);
+  font-size: var(--font-size-cockpit-title);
   letter-spacing: var(--cockpit-tracking-tight);
 }
 
@@ -30,7 +30,7 @@
   padding: clamp(0.95rem, 3vw, 1.35rem);
   gap: 1.1rem;
   border: 1px solid var(--cockpit-border);
-  border-radius: calc(var(--radius-lg) * 2.25);
+  border-radius: var(--radius-cockpit-card);
   background: var(--cockpit-surface);
   box-shadow: var(--cockpit-elevation-low);
 }
@@ -91,7 +91,7 @@
 .error {
   margin: 0;
   padding: 0.6rem 0.75rem;
-  border-radius: calc(var(--radius-lg) * 1.5);
+  border-radius: var(--radius-cockpit-control);
   color: var(--cockpit-danger);
   background: color-mix(in srgb, var(--cockpit-danger) 10%, transparent);
   font-size: var(--font-size-lg);
@@ -156,7 +156,7 @@
   align-items: center;
   gap: 0.38rem;
   border: 1px solid var(--cockpit-border);
-  border-radius: calc(var(--radius-lg) * 1.5);
+  border-radius: var(--radius-cockpit-control);
   background: var(--cockpit-surface);
 }
 

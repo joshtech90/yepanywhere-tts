@@ -21,7 +21,7 @@
   padding: 0.45rem 0.65rem;
   border: 1px solid
     color-mix(in srgb, var(--cockpit-danger) 42%, var(--cockpit-border));
-  border-radius: var(--radius-lg);
+  border-radius: var(--radius-cockpit-control);
   color: var(--cockpit-danger);
   background: var(--cockpit-surface-raised);
   box-shadow: var(--cockpit-elevation-float);
