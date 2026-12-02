@@ -205,3 +205,39 @@ doppelt und rohe Namen „default“/„best“ im Modellblatt (Alias mit Haken,
 Nachpruefung lief in der Handy-Emulation, weil das vivo abgesteckt wurde
 und auf dem Oppo jemand anderes Instagram bediente (sofort abgebrochen).
 Ausrollen laeuft automatisch, sobald keine Sitzung arbeitet.
+
+**Ausgerollt:** Mac und aihub laufen seit 02.12.2026 nachmittags mit
+`e5e24d2fd`; Meldung #18 in der Telegram-Gruppe (als erster Entwurf).
+
+## Runde 3: Beta-Maengel (Joscha 02.12.2026 14:41)
+
+Joscha: „fuer einen ersten Entwurf sieht das gut aus, aber das Design ist noch
+beta“. Umsetzung durch eine sichtbare Codex-Sitzung (Sol) ohne Gemini- oder
+Hydrogen-Worker, Co-Review durch Claude (Opus). Bildschirmfoto:
+`.artifacts/ui-testing/2026-12-02-runde3-joscha-arbeitsanzeige.png`
+(Desktop hell, Sitzung arbeitet).
+
+1. **Schrift:** Schriftgroessen und ggf. Schriftarten sind uneinheitlich.
+   Eine Schriftfamilie und eine kleine Groessenskala fuer alle Cockpit-Teile
+   (Kopfzeile, Liste, Verlauf, Werkzeugzeilen, Menues, Formulare), abgeleitet
+   aus den PocketClot-Tokens (`--pc-fs-*`).
+2. **Kontext in Prozent fehlt:** Die Anzeige, wie voll der Kontext des Modells
+   ist, soll wieder dauerhaft sichtbar sein (nicht erst ab 70 % und nicht nur
+   im Drei-Punkte-Menue), passend zur Modellanzeige.
+3. **Arbeitsanzeige kaum nachvollziehbar:** „••• Arbeitet …“ ist klein, blass
+   und steht verloren im Verlauf; man sieht kaum, ob etwas arbeitet. Klar
+   erkennbar machen, dass und woran die Sitzung arbeitet.
+4. **Gruener Punkt im hellen Modus kaum sichtbar:** Der Punkt fuer eine
+   arbeitende Sitzung soll staerker gruen leuchten (Joscha ausdruecklich,
+   geht der frueheren Regel „keine leuchtenden Symbole“ vor; trotzdem ohne
+   Glanz/3D).
+5. **Darstellungs-Menue unten unbrauchbar:** Das Popover „Weitere Optionen“
+   mit Farbschemata ist verstopft. Stattdessen ein Zahnrad-Symbol, das eine
+   eigene Einstellungsseite im Cockpit oeffnet (Darstellung, Farbschema hell
+   und dunkel, Tasten, Ausgeblendet, Weg zu den bisherigen Einstellungen).
+6. **Sitzungsnamen in der Seitenleiste:** kleiner und harmonischer mit den
+   Anzeigeelementen (Punkt, Uhrzeit, Projekt).
+
+Zusaetzlich im Bildschirmfoto: Der Projektname in der Desktop-Kopfzeile ist
+auf „L…“ gekuerzt, und der Sitzungstitel enthaelt Anhangstext („User uploaded
+files: - [+4960…“).
