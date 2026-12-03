@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useId, useRef, useState } from "react";
+import { createSessionApi } from "../api/sessionClient";
 import { ButtonBase } from "../components/ui/Button";
 import { TextInput } from "../components/ui/Field";
 import { Popover } from "../components/ui/Popover";
@@ -6,7 +7,6 @@ import { useCurrentSourceRuntime } from "../contexts/SourceRuntimeContext";
 import { useI18n } from "../i18n";
 import { getEffortLevelLabel, isEffortLevel } from "../lib/effortLevels";
 import { loadSavedHosts } from "../lib/hostStorage";
-import { getThinkingModeFromProcess } from "../lib/modelConfigIndicator";
 import { resolveSourceKeyForSavedHost } from "../lib/sourceIdentity";
 import type { SessionMetadata } from "../types";
 import { cockpitContextUsage } from "./core/contextUsage";
@@ -15,13 +15,21 @@ import styles from "./CockpitSessionInfo.module.css";
 import { PcIcon } from "./pocketclot/PcIcon";
 
 interface CockpitSessionInfoProps {
+  projectId: string;
+  sessionId: string;
+  processId?: string;
   title: string;
   session: SessionMetadata | null;
   projectPath: string | null;
+  selfLabel?: string;
   onRename?: (title: string) => Promise<boolean>;
 }
 
-function sessionHost(sourceKey: string): string | undefined {
+function sessionHost(
+  sourceKey: string,
+  selfLabel?: string,
+): string | undefined {
+  if (sourceKey === "local" && selfLabel) return selfLabel;
   const saved = loadSavedHosts().hosts.find(
     (host) => resolveSourceKeyForSavedHost(host) === sourceKey,
   );
@@ -40,11 +48,15 @@ function sessionHost(sourceKey: string): string | undefined {
 export function CockpitSessionInfo({
   title,
   session,
+  projectId,
+  sessionId,
+  processId,
   projectPath,
+  selfLabel,
   onRename,
 }: CockpitSessionInfoProps) {
   const { locale, t } = useI18n();
-  const { sourceKey } = useCurrentSourceRuntime();
+  const { sourceKey, transport } = useCurrentSourceRuntime();
   const panelId = useId();
   const triggerRef = useRef<HTMLButtonElement>(null);
   const titleRef = useRef<HTMLButtonElement>(null);
@@ -54,9 +66,12 @@ export function CockpitSessionInfo({
     input?.focus({ preventScroll: true });
     input?.select();
   }, []);
+  const editingRef = useRef(false);
   const savingRef = useRef(false);
   const closeAfterSave = useRef(false);
   const [open, setOpen] = useState(false);
+  const [launchSettings, setLaunchSettings] =
+    useState<SessionMetadata["effectiveLaunchSettings"]>();
   const [draft, setDraft] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState(false);
@@ -66,23 +81,21 @@ export function CockpitSessionInfo({
     usage?.percent == null ? null : `${usage.percent.toLocaleString(locale)}%`;
   const badge = percent ?? usage?.compactUsed ?? "—";
   const modelSettings =
-    session?.effectiveLaunchSettings ?? session?.effectiveModelSettings;
+    launchSettings ??
+    session?.effectiveLaunchSettings ??
+    session?.effectiveModelSettings;
   const model = session?.model ?? modelSettings?.requestedModel;
   const effort = modelSettings?.effort;
-  const thinking =
-    modelSettings &&
-    getThinkingModeFromProcess(
-      modelSettings.thinking ?? undefined,
-      effort ?? undefined,
-    );
   const effortLabel =
-    thinking === "off"
+    modelSettings?.thinking?.type === "disabled"
       ? t("modelSettingsThinkingOffLabel")
-      : thinking === "auto"
-        ? t("modelSettingsThinkingAutoLabel")
-        : effort && isEffortLevel(effort)
+      : effort
+        ? isEffortLevel(effort)
           ? getEffortLevelLabel(effort, session?.provider, t)
-          : effort;
+          : effort
+        : modelSettings?.thinking
+          ? t("modelSettingsThinkingAutoLabel")
+          : undefined;
   const context =
     percent && usage
       ? t("cockpitSessionContextUsageTitle", {
@@ -93,6 +106,28 @@ export function CockpitSessionInfo({
       : usage
         ? t("cockpitSessionContextTokensTitle", { used: usage.used })
         : t("cockpitSessionContextUnavailable");
+
+  useEffect(() => {
+    if (!open || !processId) return;
+    let active = true;
+    const api = createSessionApi((path, init) => transport.fetch(path, init));
+    void api.getSessionMetadata(projectId, sessionId).then(
+      ({ session, ownership }) => {
+        if (
+          active &&
+          ownership.owner === "self" &&
+          ownership.processId === processId
+        ) {
+          setLaunchSettings(session.effectiveLaunchSettings);
+        }
+      },
+      () => {},
+    );
+    return () => {
+      active = false;
+      setLaunchSettings(undefined);
+    };
+  }, [open, processId, projectId, sessionId, transport]);
 
   useEffect(() => {
     const panel = panelRef.current;
@@ -111,7 +146,7 @@ export function CockpitSessionInfo({
   const save = async ({ restoreFocus = false, close = false } = {}) => {
     if (close) closeAfterSave.current = true;
     if (savingRef.current) return;
-    const next = draft?.trim();
+    const next = editingRef.current ? draft?.trim() : undefined;
     if (next && next !== title && onRename) {
       savingRef.current = true;
       setSaving(true);
@@ -125,6 +160,7 @@ export function CockpitSessionInfo({
         return;
       }
     }
+    editingRef.current = false;
     restoreTitleFocus.current = restoreFocus;
     setDraft(null);
     if (closeAfterSave.current) {
@@ -134,11 +170,13 @@ export function CockpitSessionInfo({
   };
 
   const startEditing = () => {
+    editingRef.current = true;
     setError(false);
     setDraft(title);
   };
   const cancelEditing = () => {
     if (savingRef.current) return;
+    editingRef.current = false;
     restoreTitleFocus.current = true;
     setDraft(null);
     setError(false);
@@ -174,7 +212,7 @@ export function CockpitSessionInfo({
           else void save({ close: true });
         }}
         onEscapeKeyDown={(event) => {
-          if (draft === null) return;
+          if (!editingRef.current) return;
           event.preventDefault();
           cancelEditing();
         }}
@@ -192,7 +230,9 @@ export function CockpitSessionInfo({
         {draft !== null && onRename ? (
           <TextInput
             aria-label={t("cockpitSessionMenuRenameInput")}
-            onBlur={() => void save()}
+            onBlur={() => {
+              if (editingRef.current) void save();
+            }}
             onChange={(event) => setDraft(event.currentTarget.value)}
             onKeyDown={(event) => {
               if (
@@ -243,7 +283,7 @@ export function CockpitSessionInfo({
             {projectPath ?? "—"}
           </dd>
           <dt>{t("cockpitSessionInfoHost")}</dt>
-          <dd>{open ? sessionHost(sourceKey) || "—" : null}</dd>
+          <dd>{open ? sessionHost(sourceKey, selfLabel) || "—" : null}</dd>
           <dt>{t("cockpitSessionInfoContext")}</dt>
           <dd>{context}</dd>
         </dl>

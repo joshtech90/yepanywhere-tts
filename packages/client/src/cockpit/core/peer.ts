@@ -22,6 +22,16 @@ export const COCKPIT_PEER_PATH = "/cockpit-peer.json";
 
 const MAX_LABEL_LENGTH = 24;
 
+export interface CockpitPeerConfig {
+  peer: CockpitPeer | null;
+  selfLabel?: string;
+}
+
+function machineLabel(value: unknown): string | undefined {
+  const label = typeof value === "string" ? value.trim() : "";
+  return label && label.length <= MAX_LABEL_LENGTH ? label : undefined;
+}
+
 function webUrl(value: unknown): URL | null {
   if (typeof value !== "string" || value.trim() === "") return null;
   try {
@@ -39,9 +49,8 @@ export function parseCockpitPeer(
 ): CockpitPeer | null {
   if (typeof raw !== "object" || raw === null) return null;
   const record = raw as Record<string, unknown>;
-  const label =
-    typeof record.label === "string" ? record.label.trim() : undefined;
-  if (!label || label.length > MAX_LABEL_LENGTH) return null;
+  const label = machineLabel(record.label);
+  if (!label) return null;
   const url = webUrl(record.url);
   if (!url) return null;
   // A peer pointing back at this very Cockpit would be a button to nowhere.
@@ -51,4 +60,19 @@ export function parseCockpitPeer(
       ? record.icon
       : null;
   return { label, url: url.href, icon };
+}
+
+/** The local name is usable even on an installation without a switch target. */
+export function parseCockpitPeerConfig(
+  raw: unknown,
+  currentOrigin?: string,
+): CockpitPeerConfig {
+  return {
+    peer: parseCockpitPeer(raw, currentOrigin),
+    selfLabel: machineLabel(
+      typeof raw === "object" && raw !== null
+        ? (raw as Record<string, unknown>).selfLabel
+        : undefined,
+    ),
+  };
 }

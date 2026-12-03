@@ -143,6 +143,7 @@
 .segment[aria-checked="true"] {
   background: var(--segmented-selected-bg, var(--app-yep-green-dark));
   color: var(--segmented-selected-fg, #fff);
+  font-weight: var(--segmented-selected-weight, inherit);
 }
 
 .card[aria-checked="true"] {

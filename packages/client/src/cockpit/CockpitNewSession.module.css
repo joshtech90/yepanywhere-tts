@@ -3,6 +3,7 @@
   --segmented-padding: 5px;
   --segmented-selected-bg: var(--pc-selected-bg);
   --segmented-selected-fg: var(--pc-selected-fg);
+  --segmented-selected-weight: var(--cockpit-weight-strong);
   --outline-pressed-bg: var(--pc-selected-bg);
   --outline-pressed-fg: var(--pc-selected-fg);
   --outline-pressed-border: var(--pc-border);

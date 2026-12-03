@@ -3,15 +3,16 @@ import { useI18n } from "../i18n";
 import styles from "./CockpitHostSwitch.module.css";
 import {
   COCKPIT_PEER_PATH,
-  parseCockpitPeer,
+  parseCockpitPeerConfig,
   type CockpitPeer,
+  type CockpitPeerConfig,
 } from "./core/peer";
 
 // One answer per page load once the server has given one. A request that
 // never reached the server (offline, proxy error) is retried on reconnect.
-let peerRequest: Promise<CockpitPeer | null> | null = null;
+let peerRequest: Promise<CockpitPeerConfig | null> | null = null;
 
-function loadCockpitPeer(): Promise<CockpitPeer | null> {
+function loadCockpitPeer(): Promise<CockpitPeerConfig | null> {
   if (!peerRequest) {
     peerRequest =
       typeof fetch === "function"
@@ -23,7 +24,7 @@ function loadCockpitPeer(): Promise<CockpitPeer | null> {
               // A missing file answers with 404 or the app page (no JSON).
               return response.ok ? response.json().catch(() => null) : null;
             })
-            .then((raw) => parseCockpitPeer(raw, window.location.origin))
+            .then((raw) => parseCockpitPeerConfig(raw, window.location.origin))
             .catch(() => {
               peerRequest = null;
               return null;
@@ -38,13 +39,13 @@ export function forgetCockpitPeer(): void {
   peerRequest = null;
 }
 
-export function useCockpitPeer(): CockpitPeer | null {
-  const [peer, setPeer] = useState<CockpitPeer | null>(null);
+export function useCockpitPeerConfig(): CockpitPeerConfig | null {
+  const [config, setConfig] = useState<CockpitPeerConfig | null>(null);
   useEffect(() => {
     let active = true;
     const load = () => {
       void loadCockpitPeer().then((value) => {
-        if (active) setPeer(value);
+        if (active) setConfig(value);
       });
     };
     const loadWhenVisible = () => {
@@ -59,7 +60,7 @@ export function useCockpitPeer(): CockpitPeer | null {
       document.removeEventListener("visibilitychange", loadWhenVisible);
     };
   }, []);
-  return peer;
+  return config;
 }
 
 function SwitchIcon() {

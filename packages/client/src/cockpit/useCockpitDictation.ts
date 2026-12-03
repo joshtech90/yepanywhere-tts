@@ -1,4 +1,10 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import {
+  type KeyboardEvent,
+  useCallback,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import { useVersion } from "../hooks/useVersion";
 import { useI18n } from "../i18n";
 import { transcribeSpeechAudio } from "../lib/speechProviders/YaServerProvider";
@@ -38,6 +44,7 @@ function canRecord(): boolean {
  */
 export function useCockpitDictation(
   onText: (text: string, sendDirectly: boolean) => void | Promise<void>,
+  onDetachedText?: (text: string) => void,
 ) {
   const { t } = useI18n();
   const { version } = useVersion();
@@ -56,18 +63,26 @@ export function useCockpitDictation(
   const aliveRef = useRef(true);
   const onTextRef = useRef(onText);
   onTextRef.current = onText;
+  const onDetachedTextRef = useRef(onDetachedText);
+  onDetachedTextRef.current = onDetachedText;
 
   const available =
     canRecord() &&
     (version?.voiceBackends ?? []).includes(COCKPIT_DICTATION_BACKEND);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     aliveRef.current = true;
     return () => {
       aliveRef.current = false;
       const recording = recordingRef.current;
       recordingRef.current = null;
-      recording?.release();
+      // A stop already requested still produces a transcript for this draft.
+      if (
+        recording &&
+        (recording.recorder.state !== "inactive" || !onDetachedTextRef.current)
+      ) {
+        recording.release();
+      }
     };
   }, []);
 
@@ -80,15 +95,16 @@ export function useCockpitDictation(
 
   const stop = useCallback((sendDirectly = false) => {
     const recording = recordingRef.current;
-    if (!recording || recording.recorder.state === "inactive") return;
-    recording.sendDirectly = sendDirectly;
+    if (!recording) return;
+    recording.sendDirectly ||= sendDirectly;
     setState("transcribing");
-    recording.recorder.stop();
+    // The limit may already have called stop(), with onstop still queued.
+    if (recording.recorder.state !== "inactive") recording.recorder.stop();
   }, []);
 
   const discard = useCallback(() => {
     const recording = recordingRef.current;
-    if (!recording || recording.recorder.state === "inactive") return;
+    if (!recording) return;
     recordingRef.current = null;
     recording.release();
     finish();
@@ -96,17 +112,20 @@ export function useCockpitDictation(
 
   const transcribe = useCallback(
     async (audio: Blob, sendDirectly = false) => {
-      setFailedAudio(null);
-      setError(null);
-      setState("transcribing");
+      if (aliveRef.current) {
+        setFailedAudio(null);
+        setError(null);
+        setState("transcribing");
+      }
       try {
         const { text } = await transcribeSpeechAudio(
           audio,
           COCKPIT_DICTATION_BACKEND,
         );
         const spoken = text.trim();
-        if (spoken && aliveRef.current) {
-          await onTextRef.current(spoken, sendDirectly);
+        if (spoken) {
+          if (aliveRef.current) await onTextRef.current(spoken, sendDirectly);
+          else onDetachedTextRef.current?.(spoken);
         }
         finish(
           !spoken && sendDirectly ? t("cockpitDictationNoSpeech") : undefined,
@@ -168,8 +187,7 @@ export function useCockpitDictation(
       return;
     }
 
-    // Unmount detaches the handlers before stopping, so a late stop event
-    // cannot upload audio for a composer that no longer exists.
+    // Discard detaches the handlers before stopping so it cannot upload.
     const release = () => {
       recorder.onstop = null;
       recorder.onerror = null;
@@ -212,10 +230,25 @@ export function useCockpitDictation(
     else if (state === "idle") void start();
   }, [start, state, stop]);
 
+  const discardOnEscape = (event: KeyboardEvent) => {
+    if (
+      state !== "recording" ||
+      event.key !== "Escape" ||
+      event.nativeEvent.isComposing ||
+      event.keyCode === 229
+    ) {
+      return;
+    }
+    event.preventDefault();
+    event.stopPropagation();
+    discard();
+  };
+
   return {
     available,
     canRetry: failedAudio !== null,
     discard,
+    discardOnEscape,
     error,
     retry,
     state,

@@ -21,7 +21,8 @@ import { useI18n } from "../i18n";
 import type { CockpitAppearanceControlsProps } from "./CockpitAppearanceControls";
 import { CockpitCatalog } from "./CockpitCatalog";
 import { CockpitCodexUpdateNotice } from "./CockpitCodexUpdateNotice";
-import { CockpitHostSwitch, useCockpitPeer } from "./CockpitHostSwitch";
+import { CockpitHostSwitch, useCockpitPeerConfig } from "./CockpitHostSwitch";
+import type { CockpitPeer } from "./core/peer";
 import {
   CockpitHiddenView,
   CockpitProjectsView,
@@ -101,6 +102,7 @@ interface CockpitShellProps extends CockpitAppearanceControlsProps {
   detailView?: "session" | "new" | "list";
   sessionProjectId?: string;
   notice?: ReactNode;
+  peer?: CockpitPeer | null;
   resolvedTheme: CockpitResolvedTheme;
   shellState: CockpitShellState;
 }
@@ -113,6 +115,7 @@ export function CockpitShell({
   detailView = "session",
   sessionProjectId,
   notice,
+  peer,
   onPaletteChange,
   onThemeChange,
   resolvedTheme,
@@ -147,7 +150,6 @@ export function CockpitShell({
     [basePath],
   );
   const viewport = useCockpitViewportGeometry();
-  const peer = useCockpitPeer();
   const mobileLayout = useMediaQuery("(max-width: 700px)");
   const location = useLocation();
   // Back in the Cockpit, a way back offered by the settings is spent.
@@ -486,6 +488,7 @@ export function CockpitShell({
 
 function CockpitSourcePage() {
   const runtime = useCurrentSourceRuntime();
+  const peerConfig = useCockpitPeerConfig();
   const basePath = useRemoteBasePath();
   const { projectId, sessionId } = useParams<{
     projectId: string;
@@ -537,6 +540,7 @@ function CockpitSourcePage() {
       shellState={{ kind: shellKind }}
       theme={appearance.theme}
       notice={<CockpitCodexUpdateNotice basePath={basePath} />}
+      peer={peerConfig?.peer}
       detailView={newSession ? "new" : listView ? "list" : "session"}
       sessionProjectId={sessionId ? projectId : undefined}
     >
@@ -574,6 +578,7 @@ function CockpitSourcePage() {
             )?.path
           }
           renameSession={catalogData.organization.renameSession}
+          selfLabel={peerConfig?.selfLabel}
           sessionId={sessionId}
           shellKind={shellKind}
         />

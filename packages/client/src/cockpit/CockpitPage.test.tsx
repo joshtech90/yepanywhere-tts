@@ -126,6 +126,16 @@ function stubCockpitPeer() {
   );
 }
 
+function renderPage() {
+  return render(
+    <MemoryRouter initialEntries={["/cockpit"]}>
+      <I18nProvider>
+        <CockpitPage />
+      </I18nProvider>
+    </MemoryRouter>,
+  );
+}
+
 function DrawerProbe() {
   const openDrawer = useCockpitDrawerOpener();
   return openDrawer ? (
@@ -437,7 +447,7 @@ describe("Cockpit shell", () => {
 
   it("switches to the other machine's Cockpit from the sidebar top", async () => {
     stubCockpitPeer();
-    renderShell();
+    renderPage();
 
     const sidebar = screen.getByRole("complementary");
     const peer = await within(sidebar).findByRole("link", {
@@ -458,7 +468,7 @@ describe("Cockpit shell", () => {
       const restore = phone ? mockPhoneLayout() : () => {};
       try {
         stubCockpitPeer();
-        renderShell();
+        renderPage();
         if (phone) {
           const header = screen.getByRole("banner");
           expect(

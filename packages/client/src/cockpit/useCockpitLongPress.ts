@@ -1,4 +1,5 @@
 import {
+  type KeyboardEvent,
   type MouseEvent,
   type PointerEvent,
   useCallback,
@@ -18,6 +19,7 @@ export interface CockpitLongPressHandlers {
   onPointerCancel: (event: PointerEvent) => void;
   onPointerLeave: (event: PointerEvent) => void;
   onClickCapture: (event: MouseEvent) => void;
+  onKeyDownCapture: (event: KeyboardEvent) => void;
 }
 
 export function useCockpitLongPress(
@@ -51,12 +53,12 @@ export function useCockpitLongPress(
   const onPointerDown = useCallback(
     (event: PointerEvent) => {
       shouldSwallowClickRef.current = false;
+      clearTimer();
       const delay =
         event.pointerType === "touch" || event.pointerType === "pen"
           ? delayMs
           : mouseDelayMs;
       if (!enabled || event.button > 0 || delay === undefined) return;
-      clearTimer();
       const point = { x: event.clientX, y: event.clientY };
       startPointRef.current = point;
 
@@ -114,7 +116,14 @@ export function useCockpitLongPress(
     }
   }, []);
 
+  const onKeyDownCapture = useCallback((event: KeyboardEvent) => {
+    if (event.key === "Enter" || event.key === " ") {
+      shouldSwallowClickRef.current = false;
+    }
+  }, []);
+
   return {
+    onKeyDownCapture,
     onPointerDown,
     onPointerMove,
     onPointerUp,

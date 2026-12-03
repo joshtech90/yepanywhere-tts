@@ -43,14 +43,35 @@ percentage is unavailable, the button shows the compact token count if
 known, or a dash. It opens Session info in a phone sheet or an anchored
 desktop popover. The panel shows the session name, model, thinking, project
 folder, source computer and context usage. The folder's full path remains
-selectable and available in its tooltip. Session metadata and the
-connection's saved label or host provide the values when available. Model
-and thinking are read-only here. New session still offers both choices.
+selectable and available in its tooltip. For the local source, a valid
+`selfLabel` in `/cockpit-peer.json` names the computer, even without a switch
+target. Other sources use the saved connection name or hostname when
+available. Model and thinking are read-only here. New session and handoff
+under More offer both choices. Follow-up turns keep the process's thinking
+settings. Resuming a stopped session restores saved settings when available.
+Browser-wide thinking preferences do not override these settings.
 
-Editing the name in Session info uses the existing session metadata action.
-Enter or leaving the editor saves a nonempty changed name. Escape abandons
-the edit and leaves Session info open.
+Editing the name in Session info uses the existing metadata action for the
+current session ID. Enter or leaving the editor saves a nonempty changed
+name once. Escape abandons the edit and leaves Session info open.
 
 Search keeps the label “Search” (“Suchen” in German) in the desktop sidebar
 and phone drawer. Its icon and text use the same size and alignment as the
 session and project links.
+
+## Cockpit dictation
+
+While recording, Escape discards from the microphone or the message field.
+During input method composition it remains available to the input method.
+A long press on the microphone also discards and leaves the next keyboard
+activation available. The arrow stops the recording and submits the
+transcript with the current draft. It can still request direct submission
+after the automatic recording limit and before the browser delivers the stop
+event. While transcribing, the arrow, queue button and Ctrl/Cmd+Enter cannot
+submit. Typing remains available.
+
+When the transcript for an existing session arrives after its composer has
+unmounted, it is appended to that session's saved draft, including after a
+direct-send request. Reopening the session shows the updated draft. The
+transcription does not submit a message in that case. If the transcription
+fails after the composer unmounts, its recording is unavailable for retry.

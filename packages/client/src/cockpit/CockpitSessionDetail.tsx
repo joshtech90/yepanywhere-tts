@@ -73,6 +73,7 @@ export interface CockpitSessionDetailProps {
   projectId: string;
   projectPath?: string;
   renameSession?: (id: string, title: string) => Promise<boolean>;
+  selfLabel?: string;
   sessionId: string;
   shellKind: CockpitShellState["kind"];
 }
@@ -491,6 +492,7 @@ export function CockpitSessionDetail({
   projectId,
   projectPath,
   renameSession,
+  selfLabel,
   sessionId,
   shellKind,
 }: CockpitSessionDetailProps) {
@@ -981,16 +983,27 @@ export function CockpitSessionDetail({
               onRename={
                 renameSession && detail.session
                   ? async (next) => {
-                      const renamed = await renameSession(sessionId, next);
+                      const renamed = await renameSession(
+                        actualSessionId ?? sessionId,
+                        next,
+                      );
                       if (renamed) detail.setSessionTitle(next);
                       return renamed;
                     }
                   : undefined
               }
+              projectId={projectId}
               projectPath={
                 projectPath || cockpitProjectPathFromId(projectId) || null
               }
+              selfLabel={selfLabel}
               session={detail.session}
+              sessionId={actualSessionId ?? sessionId}
+              processId={
+                detail.status.owner === "self"
+                  ? detail.status.processId
+                  : undefined
+              }
               title={title}
             />
           </div>

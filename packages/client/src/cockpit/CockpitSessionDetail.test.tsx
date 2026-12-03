@@ -24,17 +24,19 @@ import type { CockpitSessionDetailData } from "./useCockpitSessionDetail";
 const detailMocks = vi.hoisted(() => ({
   data: null as CockpitSessionDetailData | null,
   sourceKey: "local",
+  transport: {
+    fetch: vi.fn(async () => ({ session: {}, ownership: { owner: "none" } })),
+    status: {
+      getSnapshot: () => ({ state: "ready", channels: [] }),
+      subscribe: () => () => {},
+    },
+  },
 }));
 
 vi.mock("../contexts/SourceRuntimeContext", () => ({
   useCurrentSourceRuntime: () => ({
     sourceKey: detailMocks.sourceKey,
-    transport: {
-      status: {
-        getSnapshot: () => ({ state: "ready", channels: [] }),
-        subscribe: () => () => {},
-      },
-    },
+    transport: detailMocks.transport,
   }),
 }));
 
@@ -369,8 +371,54 @@ describe("Cockpit session detail", () => {
     },
   );
 
+  it("shows a live process's actual effort when the loaded session still has an older value", async () => {
+    const data = detailData();
+    if (!data.session) throw new Error("Missing session fixture");
+    const status = { owner: "self", processId: "process-1" } as const;
+    detailMocks.data = {
+      ...data,
+      status,
+      composer: { ...data.composer, status },
+      session: {
+        ...data.session,
+        effectiveModelSettings: {
+          requestedModel: "sonnet",
+          thinking: { type: "adaptive" },
+          effort: "high",
+        },
+      },
+    };
+    detailMocks.transport.fetch.mockResolvedValueOnce({
+      ownership: status,
+      session: {
+        effectiveLaunchSettings: {
+          schemaVersion: 1,
+          revision: 2,
+          permissionMode: "default",
+          requestedModel: "sonnet",
+          serviceTier: null,
+          thinking: { type: "adaptive", display: "summarized" },
+          effort: "max",
+        },
+      },
+    });
+    renderDetail();
+    fireEvent.click(screen.getByRole("button", { name: /^Session info/ }));
+    const dialog = within(screen.getByRole("dialog", { name: "Session" }));
+    expect(await dialog.findByText("Max")).toBeTruthy();
+    expect(detailMocks.transport.fetch).toHaveBeenCalledWith(
+      "/projects/project-1/sessions/session-1/metadata",
+      undefined,
+    );
+  });
+
   it("renames through the session metadata action on Enter and blur, and discards on Escape", async () => {
     const rename = vi.fn(async () => true);
+    const data = detailData();
+    detailMocks.data = {
+      ...data,
+      composer: { ...data.composer, actualSessionId: "canonical-1" },
+    };
     render(detailTree("", rename));
     fireEvent.click(screen.getByRole("button", { name: /^Session info/ }));
     const dialog = within(screen.getByRole("dialog", { name: "Session" }));
@@ -380,18 +428,28 @@ describe("Cockpit session detail", () => {
       fireEvent.change(input, { target: { value } });
       return input;
     };
-    fireEvent.keyDown(edit("Discard this"), { key: "Escape" });
+    const discarded = edit("Discard this");
+    act(() => {
+      fireEvent.keyDown(discarded, { key: "Escape" });
+      fireEvent.blur(discarded);
+    });
     expect(dialog.queryByRole("textbox")).toBeNull();
     expect(rename).not.toHaveBeenCalled();
 
-    fireEvent.keyDown(edit("  New name  "), { key: "Enter" });
-    await waitFor(() => expect(dialog.queryByRole("textbox")).toBeNull());
-    expect(rename).toHaveBeenNthCalledWith(1, "session-1", "New name");
+    const accepted = edit("  New name  ");
+    await act(async () => {
+      fireEvent.keyDown(accepted, { key: "Enter" });
+      await rename.mock.results[0]?.value;
+      await Promise.resolve();
+      fireEvent.blur(accepted);
+    });
+    expect(dialog.queryByRole("textbox")).toBeNull();
+    expect(rename).toHaveBeenCalledExactlyOnceWith("canonical-1", "New name");
     expect(detailMocks.data?.setSessionTitle).toHaveBeenCalledWith("New name");
 
     fireEvent.blur(edit("Another name"));
     await waitFor(() => expect(dialog.queryByRole("textbox")).toBeNull());
-    expect(rename).toHaveBeenNthCalledWith(2, "session-1", "Another name");
+    expect(rename).toHaveBeenNthCalledWith(2, "canonical-1", "Another name");
     expect(rename).toHaveBeenCalledTimes(2);
   });
 

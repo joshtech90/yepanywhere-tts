@@ -410,7 +410,7 @@ der Aufnahme zeigt das Mikrofon einen gruenen Kern mit zwei pulsierenden
 Ringen. Ein Tipp beendet die Aufnahme und setzt das Transkript an der zuletzt
 bekannten Cursorposition ein, sonst ans Ende. Langes Druecken auf das
 Mikrofon (500 ms per Touch oder Stift, 750 ms per Maus) oder Escape
-am fokussierten Mikrofon verwirft die Aufnahme ohne
+am fokussierten Mikrofon oder Eingabefeld verwirft die Aufnahme ohne
 Transkription. Am Handy bleibt der Fokus nach dem Einsetzen erhalten.
 
 Der primaere Pfeil beendet die laufende Aufnahme und haengt den gesprochenen
@@ -418,9 +418,11 @@ Text an die aktuelle Eingabe an. Er uebergibt beides mit den Anhaengen direkt
 an die normale Aktion (Senden, Lenken, gegebenenfalls Einreihen oder in der
 neuen Sitzung Starten). Solange ein Anhang der offenen Sitzung noch auf den
 Upload wartet, ist der Pfeil gesperrt. Dateien fuer die erste Nachricht werden
-vor der Sitzungserstellung hochgeladen. Waehrend der Transkription ist der
-primaere Pfeil gesperrt. Der eigene Warteschlangenknopf verarbeitet weiterhin
-den geschriebenen Entwurf. Tippen bleibt jederzeit moeglich.
+vor der Sitzungserstellung hochgeladen. Waehrend der Transkription sind
+der primaere Pfeil und das Einreihen per Uhr oder Strg/Befehl+Enter gesperrt.
+Tippen bleibt jederzeit moeglich. Kommt das Transkript nach einem Wechsel
+der geoeffneten Sitzung an, wird es an deren gespeicherten Entwurf
+angehaengt. Das gilt auch, wenn der Pfeil die Aufnahme beendet hat.
 
 Scheitert die Transkription, erscheint ein Fehler mit Wiederholungsaktion.
 Die Wiederholung setzt das Transkript zur Kontrolle ins Feld. Nach einem
@@ -449,8 +451,11 @@ sichtbar, bis der Server einen Upload bestaetigt hat.
 Der Draft ist source- und session-gebunden browserlokal gespeichert. Diese
 kleine versionierte Grenze kann Paket 9 spaeter um Prompt-History erweitern,
 ohne die Sendelogik oder den kanonischen Session-Store zu veraendern.
-Die Auswahl von Modell und Denkstufe liegt im Cockpit bei „Neue Sitzung“.
-In der offenen Sitzung zeigt die Sitzungsinfo beide Werte an.
+Modell und Denkstufe lassen sich bei „Neue Sitzung“ und im Uebergabedialog
+unter „Mehr“ waehlen. In der offenen Sitzung zeigt die Sitzungsinfo beide
+Werte an. Folge-Nachrichten verwenden die Denkstufe des Prozesses. Beim
+Fortsetzen stellt der Server die gespeicherte Denkstufe und ihre
+Anzeigeoption wieder her.
 
 Source, Projekt und Sitzung bilden zugleich die React-Identitaet des Composers.
 Ein Kontextwechsel demontiert deshalb seinen lokalen Draft-, Fehler- und
@@ -781,7 +786,9 @@ und des Handy-Seitenmenues. Er erscheint, wenn die Installation einen zweiten
 Rechner nennt.
 
 Das Gegenueber beschreibt `cockpit-peer.json` neben dem gebauten Client
-(`{"label", "url", "icon"}`), die `core/peer.ts` prueft. Fehlt die Datei oder
+(`{"label", "url", "icon", "selfLabel"}`), die `core/peer.ts` prueft.
+`selfLabel` benennt den eigenen Rechner fuer die Sitzungsinfo der lokalen
+Quelle, auch wenn keine Gegenstelle eingetragen ist. Fehlt die Datei oder
 ist sie ungueltig (auch die HTML-Rueckfallseite des Servers), gibt es keinen
 Knopf; eine normale Installation sieht also aus wie bisher. `url` muss eine
 absolute http(s)-Adresse auf einem anderen Ursprung sein, `icon` ein Pfad auf

@@ -6,10 +6,6 @@ import {
   getAttachmentUploadProfile,
   useAttachmentUploadQuality,
 } from "../hooks/useAttachmentUploadQuality";
-import {
-  getShowThinkingSetting,
-  getThinkingSetting,
-} from "../hooks/useModelSettings";
 import { useProviders } from "../hooks/useProviders";
 import { useI18n } from "../i18n";
 import { resolveSessionProviderCapabilities } from "../lib/providerCapabilities";
@@ -32,6 +28,7 @@ import {
 export const COCKPIT_UPLOAD_STALL_MS = 30_000;
 /** A send cleared its stored draft; a reopened composer may still show it. */
 const COCKPIT_DRAFT_SENT_EVENT = "yep-cockpit-draft-sent";
+const COCKPIT_DRAFT_DICTATED_EVENT = "yep-cockpit-draft-dictated";
 import type { PermissionMode, SessionMetadata, SessionStatus } from "../types";
 import {
   cockpitComposerDraftKey,
@@ -108,6 +105,8 @@ export function useCockpitComposer(
     readCockpitComposerSessionDraft(runtime.sourceKey, projectId, sessionId),
   );
   const draftRef = useRef(draft);
+  const actualSessionIdRef = useRef(sessionPort.actualSessionId);
+  actualSessionIdRef.current = sessionPort.actualSessionId;
   const draftRevisionRef = useRef(0);
   const restoredRevisionRef = useRef(0);
   const [attachments, setAttachments] = useState<CockpitComposerAttachment[]>(
@@ -203,6 +202,35 @@ export function useCockpitComposer(
     },
     [draftKey],
   );
+
+  // The same session may have been reopened since the upload began.
+  useEffect(() => {
+    const onDictated = (event: Event) => {
+      const draft = (event as CustomEvent<{ key: string; text: string }>)
+        .detail;
+      if (draft?.key === draftKey) setDraft(draft.text, true);
+    };
+    window.addEventListener(COCKPIT_DRAFT_DICTATED_EVENT, onDictated);
+    return () =>
+      window.removeEventListener(COCKPIT_DRAFT_DICTATED_EVENT, onDictated);
+  }, [draftKey, setDraft]);
+
+  const updateDetachedDraft = (update: (draft: string) => string) => {
+    const key = cockpitComposerDraftKey(
+      runtime.sourceKey,
+      projectId,
+      actualSessionIdRef.current || sessionId,
+    );
+    const text = update(
+      readCockpitComposerDraft(key) || readCockpitComposerDraft(draftKey),
+    );
+    writeCockpitComposerDraft(key, text);
+    window.dispatchEvent(
+      new CustomEvent(COCKPIT_DRAFT_DICTATED_EVENT, {
+        detail: { key, text },
+      }),
+    );
+  };
 
   const startUpload = useCallback(
     (attachment: CockpitComposerAttachment) => {
@@ -401,8 +429,6 @@ export function useCockpitComposer(
                 mode: sessionPort.permissionMode,
                 attachments: uploaded.length ? uploaded : undefined,
                 tempId,
-                thinking: getThinkingSetting(),
-                showThinking: getShowThinkingSetting(),
                 deferred: true,
                 clientTimestamp: Date.parse(submittedAt),
                 messageMetadata: metadata,
@@ -522,5 +548,6 @@ export function useCockpitComposer(
     setDraft,
     submit,
     submitting,
+    updateDetachedDraft,
   };
 }

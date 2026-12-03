@@ -303,14 +303,17 @@ describe("Cockpit new session dictation", () => {
     expect(arrow.disabled).toBe(true);
     fireEvent.click(arrow);
     expect(state.fetch).not.toHaveBeenCalled();
-    await act(async () => answer({ text: "the first step" }));
+    await act(async () => {
+      window.__yepAppShare = [{ text: "Shared" }];
+      window.dispatchEvent(new Event(COCKPIT_APP_SHARE_EVENT));
+      answer({ text: "the first step" });
+    });
     expect(state.fetch).toHaveBeenCalledTimes(1);
     const [url, init] = state.fetch.mock.calls[0] ?? [];
     expect(url).toBe("/projects/os/session-creations");
     expect(JSON.parse((init as RequestInit).body as string)).toMatchObject({
-      message: "Note: the first step",
+      message: "Note:\n\nShared the first step",
     });
-    expect(message.value).toBe("Note:");
   });
 
   it("keeps a share that lands in the same render as the transcript", async () => {

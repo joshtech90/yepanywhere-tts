@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { parseCockpitPeer } from "./peer";
+import { parseCockpitPeer, parseCockpitPeerConfig } from "./peer";
 
 describe("parseCockpitPeer", () => {
   it("reads a peer; without an icon the button draws its own", () => {
@@ -55,4 +55,34 @@ describe("parseCockpitPeer", () => {
       ),
     ).toBeNull();
   });
+});
+
+describe("Cockpit machine names", () => {
+  it("keeps the name of this machine independent of the switch target", () => {
+    const url = "https://aihub.example.ts.net/cockpit";
+    expect(
+      parseCockpitPeerConfig({ selfLabel: " Mac ", label: "aihub", url }),
+    ).toEqual({ peer: { label: "aihub", url, icon: null }, selfLabel: "Mac" });
+    expect(parseCockpitPeerConfig({ selfLabel: " aihub " })).toEqual({
+      peer: null,
+      selfLabel: "aihub",
+    });
+    expect(
+      parseCockpitPeerConfig(
+        { selfLabel: "aihub", label: "aihub", url },
+        new URL(url).origin,
+      ),
+    ).toEqual({ peer: null, selfLabel: "aihub" });
+  });
+
+  it.each([123, " ", "a".repeat(25)])(
+    "ignores an invalid local name %j",
+    (selfLabel) => {
+      const peer = { label: "Mac", url: "https://mac.example.ts.net/cockpit" };
+      expect(parseCockpitPeerConfig({ ...peer, selfLabel })).toEqual({
+        peer: { ...peer, icon: null },
+        selfLabel: undefined,
+      });
+    },
+  );
 });

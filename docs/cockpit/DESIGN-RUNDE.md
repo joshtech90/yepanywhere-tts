@@ -425,3 +425,56 @@ Diktieren sowie Speichern und Fehleranzeige beim Umbenennen nachgeprueft.
 Das Panel nutzt die kanonische Sitzungs-ID und zeigt den bestaetigten Namen
 sofort an. Workspace-Tests, Lint, Typpruefung, Build, Format, i18n und
 die UI-Regelchecks waren gruen.
+
+### Nachbesserung nach dem Opus-Review
+
+- Cockpit-Nachrichten und Fortsetzen uebergeben keine globale Denk- oder
+  Anzeigeeinstellung. Die Nachrichtenroute belaesst die Prozesswerte,
+  beim Fortsetzen stellt der Server die gespeicherten Werte wieder her.
+  Die Sitzungsinfo liest bei einem laufenden Prozess dessen zuletzt
+  angewendete Start-Einstellungen ueber den Metadaten-Endpunkt derselben
+  Quelle nach. Der Routentest startet mit „Maximal“, beendet den Prozess,
+  setzt fort und prueft Folge-Nachricht und Sitzungsmetadaten.
+- Umbenennen verwendet die kanonische Sitzungs-ID. Tests loesen nach Escape
+  und nach Enter noch das Fokusverlust-Ereignis aus. Escape verwirft,
+  Enter speichert genau einmal.
+- Langes Halten am Mikrofon unterbindet Textauswahl und das
+  Touch-Kontextmenue. Der naechste Tastendruck zur Aktivierung funktioniert
+  auch nach einem Halten ohne Klick. Escape verwirft die Aufnahme auch im
+  Textfeld, waehrend der Zeichenauswahl einer Eingabemethode behaelt es
+  deren Funktion. Die Uhr und Strg/Befehl+Enter warten ebenso wie der Pfeil
+  auf die Transkription.
+- Ein Transkript, das nach einem Sitzungswechsel ankommt, wird an den
+  gespeicherten Entwurf der urspruenglichen Sitzung angehaengt. Das gilt auch beim
+  direkten Sendewunsch, und beim sofortigen Wiederaufruf erscheint es im
+  Eingabefeld. Vor dem Browser-Stopp-Ereignis nimmt der Pfeil auch nach
+  Ablauf des 10-Minuten-Limits den Sendewunsch an. „Neue Sitzung“ liest
+  den aktuellen Text und nimmt frisch geteilten Text beim direkten
+  Start mit.
+- Die lokale Sitzungsinfo liest den Rechnernamen aus `selfLabel` in
+  `cockpit-peer.json`. Der Name funktioniert auch ohne Gegenstelle.
+  Am Handy heisst der Suchbereich fuer Screenreader „Suchen“.
+  Favorit, Stern, Anbieter und Denkstufe verwenden denselben Auswahlstil
+  mit Schriftgewicht 600. Die Modell- und Denkstufenwahl im
+  Uebergabedialog unter „Mehr“ ist dokumentiert.
+
+Der abschliessende Lauf hatte 469 Cockpit-Tests und 17 Tests der
+Start-/Fortsetzen-Routen. Die Workspace-Suite, Lint, Typpruefung, Build,
+Format, i18n und UI-Regelchecks liefen durch. Der unabhaengige Lesereview
+pruefte die Nachbesserung und die Aenderungen danach erneut.
+
+Die aktualisierten Bilder fuer Sitzungsinfo und Neue Sitzung liegen unter
+`.artifacts/ui-testing/2026-12-03-runde5/nachher/`. Die Liste in
+`nachbesserung/links.md` verzeichnet alle sieben Aufnahmen fuer Handy hell
+und dunkel (375 × 812) sowie Desktop hell (1000 × 600). Chromium bestaetigte
+in den drei Ansichten auch das Verwerfen per Maus oder Touch, die naechste
+Aktivierung per Tastatur, Escape im Textfeld und das direkte Senden mit
+simulierter Transkriptionsantwort.
+
+Der erneute Tipptest im synthetischen Katalog mit 200 Sitzungen und 64
+Metadaten-Updates erhielt alle 342 Tastendruecke samt Fokus und
+Eingabeelement. Maximale Dauer bis zum Input-Ereignis 3,0 ms, bis zum
+ersten Browser-Frame 83,4 ms und bis zum zweiten 165,3 ms. Der zweite Frame
+lag bei 105 Eingaben ueber 100 ms. Die Messdaten liegen in
+`tipptest-nachbesserung.json`. Die Handyansichten wurden in Chromium
+emuliert. iPhone und Android-App bleiben als Geraetepruefung offen.

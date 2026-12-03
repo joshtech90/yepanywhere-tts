@@ -237,6 +237,70 @@ describe("the launch settings a new session keeps for later resumes", () => {
     };
   }
 
+  it("resumes and sends with the applied start effort when the client omits thinking overrides", async () => {
+    const requestId = randomUUID();
+    const headers = {
+      "Content-Type": "application/json",
+      "X-Yep-Anywhere": "true",
+    };
+    const created = await app.app.request(
+      `/api/projects/${projectId}/session-creations`,
+      {
+        method: "POST",
+        headers,
+        body: JSON.stringify({
+          message: "first Cockpit turn",
+          requestId,
+          provider: "claude",
+          model: "source-model",
+          thinking: "on:max",
+        }),
+      },
+    );
+    expect(created.status, await created.clone().text()).toBeLessThan(300);
+    const { sessionId } = (await created.json()) as { sessionId: string };
+    expect(sessionId).toEqual(expect.any(String));
+
+    const applied = {
+      thinking: { type: "adaptive", display: "summarized" },
+      effort: "max",
+    };
+    await waitFor(() => {
+      expect(metadata.getEffectiveLaunchSettings(sessionId)).toMatchObject(
+        applied,
+      );
+      expect(
+        metadata.creations.get({ kind: "superuser" }, requestId)?.attempt
+          .delivery,
+      ).toBe("consumed");
+    });
+    expect(await laterResume(sessionId)).toMatchObject(applied);
+
+    const resumed = app.supervisor.getProcessForSession(sessionId)!;
+    const message = await app.app.request(
+      `/api/sessions/${sessionId}/messages`,
+      {
+        method: "POST",
+        headers,
+        body: JSON.stringify({
+          message: "One more turn",
+          mode: resumed.permissionMode,
+        }),
+      },
+    );
+    expect(message.status, await message.clone().text()).toBe(200);
+    expect(app.supervisor.getProcessForSession(sessionId)).toBe(resumed);
+    expect(resumed).toMatchObject(applied);
+    const sessionInfo = await app.app.request(
+      `/api/projects/${projectId}/sessions/${sessionId}/metadata`,
+      { headers },
+    );
+    expect(sessionInfo.status).toBe(200);
+    expect(await sessionInfo.json()).toMatchObject({
+      session: { effectiveLaunchSettings: applied },
+    });
+  });
+
   it("fork", async () => {
     await givenSourcePreferences();
     const response = await post(`${publicId}/fork`, {});

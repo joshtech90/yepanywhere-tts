@@ -140,6 +140,24 @@ describe("useCockpitLongPress", () => {
     expect(onClick).toHaveBeenCalledTimes(1);
   });
 
+  it.each(["Enter", " "])(
+    "lets %j activate after a held touch delivered no click",
+    (key) => {
+      const onLongPress = vi.fn();
+      const onClick = vi.fn();
+      render(<TestComponent onLongPress={onLongPress} onClick={onClick} />);
+      const target = screen.getByTestId("target");
+      fireEvent.pointerDown(target, { pointerType: "touch" });
+      vi.advanceTimersByTime(500);
+      fireEvent.pointerUp(target, { pointerType: "touch" });
+      expect(onLongPress).toHaveBeenCalledTimes(1);
+
+      fireEvent.keyDown(target, { key });
+      fireEvent.click(target);
+      expect(onClick).toHaveBeenCalledTimes(1);
+    },
+  );
+
   it("pen pointer type also fires long press", () => {
     const onLongPress = vi.fn();
     render(<TestComponent onLongPress={onLongPress} />);

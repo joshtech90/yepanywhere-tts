@@ -82,34 +82,45 @@ function CockpitComposerSession(props: CockpitComposerProps) {
       text,
       append ? null : lastSelectionRef.current,
     );
-  const dictation = useCockpitDictation(async (text, sendDirectly) => {
-    if (
-      sendDirectly &&
-      (await composer.submit(undefined, dictatedDraft(text, true).value))
-    ) {
-      lastSelectionRef.current = null;
-      return;
-    }
-    const input = composerInputRef.current;
-    if (!input) return;
-    const next = dictatedDraft(text, sendDirectly);
-    composer.setDraft(next.value, sendDirectly);
-    lastSelectionRef.current = { start: next.caret, end: next.caret };
-    // Phones would pop the keyboard over the transcript; leave focus there.
-    if (hasCoarsePointer() && document.activeElement !== input) return;
-    requestAnimationFrame(() => {
-      const current = composerInputRef.current;
-      if (!current) return;
-      current.focus({ preventScroll: true });
-      current.setSelectionRange(next.caret, next.caret);
-    });
-  });
+  const dictation = useCockpitDictation(
+    async (text, sendDirectly) => {
+      if (
+        sendDirectly &&
+        (await composer.submit(undefined, dictatedDraft(text, true).value))
+      ) {
+        lastSelectionRef.current = null;
+        return;
+      }
+      const input = composerInputRef.current;
+      if (!input) return;
+      const next = dictatedDraft(text, sendDirectly);
+      composer.setDraft(next.value, sendDirectly);
+      lastSelectionRef.current = { start: next.caret, end: next.caret };
+      // Phones would pop the keyboard over the transcript; leave focus there.
+      if (hasCoarsePointer() && document.activeElement !== input) return;
+      requestAnimationFrame(() => {
+        const current = composerInputRef.current;
+        if (!current) return;
+        current.focus({ preventScroll: true });
+        current.setSelectionRange(next.caret, next.caret);
+      });
+    },
+    (text) => {
+      composer.updateDetachedDraft(
+        (draft) => insertDictation(draft, text, null).value,
+      );
+    },
+  );
   const hasBlockedAttachment = composer.attachments.some(
     (attachment) => attachment.status !== "ready",
   );
   const hasContent =
     composer.draft.trim().length > 0 || composer.attachments.length > 0;
-  const canSubmit = !composer.submitting && !hasBlockedAttachment && hasContent;
+  const canQueue =
+    !composer.submitting &&
+    !hasBlockedAttachment &&
+    dictation.state !== "transcribing" &&
+    hasContent;
   const attachmentDrop = useCockpitAttachmentDropTarget(composer.attachFiles);
   const dropTargetRef = props.dropTargetRef;
   useEffect(() => {
@@ -243,13 +254,12 @@ function CockpitComposerSession(props: CockpitComposerProps) {
             : styles.composerBox
         }
       >
+        {/* biome-ignore lint/a11y/noLabelWithoutControl: The surface forwards clicks to the explicitly named textarea. */}
         <label
           aria-hidden="true"
           className={styles.focusSurface}
           htmlFor={composerInputId}
-        >
-          <span hidden>{t("sessionPlaceholderResume")}</span>
-        </label>
+        />
         <div className={styles.insertActions}>
           <input
             className={styles.fileInput}
@@ -338,6 +348,7 @@ function CockpitComposerSession(props: CockpitComposerProps) {
             };
           }}
           onKeyDown={(event) => {
+            dictation.discardOnEscape(event);
             if (
               event.key === "Enter" &&
               (event.ctrlKey || event.metaKey) &&
@@ -346,9 +357,11 @@ function CockpitComposerSession(props: CockpitComposerProps) {
               !event.nativeEvent.isComposing &&
               event.keyCode !== 229
             ) {
-              if (canSubmit && composer.actions.canQueue) {
-                event.preventDefault();
-                void composer.submit("queue");
+              if (composer.actions.canQueue) {
+                if (canQueue || dictation.state === "transcribing") {
+                  event.preventDefault();
+                }
+                if (canQueue) void composer.submit("queue");
               }
               return;
             }
@@ -378,7 +391,7 @@ function CockpitComposerSession(props: CockpitComposerProps) {
             <IconButton
               aria-keyshortcuts="Control+Enter Meta+Enter"
               data-cockpit-shortcut="queue"
-              disabled={!canSubmit}
+              disabled={!canQueue}
               label={t("toolbarQueueLabel")}
               onClick={() => void composer.submit("queue")}
               touchTarget="large"

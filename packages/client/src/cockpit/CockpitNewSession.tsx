@@ -233,7 +233,12 @@ export function CockpitNewSession({
   const [pickerOpen, setPickerOpen] = useState(false);
   const favorites = useCockpitProjectFavorites();
   const favoriteMenu = useCockpitProjectFavoriteMenu(favorites);
-  const [message, setMessage] = useState("");
+  const [message, setMessageState] = useState("");
+  const messageValueRef = useRef(message);
+  const setMessage = (next: string) => {
+    messageValueRef.current = next;
+    setMessageState(next);
+  };
   const [files, setFiles] = useState<CockpitNewSessionFile[]>([]);
   const [uploadProgress, setUploadProgress] = useState<Record<string, number>>(
     {},
@@ -251,19 +256,15 @@ export function CockpitNewSession({
   const dictation = useCockpitDictation(async (text, sendDirectly) => {
     if (
       sendDirectly &&
-      (await start(insertDictation(message, text, null).value))
+      (await start(insertDictation(messageValueRef.current, text, null).value))
     )
       return;
     if (!mountedRef.current) return;
     const selection = sendDirectly ? null : messageSelectionRef.current;
-    // A share can land in the same render as the transcript, so the insert has
-    // to build on the queued message rather than on what the DOM shows.
-    setMessage((current) => {
-      const next = insertDictation(current, text, selection);
-      dictatedCaretRef.current = next.caret;
-      messageSelectionRef.current = { start: next.caret, end: next.caret };
-      return next.value;
-    });
+    const next = insertDictation(messageValueRef.current, text, selection);
+    dictatedCaretRef.current = next.caret;
+    messageSelectionRef.current = { start: next.caret, end: next.caret };
+    setMessage(next.value);
   });
   // Runs after every render: the ref is only set by the update that inserts.
   useLayoutEffect(() => {
@@ -324,10 +325,10 @@ export function CockpitNewSession({
   };
   const attachmentDrop = useCockpitAttachmentDropTarget(attachFiles);
   useCockpitAppShare(
-    (text) =>
-      setMessage((current) =>
-        current.trim() ? `${current}\n\n${text}` : text,
-      ),
+    (text) => {
+      const current = messageValueRef.current;
+      setMessage(current.trim() ? `${current}\n\n${text}` : text);
+    },
     attachFiles,
     (count) => setError(t("cockpitAppShareMissingFiles", { count })),
     !starting,
@@ -623,7 +624,7 @@ export function CockpitNewSession({
   const submitMessage = () => {
     if (!canStart) return;
     if (dictation.state === "recording") dictation.stop(true);
-    else void start(message);
+    else void start(messageValueRef.current);
   };
 
   const submit = (event: FormEvent) => {
@@ -632,6 +633,7 @@ export function CockpitNewSession({
   };
 
   const onMessageKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
+    dictation.discardOnEscape(event);
     if (
       event.key !== "Enter" ||
       event.shiftKey ||

@@ -9,8 +9,12 @@ import {
 import type { UrlProjectId } from "@yep-anywhere/shared";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { I18nProvider } from "../i18n";
-import { UI_KEYS } from "../lib/storageKeys";
+import { BROWSER_LOCAL_KEYS, UI_KEYS } from "../lib/storageKeys";
 import { CockpitComposer } from "./CockpitComposer";
+import {
+  cockpitComposerDraftKey,
+  readCockpitComposerDraft,
+} from "./core/composer";
 import type { CockpitComposerSessionPort } from "./useCockpitComposer";
 import { insertDictation } from "./useCockpitDictation";
 
@@ -79,16 +83,20 @@ const port = {
   status: { owner: "none" },
 } as unknown as CockpitComposerSessionPort;
 
-function renderComposer(sessionPort = port) {
-  return render(
+function composerTree(sessionPort = port, sessionId = "session-1") {
+  return (
     <I18nProvider>
       <CockpitComposer
         projectId="project-1"
-        sessionId="session-1"
+        sessionId={sessionId}
         sessionPort={sessionPort}
       />
-    </I18nProvider>,
+    </I18nProvider>
   );
+}
+
+function renderComposer(sessionPort = port, sessionId = "session-1") {
+  return render(composerTree(sessionPort, sessionId));
 }
 
 const stopTrack = vi.fn();
@@ -215,7 +223,9 @@ describe("Cockpit dictation", () => {
     }
   });
 
-  it("steers with the spoken and typed text and disables sending during transcription", async () => {
+  it("steers with the spoken and typed text and disables sending and queueing during transcription", async () => {
+    localStorage.setItem(BROWSER_LOCAL_KEYS.thinkingMode, "off");
+    localStorage.setItem(BROWSER_LOCAL_KEYS.showThinking, "off");
     let answer: (value: { text: string }) => void = () => {};
     mocks.transcribe.mockImplementationOnce(
       () =>
@@ -236,9 +246,21 @@ describe("Cockpit dictation", () => {
     const primary = screen.getByRole<HTMLButtonElement>("button", {
       name: "End recording and steer",
     });
+    const queue = screen.getByRole<HTMLButtonElement>("button", {
+      name: "Queue message",
+    });
+    expect(queue.disabled).toBe(false);
     fireEvent.click(primary);
     expect(primary.disabled).toBe(true);
+    expect(queue.disabled).toBe(true);
     fireEvent.click(primary);
+    fireEvent.click(queue);
+    expect(fireEvent.keyDown(input, { key: "Enter", ctrlKey: true })).toBe(
+      false,
+    );
+    expect(fireEvent.keyDown(input, { key: "Enter", metaKey: true })).toBe(
+      false,
+    );
     expect(mocks.fetch).not.toHaveBeenCalled();
     expect(mocks.transcribe).toHaveBeenCalledTimes(1);
     fireEvent.change(input, { target: { value: "Look at both" } });
@@ -246,11 +268,110 @@ describe("Cockpit dictation", () => {
     expect(mocks.fetch).toHaveBeenCalledTimes(1);
     const [url, init] = mocks.fetch.mock.calls[0] ?? [];
     expect(url).toBe("/sessions/session-1/messages");
-    expect(JSON.parse(init.body)).toMatchObject({
+    const body = JSON.parse(init.body);
+    expect(body).not.toHaveProperty("thinking");
+    expect(body).not.toHaveProperty("showThinking");
+    expect(body).toMatchObject({
       message: "Look at both projects",
       messageMetadata: { deliveryIntent: "steer" },
     });
     expect(input.value).toBe("");
+  });
+
+  it("discards with Escape while the textarea keeps focus", async () => {
+    renderComposer();
+    const input = screen.getByRole<HTMLTextAreaElement>("textbox");
+    fireEvent.change(input, { target: { value: "Leave my draft here" } });
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Dictate (Groq)" }));
+    });
+    input.focus();
+    expect(fireEvent.keyDown(input, { key: "Escape", isComposing: true })).toBe(
+      true,
+    );
+    expect(stopTrack).not.toHaveBeenCalled();
+    expect(fireEvent.keyDown(input, { key: "Escape" })).toBe(false);
+    expect(document.activeElement).toBe(input);
+    expect(stopTrack).toHaveBeenCalledTimes(1);
+    expect(mocks.transcribe).not.toHaveBeenCalled();
+    expect(input.value).toBe("Leave my draft here");
+    expect(fireEvent.keyDown(input, { key: "Escape" })).toBe(true);
+  });
+
+  it.each([
+    { label: "Stop dictation", remap: false },
+    { label: "End recording and send", remap: true },
+  ])(
+    "keeps the transcript in the session draft after unmount ($label)",
+    async ({ label, remap }) => {
+      let answer: (value: { text: string }) => void = () => {};
+      mocks.transcribe.mockReturnValue(
+        new Promise((resolve) => {
+          answer = resolve;
+        }),
+      );
+      const view = renderComposer();
+      fireEvent.change(screen.getByRole("textbox"), {
+        target: { value: "Before" },
+      });
+      await act(async () => {
+        fireEvent.click(screen.getByRole("button", { name: "Dictate (Groq)" }));
+      });
+      fireEvent.click(screen.getByRole("button", { name: label }));
+      expect(mocks.transcribe).toHaveBeenCalledTimes(1);
+      const actualSessionId = remap ? "canonical-1" : "session-1";
+      const canonicalPort = { ...port, actualSessionId };
+      if (remap) view.rerender(composerTree(canonicalPort));
+      view.unmount();
+
+      // The receiving session can have been reopened and edited in the meantime.
+      renderComposer(canonicalPort, actualSessionId);
+      const reopened = screen.getByRole<HTMLTextAreaElement>("textbox");
+      fireEvent.change(reopened, { target: { value: "Latest draft" } });
+      await act(async () => answer({ text: "and dictated" }));
+      expect(reopened.value).toBe("Latest draft and dictated");
+      expect(
+        readCockpitComposerDraft(
+          cockpitComposerDraftKey("local", "project-1", actualSessionId),
+        ),
+      ).toBe(reopened.value);
+      expect(mocks.fetch).not.toHaveBeenCalled();
+    },
+  );
+
+  it("accepts the send arrow after the recording limit, before the stop event", async () => {
+    let dispatchStop = () => {};
+    vi.stubGlobal(
+      "MediaRecorder",
+      class extends FakeRecorder {
+        override stop() {
+          this.state = "inactive";
+          dispatchStop = () => {
+            this.ondataavailable?.({ data: new Blob(["voice"]) });
+            this.onstop?.();
+          };
+        }
+      },
+    );
+    vi.useFakeTimers();
+    try {
+      mocks.transcribe.mockResolvedValue({ text: "The whole recording" });
+      renderComposer();
+      await act(async () => {
+        fireEvent.click(screen.getByRole("button", { name: "Dictate (Groq)" }));
+      });
+      act(() => vi.advanceTimersByTime(10 * 60 * 1000));
+      fireEvent.click(
+        screen.getByRole("button", { name: "End recording and send" }),
+      );
+      await act(async () => dispatchStop());
+      expect(mocks.fetch).toHaveBeenCalledTimes(1);
+      expect(JSON.parse(mocks.fetch.mock.calls[0]?.[1].body).message).toBe(
+        "The whole recording",
+      );
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("keeps the typed draft and reports silence after the direct-send arrow", async () => {

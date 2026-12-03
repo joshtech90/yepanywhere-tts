@@ -208,7 +208,7 @@ export function CockpitSearchPanel({
 
   return (
     <section
-      aria-label={inDrawer ? t("cockpitGlobalSearchNav") : undefined}
+      aria-label={inDrawer ? t("cockpitSearchPlaceholder") : undefined}
       aria-labelledby={inDrawer ? undefined : "cockpit-search-title"}
       className={inDrawer ? styles.drawerSearch : styles.root}
     >

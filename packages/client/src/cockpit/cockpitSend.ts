@@ -1,9 +1,5 @@
 import type { UploadedFile } from "@yep-anywhere/shared";
 import type { SourceTransport } from "../lib/transport";
-import {
-  getShowThinkingSetting,
-  getThinkingSetting,
-} from "../hooks/useModelSettings";
 import type { PermissionMode } from "../types";
 import type { CockpitComposerSessionPort } from "./useCockpitComposer";
 
@@ -65,8 +61,7 @@ export async function resumeCockpitSession({
       mode: port.permissionMode === "default" ? undefined : port.permissionMode,
       model: port.session?.model,
       provider: port.session?.provider,
-      thinking: getThinkingSetting(),
-      showThinking: getShowThinkingSetting(),
+      // Omit thinking overrides so the server restores the session's launch settings.
     }),
   });
   port.setStatus({
@@ -105,8 +100,6 @@ export async function sendCockpitDirectMessage(
         mode: port.permissionMode,
         attachments: attachments?.length ? attachments : undefined,
         tempId,
-        thinking: getThinkingSetting(),
-        showThinking: getShowThinkingSetting(),
         clientTimestamp: Date.parse(submittedAt),
         messageMetadata: send.messageMetadata,
       }),

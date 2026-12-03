@@ -12,7 +12,7 @@ import { useRef } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { api } from "../api/client";
 import { I18nProvider } from "../i18n";
-import { UI_KEYS } from "../lib/storageKeys";
+import { BROWSER_LOCAL_KEYS, UI_KEYS } from "../lib/storageKeys";
 import {
   CockpitAttachmentDropCue,
   useCockpitAttachmentDropTarget,
@@ -219,7 +219,9 @@ describe("Cockpit composer", () => {
     );
   });
 
-  it("sends through the mounted source instead of the globally active source", async () => {
+  it("resumes through the mounted source with the session's own thinking", async () => {
+    localStorage.setItem(BROWSER_LOCAL_KEYS.thinkingMode, "off");
+    localStorage.setItem(BROWSER_LOCAL_KEYS.showThinking, "off");
     const globalResume = vi
       .spyOn(api, "resumeSession")
       .mockRejectedValue(new Error("wrong source"));
@@ -242,6 +244,11 @@ describe("Cockpit composer", () => {
     expect(runtime.transport.fetch.mock.calls[0]?.[0]).toBe(
       "/projects/project-1/sessions/session-1/resume",
     );
+    const body = JSON.parse(
+      String(runtime.transport.fetch.mock.calls[0]?.[1]?.body),
+    );
+    expect(body).not.toHaveProperty("thinking");
+    expect(body).not.toHaveProperty("showThinking");
     expect(globalResume).not.toHaveBeenCalled();
   });
 
@@ -410,6 +417,8 @@ describe("Cockpit composer", () => {
   });
 
   it("uses steering and keeps queue as an explicit alternative", async () => {
+    localStorage.setItem(BROWSER_LOCAL_KEYS.thinkingMode, "off");
+    localStorage.setItem(BROWSER_LOCAL_KEYS.showThinking, "off");
     runtime.transport.fetch.mockResolvedValue({
       queued: true,
       deferred: true,
@@ -433,6 +442,8 @@ describe("Cockpit composer", () => {
     const request = runtime.transport.fetch.mock.calls[0];
     const body = JSON.parse(String(request?.[1]?.body));
     expect(body.deferred).toBe(true);
+    expect(body).not.toHaveProperty("thinking");
+    expect(body).not.toHaveProperty("showThinking");
     expect(body.messageMetadata).toMatchObject({
       deliveryIntent: "deferred",
     });
@@ -465,6 +476,8 @@ describe("Cockpit composer", () => {
     const request = runtime.transport.fetch.mock.calls[0];
     const body = JSON.parse(String(request?.[1]?.body));
     expect(body.deferred).toBe(true);
+    expect(body).not.toHaveProperty("thinking");
+    expect(body).not.toHaveProperty("showThinking");
     expect(body.messageMetadata).toMatchObject({
       deliveryIntent: "deferred",
     });

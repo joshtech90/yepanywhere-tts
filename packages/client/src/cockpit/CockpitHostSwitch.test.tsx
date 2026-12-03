@@ -1,6 +1,6 @@
 import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { forgetCockpitPeer, useCockpitPeer } from "./CockpitHostSwitch";
+import { forgetCockpitPeer, useCockpitPeerConfig } from "./CockpitHostSwitch";
 
 afterEach(() => {
   cleanup();
@@ -22,11 +22,11 @@ describe("Cockpit host discovery", () => {
         ),
       );
     vi.stubGlobal("fetch", fetch);
-    const { result } = renderHook(() => useCockpitPeer());
+    const { result } = renderHook(() => useCockpitPeerConfig());
     await act(async () => {});
     expect(result.current).toBeNull();
     act(() => window.dispatchEvent(new Event("online")));
-    await waitFor(() => expect(result.current?.label).toBe("aihub"));
+    await waitFor(() => expect(result.current?.peer?.label).toBe("aihub"));
   });
 
   it("keeps a plain install without a peer file at a single request", async () => {
@@ -36,11 +36,11 @@ describe("Cockpit host discovery", () => {
       }),
     );
     vi.stubGlobal("fetch", fetch);
-    const { result } = renderHook(() => useCockpitPeer());
+    const { result } = renderHook(() => useCockpitPeerConfig());
     await act(async () => {});
     act(() => window.dispatchEvent(new Event("online")));
     await act(async () => {});
-    expect(result.current).toBeNull();
+    expect(result.current?.peer).toBeNull();
     expect(fetch).toHaveBeenCalledTimes(1);
   });
 });

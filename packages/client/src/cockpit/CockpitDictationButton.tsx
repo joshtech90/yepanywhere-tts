@@ -31,6 +31,7 @@ export function CockpitDictationButton({
       {...longPress}
       aria-keyshortcuts={recording ? "Escape" : undefined}
       aria-pressed={recording}
+      className={styles.mic}
       data-state={dictation.state}
       disabled={transcribing}
       label={label}
@@ -39,13 +40,7 @@ export function CockpitDictationButton({
       onContextMenu={(event) => {
         if (recording) event.preventDefault();
       }}
-      onKeyDown={(event) => {
-        if (recording && event.key === "Escape") {
-          event.preventDefault();
-          event.stopPropagation();
-          dictation.discard();
-        }
-      }}
+      onKeyDown={dictation.discardOnEscape}
       touchTarget="large"
       variant={variant}
     >
