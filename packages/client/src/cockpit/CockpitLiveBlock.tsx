@@ -65,8 +65,8 @@ export function CockpitLiveBlock({
           </span>
           <span className={styles.headingText}>
             <strong>{label}</strong>
-            {" · "}
-            {cockpitStepCount(entry.steps, t)}
+            {/* Thinking before the first step has nothing to count yet. */}
+            {entry.steps > 0 && ` · ${cockpitStepCount(entry.steps, t)}`}
             {working && Number.isFinite(startedAt) && (
               <LiveDuration startedAt={startedAt} />
             )}

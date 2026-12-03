@@ -367,7 +367,8 @@ describe("Cockpit session detail", () => {
       processState: "in-turn",
     });
     const view = renderDetail();
-    const live = screen.getByRole("button", { name: /Working · 0 steps/ });
+    const live = screen.getByRole("button", { name: /^Working/ });
+    expect(live.textContent).not.toMatch(/steps?/);
     expect(view.container.querySelector("details")).toBeNull();
     fireEvent.click(live);
     const thinking = view.container.querySelector("details");
