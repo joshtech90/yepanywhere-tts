@@ -1,8 +1,13 @@
-import { memo, useMemo, useRef } from "react";
+import { type MouseEvent, memo, useMemo, useRef } from "react";
 import {
   buildProjectFileViewerHref,
   parseLocalResourceHref,
 } from "@yep-anywhere/shared";
+import {
+  LocalMediaModal,
+  useLocalMediaInlinePreviews,
+  useLocalResourceClick,
+} from "../components/LocalMediaModal";
 import { InnerHtml } from "../components/ui/InnerHtml";
 import { SessionMetadataProvider } from "../contexts/SessionMetadataContext";
 import {
@@ -52,15 +57,7 @@ function visualizationAt(node: ChildNode): MarkdownPart | undefined {
   };
 }
 
-export const CockpitMarkdown = memo(function CockpitMarkdown({
-  html,
-  className,
-  basePath = "",
-  projectId,
-  sessionId,
-  onVisualizationToggle,
-  visualizationsEnabled,
-}: {
+type CockpitMarkdownProps = {
   html: string;
   className?: string;
   basePath?: string;
@@ -68,7 +65,33 @@ export const CockpitMarkdown = memo(function CockpitMarkdown({
   sessionId?: string;
   onVisualizationToggle: () => void;
   visualizationsEnabled: boolean;
-}) {
+};
+
+/** Reply images are read in the session's file scope, so the body sits
+ * inside the session metadata it needs. */
+export const CockpitMarkdown = memo(function CockpitMarkdown(
+  props: CockpitMarkdownProps,
+) {
+  return (
+    <SessionMetadataProvider
+      projectId={props.projectId ?? ""}
+      projectPath={null}
+      sessionId={props.sessionId ?? ""}
+    >
+      <CockpitMarkdownBody {...props} />
+    </SessionMetadataProvider>
+  );
+});
+
+function CockpitMarkdownBody({
+  html,
+  className,
+  basePath = "",
+  projectId,
+  sessionId,
+  onVisualizationToggle,
+  visualizationsEnabled,
+}: CockpitMarkdownProps) {
   const parts = useMemo((): MarkdownPart[] => {
     const template = document.createElement("template");
     template.innerHTML = html;
@@ -129,41 +152,63 @@ export const CockpitMarkdown = memo(function CockpitMarkdown({
   // one element across both shapes, since the hook binds to it once.
   const rootRef = useRef<HTMLDivElement>(null);
   const diagramViewer = useCodeFenceRenderers(rootRef);
+  // Images a reply links show right away at chat width, and a tap opens them
+  // large (Joscha 03.12.2026). Other links keep their Cockpit behavior.
+  useLocalMediaInlinePreviews(rootRef, undefined, undefined, {
+    imagesExpanded: true,
+  });
+  const { modal, closeModal, handleClick } = useLocalResourceClick();
+  const handleMediaClick = (event: MouseEvent<HTMLDivElement>) => {
+    if (
+      event.target instanceof Element &&
+      event.target.closest(
+        ".local-media-link-group, .local-media-inline-preview",
+      )
+    )
+      handleClick(event);
+  };
   const only = parts[0];
   return (
-    <div className={codeFenceRootClass} ref={rootRef}>
+    // biome-ignore lint/a11y/noStaticElementInteractions: click is delegated to the media controls inside
+    // biome-ignore lint/a11y/useKeyWithClickEvents: keyboard activation stays on those controls
+    <div
+      className={codeFenceRootClass}
+      ref={rootRef}
+      onClick={handleMediaClick}
+    >
       {parts.length === 1 && only?.kind === "html" ? (
         <InnerHtml className={className} trustedHtml={only.html} />
       ) : (
-        <SessionMetadataProvider
-          projectId={projectId ?? ""}
-          projectPath={null}
-          sessionId={sessionId ?? ""}
-        >
-          <div className={styles.markdownParts}>
-            {parts.map((part, index) =>
-              part.kind === "html" ? (
-                <InnerHtml
-                  key={index}
-                  className={className}
-                  trustedHtml={part.html}
-                />
-              ) : (
-                <CockpitVisualization
-                  key={`${index}:${part.path}`}
-                  path={part.path}
-                  href={part.href}
-                  title={part.title}
-                  fallbackHtml={part.html}
-                  markdownClassName={className}
-                  onToggle={onVisualizationToggle}
-                />
-              ),
-            )}
-          </div>
-        </SessionMetadataProvider>
+        <div className={styles.markdownParts}>
+          {parts.map((part, index) =>
+            part.kind === "html" ? (
+              <InnerHtml
+                key={index}
+                className={className}
+                trustedHtml={part.html}
+              />
+            ) : (
+              <CockpitVisualization
+                key={`${index}:${part.path}`}
+                path={part.path}
+                href={part.href}
+                title={part.title}
+                fallbackHtml={part.html}
+                markdownClassName={className}
+                onToggle={onVisualizationToggle}
+              />
+            ),
+          )}
+        </div>
+      )}
+      {modal && (
+        <LocalMediaModal
+          path={modal.path}
+          mediaType={modal.mediaType}
+          onClose={closeModal}
+        />
       )}
       {diagramViewer}
     </div>
   );
-});
+}

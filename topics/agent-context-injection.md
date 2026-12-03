@@ -109,7 +109,14 @@ remain tracked in [`gaps/sketches/confusing-settings.md`](../gaps/sketches/confu
 
 The default-off **Cockpit visualizations** agent-context hint teaches Claude
 Code and Codex to create a self-contained HTML file and place a standalone
-Markdown link with the title `"yep-visualize"` in a reply. The saved choice is
+Markdown link with the title `"yep-visualize"` in a reply. Agents add such a
+small chart on their own initiative when numbers develop over time or values
+are compared and a picture clearly helps, and skip it for simple questions;
+the key result still appears as text. The same hint asks them to show an image
+or screenshot as a Markdown image with its absolute path, which Cockpit
+displays inline. The enabled hint names itself as superseding earlier
+Cockpit visualization hints, so an older wording in resumed Codex history
+does not stay in charge. The saved choice is
 read at launch and cold resume. Claude Code appends it to the native system
 prompt and requests a fresh prompt on resume. Codex uses the existing native
 developer-instructions channel, with a developer history insertion on cold

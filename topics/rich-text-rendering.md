@@ -95,6 +95,13 @@ These run unconditionally and are not user-configurable:
   access and the existing HTML preview file checks. A missing, denied or
   oversized file leaves the file link and a local unavailable status.
   See [active content security](active-content-security.md#cockpit-inline-visualizations).
+- **Cockpit reply images** — local image links in a Cockpit reply, such as
+  `![Login page](</absolute/path/login.png>)`, use the same local-media
+  markup, inline loader and modal as the classic transcript. In Cockpit they
+  start expanded at chat width whatever the inline-media appearance setting
+  says, and a tap opens the image large. Audio and video links use the same
+  modal and follow that setting. Other links in the reply keep their Cockpit
+  behavior; user attachments get no preview there.
 - **Wrapped lines stay separated** — Appearance line spacing may tighten prose,
   but rendered markdown must never overlap its own wrapped lines. Body prose in
   assistant text, streaming blocks, thinking blocks, and document previews keeps

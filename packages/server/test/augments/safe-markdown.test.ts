@@ -1,5 +1,6 @@
 import { realpathSync } from "node:fs";
 import { createRequire } from "node:module";
+import { COCKPIT_VISUALIZATION_HINT } from "@yep-anywhere/shared/agent-context";
 import { describe, expect, it } from "vitest";
 import {
   isLocalFilePath,
@@ -600,6 +601,16 @@ describe("renderSafeMarkdown — visualize artifacts", () => {
         },
       }),
     ).not.toContain("data-ya-visualization");
+  });
+
+  it("renders the examples the Cockpit hint teaches agents", () => {
+    const html = renderSafeMarkdown(COCKPIT_VISUALIZATION_HINT);
+    expect(html).toContain(
+      'data-ya-path="/absolute/path/hardware.html" data-ya-visualization="true"',
+    );
+    expect(html).toContain(
+      'class="local-media-inline-preview" data-media-path="/absolute/path/login.png" data-media-type="image"',
+    );
   });
 
   it("keeps code, invalid destinations, incomplete markers and share output inert", () => {

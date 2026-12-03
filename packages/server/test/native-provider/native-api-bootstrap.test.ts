@@ -4,6 +4,7 @@ import {
   buildEffectiveAgentContext,
 } from "@yep-anywhere/shared";
 import { AGENT_API_BOOTSTRAP_NOTICE } from "@yep-anywhere/shared/agent-api-bootstrap";
+import { COCKPIT_VISUALIZATION_DISABLED } from "@yep-anywhere/shared/agent-context";
 import {
   machineControlInstructions,
   MACHINE_CONTROL_INSTRUCTIONS_NOTICE,
@@ -95,9 +96,13 @@ describe.each(providers.filter((p) => p.startsWith("claude") || p === "codex"))(
         "This supersedes any earlier Cockpit visualization hint.",
       );
       if (provider === "codex") {
-        expect(disabledText.lastIndexOf("This supersedes")).toBeGreaterThan(
-          disabledText.lastIndexOf("yep-visualize"),
-        );
+        // The enabled hint also says it supersedes; only the full opt-out
+        // directive after the last enabled hint proves the opt-out arrived.
+        expect(
+          disabledText.lastIndexOf(
+            JSON.stringify(COCKPIT_VISUALIZATION_DISABLED).slice(1, -1),
+          ),
+        ).toBeGreaterThan(disabledText.lastIndexOf("yep-visualize"));
         const userItems = (
           disabled.body.input as Array<{
             role?: string;

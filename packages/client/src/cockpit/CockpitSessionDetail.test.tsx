@@ -25,6 +25,7 @@ const detailMocks = vi.hoisted(() => ({
   data: null as CockpitSessionDetailData | null,
   sourceKey: "local",
   transport: {
+    capabilities: { sameOriginUrls: true },
     fetch: vi.fn(async () => ({ session: {}, ownership: { owner: "none" } })),
     status: {
       getSnapshot: () => ({ state: "ready", channels: [] }),
@@ -50,6 +51,7 @@ vi.mock("./useCockpitSessionDetail", () => ({
 
 vi.mock("../hooks/useVersion", () => ({
   useVersion: () => ({ version: null }),
+  useRetainedVersionInfo: () => null,
 }));
 
 vi.mock("../hooks/useProviders", () => ({

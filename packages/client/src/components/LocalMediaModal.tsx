@@ -1698,7 +1698,7 @@ export function useLocalMediaInlinePreviews(
   rootRef: RefObject<HTMLElement | null>,
   refreshKey?: unknown,
   mediaSource?: LocalMediaSource,
-  options: { suppressAutomaticImages?: boolean } = {},
+  options: { imagesExpanded?: boolean } = {},
 ) {
   const { inlineMediaExpandedByDefault } = useInlineMedia();
   const transport = useCurrentSourceRuntime().transport;
@@ -1757,8 +1757,8 @@ export function useLocalMediaInlinePreviews(
         if (toggle.dataset.userToggled === "true") continue;
         const mediaType = getInlineMediaType(toggle);
         const defaultExpanded =
-          options.suppressAutomaticImages && mediaType === "image"
-            ? false
+          mediaType === "image"
+            ? (options.imagesExpanded ?? inlineMediaExpandedByDefault)
             : inlineMediaExpandedByDefault;
         if (toggle.dataset.defaultExpanded === String(defaultExpanded)) {
           continue;
@@ -1883,16 +1883,16 @@ export function useLocalMediaInlinePreviews(
     return () => {
       disposed = true;
       observer.disconnect();
-      for (const url of objectUrls) {
-        URL.revokeObjectURL(url);
-      }
+      for (const url of objectUrls) URL.revokeObjectURL(url);
+      for (const el of root.querySelectorAll("[data-inline-mounted]"))
+        el.removeAttribute("data-inline-mounted");
     };
   }, [
     inlineMediaExpandedByDefault,
     rootRef,
     refreshKey,
     mediaSource,
-    options.suppressAutomaticImages,
+    options.imagesExpanded,
     transport,
     fileScope,
   ]);

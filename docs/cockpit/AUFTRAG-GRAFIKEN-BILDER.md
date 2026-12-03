@@ -5,7 +5,16 @@ Cockpits anzeigen. Vorschaubilder fuer eigene Anhaenge sind ausdruecklich
 nicht gewuenscht. Grundsatz: immer die einfachste Loesung, kein
 Overengineering.
 
-## Stand
+## Ergebnis (03.12.2026)
+
+Umgesetzt wie beschlossen: neuer Hinweistext mit Bild-Satz und
+Supersession-Satz, Cockpit-Bilder ueber `useLocalMediaInlinePreviews`
+(`imagesExpanded`) und `useLocalResourceClick`. Sol-Review: haengende
+Vorschau nach Loader-Neustart behoben (Test), Codex-Opt-out-Test geschaerft;
+doppelter Abruf beim Tippen (wie klassische Ansicht) und Audio/Video im
+selben Modal bewusst belassen.
+
+## Stand vor dem Umbau
 
 - Inline-Grafiken (`yep-visualize`-Links, Commit `8aefaeb80`) funktionieren im
   PocketClot-Cockpit (Browser-Check 03.12.2026). Sie haengen an der

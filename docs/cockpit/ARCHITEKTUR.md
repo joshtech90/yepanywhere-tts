@@ -364,6 +364,17 @@ User-Prompts verwenden dieselbe lokale Aktion und kopieren den bereits
 projizierten Prompttext, ohne eine Prompt-History zu fuehren oder den
 Composer-Draft zu veraendern.
 
+Bilder im Antworttext (03.12.2026): Lokale Bildlinks einer Antwort, etwa
+`![Login](</absoluter/pfad/login.png>)`, erscheinen im Cockpit sofort
+aufgeklappt auf Chatbreite; Tippen oeffnet das vorhandene Bild-Modal.
+`CockpitMarkdown` nutzt dafuer `useLocalMediaInlinePreviews` mit
+`imagesExpanded` und fuer Klicks auf Bild und Bildlink `useLocalResourceClick`
+der klassischen Ansicht, ohne eigenen Loader. Andere Links behalten ihr
+Cockpit-Verhalten. Eigene Anhaenge bekommen bewusst keine Vorschau. Den
+Agenten sagt das derselbe Hinweis wie fuer Grafiken
+(`cockpitVisualizations`), der sie auch von sich aus kleine Grafiken bauen
+laesst ([Agent-Kontext](../../topics/agent-context-injection.md#cockpit-visualization-hint)).
+
 ### Werkzeugdarstellungs-Grenze aus Paket 6
 
 Tool Calls bleiben Teil derselben kanonischen `RenderItem`-Folge wie Text und

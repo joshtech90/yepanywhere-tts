@@ -327,7 +327,7 @@ export const TextBlock = memo(function TextBlock({
   } = useLocalResourceClick();
   const turnImageGallery = useTurnImageGalleryNavigation();
   useLocalMediaInlinePreviews(copySourceRef, undefined, undefined, {
-    suppressAutomaticImages: turnImageGallery?.available === true,
+    imagesExpanded: turnImageGallery?.available === true ? false : undefined,
   });
   const diagramViewer = useCodeFenceRenderers(copySourceRef);
   const handleContentClick = useCallback(

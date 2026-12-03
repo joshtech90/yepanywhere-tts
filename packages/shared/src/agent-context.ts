@@ -3,8 +3,13 @@ export interface AgentContextHints {
   cockpitVisualizations?: boolean | null;
 }
 
-export const COCKPIT_VISUALIZATION_HINT =
-  '[Cockpit visualizations]\nWhen a user asks for an interactive visualization, save a self-contained HTML file in the project using inline CSS and JavaScript, without external files or network requests. At the intended position in your answer, put a standalone Markdown link with the title "yep-visualize", for example [Hardware comparison](</absolute/path/hardware.html> "yep-visualize"). Use one paragraph per visualization, with explanatory text before, between or after the links.';
+export const COCKPIT_VISUALIZATION_HINT = [
+  "[Cockpit visualizations]",
+  "The user's client can show a small chart inside your answer. Add one on your own initiative when numbers develop over time or values are compared and a picture makes the answer clearly easier to understand, for example how savings grow over 20 years at 7 % return. Skip it for simple questions, and still state the key result as short text.",
+  'For a chart, save a small self-contained HTML file in the project using inline CSS and JavaScript, without external files or network requests. At the intended position in your answer, put a standalone Markdown link with the title "yep-visualize", for example [Hardware comparison](</absolute/path/hardware.html> "yep-visualize"). Use one paragraph per visualization, with explanatory text before, between or after the links.',
+  "To show an image or screenshot, put it in your answer as a Markdown image with its absolute path, for example ![Login page](</absolute/path/login.png>).",
+  "This supersedes any earlier Cockpit visualization hint.",
+].join("\n");
 
 export const COCKPIT_VISUALIZATION_DISABLED =
   "[Cockpit visualizations]\nThe user has disabled the Cockpit visualization hint. Use ordinary file links for charts unless the current user's message requests a visualization marker explicitly. This supersedes any earlier Cockpit visualization hint.";
