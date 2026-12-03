@@ -1,10 +1,14 @@
-import { memo, useMemo } from "react";
+import { memo, useMemo, useRef } from "react";
 import {
   buildProjectFileViewerHref,
   parseLocalResourceHref,
 } from "@yep-anywhere/shared";
 import { InnerHtml } from "../components/ui/InnerHtml";
 import { SessionMetadataProvider } from "../contexts/SessionMetadataContext";
+import {
+  codeFenceRootClass,
+  useCodeFenceRenderers,
+} from "../hooks/useCodeFenceRenderers";
 import { CockpitVisualization } from "./CockpitVisualization";
 import styles from "./CockpitVisualization.module.css";
 
@@ -120,37 +124,46 @@ export const CockpitMarkdown = memo(function CockpitMarkdown({
       parts.push({ kind: "html", html: fragment.innerHTML });
     return parts;
   }, [html, basePath, projectId, sessionId, visualizationsEnabled]);
+  // Code blocks get the same copy control, language label and Mermaid
+  // rendering as the classic transcript (Joscha 03.12.2026). The root stays
+  // one element across both shapes, since the hook binds to it once.
+  const rootRef = useRef<HTMLDivElement>(null);
+  const diagramViewer = useCodeFenceRenderers(rootRef);
   const only = parts[0];
-  if (parts.length === 1 && only?.kind === "html") {
-    return <InnerHtml className={className} trustedHtml={only.html} />;
-  }
   return (
-    <SessionMetadataProvider
-      projectId={projectId ?? ""}
-      projectPath={null}
-      sessionId={sessionId ?? ""}
-    >
-      <div className={styles.markdownParts}>
-        {parts.map((part, index) =>
-          part.kind === "html" ? (
-            <InnerHtml
-              key={index}
-              className={className}
-              trustedHtml={part.html}
-            />
-          ) : (
-            <CockpitVisualization
-              key={`${index}:${part.path}`}
-              path={part.path}
-              href={part.href}
-              title={part.title}
-              fallbackHtml={part.html}
-              markdownClassName={className}
-              onToggle={onVisualizationToggle}
-            />
-          ),
-        )}
-      </div>
-    </SessionMetadataProvider>
+    <div className={codeFenceRootClass} ref={rootRef}>
+      {parts.length === 1 && only?.kind === "html" ? (
+        <InnerHtml className={className} trustedHtml={only.html} />
+      ) : (
+        <SessionMetadataProvider
+          projectId={projectId ?? ""}
+          projectPath={null}
+          sessionId={sessionId ?? ""}
+        >
+          <div className={styles.markdownParts}>
+            {parts.map((part, index) =>
+              part.kind === "html" ? (
+                <InnerHtml
+                  key={index}
+                  className={className}
+                  trustedHtml={part.html}
+                />
+              ) : (
+                <CockpitVisualization
+                  key={`${index}:${part.path}`}
+                  path={part.path}
+                  href={part.href}
+                  title={part.title}
+                  fallbackHtml={part.html}
+                  markdownClassName={className}
+                  onToggle={onVisualizationToggle}
+                />
+              ),
+            )}
+          </div>
+        </SessionMetadataProvider>
+      )}
+      {diagramViewer}
+    </div>
   );
 });

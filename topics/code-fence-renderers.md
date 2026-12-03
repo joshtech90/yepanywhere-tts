@@ -104,6 +104,10 @@ Keep padding and the gap before source compact; the button's touch target,
 not extra whitespace, determines the mobile header height. Touch targets
 remain at least 44×44 CSS pixels.
 
+Cockpit's completed assistant Markdown uses the same enhancement, so its code
+blocks carry this copy control, the language label and registered renderers
+such as Mermaid, as the classic transcript does.
+
 It is a real `<button>` inside the `<pre>`, which the label deliberately is
 not, so it is built to leave every copy path untouched: icon-only (no text in
 the block's `textContent` or a plain selection), marked
