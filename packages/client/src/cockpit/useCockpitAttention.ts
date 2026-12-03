@@ -119,6 +119,12 @@ export function useCockpitAttention({
     const isCurrentProcess = () =>
       currentProcessIdRef.current === processId &&
       currentTransportRef.current === transport;
+    const markProcessStopped = () => {
+      if (!isCurrentProcess()) return;
+      setPendingInputRequest(null);
+      setStatus({ owner: "none" });
+      setProcessState("idle");
+    };
 
     try {
       const interrupted = await transport.fetch<{
@@ -134,27 +140,18 @@ export function useCockpitAttention({
           method: "POST",
         });
       }
-      if (isCurrentProcess()) {
-        setStatus({ owner: "none" });
-        setProcessState("idle");
-      }
+      markProcessStopped();
       return { kind: "accepted" };
     } catch (interruptError) {
       try {
         await transport.fetch(`/processes/${processId}/abort`, {
           method: "POST",
         });
-        if (isCurrentProcess()) {
-          setStatus({ owner: "none" });
-          setProcessState("idle");
-        }
+        markProcessStopped();
         return { kind: "accepted" };
       } catch (abortError) {
         if (errorStatus(abortError) === 404) {
-          if (isCurrentProcess()) {
-            setStatus({ owner: "none" });
-            setProcessState("idle");
-          }
+          markProcessStopped();
           return { kind: "stale" };
         }
         return {
@@ -163,7 +160,14 @@ export function useCockpitAttention({
         };
       }
     }
-  }, [processId, processState, runtime.transport, setProcessState, setStatus]);
+  }, [
+    processId,
+    processState,
+    runtime.transport,
+    setPendingInputRequest,
+    setProcessState,
+    setStatus,
+  ]);
 
   return {
     interruptible,

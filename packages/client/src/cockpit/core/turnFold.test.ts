@@ -6,7 +6,7 @@ import type {
   CockpitTranscriptEntry,
   CockpitUserEntry,
 } from "./sessionDetail";
-import { foldCockpitTurns as projectTurns } from "./turnFold";
+import { COCKPIT_LIVE_KEY, foldCockpitTurns as projectTurns } from "./turnFold";
 
 function foldCockpitTurns(...args: Parameters<typeof projectTurns>) {
   return projectTurns(...args).visibleEntries;
@@ -24,21 +24,32 @@ function createToolEntry(
   key: string,
   toolName = "Bash",
   id = `tool-call-${key}`,
+  status: CockpitToolEntry["tool"]["status"] = "complete",
 ): CockpitToolEntry {
   return {
     kind: "tool",
     key,
-    tool: {} as CockpitToolEntry["tool"],
+    tool: {
+      displayName: toolName,
+      files: [],
+      kind: "generic",
+      rawInput: "",
+      rawResult: "",
+      recognized: true,
+      shell: null,
+      status,
+      summary: "Tool summary",
+    },
     sourceItems: [
       {
         type: "tool_call",
         id,
         toolName,
         toolInput: {},
-        status: "complete",
+        status,
         sourceMessages: [],
       },
-    ] as unknown as CockpitToolEntry["sourceItems"],
+    ],
   };
 }
 
@@ -203,93 +214,180 @@ describe("foldCockpitTurns", () => {
     expect(result[4]).toBe(finalAnswer);
   });
 
-  it("leaves only the latest turn untouched when latestTurnOpen is true while earlier turns fold", () => {
+  it("reuses a historical fold while the live block previews the last three steps and newest interim message", () => {
     const prompt1 = createUserEntry("user-1");
     const tool1 = createToolEntry("tool-1");
     const answer1 = createAssistantEntry("asst-1", { text: "Answer 1" });
 
-    const prompt2 = createUserEntry("user-2");
-    const tool2 = createToolEntry("tool-2");
-    const answer2 = createAssistantEntry("asst-2", { text: "Answer 2" });
-
-    const entries: CockpitTranscriptEntry[] = [
-      prompt1,
-      tool1,
-      answer1,
-      prompt2,
-      tool2,
+    const prompt2 = {
+      ...createUserEntry("user-2"),
+      timestamp: "2026-12-03T11:00:00Z",
+    };
+    const tools = ["first", "second", "third", "fourth"].map((key) =>
+      createToolEntry(key),
+    );
+    const firstNote = createAssistantEntry("note-old");
+    const note = createAssistantEntry("note-recent");
+    const thinking = createAssistantEntry("thinking", {
+      hasText: false,
+      thinking: "Plan",
+    });
+    const answer2 = createAssistantEntry("asst-2", {
+      text: "Answer 2",
+      isStreaming: true,
+    });
+    const history = [prompt1, tool1, answer1];
+    const liveBody = [
+      firstNote,
+      tools[0]!,
+      tools[1]!,
+      note,
+      tools[2]!,
+      tools[3]!,
+      thinking,
       answer2,
     ];
-
-    const result = foldCockpitTurns(entries, {
-      expandedFoldKeys: new Set(),
+    const entries = [...history, prompt2, ...liveBody];
+    const options = {
+      expandedFoldKeys: new Set<string>(),
       latestTurnOpen: true,
-    });
+    };
 
-    expect(result).toEqual([
-      prompt1,
-      {
-        kind: "fold",
-        key: "text-asst-1\0fold",
-        expanded: false,
-        steps: 1,
-        notes: 0,
-      },
-      answer1,
-      prompt2,
-      tool2,
-      answer2,
-    ]);
+    const [oldPrompt, fold, oldAnswer, livePrompt, live, final] =
+      foldCockpitTurns(entries, options);
+    expect(oldPrompt).toBe(prompt1);
+    expect(oldAnswer).toBe(answer1);
+    expect(livePrompt).toBe(prompt2);
+    expect(live).toMatchObject({
+      kind: "live",
+      expanded: false,
+      steps: 4,
+      recentSteps: tools.slice(-3),
+      note,
+      startedAt: prompt2.timestamp,
+    });
+    expect(final).toBe(answer2);
+    expect(fold).toBe(
+      foldCockpitTurns(history, { ...options, latestTurnOpen: false })[1],
+    );
+    const expanded = foldCockpitTurns(entries, {
+      ...options,
+      expandedFoldKeys: new Set([`user-2${COCKPIT_LIVE_KEY}`]),
+    });
+    expect(expanded[4]).toMatchObject({ kind: "live", expanded: true });
+    expect(expanded.slice(5)).toEqual(liveBody);
+
+    const furtherTool = createToolEntry("after-streamed-answer");
+    const after = foldCockpitTurns([...entries, furtherTool], options);
+    expect(after[1]).toBe(fold);
+    expect(after[4]).toMatchObject({
+      key: COCKPIT_LIVE_KEY,
+      note: answer2,
+      steps: 5,
+    });
+    expect(after).not.toContain(answer2);
   });
 
-  describe("turns ending on a non-final answer are not folded", () => {
-    it("does not fold a turn ending on a tool call", () => {
-      const prompt = createUserEntry("user-1");
-      const tool1 = createToolEntry("tool-1");
-      const tool2 = createToolEntry("tool-2");
-      const entries: CockpitTranscriptEntry[] = [prompt, tool1, tool2];
-
-      const result = foldCockpitTurns(entries, {
-        expandedFoldKeys: new Set(),
+  it.each([
+    ["unfinished", undefined],
+    ["aborted", true as const],
+  ] as const)(
+    "folds %s work and retains the most recent text and tool in order",
+    (warning, turnAborted) => {
+      const prompt = createUserEntry("prompt");
+      const note = createAssistantEntry("older-note");
+      const step = createToolEntry("older-step");
+      const finalNote = createAssistantEntry("last-note");
+      const finalStep = { ...createToolEntry("last-step"), turnAborted };
+      const notice = createBoundaryEntry("notice");
+      const entries = [prompt, note, step, finalNote, finalStep, notice];
+      const options = {
+        expandedFoldKeys: new Set<string>(),
         latestTurnOpen: false,
+      };
+      const collapsed = foldCockpitTurns(entries, options);
+      expect(collapsed).toEqual([
+        prompt,
+        {
+          kind: "fold",
+          key: "last-step\0fold",
+          expanded: false,
+          steps: 2,
+          notes: 2,
+          warning,
+        },
+        finalNote,
+        finalStep,
+        notice,
+      ]);
+      const expanded = foldCockpitTurns(entries, {
+        ...options,
+        expandedFoldKeys: new Set(["last-step\0fold"]),
       });
+      expect(expanded.slice(2)).toEqual(entries.slice(1));
+    },
+  );
 
-      expect(result).toEqual([prompt, tool1, tool2]);
-    });
-
-    it("does not fold a turn ending on a streaming answer", () => {
-      const prompt = createUserEntry("user-1");
-      const tool = createToolEntry("tool-1");
-      const streamingAnswer = createAssistantEntry("asst-stream", {
-        text: "Generating...",
-        isStreaming: true,
-      });
-      const entries: CockpitTranscriptEntry[] = [prompt, tool, streamingAnswer];
-
-      const result = foldCockpitTurns(entries, {
-        expandedFoldKeys: new Set(),
-        latestTurnOpen: false,
-      });
-
-      expect(result).toEqual([prompt, tool, streamingAnswer]);
-    });
-
-    it("does not fold a turn ending on an abortedMidStream answer", () => {
-      const prompt = createUserEntry("user-1");
-      const tool = createToolEntry("tool-1");
-      const abortedAnswer = createAssistantEntry("asst-aborted", {
-        text: "Partial text...",
-        abortedMidStream: true,
-      });
-      const entries: CockpitTranscriptEntry[] = [prompt, tool, abortedAnswer];
-
-      const result = foldCockpitTurns(entries, {
-        expandedFoldKeys: new Set(),
-        latestTurnOpen: false,
-      });
-
-      expect(result).toEqual([prompt, tool, abortedAnswer]);
-    });
+  it("keeps an idle approval visible without marking parallel work as waiting", () => {
+    const prompt = createUserEntry("prompt");
+    const earlier = createToolEntry(
+      "earlier",
+      "Bash",
+      "earlier-call",
+      "complete",
+    );
+    const waiting = createToolEntry("waiting", "Bash", "call-id", "incomplete");
+    const parallel = createToolEntry(
+      "parallel",
+      "Task",
+      "parallel-id",
+      "pending",
+    );
+    const olderPrompt = createUserEntry("older-prompt");
+    const oldCall = createToolEntry(
+      "old-call",
+      "Bash",
+      "old-call-id",
+      "incomplete",
+    );
+    const oldAnswer = createAssistantEntry("old-answer");
+    const history = [olderPrompt, oldCall, oldAnswer];
+    const entries = [...history, prompt, earlier, waiting, parallel];
+    const options = {
+      expandedFoldKeys: new Set<string>(),
+      inputRequest: {
+        id: "separate-request-uuid",
+        sessionId: "session",
+        type: "tool-approval" as const,
+        prompt: "Allow Bash?",
+        toolName: "Bash",
+        toolInput: {},
+        timestamp: "2026-12-03T11:00:00Z",
+      },
+    };
+    const idle = projectTurns(entries, { ...options, latestTurnOpen: false });
+    expect(idle.visibleEntries).toEqual([
+      olderPrompt,
+      expect.objectContaining({ kind: "fold", steps: 1 }),
+      oldAnswer,
+      prompt,
+      expect.objectContaining({ kind: "fold", steps: 2 }),
+      waiting,
+    ]);
+    expect(idle.visibleEntries[4]).not.toHaveProperty("warning");
+    expect([...idle.waitingTools]).toEqual([waiting]);
+    const live = projectTurns(entries, { ...options, latestTurnOpen: true });
+    expect(live.visibleEntries).toEqual([
+      olderPrompt,
+      expect.objectContaining({ kind: "fold", steps: 1 }),
+      oldAnswer,
+      prompt,
+      expect.objectContaining({
+        kind: "live",
+        recentSteps: [earlier, parallel],
+      }),
+      waiting,
+    ]);
   });
 
   it("keeps boundary entries and AskUserQuestion/ExitPlanMode tools visible and does not count them", () => {
@@ -514,7 +612,7 @@ describe("foldCockpitTurns", () => {
     ]);
   });
 
-  it("does not fold an aborted turn even when it ends on finished text", () => {
+  it("shows an abort warning even when the last text looks complete", () => {
     const prompt = createUserEntry("user-1");
     const tool = createToolEntry("tool-1");
     const progress = {
@@ -527,7 +625,12 @@ describe("foldCockpitTurns", () => {
       latestTurnOpen: false,
     });
 
-    expect(result).toEqual([prompt, tool, progress]);
+    expect(result).toEqual([
+      prompt,
+      expect.objectContaining({ kind: "fold", warning: "aborted" }),
+      tool,
+      progress,
+    ]);
   });
 
   it("keeps unchanged fold rows identical across projections", () => {
@@ -546,7 +649,7 @@ describe("foldCockpitTurns", () => {
     );
   });
 
-  it("keeps every turn since the latest prompt open while the agent works", () => {
+  it("keeps a prior finished answer visible when background work wakes the agent", () => {
     const prompt = createUserEntry("user-1");
     const firstTool = createToolEntry("tool-1");
     const note = createAssistantEntry("asst-1", {
@@ -560,7 +663,64 @@ describe("foldCockpitTurns", () => {
         expandedFoldKeys: new Set(),
         latestTurnOpen: true,
       }),
-    ).toEqual(entries);
+    ).toEqual([
+      prompt,
+      expect.objectContaining({ kind: "fold", steps: 1 }),
+      note,
+      expect.objectContaining({ kind: "live", recentSteps: [wakeTool] }),
+    ]);
+  });
+
+  it("keeps the live disclosure open when a prepend supplies the prompt and grows the first assistant group", () => {
+    const started = createAssistantEntry("partial-assistant");
+    const tool = createToolEntry("tool");
+    const options = {
+      expandedFoldKeys: new Set<string>(),
+      latestTurnOpen: true,
+    };
+    const [partial] = foldCockpitTurns([started, tool], options);
+    if (partial?.kind !== "live") throw new Error("Missing live block");
+    const prompt = createUserEntry("prompt-from-older-page");
+    const merged = {
+      ...started,
+      key: "assistant-from-older-page",
+      thinking: [{ id: "thinking", text: "Plan", status: "complete" as const }],
+    };
+    const [shownPrompt, full, shownMessage, shownTool] = foldCockpitTurns(
+      [prompt, merged, tool],
+      { ...options, expandedFoldKeys: new Set([partial.disclosureKey]) },
+    );
+    expect(full).toMatchObject({
+      kind: "live",
+      key: partial.key,
+      expanded: true,
+    });
+    expect(shownPrompt).toBe(prompt);
+    expect(shownMessage).toBe(merged);
+    expect(shownTool).toBe(tool);
+  });
+
+  it("starts a new live round compact even while the preceding one was open", () => {
+    const first = createUserEntry("first-prompt");
+    const second = createUserEntry("second-prompt");
+    const options = {
+      expandedFoldKeys: new Set([`first-prompt${COCKPIT_LIVE_KEY}`]),
+      latestTurnOpen: true,
+    };
+    const entries = [
+      first,
+      createToolEntry("first-tool"),
+      createAssistantEntry("answer"),
+    ];
+    expect(foldCockpitTurns(entries, options)[1]).toMatchObject({
+      kind: "live",
+      expanded: true,
+    });
+    const withNext = foldCockpitTurns(
+      [...entries, second, createToolEntry("next-tool")],
+      options,
+    );
+    expect(withNext.at(-1)).toMatchObject({ kind: "live", expanded: false });
   });
 
   it("keeps the fold open when an older page merges items into the answer", () => {
@@ -616,54 +776,42 @@ describe("foldCockpitTurns", () => {
     ]);
   });
 
-  it("keeps a failed last step in view when the user wrote during the work", () => {
+  it("folds failed, stopped and unfinished steps after steering with an interrupt marker", () => {
     const prompt = createUserEntry("user-1");
-    const failed = {
-      ...createToolEntry("tool-1"),
-      tool: { status: "error" } as CockpitToolEntry["tool"],
-    };
-    const next = createUserEntry("user-2", "What went wrong?");
-
-    const result = foldCockpitTurns([prompt, failed, next], {
-      expandedFoldKeys: new Set(),
+    const failed = createToolEntry("failed", "Bash", "failed", "error");
+    const stopped = createToolEntry("stopped", "Bash", "stopped", "aborted");
+    const unfinished = createToolEntry(
+      "unfinished",
+      "Bash",
+      "unfinished",
+      "incomplete",
+    );
+    const marker = createUserEntry(
+      "marker",
+      "[Request interrupted by user for tool use]",
+    );
+    const next = createUserEntry("user-2", "Use the smaller fixture.");
+    const entries = [prompt, failed, stopped, unfinished, marker];
+    const options = {
+      expandedFoldKeys: new Set<string>(),
       latestTurnOpen: false,
-    });
-
-    expect(result).toEqual([prompt, failed, next]);
-  });
-
-  it("keeps failed and stopped steps in view when the user wrote during the work", () => {
-    const prompt = createUserEntry("user-1");
-    const failed = {
-      ...createToolEntry("tool-1"),
-      tool: { status: "error" } as CockpitToolEntry["tool"],
     };
-    const fine = {
-      ...createToolEntry("tool-2"),
-      tool: { status: "complete" } as CockpitToolEntry["tool"],
-    };
-    const stopped = {
-      ...createToolEntry("tool-3"),
-      tool: { status: "aborted" } as CockpitToolEntry["tool"],
-    };
-    const next = createUserEntry("user-2", "[Request interrupted by user]");
 
-    const result = foldCockpitTurns([prompt, failed, fine, stopped, next], {
-      expandedFoldKeys: new Set(),
-      latestTurnOpen: false,
-    });
-
-    expect(result).toEqual([
+    expect(foldCockpitTurns(entries, options)).toEqual([
+      prompt,
+      expect.objectContaining({ kind: "fold", warning: "aborted" }),
+      unfinished,
+    ]);
+    expect(foldCockpitTurns([...entries, next], options)).toEqual([
       prompt,
       {
         kind: "fold",
-        key: "tool-3\0fold",
+        key: "unfinished\0fold",
         expanded: false,
-        steps: 1,
+        steps: 3,
         notes: 0,
+        failed: 3,
       },
-      failed,
-      stopped,
       next,
     ]);
   });

@@ -270,40 +270,45 @@ steht. Beim expliziten Nachladen aelterer Seiten bleibt die sichtbare Position
 durch einen Hoehenausgleich erhalten; Reconnect zeigt den Status, behaelt aber
 bereits geladene Zeilen sichtbar.
 
-Abgeschlossene Durchgaenge zeigt das Cockpit als Gespraech: den Prompt, eine
-leise Faltzeile und die Endantwort ohne ihr Thinking (Joscha 09.10.2026). Die
-Faltzeile zaehlt die verborgenen Werkzeugaufrufe und Zwischennachrichten; ein
-Klick oeffnet alle Zeilen an ihrer urspruenglichen Stelle und pausiert das
-Folgen, damit die Zeile stehen bleibt. Der laufende Durchgang bleibt
-vollstaendig. Endet er, waehrend der Leser in seinen Schritten hochgescrollt
-ist, bleibt er offen, bis der Leser wieder am Ende steht oder der naechste
-Durchgang beginnt. Nicht gefaltet werden Durchgaenge ohne fertige Endantwort
-(Ende auf einem Werkzeugaufruf, per `turn_aborted` abgebrochen, unterbrochen,
-noch schreibend). Eine `task_notification` einer Hintergrundaufgabe beginnt
-nur dann einen eigenen Durchgang, wenn direkt davor eine fertige Antwort stand;
-dieser faltet getrennt, und die Antwort davor bleibt sichtbar. Mitten in der
-Arbeit ist sie nur ein weiterer Schritt. Text, den der Provider in der Rolle
-des Nutzers einschiebt (`isMeta`, etwa die Anleitung eines geladenen Skills),
-ist kein Prompt und erscheint nicht; kommt er nach einer fertigen Antwort
-(ein geplanter Weckruf), beginnt er wie eine Hintergrundmeldung einen eigenen
-Durchgang. Status- und Kompaktierungsgrenzen dazwischen zaehlen dafuer nicht.
-Schreibt der Nutzer, waehrend der Agent noch arbeitet, hat der Abschnitt davor
-keine Endantwort; seine Schritte falten dann ohne Antwortkarte, aber
-fehlgeschlagene, gestoppte und unfertige Schritte bleiben sichtbar. Beide Marker haben keine eigene Zeile, sie
-markieren den benachbarten Eintrag (`turnStart`, `turnAborted`). Sichtbar
-bleiben Status- und Kompaktierungsgrenzen sowie `AskUserQuestion` und
-`ExitPlanMode`, weil Frage und Plan Joschas eigene Entscheidungen tragen. Die
-Faltung ist eine reine Projektion (`core/turnFold.ts`) ueber die kanonischen
-Eintraege; Vorlesen, Kurzbefehle und Suche sehen weiter alle Eintraege. Der
-Aufklappzustand gilt nur fuer die geoeffnete Sitzung. Eine Faltzeile traegt
-die ID des letzten Textsegments ihrer Endantwort, damit sie offen bleibt, wenn
-eine aeltere Seite den Prompt ihres Durchgangs nachliefert oder fruehere
-Elemente in die Antwortgruppe einfuegt. Waehrend der Agent arbeitet, bleibt
-alles seit dem letzten Prompt offen, auch ein Durchgang, den eine
-Hintergrundmeldung mittendrin begonnen hat. Beim Nachladen aelterer Seiten ist der
-erste echte sichtbare Eintrag der Anker. Eine aeltere Seite gilt als
-angekommen, wenn vor ihm mehr kanonische Eintraege stehen als beim Start der
-Anfrage; Falten aendert nur sichtbare Zeilen, Live-Zeilen landen dahinter.
+Abgeschlossene Durchgänge zeigt das Cockpit als Gespräch mit Prompt,
+Faltzeile und fertiger Antwort ohne Thinking. Die Faltzeile zählt Schritte und
+Zwischennachrichten. Ein Klick zeigt alle Einträge an ihrer ursprünglichen
+Stelle und pausiert das Folgen, damit der Leser seine Position behält. Bei
+einem Abbruch oder Ende ohne fertige Antwort trägt die Faltzeile eine Warnung.
+Der letzte Schritt und die letzte Textnachricht bleiben in Originalreihenfolge
+sichtbar. Schreibt der Nutzer während der Arbeit erneut, faltet das Cockpit den
+vorherigen Abschnitt vollständig und zählt fehlgeschlagene, gestoppte und
+unvollständige Schritte in der Faltzeile mit.
+
+Bei laufender Arbeit steht unter dem Prompt ein kompakter Block. Er zeigt
+Zustand, Schrittzahl, Dauer in Minuten und bis zu drei einzeilige
+Werkzeugvorschauen mit Status. Die neueste Textnachricht, der noch ein Werkzeug
+folgte, erscheint im Block auf höchstens zwei Zeilen. Der danach geschriebene
+Antworttext erscheint als normale Nachricht. Thinking und der vollständige
+Arbeitsweg erscheinen beim Aufklappen. Endet die Arbeit beim Hochscrollen,
+bleibt der Block samt seinem Aufklappzustand erhalten, bis der Leser wieder ans
+Ende springt oder scrollt. Beim Folgen übernimmt die normale Faltzeile.
+
+Statusgrenzen, Kompaktierungsgrenzen, `AskUserQuestion`, `ExitPlanMode` und auf
+Eingabe wartende Schritte bleiben sichtbar. Freigaben und Rückfragen sind
+weiter im Eingabebereich bedienbar, auch wenn der Prozess als ruhend gemeldet
+wird. Eine `task_notification` einer Hintergrundaufgabe beginnt einen eigenen
+Durchgang, wenn davor bereits eine fertige Antwort stand. Das gilt auch für
+Text, den der Provider in der Nutzerrolle einschiebt (`isMeta`, etwa die
+Anleitung eines geladenen Skills). Solcher Text erscheint nicht als Prompt.
+Statusgrenzen und Kompaktierungsgrenzen zählen für diese Abgrenzung nicht.
+Die Providergrenzen markieren benachbarte Einträge (`turnStart`,
+`turnAborted`).
+
+Faltung ist eine reine Projektion (`core/turnFold.ts`) über die kanonischen
+Einträge. Vorlesen, Kurzbefehle und Suche sehen alle Einträge. Der
+Aufklappzustand gilt nur für die geöffnete Sitzung und bleibt beim Nachladen
+einer älteren Seite erhalten. Eine abgeschlossene Faltzeile verwendet bei einer
+Antwort die ID ihres letzten Textsegments. Beim Nachladen ist der erste
+sichtbare kanonische Eintrag der Anker. Besteht die sichtbare Arbeit nur aus dem
+Live-Block, steht dessen ursprünglicher Eintrag für ihn. Eine ältere Seite gilt
+als angekommen, sobald vor dem Anker mehr kanonische Einträge stehen als beim
+Start der Anfrage.
 
 Vorlesen ruft direkt den bestehenden appweiten Controller in `readAloud.ts`
 auf. Dessen Token stellt weiterhin genau eine Wiedergabe fuer alte und neue UI

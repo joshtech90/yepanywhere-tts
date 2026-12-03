@@ -41,6 +41,7 @@ import contentStyles from "./CockpitSessionContent.module.css";
 import styles from "./CockpitSessionDetail.module.css";
 import entryStyles from "./CockpitTranscriptEntry.module.css";
 import { CockpitToolCall } from "./CockpitToolCall";
+import { CockpitLiveBlock, cockpitStepCount } from "./CockpitLiveBlock";
 import { CockpitWorkingStatus } from "./CockpitWorkingStatus";
 import { createCockpitNavigation } from "./core/navigation";
 import { countEntriesBeforeCockpitScrollAnchor } from "./core/scrollAnchor";
@@ -56,7 +57,9 @@ import { cockpitContextUsage } from "./core/contextUsage";
 import { cockpitLedToneForState } from "./core/statusLed";
 import { selectCockpitTranscriptSnapshot } from "./core/transcriptScheduling";
 import {
+  COCKPIT_LIVE_KEY,
   foldCockpitTurns,
+  isCockpitFoldControl,
   type CockpitDisplayEntry,
   type CockpitFoldEntry,
 } from "./core/turnFold";
@@ -245,20 +248,24 @@ function OutgoingEntry({
 
 function foldLabel(entry: CockpitFoldEntry, t: TranslationFn) {
   const parts: string[] = [];
-  if (entry.steps > 0) {
+  if (entry.warning) {
     parts.push(
-      entry.steps === 1
-        ? t("cockpitFoldStepsOne")
-        : t("cockpitFoldSteps", { count: entry.steps }),
+      t(
+        entry.warning === "aborted"
+          ? "cockpitFoldAborted"
+          : "cockpitFoldUnfinished",
+      ),
     );
   }
-  if (entry.notes > 0) {
+  if (entry.steps > 0) parts.push(cockpitStepCount(entry.steps, t));
+  if (entry.notes > 0 && !entry.warning) {
     parts.push(
       entry.notes === 1
         ? t("cockpitFoldNotesOne")
         : t("cockpitFoldNotes", { count: entry.notes }),
     );
   }
+  if (entry.failed) parts.push(t("cockpitFoldFailed", { count: entry.failed }));
   if (parts.length === 0) parts.push(t("cockpitFoldThinking"));
   return parts.join(" · ");
 }
@@ -276,22 +283,33 @@ function FoldRow({
   onToggle: (key: string) => void;
 }) {
   const { t } = useI18n();
+  const label = foldLabel(entry, t);
+  const warning = entry.warning && <span aria-hidden="true">⚠</span>;
   return (
     <div
       className={styles.foldRow}
       data-cockpit-entry-key={entry.key}
       data-entry-kind="fold"
     >
-      <ButtonBase
-        aria-expanded={entry.expanded}
-        className={styles.foldToggle}
-        onClick={() => onToggle(entry.key)}
-        title={entry.expanded ? t("cockpitFoldHide") : t("cockpitFoldShow")}
-        type="button"
-      >
-        <PcIcon name="chevron-down" />
-        <span>{foldLabel(entry, t)}</span>
-      </ButtonBase>
+      {entry.canExpand === false ? (
+        <span className={styles.foldNotice} data-warning={entry.warning}>
+          {warning}
+          {label}
+        </span>
+      ) : (
+        <ButtonBase
+          aria-expanded={entry.expanded}
+          className={styles.foldToggle}
+          data-warning={entry.warning}
+          onClick={() => onToggle(entry.key)}
+          title={entry.expanded ? t("cockpitFoldHide") : t("cockpitFoldShow")}
+          type="button"
+        >
+          <PcIcon name="chevron-down" />
+          {warning}
+          <span>{label}</span>
+        </ButtonBase>
+      )}
     </div>
   );
 }
@@ -301,6 +319,7 @@ const TranscriptEntry = memo(function TranscriptEntry({
   locale,
   onToggleFold,
   sessionWorking,
+  waiting,
   showAssistantIdentity,
   provider,
   sessionModel,
@@ -314,6 +333,7 @@ const TranscriptEntry = memo(function TranscriptEntry({
   locale: string;
   onToggleFold: (key: string) => void;
   sessionWorking: boolean;
+  waiting: boolean;
   showAssistantIdentity: boolean;
   provider?: string;
   sessionModel?: string;
@@ -326,6 +346,16 @@ const TranscriptEntry = memo(function TranscriptEntry({
   const { t } = useI18n();
   if (entry.kind === "fold") {
     return <FoldRow entry={entry} onToggle={onToggleFold} />;
+  }
+  if (entry.kind === "live") {
+    return (
+      <CockpitLiveBlock
+        entry={entry}
+        onToggle={onToggleFold}
+        working={sessionWorking}
+        waiting={waiting}
+      />
+    );
   }
   const time = entryTime(entry.timestamp, locale);
   if (entry.kind === "boundary") {
@@ -393,6 +423,7 @@ const TranscriptEntry = memo(function TranscriptEntry({
       <CockpitToolCall
         entry={entry}
         sessionWorking={sessionWorking}
+        waiting={waiting}
         time={time}
       />
     );
@@ -500,10 +531,6 @@ export function CockpitSessionDetail({
     sessionId,
   ]);
   const deferredEntries = useDeferredValue(detail.entries);
-  const transcriptEntries = selectCockpitTranscriptSnapshot(
-    detail.entries,
-    deferredEntries,
-  );
   const interactionKey = JSON.stringify([
     runtime.sourceKey,
     projectId,
@@ -515,6 +542,7 @@ export function CockpitSessionDetail({
   const prependRef = useRef<{
     /** First real visible row; its position is restored after the prepend. */
     anchorKey: string;
+    anchorRowKey: string;
     /**
      * Canonical entries before the anchor when the request started. Only a
      * prepend raises it: live rows land after it, and folding changes visible
@@ -534,7 +562,7 @@ export function CockpitSessionDetail({
   );
   const [latestTurnHeldOpen, setLatestTurnHeldOpen] = useState(false);
 
-  const hasEntries = transcriptEntries.length > 0;
+  const hasEntries = detail.entries.length > 0;
   const state = deriveCockpitSessionState({
     transport:
       shellKind === "empty" && detail.loading && !hasEntries
@@ -551,6 +579,11 @@ export function CockpitSessionDetail({
     state === "active" ||
     state === "external" ||
     detail.processState !== "idle";
+  // Completion uses the same transcript snapshot as the idle state, so an
+  // older deferred tail cannot briefly be classified as unfinished.
+  const transcriptEntries = sessionWorking
+    ? selectCockpitTranscriptSnapshot(detail.entries, deferredEntries)
+    : detail.entries;
   const autoReadAloud = useCockpitAutoReadAloud({
     aborted: detail.latestTurnAborted,
     actualSessionId,
@@ -587,13 +620,25 @@ export function CockpitSessionDetail({
     if (following || sessionWorking) setLatestTurnHeldOpen(false);
   }, [following, sessionWorking]);
 
-  const { visibleEntries, firstAnswers } = useMemo(
+  const inputRequest = detail.attention.request;
+  const waitingForInput =
+    detail.processState === "waiting-input" || inputRequest !== null;
+  const { visibleEntries, firstAnswers, waitingTools, liveTools } = useMemo(
     () =>
       foldCockpitTurns(transcriptEntries, {
         expandedFoldKeys,
         latestTurnOpen: sessionWorking || holdFinishedTurn,
+        inputRequest,
+        waitingForInput,
       }),
-    [expandedFoldKeys, holdFinishedTurn, sessionWorking, transcriptEntries],
+    [
+      expandedFoldKeys,
+      holdFinishedTurn,
+      inputRequest,
+      sessionWorking,
+      transcriptEntries,
+      waitingForInput,
+    ],
   );
 
   const holdTranscriptPosition = useCallback(() => {
@@ -610,7 +655,14 @@ export function CockpitSessionDetail({
       holdTranscriptPosition();
       setExpandedFoldKeys((previous) => {
         const next = new Set(previous);
-        if (!next.delete(key)) next.add(key);
+        if (!next.delete(key)) {
+          if (key.endsWith(COCKPIT_LIVE_KEY)) {
+            for (const savedKey of next) {
+              if (savedKey.endsWith(COCKPIT_LIVE_KEY)) next.delete(savedKey);
+            }
+          }
+          next.add(key);
+        }
         return next;
       });
       if (typeof requestAnimationFrame !== "function") return;
@@ -640,7 +692,16 @@ export function CockpitSessionDetail({
         entry={entry}
         locale={locale}
         onToggleFold={toggleFold}
-        sessionWorking={sessionWorking}
+        sessionWorking={
+          sessionWorking &&
+          (entry.kind === "live" ||
+            (entry.kind === "tool" && liveTools.has(entry)))
+        }
+        waiting={
+          entry.kind === "live"
+            ? waitingForInput
+            : entry.kind === "tool" && waitingTools.has(entry)
+        }
         showAssistantIdentity={firstAnswers.has(entry.key)}
         provider={provider}
         sessionModel={sessionModel}
@@ -655,6 +716,9 @@ export function CockpitSessionDetail({
       locale,
       sessionWorking,
       firstAnswers,
+      liveTools,
+      waitingTools,
+      waitingForInput,
       provider,
       sessionModel,
       toggleFold,
@@ -702,7 +766,7 @@ export function CockpitSessionDetail({
         } else if (entriesBeforeAnchor > prepend.anchorIndex) {
           const anchorElement = findTranscriptEntryElement(
             container,
-            prepend.anchorKey,
+            prepend.anchorRowKey,
           );
           const anchorTop = anchorElement?.getBoundingClientRect().top;
           container.scrollTop +=
@@ -723,7 +787,7 @@ export function CockpitSessionDetail({
           // charging the appended height to a later history prepend.
           const anchorElement = findTranscriptEntryElement(
             container,
-            prepend.anchorKey,
+            prepend.anchorRowKey,
           );
           prepend.anchorTop =
             anchorElement?.getBoundingClientRect().top ?? prepend.anchorTop;
@@ -807,16 +871,20 @@ export function CockpitSessionDetail({
     const container = scrollRef.current;
     // A fold row stands for its turn and can change with it, so the
     // position anchor is the first real row.
-    const anchorKey = visibleEntries.find(
-      (entry) => entry.kind !== "fold",
-    )?.key;
+    const anchorRow =
+      visibleEntries.find((entry) => !isCockpitFoldControl(entry)) ??
+      visibleEntries.find((entry) => entry.kind === "live");
+    const anchorKey =
+      anchorRow?.kind === "live" ? anchorRow.anchorKey : anchorRow?.key;
+    const anchorRowKey = anchorRow?.key;
     const anchorIndex = anchorKey
       ? countEntriesBeforeCockpitScrollAnchor(anchorKey, transcriptEntries)
       : null;
-    if (container && anchorKey && anchorIndex !== null) {
-      const anchorElement = findTranscriptEntryElement(container, anchorKey);
+    if (container && anchorKey && anchorRowKey && anchorIndex !== null) {
+      const anchorElement = findTranscriptEntryElement(container, anchorRowKey);
       prependRef.current = {
         anchorKey,
+        anchorRowKey,
         anchorIndex,
         anchorTop: anchorElement?.getBoundingClientRect().top ?? null,
         projectId,
@@ -824,7 +892,7 @@ export function CockpitSessionDetail({
         sourceKey: runtime.sourceKey,
         scrollHeight: container.scrollHeight,
       };
-      setPinnedEntryKey(anchorKey);
+      setPinnedEntryKey(anchorRowKey);
     }
     await detail.loadOlderMessages();
     const marker = prependRef.current;

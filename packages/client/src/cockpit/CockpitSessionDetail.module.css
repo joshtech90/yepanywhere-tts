@@ -374,6 +374,27 @@
   color: var(--cockpit-text);
 }
 
+.foldNotice {
+  display: inline-flex;
+  min-height: 1.9rem;
+  padding: 0 0.75rem;
+  align-items: center;
+  gap: 0.35rem;
+  border: 1px solid var(--cockpit-border);
+  border-radius: var(--radius-cockpit-pill);
+  font-size: var(--font-size-cockpit-md);
+}
+
+.foldToggle[data-warning],
+.foldNotice[data-warning] {
+  border-color: color-mix(
+    in srgb,
+    var(--cockpit-warning) 45%,
+    var(--cockpit-border)
+  );
+  color: var(--cockpit-warning);
+}
+
 .foldToggle:focus-visible {
   outline: 2px solid var(--cockpit-accent);
   outline-offset: 2px;

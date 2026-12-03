@@ -367,6 +367,9 @@ describe("Cockpit session detail", () => {
       processState: "in-turn",
     });
     const view = renderDetail();
+    const live = screen.getByRole("button", { name: /Working · 0 steps/ });
+    expect(view.container.querySelector("details")).toBeNull();
+    fireEvent.click(live);
     const thinking = view.container.querySelector("details");
     if (!thinking) throw new Error("thinking missing");
     thinking.open = true;
@@ -1032,17 +1035,32 @@ describe("Cockpit session detail", () => {
       expect(screen.getByText("The release notes are complete.")).toBeTruthy();
     });
 
-    it("keeps the running turn complete", () => {
+    it("opens and recloses the running turn without hiding the final text", () => {
       detailMocks.data = detailData({
         entries: workedTurn,
         processState: "in-turn",
       });
-      renderDetail();
+      const view = renderDetail();
 
-      expect(screen.getByText("Looking at the notes first.")).toBeTruthy();
+      const block = screen.getByRole("button", { name: /Working · 1 step/ });
+      expect(block.getAttribute("aria-expanded")).toBe("false");
+      expect(screen.getByText(/Looking at the notes first/)).toBeTruthy();
+      expect(screen.getByText("The release notes are complete.")).toBeTruthy();
       expect(
-        screen.queryByRole("button", { name: "1 step · 1 interim message" }),
+        view.container.querySelector("details[data-tool-kind]"),
       ).toBeNull();
+
+      fireEvent.click(block);
+      expect(block.getAttribute("aria-expanded")).toBe("true");
+      expect(screen.getByText("Looking at the notes first.")).toBeTruthy();
+      fireEvent.click(block);
+      expect(block.getAttribute("aria-expanded")).toBe("false");
+      expect(
+        view.container.querySelector("details[data-tool-kind]"),
+      ).toBeNull();
+      expect(
+        screen.getByText("Looking at the notes first.", { selector: "q" }),
+      ).toBeTruthy();
     });
 
     it("folds a turn that ends while the reader follows the end", () => {
@@ -1051,12 +1069,82 @@ describe("Cockpit session detail", () => {
         processState: "in-turn",
       });
       const view = renderDetail();
-      expect(screen.getByText("Looking at the notes first.")).toBeTruthy();
+      expect(screen.getByText(/Looking at the notes first/)).toBeTruthy();
 
       detailMocks.data = detailData({ entries: workedTurn });
       view.rerender(detailTree());
 
-      expect(screen.queryByText("Looking at the notes first.")).toBeNull();
+      expect(screen.queryByText(/Looking at the notes first/)).toBeNull();
+    });
+
+    it("keeps an idle approval's tool and action visible below the fold", async () => {
+      const entries = createCockpitTranscriptEntries({
+        sourceKey: "local",
+        sessionId: "session-1",
+        renderItems: [
+          {
+            type: "user_prompt",
+            id: "prompt",
+            content: "Check two commands.",
+            sourceMessages: [],
+          },
+          {
+            type: "tool_call",
+            id: "first",
+            toolName: "Bash",
+            toolInput: { command: "pwd" },
+            status: "complete",
+            sourceMessages: [],
+          },
+          {
+            type: "tool_call",
+            id: "waiting",
+            toolName: "Bash",
+            toolInput: { command: "ls" },
+            status: "incomplete",
+            sourceMessages: [],
+          },
+          {
+            type: "tool_call",
+            id: "later",
+            toolName: "Read",
+            toolInput: { file_path: "/tmp/example" },
+            status: "complete",
+            sourceMessages: [],
+          },
+        ],
+      });
+      const data = detailData({ entries, processState: "idle" });
+      detailMocks.data = {
+        ...data,
+        attention: {
+          ...data.attention,
+          request: {
+            id: "approval-id",
+            sessionId: "session-1",
+            type: "tool-approval",
+            prompt: "Allow Bash?",
+            toolName: "Bash",
+            toolInput: { command: "ls" },
+            timestamp: "2026-09-25T01:00:00.000Z",
+          },
+        },
+      };
+      const view = renderDetail();
+      expect(screen.queryByText("pwd")).toBeNull();
+      const awaiting = view.container.querySelector(
+        "details[data-status='pending']",
+      );
+      expect(awaiting?.textContent).toContain("ls");
+      expect(awaiting?.textContent).toContain("Waiting for you");
+      const approve = screen.getByRole("button", { name: "Approve" });
+      expect(approve.hasAttribute("disabled")).toBe(false);
+      await act(async () => fireEvent.click(approve));
+      expect(data.attention.respond).toHaveBeenCalledWith(
+        "approval-id",
+        "approve",
+        undefined,
+      );
     });
 
     it("resumes following when closing a fold leaves the reader at the end", async () => {
@@ -1104,6 +1192,8 @@ describe("Cockpit session detail", () => {
       });
       transcript.scrollTop = 100;
       fireEvent.scroll(transcript);
+      const live = screen.getByRole("button", { name: /Working · 1 step/ });
+      fireEvent.click(live);
 
       const tool = view.container.querySelector<HTMLDetailsElement>(
         "details[data-status]",
@@ -1116,6 +1206,7 @@ describe("Cockpit session detail", () => {
       view.rerender(detailTree());
       expect(screen.getByText("Looking at the notes first.")).toBeTruthy();
       expect(view.container.querySelector("details[open]")).toBe(tool);
+      expect(screen.getByRole("button", { name: /Ended · 1 step/ })).toBe(live);
 
       transcript.scrollTop = 1600;
       fireEvent.scroll(transcript);

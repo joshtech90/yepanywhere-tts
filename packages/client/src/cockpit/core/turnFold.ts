@@ -1,36 +1,64 @@
+import { normalizedJsonEqual } from "../../lib/clientSummaryEquality";
+import type { InputRequest } from "../../types";
 import { canonicalizeToolName } from "../../lib/toolNames";
 import type {
   CockpitAssistantEntry,
+  CockpitToolEntry,
   CockpitTranscriptEntry,
+  CockpitUserEntry,
 } from "./sessionDetail";
 
-/**
- * One row standing in for the work of a finished turn: the tool calls,
- * thinking and interim messages before its final answer.
- */
+export type CockpitFoldWarning = "aborted" | "unfinished";
+
 export interface CockpitFoldEntry {
   kind: "fold";
   key: string;
   expanded: boolean;
-  /** Tool calls the fold hides. */
   steps: number;
-  /** Assistant messages with text before the final answer. */
   notes: number;
+  failed?: number;
+  warning?: CockpitFoldWarning;
+  canExpand?: false;
 }
 
-export type CockpitDisplayEntry = CockpitTranscriptEntry | CockpitFoldEntry;
+export const COCKPIT_LIVE_KEY = "\0live";
+
+export interface CockpitLiveEntry {
+  kind: "live";
+  key: string;
+  expanded: boolean;
+  steps: number;
+  recentSteps: readonly CockpitToolEntry[];
+  anchorKey: string;
+  disclosureKey: string;
+  note?: CockpitAssistantEntry;
+  startedAt?: string;
+}
+
+export type CockpitDisplayEntry =
+  | CockpitTranscriptEntry
+  | CockpitFoldEntry
+  | CockpitLiveEntry;
+
+export function isCockpitFoldControl(
+  entry: CockpitDisplayEntry,
+): entry is CockpitFoldEntry | CockpitLiveEntry {
+  return entry.kind === "fold" || entry.kind === "live";
+}
 
 export interface CockpitTurnFoldOptions {
-  /** Fold keys the reader opened in this view. */
   expandedFoldKeys: ReadonlySet<string>;
-  /** Leave the latest turn as it is, because it is still running. */
+  /** Compact the latest work into a live block, including while held open. */
   latestTurnOpen: boolean;
+  waitingForInput?: boolean;
+  inputRequest?: InputRequest | null;
 }
 
-/**
- * A question the agent put to the user and a plan the user approved are the
- * user's own decisions, so they stay in the conversation.
- */
+interface Turn {
+  prompt: CockpitUserEntry | null;
+  body: CockpitTranscriptEntry[];
+}
+
 const CONVERSATION_TOOLS = new Set(["AskUserQuestion", "ExitPlanMode"]);
 
 function staysVisible(entry: CockpitTranscriptEntry): boolean {
@@ -43,20 +71,20 @@ function staysVisible(entry: CockpitTranscriptEntry): boolean {
   );
 }
 
-function isFinalAnswer(
+function hasText(
   entry: CockpitTranscriptEntry | undefined,
 ): entry is CockpitAssistantEntry {
+  return entry?.kind === "assistant" && entry.text.length > 0;
+}
+
+function interruptedText(entry: CockpitTranscriptEntry): boolean {
   return (
-    entry?.kind === "assistant" &&
-    !entry.turnAborted &&
-    !entry.isStreaming &&
-    entry.text.length > 0 &&
-    !entry.text.some((segment) => segment.abortedMidStream)
+    entry.kind === "assistant" &&
+    entry.text.some((segment) => segment.abortedMidStream)
   );
 }
 
-// The final answer shows without its thinking. Caching the copy keeps its
-// identity while the source entry is unchanged, so its row is not re-rendered.
+// A compacted answer retains its original row identity across live updates.
 const answersWithoutThinking = new WeakMap<
   CockpitAssistantEntry,
   CockpitAssistantEntry
@@ -72,200 +100,413 @@ function withoutThinking(entry: CockpitAssistantEntry): CockpitAssistantEntry {
   return answer;
 }
 
-/**
- * Named after the answer's last text segment: an older page can bring the
- * turn's prompt or merge earlier items into the answer's group, but not
- * change its last segment, so an opened fold stays open while history loads.
- */
-export function foldKey(last: CockpitTranscriptEntry): string {
-  if (last.kind !== "assistant") return `${last.key}\0fold`;
-  const lastSegment = last.text[last.text.length - 1];
-  return `${lastSegment?.id ?? last.key}\0fold`;
+function foldKey(last: CockpitTranscriptEntry): string {
+  // Earlier pages can add items to the answer group without changing the last
+  // segment, which keeps the expanded fold open while history loads.
+  const textId = last.kind === "assistant" ? last.text.at(-1)?.id : undefined;
+  return `${textId ?? last.key}\0fold`;
 }
 
-// Unchanged fold rows keep their identity, keyed by the turn's last entry, so
-// a live update does not re-render every historical fold.
 const foldsByLastEntry = new WeakMap<
   CockpitTranscriptEntry,
   CockpitFoldEntry
 >();
 
-function foldRow(
+function finishedControl(
   last: CockpitTranscriptEntry,
-  expanded: boolean,
-  steps: number,
-  notes: number,
+  expandedFoldKeys: ReadonlySet<string>,
+  counts: Pick<
+    CockpitFoldEntry,
+    "steps" | "notes" | "failed" | "warning" | "canExpand"
+  >,
 ): CockpitFoldEntry {
+  const key = foldKey(last);
+  const expanded = counts.canExpand !== false && expandedFoldKeys.has(key);
   const previous = foldsByLastEntry.get(last);
   if (
     previous &&
     previous.expanded === expanded &&
-    previous.steps === steps &&
-    previous.notes === notes
+    previous.steps === counts.steps &&
+    previous.notes === counts.notes &&
+    previous.failed === counts.failed &&
+    previous.warning === counts.warning &&
+    previous.canExpand === counts.canExpand
   ) {
     return previous;
   }
-  const fold: CockpitFoldEntry = {
-    kind: "fold",
-    key: foldKey(last),
-    expanded,
-    steps,
-    notes,
-  };
+  const fold: CockpitFoldEntry = { kind: "fold", key, expanded, ...counts };
   foldsByLastEntry.set(last, fold);
   return fold;
 }
 
-function countHidden(entries: readonly CockpitTranscriptEntry[]) {
-  let steps = 0;
-  let notes = 0;
-  for (const entry of entries) {
-    if (staysVisible(entry)) continue;
-    if (entry.kind === "tool") steps += 1;
-    else if (entry.kind === "assistant" && entry.text.length > 0) notes += 1;
+function lastIndex<T>(items: readonly T[], matches: (item: T) => boolean) {
+  for (let index = items.length - 1; index >= 0; index -= 1) {
+    const item = items[index];
+    if (item !== undefined && matches(item)) return index;
   }
-  return { steps, notes };
+  return -1;
 }
 
-/** A step that failed, was stopped or never finished. */
-function isFailedStep(entry: CockpitTranscriptEntry): boolean {
-  return entry.kind === "tool" && entry.tool.status !== "complete";
+function isInterruptMarker(entry: CockpitTranscriptEntry): boolean {
+  return (
+    entry.kind === "user" &&
+    /^\[Request interrupted by user(?: for tool use)?\]$/.test(entry.text)
+  );
 }
 
-/**
- * The user wrote again while the agent was still working, so the turn has no
- * answer of its own; its steps fold without one. Failed, stopped and
- * unfinished steps stay in view, because they may be why the user wrote.
- */
-function foldInterjectedTurn(
-  head: CockpitTranscriptEntry[],
-  body: readonly CockpitTranscriptEntry[],
-  expandedFoldKeys: ReadonlySet<string>,
-): CockpitDisplayEntry[] {
-  const last = body[body.length - 1];
-  const keep = (entry: CockpitTranscriptEntry) =>
-    staysVisible(entry) || isFailedStep(entry);
-  if (
-    last?.kind !== "tool" ||
-    body.some((entry) => entry.turnAborted) ||
-    body.every(keep)
-  ) {
-    return [...head, ...body];
-  }
-  const { steps, notes } = countHidden(body.filter((entry) => !keep(entry)));
-  const fold = foldRow(last, expandedFoldKeys.has(foldKey(last)), steps, notes);
-  if (fold.expanded) return [...head, fold, ...body];
-  return [...head, fold, ...body.filter(keep)];
-}
-
-function foldTurn(
-  prompt: CockpitTranscriptEntry | null,
-  body: readonly CockpitTranscriptEntry[],
-  expandedFoldKeys: ReadonlySet<string>,
-  interjected: boolean,
-): CockpitDisplayEntry[] {
-  // A notice after the work, such as the compaction before the next prompt,
-  // stays visible anyway; it does not keep the turn from ending on its answer.
-  let workEnd = body.length;
-  while (workEnd > 0 && body[workEnd - 1]?.kind === "boundary") workEnd -= 1;
-  const notices = body.slice(workEnd);
-  if (notices.length > 0 && !notices.some((entry) => entry.turnAborted)) {
-    return [
-      ...foldTurn(
-        prompt,
-        body.slice(0, workEnd),
-        expandedFoldKeys,
-        interjected,
-      ),
-      ...notices,
-    ];
-  }
-  const head = prompt ? [prompt] : [];
-  const answer = body[body.length - 1];
-  if (!isFinalAnswer(answer) || body.some((entry) => entry.turnAborted)) {
-    if (interjected) return foldInterjectedTurn(head, body, expandedFoldKeys);
-    // Otherwise a turn that ended on a tool call, was aborted or interrupted,
-    // or is still writing has no final answer to stand for it; the reader
-    // needs to see what happened.
-    return [...head, ...body];
-  }
-
-  const { steps, notes } = countHidden(body.slice(0, -1));
-  const hidesSomething =
-    answer.thinking.length > 0 ||
-    body.slice(0, -1).some((entry) => !staysVisible(entry));
-  if (!hidesSomething) return [...head, ...body];
-
-  const fold = foldRow(
+function inspectTurnEnd(body: readonly CockpitTranscriptEntry[]) {
+  const workIndex = lastIndex(
+    body,
+    (entry) => entry.kind !== "boundary" && !isInterruptMarker(entry),
+  );
+  const last = body[workIndex];
+  const endedWithError = body
+    .slice(workIndex + 1)
+    .some((entry) => entry.kind === "boundary" && entry.subtype === "error");
+  const aborted = body.some((entry) => entry.turnAborted);
+  const marker = body.some(isInterruptMarker);
+  const cutOff = body.some(interruptedText);
+  const answer =
+    !aborted &&
+    !marker &&
+    !endedWithError &&
+    hasText(last) &&
+    !last.isStreaming &&
+    !interruptedText(last)
+      ? last
+      : undefined;
+  const stoppedOnTool =
+    last?.kind === "tool" &&
+    (last.tool.status === "aborted" || last.tool.shell?.interrupted);
+  return {
+    last,
     answer,
-    expandedFoldKeys.has(foldKey(answer)),
+    aborted,
+    cutOff,
+    stopped: aborted || marker || cutOff || stoppedOnTool,
+  };
+}
+
+function foldFinishedTurn(
+  turn: Turn,
+  expandedFoldKeys: ReadonlySet<string>,
+  waitingTools: ReadonlySet<CockpitToolEntry>,
+  followedByPrompt: boolean,
+): CockpitDisplayEntry[] {
+  const { prompt, body } = turn;
+  const head = prompt ? [prompt] : [];
+  const { last, answer, aborted, cutOff, stopped } = inspectTurnEnd(body);
+  if (!last) return [...head, ...body];
+
+  const interjected = !answer && followedByPrompt && (!aborted || cutOff);
+  const awaitingInput =
+    !answer &&
+    body.some((entry) => entry.kind === "tool" && waitingTools.has(entry));
+  const warning =
+    answer || interjected || awaitingInput
+      ? undefined
+      : stopped
+        ? "aborted"
+        : "unfinished";
+  const lastNote = warning ? body[lastIndex(body, hasText)] : undefined;
+  const lastTool = warning
+    ? body[lastIndex(body, (entry) => entry.kind === "tool")]
+    : undefined;
+  const collapsed: CockpitTranscriptEntry[] = [];
+  let steps = 0;
+  let failed = 0;
+  let notes = 0;
+  let hidesSomething = false;
+  for (const entry of body) {
+    if (
+      staysVisible(entry) ||
+      (entry.kind === "tool" && waitingTools.has(entry))
+    ) {
+      collapsed.push(entry);
+      continue;
+    }
+    if (entry === answer) {
+      const shown = withoutThinking(answer);
+      collapsed.push(shown);
+      hidesSomething ||= shown !== answer;
+      continue;
+    }
+    if (entry.kind === "tool") {
+      steps += 1;
+      if (entry.tool.status !== "complete") failed += 1;
+    } else if (hasText(entry)) {
+      notes += 1;
+    }
+    if (entry === lastTool || entry === lastNote) {
+      const shown = hasText(entry) ? withoutThinking(entry) : entry;
+      collapsed.push(shown);
+      hidesSomething ||= shown !== entry;
+    } else {
+      hidesSomething = true;
+    }
+  }
+
+  if (!warning && !hidesSomething) return [...head, ...body];
+  const fold = finishedControl(last, expandedFoldKeys, {
     steps,
     notes,
+    ...(interjected && failed > 0 ? { failed } : {}),
+    ...(warning ? { warning } : {}),
+    ...(!hidesSomething ? { canExpand: false as const } : {}),
+  });
+  return [...head, fold, ...(fold.expanded ? body : collapsed)];
+}
+
+const liveByOrigin = new WeakMap<CockpitTranscriptEntry, CockpitLiveEntry>();
+
+function liveControl(
+  origin: CockpitTranscriptEntry,
+  disclosureKey: string,
+  expanded: boolean,
+  preview: Pick<
+    CockpitLiveEntry,
+    "steps" | "recentSteps" | "note" | "startedAt"
+  >,
+): CockpitLiveEntry {
+  const key = COCKPIT_LIVE_KEY;
+  const previous = liveByOrigin.get(origin);
+  if (
+    previous &&
+    previous.expanded === expanded &&
+    previous.disclosureKey === disclosureKey &&
+    previous.steps === preview.steps &&
+    previous.startedAt === preview.startedAt &&
+    previous.note === preview.note &&
+    previous.recentSteps.length === preview.recentSteps.length &&
+    previous.recentSteps.every(
+      (step, index) => step === preview.recentSteps[index],
+    )
+  ) {
+    return previous;
+  }
+  const live: CockpitLiveEntry = {
+    kind: "live",
+    key,
+    anchorKey: origin.key,
+    disclosureKey,
+    expanded,
+    ...preview,
+  };
+  liveByOrigin.set(origin, live);
+  return live;
+}
+
+function liveSegmentKey(segmentId: string): string {
+  return `\0segment\0${segmentId}${COCKPIT_LIVE_KEY}`;
+}
+
+function liveDisclosureKey(entry: CockpitTranscriptEntry): string {
+  const segmentId =
+    entry.kind === "assistant"
+      ? (entry.text.at(-1)?.id ?? entry.thinking.at(-1)?.id)
+      : undefined;
+  return segmentId
+    ? liveSegmentKey(segmentId)
+    : `${entry.key}${COCKPIT_LIVE_KEY}`;
+}
+
+function matchesLiveDisclosure(entry: CockpitTranscriptEntry, key: string) {
+  return (
+    key === `${entry.key}${COCKPIT_LIVE_KEY}` ||
+    (entry.kind === "assistant" &&
+      (entry.text.some((segment) => liveSegmentKey(segment.id) === key) ||
+        entry.thinking.some((segment) => liveSegmentKey(segment.id) === key)))
   );
-  if (fold.expanded) return [...head, fold, ...body];
+}
+
+function compactLiveTurn(
+  { prompt, body }: Turn,
+  expandedFoldKeys: ReadonlySet<string>,
+  waitingTools: ReadonlySet<CockpitToolEntry>,
+): CockpitDisplayEntry[] {
+  const origin = prompt ?? body[0];
+  if (!origin) return [];
+  const lastToolIndex = lastIndex(body, (entry) => entry.kind === "tool");
+  const rows: CockpitDisplayEntry[] = prompt ? [prompt] : [];
+  const recentSteps: CockpitToolEntry[] = [];
+  let note: CockpitAssistantEntry | undefined;
+  let steps = 0;
+  let controlIndex = -1;
+  let firstCompactedIndex = -1;
+  for (const [index, entry] of body.entries()) {
+    if (
+      staysVisible(entry) ||
+      (entry.kind === "tool" && waitingTools.has(entry))
+    ) {
+      rows.push(entry);
+      continue;
+    }
+    const trailingText = index > lastToolIndex && hasText(entry);
+    if (trailingText && entry.thinking.length === 0) {
+      rows.push(entry);
+      continue;
+    }
+    if (controlIndex < 0) {
+      controlIndex = rows.length;
+      firstCompactedIndex = index;
+    }
+    if (entry.kind === "tool") {
+      steps += 1;
+      if (recentSteps.length === 3) recentSteps.shift();
+      recentSteps.push(entry);
+    } else if (trailingText) {
+      rows.push(withoutThinking(entry));
+    } else if (hasText(entry)) {
+      note = entry;
+    }
+  }
+
+  if (controlIndex < 0) return rows;
+  const savedKey = [...expandedFoldKeys].find((key) =>
+    key.endsWith(COCKPIT_LIVE_KEY),
+  );
+  const expanded =
+    savedKey !== undefined &&
+    (matchesLiveDisclosure(origin, savedKey) ||
+      body.some((entry) => matchesLiveDisclosure(entry, savedKey)));
+  const live = liveControl(
+    origin,
+    expanded ? savedKey : liveDisclosureKey(origin),
+    expanded,
+    {
+      steps,
+      recentSteps,
+      note,
+      startedAt:
+        origin.timestamp ?? body.find((entry) => entry.timestamp)?.timestamp,
+    },
+  );
+  if (!live.expanded) {
+    rows.splice(controlIndex, 0, live);
+    return rows;
+  }
   return [
-    ...head,
-    fold,
-    ...body.slice(0, -1).filter(staysVisible),
-    withoutThinking(answer),
+    ...(prompt ? [prompt] : []),
+    ...body.slice(0, firstCompactedIndex),
+    live,
+    ...body.slice(firstCompactedIndex),
   ];
 }
 
-/**
- * Reduces finished turns to the user's prompt and the agent's final answer.
- * A turn the agent began on its own, after a background task finished, folds
- * separately, so the answer before it stays visible.
- * Everything in between collapses into one fold row the reader can open; the
- * running turn stays complete. Pure projection: the canonical entries are not
- * changed, and an opened fold shows them in their original order.
- */
-export function foldCockpitTurns(
-  entries: readonly CockpitTranscriptEntry[],
-  { expandedFoldKeys, latestTurnOpen }: CockpitTurnFoldOptions,
-) {
-  const turns: Array<{
-    prompt: CockpitTranscriptEntry | null;
-    body: CockpitTranscriptEntry[];
-  }> = [];
-  let current: (typeof turns)[number] = { prompt: null, body: [] };
+function splitTurns(entries: readonly CockpitTranscriptEntry[]): Turn[] {
+  const turns: Turn[] = [];
+  let current: Turn = { prompt: null, body: [] };
   for (const entry of entries) {
-    if (entry.kind === "user" || entry.turnStart) {
+    if (
+      (entry.kind === "user" && !isInterruptMarker(entry)) ||
+      entry.turnStart
+    ) {
       if (current.prompt || current.body.length > 0) turns.push(current);
       current =
         entry.kind === "user"
           ? { prompt: entry, body: [] }
           : { prompt: null, body: [entry] };
-      continue;
+    } else {
+      current.body.push(entry);
     }
-    current.body.push(entry);
   }
   if (current.prompt || current.body.length > 0) turns.push(current);
+  return turns;
+}
 
-  // While the agent works, everything since the latest prompt stays open,
-  // including turns a background task started in the middle of it.
-  let firstOpenTurn = turns.length;
-  if (latestTurnOpen) {
-    firstOpenTurn = Math.max(0, turns.length - 1);
-    while (firstOpenTurn > 0 && !turns[firstOpenTurn]?.prompt) {
-      firstOpenTurn -= 1;
+function findWaitingTools(
+  entries: readonly CockpitTranscriptEntry[],
+  opts: CockpitTurnFoldOptions,
+): ReadonlySet<CockpitToolEntry> {
+  const request = opts.inputRequest;
+  if (!request && !opts.waitingForInput) return new Set<CockpitToolEntry>();
+  const unresolved: CockpitToolEntry[] = [];
+  let match: CockpitToolEntry | undefined;
+  let latestPrompt = true;
+  for (let index = entries.length - 1; index >= 0; index -= 1) {
+    const entry = entries[index];
+    if (entry?.kind === "user" && !isInterruptMarker(entry))
+      latestPrompt = false;
+    if (entry?.kind !== "tool") continue;
+    const item = entry.sourceItems?.[0];
+    if (request && item?.id === request.id) return new Set([entry]);
+    if (entry.tool.status !== "pending" && entry.tool.status !== "incomplete")
+      continue;
+    if (latestPrompt) unresolved.push(entry);
+    if (
+      !match &&
+      request?.toolName &&
+      item?.type === "tool_call" &&
+      canonicalizeToolName(item.toolName) ===
+        canonicalizeToolName(request.toolName) &&
+      (request.toolInput === undefined ||
+        normalizedJsonEqual(request.toolInput, item.toolInput))
+    ) {
+      match = entry;
     }
   }
+  // Approval can arrive before its tool_use, or without provider tool details.
+  // Keep the unresolved candidates visible until we can identify the call.
+  return new Set(match ? [match] : unresolved);
+}
+
+/** Projects the conversation without changing any canonical transcript row. */
+export function foldCockpitTurns(
+  entries: readonly CockpitTranscriptEntry[],
+  options: CockpitTurnFoldOptions,
+) {
+  const { expandedFoldKeys, latestTurnOpen } = options;
+  const turns = splitTurns(entries);
+  const waitingTools = findWaitingTools(entries, options);
+  const firstOpenTurn = latestTurnOpen
+    ? Math.max(
+        0,
+        lastIndex(turns, (turn) => turn.prompt !== null),
+      )
+    : turns.length;
+  // A background wake can start fresh work after an already finished answer.
+  const firstLiveTurn =
+    firstOpenTurn +
+    lastIndex(turns.slice(firstOpenTurn, -1), (turn) =>
+      Boolean(inspectTurnEnd(turn.body).answer),
+    ) +
+    1;
   const firstAnswers = new Set<string>();
-  const visibleEntries = turns.flatMap((turn, index) => {
-    const rows =
-      index >= firstOpenTurn
-        ? [...(turn.prompt ? [turn.prompt] : []), ...turn.body]
-        : foldTurn(
-            turn.prompt,
-            turn.body,
-            expandedFoldKeys,
-            Boolean(turns[index + 1]?.prompt),
-          );
+  const visibleEntries: CockpitDisplayEntry[] = [];
+  function appendRows(rows: CockpitDisplayEntry[]) {
     const firstAnswer = rows.find(
-      (row) => row.kind === "assistant" && row.text.length > 0,
+      (row) => row.kind === "assistant" && hasText(row),
     );
     if (firstAnswer) firstAnswers.add(firstAnswer.key);
-    return rows;
-  });
-  return { visibleEntries, firstAnswers };
+    for (const row of rows) visibleEntries.push(row);
+  }
+
+  for (let index = 0; index < firstLiveTurn; index += 1) {
+    const turn = turns[index];
+    if (!turn) continue;
+    appendRows(
+      foldFinishedTurn(
+        turn,
+        expandedFoldKeys,
+        waitingTools,
+        Boolean(turns[index + 1]?.prompt),
+      ),
+    );
+  }
+  const open = turns[firstLiveTurn];
+  const liveTools = new Set<CockpitToolEntry>();
+  if (open) {
+    const body = turns.slice(firstLiveTurn).flatMap((turn) => turn.body);
+    for (const entry of body) {
+      if (entry.kind === "tool") liveTools.add(entry);
+    }
+    appendRows(
+      compactLiveTurn(
+        { prompt: open.prompt, body },
+        expandedFoldKeys,
+        waitingTools,
+      ),
+    );
+  }
+  return { visibleEntries, firstAnswers, waitingTools, liveTools };
 }

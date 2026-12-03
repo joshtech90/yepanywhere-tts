@@ -45,6 +45,13 @@ const SHELL_TOOL_NAMES = new Set([
 ]);
 
 export type CockpitToolStatus = ToolCallItem["status"];
+export function cockpitToolStatus(
+  status: CockpitToolStatus,
+  working = true,
+): CockpitToolStatus {
+  return status === "pending" && !working ? "incomplete" : status;
+}
+
 export type CockpitToolKind = "shell" | "files" | "generic";
 export type CockpitDiffLineKind = "context" | "addition" | "deletion" | "hunk";
 

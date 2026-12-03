@@ -2,7 +2,11 @@ import { Button } from "../components/ui/Button";
 import { useState } from "react";
 import { useI18n, type TranslationFn } from "../i18n";
 import type { CockpitToolEntry } from "./core/sessionDetail";
-import type { CockpitDiffLine, CockpitToolStatus } from "./core/toolDisplay";
+import {
+  cockpitToolStatus,
+  type CockpitDiffLine,
+  type CockpitToolStatus,
+} from "./core/toolDisplay";
 import { CockpitToolCopyButton } from "./CockpitToolCopyButton";
 import { PcIcon } from "./pocketclot/PcIcon";
 import styles from "./CockpitToolCall.module.css";
@@ -12,6 +16,7 @@ export interface CockpitToolCallProps {
   /** False once the session stopped working; unset keeps the item status. */
   sessionWorking?: boolean;
   time: string | null;
+  waiting?: boolean;
 }
 
 function ToolIcon({ kind }: { kind: CockpitToolEntry["tool"]["kind"] }) {
@@ -24,7 +29,10 @@ function ToolIcon({ kind }: { kind: CockpitToolEntry["tool"]["kind"] }) {
   return <PcIcon name={name} />;
 }
 
-function statusLabel(status: CockpitToolStatus, t: TranslationFn) {
+export function cockpitToolStatusLabel(
+  status: CockpitToolStatus,
+  t: TranslationFn,
+) {
   switch (status) {
     case "pending":
       return t("cockpitToolStatusRunning");
@@ -271,14 +279,12 @@ export function CockpitToolCall({
   entry,
   sessionWorking,
   time,
+  waiting,
 }: CockpitToolCallProps) {
   const { t } = useI18n();
-  // A call without a result only runs while its session is working; once the
-  // session is idle the same call has ended without one.
-  const status =
-    entry.tool.status === "pending" && sessionWorking === false
-      ? "incomplete"
-      : entry.tool.status;
+  const status = waiting
+    ? "pending"
+    : cockpitToolStatus(entry.tool.status, sessionWorking);
   return (
     <details
       className={styles.card}
@@ -300,7 +306,9 @@ export function CockpitToolCall({
         </span>
         <span className={styles.status} data-status={status}>
           <i aria-hidden="true" />
-          {statusLabel(status, t)}
+          {waiting
+            ? t("cockpitSessionStateWaiting")
+            : cockpitToolStatusLabel(status, t)}
         </span>
         {time && <time dateTime={entry.timestamp}>{time}</time>}
         <span className={styles.chevron}>

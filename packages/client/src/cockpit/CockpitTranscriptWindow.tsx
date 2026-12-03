@@ -32,6 +32,66 @@ function hasOpenDisclosure(entry: HTMLElement): boolean {
   );
 }
 
+function TranscriptRow({
+  entryKey,
+  active,
+  spacerBefore,
+  registerRowStart,
+  registerRowEnd,
+  children,
+}: {
+  entryKey: string;
+  active: boolean;
+  spacerBefore: number;
+  registerRowStart: (key: string, element: HTMLSpanElement | null) => void;
+  registerRowEnd: (key: string, element: HTMLSpanElement | null) => void;
+  children: ReactNode;
+}) {
+  const start = useCallback(
+    (element: HTMLSpanElement | null) => registerRowStart(entryKey, element),
+    [entryKey, registerRowStart],
+  );
+  const end = useCallback(
+    (element: HTMLSpanElement | null) => registerRowEnd(entryKey, element),
+    [entryKey, registerRowEnd],
+  );
+  // Keep the content's slot stable when crossing the window threshold.
+  return (
+    <Fragment>
+      {spacerBefore > 0 && (
+        <div
+          aria-hidden="true"
+          data-cockpit-render-spacer="between"
+          style={{ height: spacerBefore }}
+        />
+      )}
+      {active && (
+        <span
+          ref={start}
+          aria-hidden="true"
+          data-cockpit-render-boundary="row-start"
+          style={TRANSCRIPT_RENDER_MARKER_STYLE}
+        />
+      )}
+      <div
+        className={styles.transcriptRow}
+        data-cockpit-entry-key={entryKey}
+        data-render-id={active ? entryKey : undefined}
+      >
+        {children}
+      </div>
+      {active && (
+        <span
+          ref={end}
+          aria-hidden="true"
+          data-cockpit-render-boundary="row-end"
+          style={TRANSCRIPT_RENDER_MARKER_STYLE}
+        />
+      )}
+    </Fragment>
+  );
+}
+
 export interface CockpitTranscriptWindowProps {
   /** Live tail below the last row, such as the working indicator. */
   afterRows?: ReactNode;
@@ -108,51 +168,18 @@ export function CockpitTranscriptWindow({
           style={{ height: renderWindow.beforeHeightPx }}
         />
       )}
-      {renderWindow.rows.map((entry) => {
-        const renderedEntry = renderEntry(entry);
-        // Keep the row's parent and sibling slots stable when appends or
-        // folding cross the window threshold. Remounting here closes native
-        // disclosures and discards the reader's selected tool file.
-        const spacerBefore = renderWindow.getRowSpacerBefore(entry.key);
-        return (
-          <Fragment key={entry.key}>
-            {spacerBefore > 0 && (
-              <div
-                aria-hidden="true"
-                data-cockpit-render-spacer="between"
-                style={{ height: spacerBefore }}
-              />
-            )}
-            {renderWindow.active && (
-              <span
-                ref={(element) => {
-                  renderWindow.registerRowStart(entry.key, element);
-                }}
-                aria-hidden="true"
-                data-cockpit-render-boundary="row-start"
-                style={TRANSCRIPT_RENDER_MARKER_STYLE}
-              />
-            )}
-            <div
-              className={styles.transcriptRow}
-              data-cockpit-entry-key={entry.key}
-              data-render-id={renderWindow.active ? entry.key : undefined}
-            >
-              {renderedEntry}
-            </div>
-            {renderWindow.active && (
-              <span
-                ref={(element) => {
-                  renderWindow.registerRowEnd(entry.key, element);
-                }}
-                aria-hidden="true"
-                data-cockpit-render-boundary="row-end"
-                style={TRANSCRIPT_RENDER_MARKER_STYLE}
-              />
-            )}
-          </Fragment>
-        );
-      })}
+      {renderWindow.rows.map((entry) => (
+        <TranscriptRow
+          key={entry.key}
+          entryKey={entry.key}
+          active={renderWindow.active}
+          spacerBefore={renderWindow.getRowSpacerBefore(entry.key)}
+          registerRowStart={renderWindow.registerRowStart}
+          registerRowEnd={renderWindow.registerRowEnd}
+        >
+          {renderEntry(entry)}
+        </TranscriptRow>
+      ))}
       {renderWindow.afterHeightPx > 0 && (
         <div
           aria-hidden="true"
