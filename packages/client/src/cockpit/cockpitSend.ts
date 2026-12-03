@@ -1,4 +1,8 @@
 import type { UploadedFile } from "@yep-anywhere/shared";
+import {
+  getShowThinkingSetting,
+  getThinkingSetting,
+} from "../hooks/useModelSettings";
 import type { SourceTransport } from "../lib/transport";
 import type { PermissionMode } from "../types";
 import type { CockpitComposerSessionPort } from "./useCockpitComposer";
@@ -61,7 +65,17 @@ export async function resumeCockpitSession({
       mode: port.permissionMode === "default" ? undefined : port.permissionMode,
       model: port.session?.model,
       provider: port.session?.provider,
-      // Omit thinking overrides so the server restores the session's launch settings.
+      // Omit thinking overrides so the server restores the session's launch
+      // settings. Claude sessions from before saved launch settings have none
+      // to restore (Codex recovers its own), so they keep the browser's
+      // choice as before rather than dropping to the provider default.
+      ...(!port.session?.effectiveLaunchSettings &&
+      port.session?.provider === "claude"
+        ? {
+            thinking: getThinkingSetting(),
+            showThinking: getShowThinkingSetting(),
+          }
+        : {}),
     }),
   });
   port.setStatus({

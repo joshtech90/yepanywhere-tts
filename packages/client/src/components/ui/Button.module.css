@@ -196,7 +196,14 @@
   color: var(--text-primary);
 }
 
-.outline:hover:not(:disabled, [aria-disabled="true"]) {
+/* A pressed outline keeps its selected fill: touch screens leave :hover on
+   the last tapped button, which would otherwise hide the selection. */
+.outline:hover:not(
+  :disabled,
+  [aria-disabled="true"],
+  [aria-pressed="true"],
+  [data-selected="true"]
+) {
   background: var(--bg-hover);
 }
 

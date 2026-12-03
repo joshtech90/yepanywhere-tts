@@ -92,7 +92,13 @@ function CockpitComposerSession(props: CockpitComposerProps) {
         return;
       }
       const input = composerInputRef.current;
-      if (!input) return;
+      if (!input) {
+        // The session was left while the direct send failed; keep the words.
+        composer.updateDetachedDraft(
+          (draft) => insertDictation(draft, text, null).value,
+        );
+        return;
+      }
       const next = dictatedDraft(text, sendDirectly);
       composer.setDraft(next.value, sendDirectly);
       lastSelectionRef.current = { start: next.caret, end: next.caret };

@@ -225,6 +225,11 @@ export function useCockpitComposer(
       readCockpitComposerDraft(key) || readCockpitComposerDraft(draftKey),
     );
     writeCockpitComposerDraft(key, text);
+    // The provisional id's draft now lives under the real id.
+    // Only once the copy is stored: a full storage quota fails silently.
+    if (key !== draftKey && readCockpitComposerDraft(key) === text) {
+      writeCockpitComposerDraft(draftKey, "");
+    }
     window.dispatchEvent(
       new CustomEvent(COCKPIT_DRAFT_DICTATED_EVENT, {
         detail: { key, text },
