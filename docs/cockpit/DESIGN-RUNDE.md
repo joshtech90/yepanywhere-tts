@@ -370,3 +370,58 @@ Umgesetzt (Arbeitszweig `work/cockpit-runde4`):
   vorher/nachher im Browser; Tipptest in „Neue Sitzung“ und Sitzung,
   Desktop und Handy, hell und dunkel: alle Zeichen, Fokus bleibt, maximal
   24 ms. Verschieben per Menue und per Ziehen im Browser bestaetigt.
+
+## Runde 5 (Joscha 03.12.2026)
+
+- In der Kopfzeile steht die Kontextfuellung als Textknopf mit 44 px
+  Mindesttrefferflaeche. Er oeffnet „Sitzung“ am Handy als Blatt von unten und
+  am Desktop als Popover. Der Name ist direkt bearbeitbar. Modell und
+  Denkstufe werden angezeigt, dazu Projektordner, Rechner und Kontext.
+  Die Umbenennung nutzt denselben Metadatenweg wie das Menue der Sitzungszeile.
+- „Suchen“ bleibt. Am Handy beginnen Lupe und Schrift in denselben Spalten
+  wie die Symbole und Texte von „Alle Sitzungen“ und „Projekte“. Am Desktop
+  verwenden Suche und Navigation dieselbe Zeilenschrift.
+- „Neue Sitzung“ und die offene Sitzung haben leere Nachrichtenfelder mit
+  einem zugaenglichen Namen. Auch die freie Flaeche des Sitzungs-Composers ist
+  ein Fokusziel fuer das Textfeld.
+- Favoriten, Stern, Anbieter und Denkstufe verwenden `--pc-selected-bg` und
+  `--pc-selected-fg`. Dieselbe Flaeche und Schrift kennzeichnen aktive
+  Navigationseintraege. In der dunklen und hellen Palette ist die Auswahl
+  auch ohne vollen Akzent erkennbar. Innenpolster und Abstand bleiben beim
+  Umbruch der Segmente erhalten.
+- Diktieren folgt PocketClaude mit gruenem Mikrofon und zwei Pulsringen.
+  Tippen beendet und setzt Text ein. Langes Druecken verwirft. Der Pfeil
+  beendet und sendet oder startet mit dem aktuellen Entwurf und dem
+  Transkript. Beim Transkribieren ist der Pfeil gesperrt. Der separate
+  Warteschlangenknopf verarbeitet den geschriebenen Entwurf wie bisher.
+  Der Test nimmt auch den Entwurf bei nebenlaeufiger Eingabe mit in den Blick
+  ([bekannter Lastbefund im klassischen Composer](../../gaps/browser-disposal-and-dictated-send-under-load.md)).
+
+Die Browserbilder liegen unter `.artifacts/ui-testing/2026-12-03-runde5/`
+in `vorher/` und `nachher/`. Verglichen wurden Handy hell und dunkel
+(375 × 812) sowie Desktop hell (1000 × 600) mit dem synthetischen
+Cockpit-Katalog. Sie zeigen Kopfzeile, Sitzungsinfo, Seitenleiste,
+„Neue Sitzung“ und beide Composer bei Aufnahme. Die Lupe und der Suchtext
+beginnen bei identischen x-Positionen wie Symbol und Text der Navigation.
+
+Die 458 Cockpit-Tests decken das Sitzungsblatt, Enter, Fokusverlust und Escape
+beim Umbenennen sowie Diktat, Verwerfen, direktes Lenken und direktes Starten
+ab. Der Browser hat das Speichern und Verwerfen am echten Metadaten-Endpunkt
+des isolierten Servers bestaetigt. Mit simuliertem Mikrofon und
+Transkriptionsantwort wurden Verwerfen, der gesperrte Pfeil und die
+direkte Uebergabe des kombinierten Texts am Browser geprueft.
+
+Beim Browser-Tipptest lagen 200 synthetische Sitzungen im Katalog. Je 57
+Zeichen in beiden Eingabefeldern und allen drei Ansichten blieben samt Fokus
+und DOM-Eingabefeld erhalten. Sitzungsupdates liefen gleichzeitig ueber den
+Testserver. Das Input-Ereignis folgte binnen 2,3 ms. Der zweite Browser-Frame
+verfehlte die 100-ms-Vorgabe in beiden Staenden (maximal 295 ms auf
+`c25ee8b98`, maximal 277 ms nachher). Die Einzeldaten stehen in
+`tipptest-vorher.json` und `tipptest-nachher.json`. Die Handyansichten
+wurden in Chromium emuliert.
+
+Der unabhaengige Lesereview hat Browserkompatibilitaet, Stille beim direkten
+Diktieren sowie Speichern und Fehleranzeige beim Umbenennen nachgeprueft.
+Das Panel nutzt die kanonische Sitzungs-ID und zeigt den bestaetigten Namen
+sofort an. Workspace-Tests, Lint, Typpruefung, Build, Format, i18n und
+die UI-Regelchecks waren gruen.

@@ -989,10 +989,10 @@ zugaenglicher Name und Tooltip erhalten.
   „Offline“ und Fehler.
 - **Sitzungskopf.** Am Handy schweben der 44-px-Menuekreis und eine Pille
   fuer Sitzungsinfo, Neue Sitzung und Mehr ueber dem Verlauf. Der Titel bleibt
-  einzeilig, mit dem Zustandspunkt davor. Am Desktop steht die Kontextzahl
-  links in der 52-px-Zeile, Neue Sitzung und Mehr rechts. Die Trennlinie
-  erscheint beim Scrollen. Der Projektname steht am Desktop ueber dem
-  Sitzungstitel. Automatisch erzeugte Titel beginnen mit dem eigenen
+  einzeilig und 16 px gross, mit dem Zustandspunkt davor. Am Desktop steht
+  die Kontextzahl links in der 52-px-Zeile, Neue Sitzung und Mehr rechts.
+  Die Trennlinie erscheint beim Scrollen. Der Projektname steht am Desktop
+  ueber dem Sitzungstitel. Automatisch erzeugte Titel beginnen mit dem eigenen
   Nachrichtentext und lassen den Anhangsblock aus. Eigene Titel bleiben
   erhalten. Das Drei-Punkte-Menue oeffnet rechtsbuendig unter dem
   Ausloeser. Die Eintraege richten Symbole und 14-px-Text buendig aus,
@@ -1006,7 +1006,7 @@ zugaenglicher Name und Tooltip erhalten.
   zum Verwerfen. Darunter stehen Modell, Denkstufe, Projektordner, Rechner
   und Kontext. Der Ordnerpfad bleibt vollstaendig kopierbar. Der Rechner
   kommt aus der aktiven Verbindung. `cockpitModelName` formatiert
-  Claude- und GPT-Kennungen auch in „Neue Sitzung“; unbekannte Kennungen
+  Claude- und GPT-Kennungen auch in „Neue Sitzung“. Unbekannte Kennungen
   bleiben erhalten.
 - **Arbeitsanzeige.** Aktive Sitzungen zeigen ueber dem Eingabefeld einen
   Zustand mit gruener Anzeige und dem erkennbaren Schritt des aktuellen
