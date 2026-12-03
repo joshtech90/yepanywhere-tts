@@ -1,6 +1,6 @@
 import type { ReactNode, RefObject } from "react";
 import { Link } from "react-router-dom";
-import { Button } from "../components/ui/Button";
+import { ButtonBase } from "../components/ui/Button";
 import { useI18n } from "../i18n";
 import { CockpitSearchPanel } from "./CockpitSearchPanel";
 import { PcIcon } from "./pocketclot/PcIcon";
@@ -54,19 +54,15 @@ export function CockpitNavigation({
     <nav aria-label={t("cockpitNavigationAria")} className={styles.nav}>
       {!mobile && newSessionLink(styles.item)}
       {!mobile && (
-        <Button
+        <ButtonBase
           aria-keyshortcuts="/"
           aria-pressed={searchOpen}
-          className={styles.action}
+          className={styles.item}
           onClick={onSearch}
           ref={searchRef}
-          size="large"
-          variant="ghost"
         >
           <PcIcon name="search" />
-          <span className={styles.actionLabel}>
-            {t("cockpitGlobalSearchNav")}
-          </span>
+          {t("cockpitGlobalSearchNav")}
           <span aria-hidden="true" className={styles.shortcut}>
             /
           </span>
@@ -74,7 +70,7 @@ export function CockpitNavigation({
           <span aria-hidden="true" className={styles.topSearch}>
             <PcIcon name="search" />
           </span>
-        </Button>
+        </ButtonBase>
       )}
       <Link
         aria-current={current(navigation.sessions)}

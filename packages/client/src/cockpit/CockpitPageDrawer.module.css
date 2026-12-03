@@ -31,7 +31,7 @@
   gap: 8px;
   border-radius: var(--radius-cockpit-inner);
   font-size: var(--font-size-cockpit-xl);
-  font-weight: 600;
+  font-weight: var(--cockpit-weight-strong);
 }
 
 .brandIcon {
@@ -60,16 +60,6 @@
   gap: 1px;
 }
 
-.action {
-  width: 100%;
-  justify-content: flex-start;
-}
-
-.actionLabel {
-  color: var(--pc-text);
-  font-size: var(--font-size-cockpit-md);
-}
-
 .item {
   width: 100%;
   min-height: var(--pc-control-h);
@@ -85,7 +75,8 @@
   color: var(--pc-text-soft);
 }
 
-.item[aria-current="page"] {
+.item[aria-current="page"],
+.item[aria-pressed="true"] {
   color: var(--pc-selected-fg);
   background: var(--pc-selected-bg);
 }
@@ -148,6 +139,7 @@
 .navigation[data-layout="drawer"] .brand {
   padding: 0;
   font-size: var(--font-size-cockpit-title);
+  font-weight: var(--cockpit-weight-bold);
 }
 
 .navigation[data-layout="drawer"] .nav {
@@ -180,7 +172,7 @@
   color: var(--pc-on-accent);
   background: var(--pc-accent);
   font-size: var(--font-size-cockpit-md);
-  font-weight: 600;
+  font-weight: var(--cockpit-weight-strong);
 }
 
 .newSession:hover {

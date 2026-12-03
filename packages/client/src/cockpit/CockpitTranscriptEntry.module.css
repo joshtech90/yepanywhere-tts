@@ -31,8 +31,10 @@ html[data-pc-theme="light"] .userBubble {
   gap: 6px;
   color: var(--pc-accent);
   font-size: var(--font-size-cockpit-xs);
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
+}
+
+.assistantIdentity strong {
+  font-weight: var(--cockpit-weight-strong);
 }
 
 .userAttachments {
@@ -134,7 +136,7 @@ html[data-pc-theme="light"] .userBubble {
   gap: 12px;
   color: var(--pc-text-muted);
   font-size: var(--font-size-cockpit-xs);
-  font-weight: 600;
+  font-weight: var(--cockpit-weight-strong);
   text-align: center;
 }
 

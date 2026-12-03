@@ -1,13 +1,22 @@
 import { Button } from "../components/ui/Button";
 import type { CockpitProjectFavorite } from "@yep-anywhere/shared";
-import { type MouseEvent, type ReactNode, useCallback, useState } from "react";
+import {
+  type DragEvent,
+  type MouseEvent,
+  type ReactNode,
+  useCallback,
+  useState,
+} from "react";
 import { api } from "../api/client";
 import { useServerSettings } from "../hooks/useServerSettings";
+import { hasCoarsePointer } from "../lib/deviceDetection";
 import { useI18n } from "../i18n";
+import { PcIcon } from "./pocketclot/PcIcon";
 import { CockpitSessionMenu } from "./CockpitSessionMenu";
 import type { CockpitSessionMenuAnchor } from "./CockpitSessionRow";
 import {
   folderKey,
+  moveFavorite,
   removeFavorite,
   renameFavorite,
 } from "./core/projectFavorites";
@@ -72,6 +81,24 @@ interface FavoriteChipProps {
     favorite: CockpitProjectFavorite,
     anchor: CockpitSessionMenuAnchor,
   ) => void;
+  drag: FavoriteDrag;
+}
+
+/** Desktop reordering by dragging one favourite onto another's place. */
+interface FavoriteDrag {
+  enabled: boolean;
+  start: (path: string) => void;
+  over: (path: string) => void;
+  drop: (path: string) => void;
+  end: () => void;
+}
+
+const FAVORITE_DRAG_TYPE = "application/x-yep-cockpit-favorite";
+
+function isFavoriteDrag(event: DragEvent<HTMLElement>) {
+  return Array.from(event.dataTransfer?.types ?? []).includes(
+    FAVORITE_DRAG_TYPE,
+  );
 }
 
 function FavoriteChip({
@@ -79,6 +106,7 @@ function FavoriteChip({
   selected,
   onChoose,
   onOpenMenu,
+  drag,
 }: FavoriteChipProps) {
   const longPress = useCockpitLongPress((point) => onOpenMenu(favorite, point));
   const handleContextMenu = (event: MouseEvent<HTMLButtonElement>) => {
@@ -112,6 +140,26 @@ function FavoriteChip({
       title={favorite.path}
       type="button"
       {...longPress}
+      {...(drag.enabled && {
+        draggable: true,
+        onDragStart: (event: DragEvent<HTMLButtonElement>) => {
+          event.dataTransfer.effectAllowed = "move";
+          event.dataTransfer.setData(FAVORITE_DRAG_TYPE, favorite.path);
+          drag.start(favorite.path);
+        },
+        onDragOver: (event: DragEvent<HTMLButtonElement>) => {
+          if (!isFavoriteDrag(event)) return;
+          event.preventDefault();
+          event.dataTransfer.dropEffect = "move";
+          drag.over(favorite.path);
+        },
+        onDrop: (event: DragEvent<HTMLButtonElement>) => {
+          if (!isFavoriteDrag(event)) return;
+          event.preventDefault();
+          drag.drop(favorite.path);
+        },
+        onDragEnd: drag.end,
+      })}
     >
       {favorite.label}
     </Button>
@@ -143,7 +191,19 @@ export function useCockpitProjectFavoriteMenu(
       setMenu({ favorite, anchor }),
     [],
   );
-  const { save, saving } = controller;
+  const { favorites, save, saving } = controller;
+  const index = menu
+    ? favorites.findIndex(
+        (favorite) =>
+          folderKey(favorite.path) === folderKey(menu.favorite.path),
+      )
+    : -1;
+  const moveTo = (neighbour: CockpitProjectFavorite | undefined) => () => {
+    if (!menu || !neighbour) return;
+    void save((current) =>
+      moveFavorite(current, menu.favorite.path, neighbour.path),
+    );
+  };
   const element = menu ? (
     <CockpitSessionMenu
       anchor={menu.anchor}
@@ -158,6 +218,26 @@ export function useCockpitProjectFavoriteMenu(
         archive: t("cockpitProjectFavoriteRemove"),
         archiveError: t("cockpitProjectFavoritesSaveError"),
       }}
+      actions={[
+        {
+          id: "earlier",
+          icon: <PcIcon name="arrow-back" />,
+          label: t("cockpitProjectFavoriteMoveEarlier"),
+          disabled: index <= 0,
+          onSelect: moveTo(favorites[index - 1]),
+        },
+        {
+          id: "later",
+          icon: (
+            <span className={styles.mirrored}>
+              <PcIcon name="arrow-back" />
+            </span>
+          ),
+          label: t("cockpitProjectFavoriteMoveLater"),
+          disabled: index < 0 || index >= favorites.length - 1,
+          onSelect: moveTo(favorites[index + 1]),
+        },
+      ]}
       key={menu.favorite.path}
       onArchive={() =>
         save((current) => removeFavorite(current, menu.favorite.path))
@@ -189,7 +269,9 @@ export interface CockpitProjectFavoritesProps {
 
 /**
  * One click on a favourite picks its folder; right click, the context-menu
- * key or a long press renames or removes it (Joscha 30.09.2026).
+ * key or a long press moves, renames or removes it (Joscha 30.09.2026,
+ * moving 03.12.2026). With a mouse a favourite can also be dragged onto
+ * another's place.
  */
 export function CockpitProjectFavorites({
   controller,
@@ -199,7 +281,28 @@ export function CockpitProjectFavorites({
 }: CockpitProjectFavoritesProps) {
   const { t } = useI18n();
   const currentKey = currentPath ? folderKey(currentPath) : null;
-  const { favorites, failed } = controller;
+  const { favorites, failed, save } = controller;
+  const [draggedPath, setDraggedPath] = useState<string | null>(null);
+  const [targetPath, setTargetPath] = useState<string | null>(null);
+  const endDrag = useCallback(() => {
+    setDraggedPath(null);
+    setTargetPath(null);
+  }, []);
+  const drag: FavoriteDrag = {
+    // A long press already opens the menu on touch screens; the menu moves
+    // favourites there, and dragging stays with mouse and trackpad.
+    enabled: favorites.length > 1 && !hasCoarsePointer(),
+    start: setDraggedPath,
+    over: setTargetPath,
+    drop: (path) => {
+      const moved = draggedPath;
+      endDrag();
+      if (moved && moved !== path) {
+        void save((current) => moveFavorite(current, moved, path));
+      }
+    },
+    end: endDrag,
+  };
 
   if (favorites.length === 0 && !failed) return null;
   return (
@@ -214,13 +317,26 @@ export function CockpitProjectFavorites({
             <path d="m12 3 2.6 5.3 5.9.9-4.3 4.1 1 5.8-5.2-2.8-5.2 2.8 1-5.8-4.3-4.1 5.9-.9L12 3Z" />
           </svg>
           {favorites.map((favorite) => (
-            <FavoriteChip
-              favorite={favorite}
+            // The slot shows where a dragged favourite lands.
+            <span
+              className={styles.slot}
+              data-dragging={draggedPath === favorite.path || undefined}
+              data-drop-target={
+                (draggedPath !== null &&
+                  targetPath === favorite.path &&
+                  draggedPath !== favorite.path) ||
+                undefined
+              }
               key={favorite.path}
-              onChoose={onChoose}
-              onOpenMenu={onOpenMenu}
-              selected={folderKey(favorite.path) === currentKey}
-            />
+            >
+              <FavoriteChip
+                drag={drag}
+                favorite={favorite}
+                onChoose={onChoose}
+                onOpenMenu={onOpenMenu}
+                selected={folderKey(favorite.path) === currentKey}
+              />
+            </span>
           ))}
         </div>
       )}

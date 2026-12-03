@@ -12,7 +12,7 @@
     var(--cockpit-surface-raised) 86%,
     transparent
   );
-  font-size: var(--font-size-lg);
+  font-size: var(--font-size-cockpit-md);
 }
 
 .copy {
@@ -54,7 +54,7 @@
     min-height: 0;
     padding: 0.4rem 0.4rem 0.4rem 0.75rem;
     gap: 0.5rem;
-    font-size: var(--font-size-base);
+    font-size: var(--font-size-cockpit-md);
   }
 
   .detail {

@@ -15,7 +15,7 @@
     transparent
   );
   backdrop-filter: blur(10px);
-  font-size: var(--font-size-xl);
+  font-size: var(--font-size-cockpit-chat);
   font-weight: var(--cockpit-weight-medium);
   pointer-events: none;
 }

@@ -118,7 +118,7 @@
   border-bottom: 1px solid var(--pc-border);
   color: var(--cockpit-danger);
   background: color-mix(in srgb, var(--cockpit-danger) 8%, transparent);
-  font-size: var(--font-size-base);
+  font-size: var(--font-size-cockpit-md);
   font-weight: var(--cockpit-weight-medium);
 }
 
@@ -181,7 +181,7 @@
 
 .emptyState p {
   margin: 0.65rem 0 0;
-  font-size: var(--font-size-lg);
+  font-size: var(--font-size-cockpit-md);
   line-height: 1.55;
 }
 
@@ -191,7 +191,7 @@
   margin: 8vh auto 0;
   gap: 0.75rem;
   color: var(--cockpit-muted);
-  font-size: var(--font-size-lg);
+  font-size: var(--font-size-cockpit-md);
   font-weight: var(--cockpit-weight-medium);
 }
 
@@ -362,7 +362,7 @@
   color: var(--cockpit-muted);
   background: transparent;
   font: inherit;
-  font-size: var(--font-size-base);
+  font-size: var(--font-size-cockpit-md);
   cursor: pointer;
   transition:
     color 140ms ease,

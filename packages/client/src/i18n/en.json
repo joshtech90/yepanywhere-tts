@@ -5065,6 +5065,8 @@
   "cockpitProjectFavoriteRenameInput": "Favorite name",
   "cockpitProjectFavoriteAdd": "Save folder as favorite",
   "cockpitProjectFavoriteRemove": "Remove from favorites",
+  "cockpitProjectFavoriteMoveEarlier": "Move earlier",
+  "cockpitProjectFavoriteMoveLater": "Move later",
   "cockpitNewSessionNoProvider": "No AI provider is installed.",
   "cockpitAppShareMissingFiles": "{count} shared file(s) could not be added. Attach them again.",
   "cockpitNewSessionMessageLabel": "First message",

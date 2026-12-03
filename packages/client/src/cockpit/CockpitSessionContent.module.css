@@ -114,7 +114,7 @@
   align-items: center;
   gap: 0.4rem;
   border-radius: var(--radius-cockpit-inner);
-  font-size: var(--font-size-base);
+  font-size: var(--font-size-cockpit-md);
   font-weight: var(--cockpit-weight-medium);
   cursor: pointer;
   list-style: none;
@@ -148,14 +148,14 @@
   padding: 0.1rem 0 0.1rem 0.85rem;
   border-left: 2px solid var(--cockpit-border);
   color: var(--cockpit-muted);
-  font-size: var(--font-size-lg);
+  font-size: var(--font-size-cockpit-md);
   line-height: 1.58;
 }
 
 .interrupted {
   margin: 0.85rem 0 0;
   color: var(--cockpit-warning);
-  font-size: var(--font-size-base);
+  font-size: var(--font-size-cockpit-md);
   font-weight: var(--cockpit-weight-medium);
 }
 

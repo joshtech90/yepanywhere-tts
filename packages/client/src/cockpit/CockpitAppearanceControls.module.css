@@ -12,11 +12,12 @@
   gap: 0.45rem;
 }
 
+/* Labelled like the fields of "Neue Sitzung". */
 .controlLabel {
   padding: 0;
   margin-bottom: 4px;
-  color: var(--pc-text);
-  font-size: var(--font-size-cockpit-md);
+  color: var(--cockpit-muted);
+  font-size: var(--font-size-cockpit-sm);
   font-weight: var(--cockpit-weight-strong);
 }
 

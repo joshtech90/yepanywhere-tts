@@ -14,13 +14,13 @@
   margin: 0;
   overflow-wrap: anywhere;
   color: var(--text-secondary);
-  font-size: var(--font-size-lg);
+  font-size: var(--font-size-cockpit-md);
   line-height: 1.35;
 }
 
 .error {
   color: var(--error-color);
-  font-size: var(--font-size-base);
+  font-size: var(--font-size-cockpit-md);
   line-height: 1.3;
 }
 

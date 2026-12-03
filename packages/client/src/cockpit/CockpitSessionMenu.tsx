@@ -1,6 +1,7 @@
 import { PcIcon } from "./pocketclot/PcIcon";
 import {
   type FormEvent,
+  type ReactNode,
   useEffect,
   useLayoutEffect,
   useRef,
@@ -32,6 +33,16 @@ export interface CockpitSessionMenuProps {
    * the menu label and rename field, and what the last action does.
    */
   copy?: CockpitItemMenuCopy;
+  /** Further actions of another kind of item, listed before renaming. */
+  actions?: CockpitItemMenuAction[];
+}
+
+export interface CockpitItemMenuAction {
+  id: string;
+  icon: ReactNode;
+  label: string;
+  disabled?: boolean;
+  onSelect: () => void;
 }
 
 export interface CockpitItemMenuCopy {
@@ -57,6 +68,7 @@ export function CockpitSessionMenu({
   confirmArchive = true,
   showPin = true,
   copy,
+  actions,
 }: CockpitSessionMenuProps) {
   const { t } = useI18n();
   const [view, setView] = useState<MenuView>("menu");
@@ -219,6 +231,16 @@ export function CockpitSessionMenu({
             {t(pinned ? "cockpitSessionMenuUnpin" : "cockpitSessionMenuPin")}
           </MenuItem>
         )}
+        {actions?.map((action) => (
+          <MenuItem
+            disabled={busy || action.disabled}
+            icon={action.icon}
+            key={action.id}
+            onSelect={action.onSelect}
+          >
+            {action.label}
+          </MenuItem>
+        ))}
         <MenuItem
           icon={<PcIcon name="edit" />}
           keepOpen

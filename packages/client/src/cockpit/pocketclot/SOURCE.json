@@ -1,9 +1,9 @@
 {
   "_comment": "GENERIERT aus PocketClot, nicht von Hand aendern: pnpm design:pocketclot",
-  "commit": "38e4b87f310afd905a81da2a338de3f075dcc662",
+  "commit": "865e80119434a6072cbd28d2d6acc921823d3d3b",
   "files": {
     "server/pocket_claude/webui/palettes.css": "de9d0bf8a4a2133932f3c6ac3b748d770b533a0174bd144ff252df674d0a1c7c",
-    "server/pocket_claude/webui/style.css": "557ae78d808c40425bec5473d8b4ce078e9e7d13b383cd0943ac34e33573ba17",
-    "server/pocket_claude/webui/index.html": "ddea3637e2d6e2428dc79c024b0580346c78f7ca92250ae217cfe44262b308d8"
+    "server/pocket_claude/webui/style.css": "4553532c0031e05a2437f3815de9b8289ec819f142aa284e8da80aacaf2f4c2c",
+    "server/pocket_claude/webui/index.html": "4e101a041e65672f7d4843b6a7660f473ae4c11537a6ac5d80d6a37ffaa92037"
   }
 }

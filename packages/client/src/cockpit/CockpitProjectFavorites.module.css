@@ -29,6 +29,32 @@
 .error {
   margin: 0;
   color: var(--cockpit-danger);
-  font-size: var(--font-size-base);
+  font-size: var(--font-size-cockpit-md);
   line-height: 1.45;
+}
+
+/* "Later" reuses the back arrow, turned around. */
+.mirrored {
+  display: inline-flex;
+  transform: scaleX(-1);
+}
+
+.chip[draggable="true"] {
+  cursor: grab;
+}
+
+.slot {
+  display: inline-flex;
+  min-width: 0;
+  max-width: 100%;
+  border-radius: var(--radius-cockpit-control);
+}
+
+.slot[data-dragging] {
+  opacity: 0.45;
+}
+
+.slot[data-drop-target] {
+  outline: 2px solid var(--cockpit-accent);
+  outline-offset: 2px;
 }

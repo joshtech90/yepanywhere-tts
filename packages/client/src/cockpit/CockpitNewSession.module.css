@@ -78,7 +78,7 @@
 .loading {
   margin: 0;
   color: var(--cockpit-muted);
-  font-size: var(--font-size-lg);
+  font-size: var(--font-size-cockpit-md);
 }
 
 .error {
@@ -87,7 +87,7 @@
   border-radius: var(--radius-cockpit-control);
   color: var(--cockpit-danger);
   background: color-mix(in srgb, var(--cockpit-danger) 10%, transparent);
-  font-size: var(--font-size-lg);
+  font-size: var(--font-size-cockpit-md);
 }
 
 .fileInput {
@@ -139,7 +139,7 @@
   min-width: 0;
   overflow: hidden;
   color: var(--cockpit-muted);
-  font-size: var(--font-size-base);
+  font-size: var(--font-size-cockpit-md);
   font-weight: var(--cockpit-weight-medium);
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -147,12 +147,60 @@
 
 .fileStatus {
   color: var(--cockpit-faint);
-  font-size: var(--font-size-caption);
+  font-size: var(--font-size-cockpit-xs);
 }
 
 /* Phones can leave through the drawer or the system back gesture. */
 @media (width <= 700px) {
   .cancel {
     display: none;
+  }
+}
+
+/* Start looks like the session composer's send arrow: a round accent
+   button that greys out until there is something to send. */
+.startButton {
+  display: grid;
+  width: 44px;
+  height: 44px;
+  flex: none;
+  place-items: center;
+  border-radius: var(--radius-cockpit-pill);
+  color: var(--pc-on-accent);
+  background: var(--pc-accent);
+}
+
+.startButton:hover:not(:disabled) {
+  background: var(--pc-accent-hover);
+}
+
+.startButton:disabled {
+  color: var(--pc-text-muted);
+  background: var(--pc-surface-2);
+}
+
+.startButton[aria-busy="true"] {
+  color: var(--pc-on-accent);
+  background: var(--pc-accent);
+  cursor: progress;
+}
+
+.dictationButton[data-state="recording"] {
+  animation: new-session-dictation-pulse 1.4s ease-in-out infinite;
+}
+
+.dictationButton[data-state="transcribing"] {
+  cursor: progress;
+}
+
+@keyframes new-session-dictation-pulse {
+  50% {
+    box-shadow: 0 0 0 3px color-mix(in srgb, var(--pc-danger) 25%, transparent);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .dictationButton[data-state="recording"] {
+    animation: none;
   }
 }

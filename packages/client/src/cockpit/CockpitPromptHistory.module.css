@@ -11,19 +11,15 @@
 .panel h2 {
   margin: 0;
   color: var(--text-muted);
-  font-size: var(--font-size-caption);
-  letter-spacing: var(--cockpit-tracking-caps);
-  text-transform: uppercase;
+  font-size: var(--font-size-cockpit-xs);
 }
 
 .search {
   display: grid;
   gap: 0.35rem;
   color: var(--text-muted);
-  font-size: var(--font-size-caption);
+  font-size: var(--font-size-cockpit-xs);
   font-weight: var(--cockpit-weight-strong);
-  letter-spacing: var(--cockpit-tracking-caps);
-  text-transform: uppercase;
 }
 
 .frequent {
@@ -45,7 +41,7 @@
 }
 .frequent small {
   color: var(--text-muted);
-  font-size: var(--font-size-caption);
+  font-size: var(--font-size-cockpit-xs);
 }
 
 .recent {
@@ -78,7 +74,7 @@
   border: 1px dashed var(--border-color);
   border-radius: var(--radius-cockpit-control);
   color: var(--text-secondary);
-  font-size: var(--font-size-base);
+  font-size: var(--font-size-cockpit-md);
   line-height: 1.45;
   text-align: center;
 }

@@ -21,7 +21,7 @@
 
 .quote figcaption {
   color: var(--cockpit-muted);
-  font-size: var(--font-size-lg);
+  font-size: var(--font-size-cockpit-md);
   font-weight: var(--cockpit-weight-medium);
 }
 

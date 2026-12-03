@@ -27,7 +27,7 @@
 
 .crumb {
   color: var(--cockpit-muted);
-  font-size: var(--font-size-lg);
+  font-size: var(--font-size-cockpit-md);
   font-weight: var(--cockpit-weight-medium);
   text-decoration: none;
 }
@@ -44,7 +44,7 @@
   overflow: hidden;
   margin: 0.15rem 0 0;
   color: var(--cockpit-faint);
-  font-size: var(--font-size-base);
+  font-size: var(--font-size-cockpit-md);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -67,7 +67,7 @@
   border-radius: var(--radius-cockpit-control);
   color: var(--cockpit-on-accent);
   background: var(--cockpit-accent);
-  font-size: var(--font-size-lg);
+  font-size: var(--font-size-cockpit-md);
   font-weight: var(--cockpit-weight-medium);
   text-decoration: none;
   white-space: nowrap;
@@ -97,10 +97,8 @@
   column-gap: 0.4rem;
   border: 1px solid transparent;
   color: var(--cockpit-muted);
-  font-size: var(--font-size-caption);
+  font-size: var(--font-size-cockpit-xs);
   font-weight: var(--cockpit-weight-strong);
-  letter-spacing: var(--cockpit-tracking-caps);
-  text-transform: uppercase;
 }
 
 .sectionTitle svg {
@@ -120,7 +118,7 @@
   border: 1px dashed var(--cockpit-border-strong);
   border-radius: var(--radius-cockpit-card);
   color: var(--cockpit-muted);
-  font-size: var(--font-size-lg);
+  font-size: var(--font-size-cockpit-md);
   text-align: center;
 }
 
@@ -136,13 +134,14 @@
   gap: 0.3rem;
 }
 
+/* Project rows match the session rows: title, then "time · count". */
 .projectLink {
   display: grid;
   min-width: 0;
-  min-height: 3.3rem;
-  padding: 0.6rem 0.75rem;
+  min-height: 3rem;
+  padding: 0.4rem 0.55rem;
   flex: 1;
-  gap: 0.3rem;
+  gap: 0.15rem;
   border: 1px solid transparent;
   border-radius: var(--radius-cockpit-control);
   color: var(--cockpit-text);
@@ -164,7 +163,7 @@
 
 .projectTitle strong {
   overflow: hidden;
-  font-size: var(--font-size-xl);
+  font-size: var(--font-size-cockpit-sm);
   text-overflow: ellipsis;
   white-space: nowrap;
   font-weight: var(--cockpit-weight-medium);
@@ -173,7 +172,7 @@
 .projectMeta {
   padding-left: 1.05rem;
   color: var(--cockpit-faint);
-  font-size: var(--font-size-base);
+  font-size: var(--font-size-cockpit-xs);
 }
 
 .projectMeta > * {
@@ -190,6 +189,7 @@
   min-width: 0;
   margin: 0;
   flex: 1;
+  font-size: inherit;
 }
 
 .rowGrow {
@@ -269,5 +269,14 @@
 
   .projectMeta > .path {
     display: none;
+  }
+
+  .projectLink {
+    min-height: 3.4rem;
+    padding: 0.45rem 0.5rem;
+  }
+
+  .projectTitle strong {
+    font-size: var(--font-size-cockpit-md);
   }
 }

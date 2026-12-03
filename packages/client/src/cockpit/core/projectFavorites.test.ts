@@ -4,6 +4,7 @@ import {
   defaultFavoriteLabel,
   findFavorite,
   folderKey,
+  moveFavorite,
   projectForFolder,
   removeFavorite,
   renameFavorite,
@@ -46,6 +47,26 @@ describe("Cockpit project favourites", () => {
     ).toEqual(favorites);
     expect(removeFavorite(favorites, "/Users/j/Projects/Smartzone OS")).toEqual(
       [favorites[1]],
+    );
+  });
+
+  it("moves a favourite onto another's place in either direction", () => {
+    const szOs = "/Users/j/Projects/Smartzone OS";
+    const yep = "/Users/j/Projects/yepanywhere";
+    const three = [...favorites, { path: yep, label: "Yep" }];
+    const labels = (list: typeof three) => list.map((f) => f.label);
+    expect(labels(moveFavorite(three, `${yep}/`, szOs))).toEqual([
+      "Yep",
+      "SZ OS",
+      "China Autos",
+    ]);
+    expect(labels(moveFavorite(three, szOs, yep))).toEqual([
+      "China Autos",
+      "Yep",
+      "SZ OS",
+    ]);
+    expect(labels(moveFavorite(three, "/elsewhere", szOs))).toEqual(
+      labels(three),
     );
   });
 

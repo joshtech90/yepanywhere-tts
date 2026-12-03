@@ -327,3 +327,35 @@ Befunde erledigt. Eigene Nachpruefung in der Arbeitskopie: 571 Cockpit- und
 UI-Baustein-Tests, Typecheck, Lint, Format, i18n und Design-Abgleich gruen.
 `work/cockpit-runde3` (`271462a39`) per Fast-Forward nach `feat/tts-vorlesen`
 uebernommen und gepusht; das Ausrollen folgt automatisch.
+
+## Runde 4: Feinschliff Schrift und Bedienung (Joscha 03.12.2026)
+
+Auftrag: die PocketClot-Schriftrunde vom 02.12. abends nochmal ansehen
+und die letzten kleinen Uneinheitlichkeiten beseitigen, ohne Gemini- oder
+Hydrogen-Worker fuer das Coding. Dazu drei konkrete Wuensche:
+
+1. **Neue Sitzung:** Das Mikrofon gehoert neben den Senden-Knopf.
+2. **Handy-Seitenleiste:** Schriftgroessen uneinheitlich, Sitzungsnamen
+   nur am Handy kleiner (Desktop-Groesse und -Form passen).
+3. **Projekt-Favoriten** verschieben bzw. neu anordnen koennen.
+
+Umgesetzt (Arbeitszweig `work/cockpit-runde4`, Claude Opus):
+
+- Neue Sitzung: Anhaengen links (Symbol ohne Rahmen wie im Sitzungs-
+  Eingabefeld), rechts „Abbrechen“ (nur Desktop), Mikrofon und runder
+  Start-Pfeil wie in der Sitzung.
+- Sitzungs- und Projektzeilen am Handy 14/12 px statt 16/13 px, gleich
+  gross wie die Eintraege des Seitenmenues; Projektzeilen auch am Desktop
+  wie Sitzungszeilen (13/12 px statt 16/14 px). Seitenmenue-Titel fett
+  wie die Seitentitel.
+- Favoriten: im Menue (langes Druecken/Rechtsklick) „Nach vorne“ und
+  „Nach hinten“, am Desktop zusaetzlich Ziehen auf den Platz eines anderen
+  Favoriten. Aenderungen gelten fuer die frisch vom Server gelesene Liste.
+- Schrift: alle Cockpit-Stile nur noch mit den `--font-size-cockpit-*`-
+  Stufen (die klassischen Namen bedeuteten im Cockpit andere Groessen,
+  etwa „lg“ = 14 px); Gewichte nur ueber die Cockpit-Tokens; keine
+  Grossbuchstaben-Zeilen mehr (Modellname im Verlauf, Codeabschnitte,
+  Hinweiskarten, Suche, Fruehere Eingaben). Feldnamen der Einstellungen
+  wie die von „Neue Sitzung“ (13 px halbfett, gedaempft). Die drei Knoepfe
+  unten in den Einstellungen haben dieselbe Form. Die Desktop-Zeile
+  „Suche“ steht buendig mit den uebrigen Eintraegen.

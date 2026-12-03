@@ -1,5 +1,6 @@
 import { CockpitMobileHeader } from "./CockpitMobileHeader";
-import { Button, IconButton } from "../components/ui/Button";
+import { Button, ButtonBase, IconButton } from "../components/ui/Button";
+import { Spinner } from "../components/ui/Spinner";
 import { Select, Textarea, TextInput } from "../components/ui/Field";
 import { SegmentedControl } from "../components/ui/SegmentedControl";
 import type {
@@ -603,6 +604,10 @@ export function CockpitNewSession({
     }
   };
 
+  const startLabel = starting
+    ? t("cockpitNewSessionStarting")
+    : t("newSessionStartAction");
+
   const submit = (event: FormEvent) => {
     event.preventDefault();
     void start();
@@ -660,8 +665,9 @@ export function CockpitNewSession({
             />
           </div>
           {/* One quiet tool row right under the text, like the session
-              composer: attach and dictate on the left, the start arrow on
-              the right, so the keyboard never hides it (Joscha 01.12.2026). */}
+              composer: attach on the left, dictation beside the start arrow
+              on the right, so the keyboard never hides them (Joscha
+              01.12.2026, mic beside the arrow 03.12.2026). */}
           <div className={styles.toolRow} ref={toolRowRef}>
             <input
               className={styles.fileInput}
@@ -675,7 +681,8 @@ export function CockpitNewSession({
               type="file"
             />
             <IconButton
-              variant="outline"
+              variant="ghost"
+              size="large"
               touchTarget="large"
               disabled={starting}
               label={t("toolbarAttachFiles")}
@@ -685,7 +692,6 @@ export function CockpitNewSession({
             >
               <PcIcon name="attach" size="var(--pc-ic-lg)" />
             </IconButton>
-            <CockpitDictationButton dictation={dictation} />
             <span aria-hidden="true" className={styles.spacer} />
             <Button
               variant="ghost"
@@ -698,20 +704,25 @@ export function CockpitNewSession({
             >
               {t("cockpitNewSessionCancel")}
             </Button>
-            <IconButton
-              variant="primary"
-              touchTarget="large"
-              busy={starting}
+            <CockpitDictationButton
+              className={styles.dictationButton}
+              dictation={dictation}
+              variant="ghost"
+            />
+            <ButtonBase
+              aria-busy={starting || undefined}
+              aria-label={startLabel}
+              className={styles.startButton}
               disabled={!canStart}
-              label={
-                starting
-                  ? t("cockpitNewSessionStarting")
-                  : t("newSessionStartAction")
-              }
+              title={startLabel}
               type="submit"
             >
-              <PcIcon name="arrow-up" size="var(--pc-ic-lg)" />
-            </IconButton>
+              {starting ? (
+                <Spinner size="small" />
+              ) : (
+                <PcIcon name="arrow-up" size="var(--pc-ic-lg)" />
+              )}
+            </ButtonBase>
           </div>
           {error && (
             <p className={styles.error} role="alert">

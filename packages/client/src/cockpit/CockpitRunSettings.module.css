@@ -29,7 +29,7 @@
   padding: 0;
   color: var(--pc-text-muted);
   font-size: var(--font-size-cockpit-xs);
-  font-weight: 600;
+  font-weight: var(--cockpit-weight-strong);
 }
 
 .chips {

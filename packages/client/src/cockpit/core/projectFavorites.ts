@@ -58,6 +58,29 @@ export function renameFavorite(
   );
 }
 
+/**
+ * Moves a favourite to the place another one holds, the way a dragged item
+ * lands on its target: moved forward it goes before the target, moved back
+ * after it. Unknown folders leave the order as it is.
+ */
+export function moveFavorite(
+  favorites: readonly CockpitProjectFavorite[],
+  path: string,
+  targetPath: string,
+): CockpitProjectFavorite[] {
+  const from = favorites.findIndex(
+    (favorite) => folderKey(favorite.path) === folderKey(path),
+  );
+  const to = favorites.findIndex(
+    (favorite) => folderKey(favorite.path) === folderKey(targetPath),
+  );
+  if (from < 0 || to < 0 || from === to) return [...favorites];
+  const next = [...favorites];
+  const [moved] = next.splice(from, 1);
+  if (moved) next.splice(to, 0, moved);
+  return next;
+}
+
 /** The known project in a favourite's folder, if a session ever ran there. */
 export function projectForFolder<T extends { id: string; path: string }>(
   projects: readonly T[],

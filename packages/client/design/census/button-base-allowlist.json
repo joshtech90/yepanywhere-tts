@@ -1,4 +1,8 @@
 {
+  "cockpit/CockpitNavigation.tsx": {
+    "count": 1,
+    "reason": "The sidebar search entry opens a panel instead of navigating, but it sits between the sidebar's link rows; it shares their row style so its icon, label and selected state line up with the neighbouring links."
+  },
   "components/AcliCommentary.tsx": {
     "count": 1,
     "reason": "Expandable commentary timeline bullet encodes activity and expands a rich transcript body; not a standalone action chip."

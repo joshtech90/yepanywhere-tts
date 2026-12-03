@@ -96,7 +96,18 @@ describe("Cockpit project favourites", () => {
     });
     expect(
       screen.getAllByRole("menuitem").map((item) => item.textContent),
-    ).toEqual(["Rename", "Remove from favorites"]);
+    ).toEqual([
+      "Move earlier",
+      "Move later",
+      "Rename",
+      "Remove from favorites",
+    ]);
+    // The first favourite cannot move further forward.
+    expect(
+      screen
+        .getByRole("menuitem", { name: "Move earlier" })
+        .getAttribute("aria-disabled"),
+    ).toBe("true");
 
     fireEvent.click(screen.getByRole("menuitem", { name: "Rename" }));
     const input = screen.getByRole("textbox", { name: "Favorite name" });
@@ -123,5 +134,32 @@ describe("Cockpit project favourites", () => {
     await vi.waitFor(() => expect(favorites.save).toHaveBeenCalledTimes(2));
     const remove = vi.mocked(favorites.save).mock.calls[1]?.[0];
     expect(remove?.(FAVORITES)).toEqual([FAVORITES[0]]);
+  });
+
+  it("moves a favourite one place through its context menu", async () => {
+    const favorites = controller();
+    renderHarness({ favorites });
+
+    fireEvent.contextMenu(screen.getByRole("button", { name: "China Autos" }), {
+      clientX: 30,
+      clientY: 40,
+    });
+    expect(
+      screen
+        .getByRole("menuitem", { name: "Move later" })
+        .getAttribute("aria-disabled"),
+    ).toBe("true");
+    fireEvent.click(screen.getByRole("menuitem", { name: "Move earlier" }));
+    await vi.waitFor(() => expect(favorites.save).toHaveBeenCalledTimes(1));
+    // Applied to the server's list: a favourite the other device added at
+    // the front meanwhile stays first.
+    const added = { path: "/Users/j/Projects/New", label: "New" };
+    const move = vi.mocked(favorites.save).mock.calls[0]?.[0];
+    expect(move?.([added, ...FAVORITES])).toEqual([
+      added,
+      FAVORITES[1],
+      FAVORITES[0],
+    ]);
+    expect(screen.queryByRole("menu")).toBeNull();
   });
 });

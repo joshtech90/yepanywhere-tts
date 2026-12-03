@@ -9,7 +9,7 @@
 .catalogError,
 .emptyMessage {
   color: var(--cockpit-muted);
-  font-size: var(--font-size-base);
+  font-size: var(--font-size-cockpit-md);
   line-height: 1.45;
 }
 
@@ -43,7 +43,7 @@
   padding: 6px 8px 4px;
   color: var(--pc-text-muted);
   font-size: var(--font-size-cockpit-xs);
-  font-weight: 600;
+  font-weight: var(--cockpit-weight-strong);
 }
 
 .sessionList {
@@ -61,7 +61,7 @@
   align-items: center;
   gap: 0.6rem;
   color: var(--cockpit-faint);
-  font-size: var(--font-size-caption);
+  font-size: var(--font-size-cockpit-xs);
 }
 
 .coverage p {

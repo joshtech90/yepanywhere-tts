@@ -1,6 +1,6 @@
 import { useEffect, useRef } from "react";
 import { Link } from "react-router-dom";
-import { Button } from "../components/ui/Button";
+import { Button, buttonClassName } from "../components/ui/Button";
 import { useI18n } from "../i18n";
 import {
   CockpitAppearanceControls,
@@ -30,6 +30,13 @@ export function CockpitSettings({
     headingRef.current?.focus({ preventScroll: true });
   }, []);
 
+  // The links share the shortcuts button's look, so the row reads as one.
+  const actionLinkClass = buttonClassName({
+    size: "large",
+    touchTarget: "large",
+    variant: "outline",
+  });
+
   return (
     <section className={styles.root} aria-labelledby="cockpit-settings-title">
       <CockpitMobileHeader>
@@ -44,19 +51,20 @@ export function CockpitSettings({
         <Button
           aria-keyshortcuts="?"
           onClick={(event) => onOpenShortcuts(event.currentTarget)}
+          size="large"
           touchTarget="large"
           variant="outline"
         >
           <PcIcon name="key" />
           {t("cockpitShortcutsNav")}
         </Button>
-        <Link className={styles.link} to={navigation.hidden}>
+        <Link className={actionLinkClass} to={navigation.hidden}>
           <PcIcon name="visibility-off" />
           {t("cockpitHiddenNav")}
         </Link>
         <Link
           aria-label={mobile ? undefined : t("cockpitSettingsNewTab")}
-          className={styles.link}
+          className={actionLinkClass}
           onClick={mobile ? onLeave : undefined}
           rel={mobile ? undefined : "noopener"}
           target={mobile ? undefined : "_blank"}

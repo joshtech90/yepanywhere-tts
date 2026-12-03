@@ -25,5 +25,5 @@
   align-items: center;
   min-height: 44px;
   color: var(--link-color);
-  font-size: var(--font-size-sm);
+  font-size: var(--font-size-cockpit-md);
 }

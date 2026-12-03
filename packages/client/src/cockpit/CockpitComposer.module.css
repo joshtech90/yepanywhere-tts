@@ -130,7 +130,7 @@
   min-width: 0;
   overflow: hidden;
   color: var(--cockpit-muted);
-  font-size: var(--font-size-base);
+  font-size: var(--font-size-cockpit-md);
   font-weight: var(--cockpit-weight-medium);
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -139,7 +139,7 @@
 .fileStatus,
 .fileError {
   color: var(--cockpit-faint);
-  font-size: var(--font-size-caption);
+  font-size: var(--font-size-cockpit-xs);
 }
 
 .fileError {
@@ -154,7 +154,7 @@
   margin-top: 0.42rem;
   margin-bottom: 0;
   color: var(--cockpit-danger);
-  font-size: var(--font-size-base);
+  font-size: var(--font-size-cockpit-md);
 }
 
 @media (width <= 700px) {

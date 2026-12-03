@@ -29,26 +29,3 @@
   gap: 8px;
   border-top: 1px solid var(--pc-border);
 }
-
-.link {
-  display: inline-flex;
-  min-height: 36px;
-  padding-inline: 10px;
-  align-items: center;
-  gap: 6px;
-  border: 1px solid var(--pc-border-strong);
-  border-radius: var(--radius-cockpit-control);
-  color: var(--pc-text);
-  font-size: var(--font-size-cockpit-md);
-  text-decoration: none;
-}
-
-.link:hover {
-  background: var(--pc-hover);
-}
-
-@media (width <= 700px) {
-  .link {
-    min-height: 44px;
-  }
-}

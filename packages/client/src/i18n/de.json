@@ -1503,6 +1503,8 @@
   "cockpitProjectFavoriteRenameInput": "Name des Favoriten",
   "cockpitProjectFavoriteAdd": "Ordner als Favorit merken",
   "cockpitProjectFavoriteRemove": "Aus Favoriten entfernen",
+  "cockpitProjectFavoriteMoveEarlier": "Nach vorne",
+  "cockpitProjectFavoriteMoveLater": "Nach hinten",
   "cockpitNewSessionNoProvider": "Kein KI-Anbieter ist installiert.",
   "cockpitNewSessionMessageLabel": "Erste Nachricht",
   "cockpitNewSessionCancel": "Abbrechen",

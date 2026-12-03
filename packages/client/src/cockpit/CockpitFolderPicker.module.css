@@ -61,7 +61,7 @@
   margin: 0 0 0 0.3rem;
   overflow: hidden;
   color: var(--cockpit-muted);
-  font-size: var(--font-size-lg);
+  font-size: var(--font-size-cockpit-md);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -94,7 +94,7 @@
 .message {
   padding: 1rem;
   color: var(--cockpit-muted);
-  font-size: var(--font-size-lg);
+  font-size: var(--font-size-cockpit-md);
   text-align: center;
 }
 

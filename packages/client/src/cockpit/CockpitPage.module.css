@@ -39,10 +39,8 @@
 
 .stateKicker {
   color: var(--cockpit-faint);
-  font-size: var(--font-size-caption);
+  font-size: var(--font-size-cockpit-xs);
   font-weight: var(--cockpit-weight-strong);
-  letter-spacing: var(--cockpit-tracking-caps);
-  text-transform: uppercase;
 }
 
 .headerActions {
@@ -62,7 +60,7 @@
   border: 1px solid var(--cockpit-border-strong);
   color: var(--cockpit-text);
   background: var(--cockpit-surface);
-  font-size: var(--font-size-lg);
+  font-size: var(--font-size-cockpit-md);
 }
 
 .secondaryAction:hover {

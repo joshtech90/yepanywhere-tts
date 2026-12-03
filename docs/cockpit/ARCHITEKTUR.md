@@ -794,15 +794,19 @@ bisher ueber `POST /api/projects` angelegt wird. Der Knopf des aktuellen Ordners
 ist gedrueckt dargestellt. Im Menue des Projektknopfs merkt „Ordner als
 Favorit speichern“ den aktuellen Ordner (Name zunaechst der Projektname) oder
 entfernt ihn. Rechtsklick, Kontextmenue-Taste und langes Druecken oeffnen am
-Favoriten dasselbe Menue wie an Sitzungen, hier mit „Umbenennen“ und „Aus
-Favoriten entfernen“. Ohne Favoriten entfaellt die Zeile ganz (Design-Runde
-02.12.2026: kein Hinweistext).
+Favoriten dasselbe Menue wie an Sitzungen, hier mit „Nach vorne“, „Nach
+hinten“, „Umbenennen“ und „Aus Favoriten entfernen“. „Nach vorne“ und „Nach
+hinten“ tauschen den Favoriten mit seinem Nachbarn und sind am Anfang bzw.
+Ende der Reihe gesperrt. Mit Maus oder Trackpad laesst sich ein Favorit
+zusaetzlich auf den Platz eines anderen ziehen (Joscha 03.12.2026); auf
+Touchgeraeten bleibt langes Druecken beim Menue. Ohne Favoriten entfaellt
+die Zeile ganz (Design-Runde 02.12.2026: kein Hinweistext).
 
 Die Favoriten sind die Servereinstellung `cockpitProjectFavorites`
 (`[{ path, label }]`, hoechstens 24, Namen hoechstens 40 Zeichen, ein Pfad
 nur einmal; `packages/shared/src/cockpit-project-favorites.ts`). Damit sehen
 Mac und Handy desselben Hosts dieselbe Liste; jeder Rechner hat seine eigene.
-Jede Aenderung (hinzufuegen, umbenennen, entfernen) wird auf die frisch vom
+Jede Aenderung (hinzufuegen, umbenennen, verschieben, entfernen) wird auf die frisch vom
 Server gelesene Liste angewendet, damit eine inzwischen auf dem anderen Geraet
 gemachte Aenderung erhalten bleibt. Bevor die Einstellungen geladen sind, ist
 der Stern gesperrt, damit eine noch unbekannte Liste nie als leer
@@ -876,8 +880,9 @@ zugaenglicher Name und Tooltip erhalten.
 - **Zum Neuesten bei wenig Platz.** Ist der Transcript-Bereich niedriger als
   5,5rem (langer Entwurf und offene Tastatur), tritt der Knopf zur Seite.
 - **Neue Sitzung.** Unter dem Nachrichtenfeld steht eine einzige Werkzeugzeile:
-  Anhaengen und Diktieren links, der Start als Pfeil-Symbolknopf rechts; am
-  Desktop zusaetzlich „Abbrechen“. Am Handy fuehren der Menuekreis und die
+  Anhaengen links, Diktieren direkt neben dem runden Start-Pfeil rechts, wie
+  im Eingabefeld der Sitzung (Joscha 03.12.2026); am Desktop steht davor
+  zusaetzlich „Abbrechen“. Am Handy fuehren der Menuekreis und die
   Zurueck-Geste aus dem Formular. Beim Fokus des Nachrichtenfelds und bei jeder Groessenaenderung
   des sichtbaren Bereichs danach (die Tastatur faehrt ein) kommt diese Zeile
   mit etwas Abstand ins Bild. Startfehler stehen direkt darunter, vor den
@@ -908,12 +913,18 @@ zugaenglicher Name und Tooltip erhalten.
 - **Schrift.** Die Oberflaeche verwendet die gemeinsame UI-Schrift und
   PocketClot-Groessen. Bedienelemente und Kopfzeilentitel verwenden 14 px,
   Chattext 16 px, Abschnittstitel 18 px, Seitentitel 28 px am Desktop
-  und 20 px am Handy.
+  und 20 px am Handy. Feldnamen und Abschnitte in Formularen und
+  Einstellungen stehen einheitlich mit 13 px halbfett in gedaempfter Farbe,
+  kleine Kennzeichnungen (Modellname, Codeabschnitte) mit 12 px; keine
+  Grossbuchstaben-Zeilen. Cockpit-Stile verwenden nur die
+  `--font-size-cockpit-*`-Stufen, nicht die klassischen Namen.
   Echte Code- und Terminalausgaben behalten ihre Schrift mit fester Breite.
 - **Sitzungszeilen.** Am Desktop und am Handy steht der Titel oben und
   „Zeit · Projekt“ (mit Anbieter-Logo) darunter. Titel und Zusatzinfos
-  verwenden am Desktop 13 und 12 px, am Handy 16 und 13 px. Die Uhrzeit
-  wird nie abgeschnitten. Projektzeilen zeigen „Zeit · Anzahl“.
+  verwenden am Desktop 13 und 12 px, am Handy 14 und 12 px, gleich gross
+  wie die Eintraege des Seitenmenues (Joscha 03.12.2026: kleiner). Die
+  Uhrzeit wird nie abgeschnitten. Projektzeilen haben dieselben Groessen und
+  zeigen „Zeit · Anzahl“.
 - **Neue Sitzung: Nachricht zuerst (02.12.2026).** Unter dem Titel steht
   das Nachrichtenfeld mit „…“ und der Werkzeugzeile mit Anhaengen,
   Diktieren und Start-Pfeil. Die Werkzeugzeile bleibt bei offener
@@ -929,7 +940,8 @@ zugaenglicher Name und Tooltip erhalten.
   Sitzung zeigt „…“, beim Fortsetzen ebenso wie beim Einreihen.
 - **Navigation (02.12.2026).** Der Desktop-Kopf ist 52 px hoch. Er zeigt
   Cockpit-Zeichen, Name, Suche und den optionalen Rechnerwechsel. Suchsymbol
-  und Zeile „Suche“ sind gemeinsam ein Tastaturziel mit dem Kuerzel /. Die
+  und Zeile „Suche“ sind gemeinsam ein Tastaturziel mit dem Kuerzel /; die
+  Zeile steht buendig mit den uebrigen Eintraegen. Die
   Seitenleiste startet bei 272 px und behaelt die gespeicherte Breite. Ihre
   36-px-Zeilen bieten in jeder Ansicht den allgemeinen Einstieg „Neue
   Sitzung“ sowie „Alle Sitzungen“ und „Projekte“. Favoriten und die

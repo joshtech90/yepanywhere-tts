@@ -59,7 +59,7 @@
   max-width: 31rem;
   margin: 0.7rem auto 0;
   color: var(--cockpit-muted);
-  font-size: var(--font-size-xl);
+  font-size: var(--font-size-cockpit-chat);
   line-height: 1.65;
 }
 

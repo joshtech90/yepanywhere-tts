@@ -31,7 +31,7 @@
 
 .modelLabel strong {
   overflow: hidden;
-  font-weight: 600;
+  font-weight: var(--cockpit-weight-strong);
   text-overflow: ellipsis;
 }
 
@@ -86,7 +86,7 @@
 .panelTitle {
   margin: 0;
   font-size: var(--font-size-cockpit-md);
-  font-weight: 600;
+  font-weight: var(--cockpit-weight-strong);
 }
 
 .note,
@@ -102,7 +102,7 @@
 
 .family {
   padding: 8px 8px 2px;
-  font-weight: 600;
+  font-weight: var(--cockpit-weight-strong);
 }
 
 .modelRow {
@@ -126,7 +126,7 @@
 }
 
 .modelRow[aria-pressed="true"] > .modelName {
-  font-weight: 600;
+  font-weight: var(--cockpit-weight-strong);
 }
 
 .check {
@@ -140,7 +140,7 @@
 .error {
   margin: 0;
   color: var(--pc-danger);
-  font-size: var(--font-size-lg);
+  font-size: var(--font-size-cockpit-md);
 }
 
 .actions {

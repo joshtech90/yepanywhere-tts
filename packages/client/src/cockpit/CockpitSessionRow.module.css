@@ -95,23 +95,20 @@
   color: var(--cockpit-faint);
 }
 
-/* Keep the larger touch target on phones. */
+/* Phones keep the larger touch target. Titles are one step above the
+   desktop sidebar, level with the drawer's links, so they no longer
+   outshout everything around them (Joscha 03.12.2026). */
 @media (width <= 700px) {
   .row,
   .row[data-with-project="true"] {
     min-height: 3.4rem;
     padding: 0.45rem 0.5rem;
-    row-gap: 0.1rem;
+    row-gap: 0.15rem;
     user-select: none;
   }
 
   .title {
-    font-size: var(--font-size-cockpit-chat);
-  }
-
-  .time,
-  .project {
-    font-size: var(--font-size-cockpit-sm);
+    font-size: var(--font-size-cockpit-md);
   }
 }
 
