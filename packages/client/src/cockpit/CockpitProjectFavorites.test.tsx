@@ -1,4 +1,5 @@
 import "../../test/cockpitActWarnings";
+import "../../test/pointerEventShim";
 import type { CockpitProjectFavorite } from "@yep-anywhere/shared";
 import {
   act,
@@ -173,13 +174,20 @@ describe("Cockpit project favourites", () => {
   it("saves changes one after another, so none overwrites the other", async () => {
     server.favorites = [...FAVORITES];
     server.reads = [];
-    const { result } = renderHook(() => useCockpitProjectFavorites());
+    // Two form instances, as when "Neue Sitzung" is reopened mid-save.
+    const { result, unmount } = renderHook(() => useCockpitProjectFavorites());
+    const reopened = renderHook(() => useCockpitProjectFavorites());
     const added = { path: "/Users/j/Projects/New", label: "New" };
     let first: Promise<boolean> | undefined;
     let second: Promise<boolean> | undefined;
     act(() => {
       first = result.current.save((current) => [...current, added]);
-      second = result.current.save((current) => [...current].reverse());
+    });
+    unmount();
+    act(() => {
+      second = reopened.result.current.save((current) =>
+        [...current].reverse(),
+      );
     });
     // The second change has not read the list while the first is pending.
     await vi.waitFor(() => expect(server.reads).toHaveLength(1));
@@ -193,7 +201,7 @@ describe("Cockpit project favourites", () => {
       await second;
     });
     expect(server.favorites).toEqual([added, FAVORITES[1], FAVORITES[0]]);
-    expect(result.current.saving).toBe(false);
+    expect(reopened.result.current.saving).toBe(false);
   });
 
   it("moves a favourite one place through its context menu", async () => {
@@ -220,6 +228,63 @@ describe("Cockpit project favourites", () => {
       FAVORITES[1],
       FAVORITES[0],
     ]);
+    // The other device already put China Autos first: "earlier" keeps it
+    // there instead of moving it behind its formerly shown neighbour.
+    const swapped = [...FAVORITES].reverse();
+    expect(move?.(swapped)).toEqual(swapped);
     expect(screen.queryByRole("menu")).toBeNull();
+  });
+
+  it("drags with a mouse only and clears the drop mark on leaving", () => {
+    const matchMedia = window.matchMedia;
+    window.matchMedia = ((query: string) => ({
+      matches: query === "(any-pointer: fine)",
+    })) as unknown as typeof window.matchMedia;
+    try {
+      const favorites = controller();
+      renderHarness({ favorites });
+      const szOs = screen.getByRole("button", { name: "SZ OS" });
+      const autos = screen.getByRole("button", { name: "China Autos" });
+      const transfer = () => {
+        const data = new Map<string, string>();
+        return {
+          effectAllowed: "",
+          dropEffect: "",
+          get types() {
+            return [...data.keys()];
+          },
+          setData: (type: string, value: string) => data.set(type, value),
+          getData: (type: string) => data.get(type) ?? "",
+        };
+      };
+
+      // A touch long press opens the menu; it never starts a drag.
+      fireEvent.pointerDown(autos, { pointerType: "touch" });
+      const touchDrag = transfer();
+      const started = fireEvent.dragStart(autos, { dataTransfer: touchDrag });
+      expect(started).toBe(false);
+      expect(touchDrag.types).toEqual([]);
+      fireEvent.pointerUp(autos, { pointerType: "touch" });
+
+      fireEvent.pointerDown(autos, { pointerType: "mouse" });
+      const mouseDrag = transfer();
+      fireEvent.dragStart(autos, { dataTransfer: mouseDrag });
+      fireEvent.dragOver(szOs, { dataTransfer: mouseDrag });
+      const slot = (button: HTMLElement) => button.parentElement;
+      expect(slot(szOs)?.hasAttribute("data-drop-target")).toBe(true);
+      fireEvent.dragLeave(szOs, {
+        dataTransfer: mouseDrag,
+        relatedTarget: document.body,
+      });
+      expect(slot(szOs)?.hasAttribute("data-drop-target")).toBe(false);
+
+      fireEvent.dragOver(szOs, { dataTransfer: mouseDrag });
+      fireEvent.drop(szOs, { dataTransfer: mouseDrag });
+      expect(favorites.save).toHaveBeenCalledTimes(1);
+      const drop = vi.mocked(favorites.save).mock.calls[0]?.[0];
+      expect(drop?.(FAVORITES)).toEqual([FAVORITES[1], FAVORITES[0]]);
+    } finally {
+      window.matchMedia = matchMedia;
+    }
   });
 });

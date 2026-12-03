@@ -40,12 +40,17 @@ export interface CockpitProjectFavoritesController {
 }
 
 /**
+ * Changes from this page run one after another, even across a reopened
+ * "Neue Sitzung" form, so a quick reorder cannot overwrite a pending
+ * addition with the list both read before it was saved.
+ */
+let favoriteSaveQueue: Promise<unknown> = Promise.resolve();
+
+/**
  * The favourite folders live in the server settings, so the Mac and the
  * phone see the same list for the same host. Each change is applied to the
  * list freshly read from the server, so a change made on the other device
- * in the meantime is kept rather than overwritten. Changes from this device
- * run one after another, so a quick reorder cannot overwrite a pending
- * addition with the list both read before it was saved.
+ * in the meantime is kept rather than overwritten.
  */
 export function useCockpitProjectFavorites(): CockpitProjectFavoritesController {
   const { settings, updateSetting } = useServerSettings();
@@ -53,14 +58,13 @@ export function useCockpitProjectFavorites(): CockpitProjectFavoritesController 
   const [failed, setFailed] = useState(false);
   const ready = settings !== null;
   const favorites = settings?.cockpitProjectFavorites ?? [];
-  const queueRef = useRef<Promise<unknown>>(Promise.resolve());
   const pendingRef = useRef(0);
   const save = useCallback(
     (change: CockpitProjectFavoritesChange) => {
       pendingRef.current += 1;
       setSaving(true);
       setFailed(false);
-      const run = queueRef.current
+      const run = favoriteSaveQueue
         .then(async () => {
           try {
             const { settings: current } = await api.getServerSettings();
@@ -78,7 +82,7 @@ export function useCockpitProjectFavorites(): CockpitProjectFavoritesController 
           pendingRef.current -= 1;
           if (pendingRef.current === 0) setSaving(false);
         });
-      queueRef.current = run;
+      favoriteSaveQueue = run;
       return run;
     },
     [updateSetting],
