@@ -331,15 +331,15 @@ uebernommen und gepusht; das Ausrollen folgt automatisch.
 ## Runde 4: Feinschliff Schrift und Bedienung (Joscha 03.12.2026)
 
 Auftrag: die PocketClot-Schriftrunde vom 02.12. abends nochmal ansehen
-und die letzten kleinen Uneinheitlichkeiten beseitigen, ohne Gemini- oder
-Hydrogen-Worker fuer das Coding. Dazu drei konkrete Wuensche:
+und die letzten kleinen Uneinheitlichkeiten beseitigen. Dazu drei konkrete
+Wuensche:
 
 1. **Neue Sitzung:** Das Mikrofon gehoert neben den Senden-Knopf.
 2. **Handy-Seitenleiste:** Schriftgroessen uneinheitlich, Sitzungsnamen
    nur am Handy kleiner (Desktop-Groesse und -Form passen).
 3. **Projekt-Favoriten** verschieben bzw. neu anordnen koennen.
 
-Umgesetzt (Arbeitszweig `work/cockpit-runde4`, Claude Opus):
+Umgesetzt (Arbeitszweig `work/cockpit-runde4`):
 
 - Neue Sitzung: Anhaengen links (Symbol ohne Rahmen wie im Sitzungs-
   Eingabefeld), rechts „Abbrechen“ (nur Desktop), Mikrofon und runder
@@ -359,3 +359,14 @@ Umgesetzt (Arbeitszweig `work/cockpit-runde4`, Claude Opus):
   wie die von „Neue Sitzung“ (13 px halbfett, gedaempft). Die drei Knoepfe
   unten in den Einstellungen haben dieselbe Form. Die Desktop-Zeile
   „Suche“ steht buendig mit den uebrigen Eintraegen.
+- Review-Befunde behoben: Favoriten-Aenderungen eines Geraets laufen
+  nacheinander (auch ueber ein neu geoeffnetes Formular), „Nach vorne“
+  und „Nach hinten“ bestimmen den Nachbarn erst in der Serverliste,
+  Ziehen startet nie per Touch, die Ablage-Markierung verschwindet beim
+  Verlassen. Start-Pfeil 40 px am Desktop, 44 px am Handy wie in der
+  Sitzung.
+- Geprueft: Cockpit-Tests (452), komplette Client-Suite (7.956),
+  Typecheck, Lint, Format, CSS- und Knopfregeln; gemessene Schriftgroessen
+  vorher/nachher im Browser; Tipptest in „Neue Sitzung“ und Sitzung,
+  Desktop und Handy, hell und dunkel: alle Zeichen, Fokus bleibt, maximal
+  24 ms. Verschieben per Menue und per Ziehen im Browser bestaetigt.
