@@ -34,3 +34,23 @@ The existing settings open in a new tab on desktop. On phones they open in
 the same window, and the Cockpit return link leads back to the Cockpit
 settings page on the same source. The gear identifies the current page while
 the settings page is open.
+
+## Session info and sidebar search
+
+The open session header shows context usage as a plain percentage on a
+button with a target at least 44 px high and wide. When a reliable
+percentage is unavailable, the button shows the compact token count if
+known, or a dash. It opens Session info in a phone sheet or an anchored
+desktop popover. The panel shows the session name, model, thinking, project
+folder, source computer and context usage. The folder's full path remains
+selectable and available in its tooltip. Session metadata and the
+connection's saved label or host provide the values when available. Model
+and thinking are read-only here. New session still offers both choices.
+
+Editing the name in Session info uses the existing session metadata action.
+Enter or leaving the editor saves a nonempty changed name. Escape abandons
+the edit and leaves Session info open.
+
+Search keeps the label “Search” (“Suchen” in German) in the desktop sidebar
+and phone drawer. Its icon and text use the same size and alignment as the
+session and project links.

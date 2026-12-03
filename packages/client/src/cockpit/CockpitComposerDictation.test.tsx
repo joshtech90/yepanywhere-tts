@@ -17,12 +17,13 @@ import { insertDictation } from "./useCockpitDictation";
 const mocks = vi.hoisted(() => ({
   voiceBackends: ["ya-groq"] as string[],
   transcribe: vi.fn(),
+  fetch: vi.fn(),
 }));
 
 vi.mock("../contexts/SourceRuntimeContext", () => ({
   useCurrentSourceRuntime: () => ({
     sourceKey: "local",
-    transport: { fetch: vi.fn(), upload: vi.fn() },
+    transport: { fetch: mocks.fetch, upload: vi.fn() },
   }),
 }));
 vi.mock("../hooks/useProviders", () => ({
@@ -78,13 +79,13 @@ const port = {
   status: { owner: "none" },
 } as unknown as CockpitComposerSessionPort;
 
-function renderComposer() {
+function renderComposer(sessionPort = port) {
   return render(
     <I18nProvider>
       <CockpitComposer
         projectId="project-1"
         sessionId="session-1"
-        sessionPort={port}
+        sessionPort={sessionPort}
       />
     </I18nProvider>,
   );
@@ -97,6 +98,7 @@ beforeEach(() => {
   localStorage.setItem(UI_KEYS.locale, "en");
   mocks.voiceBackends = ["ya-groq"];
   mocks.transcribe.mockReset();
+  mocks.fetch.mockReset().mockResolvedValue({});
   stopTrack.mockReset();
   vi.stubGlobal("MediaRecorder", FakeRecorder);
   Object.defineProperty(navigator, "mediaDevices", {
@@ -185,6 +187,88 @@ describe("Cockpit dictation", () => {
       expect(input.value).toBe("Bitte den Server pruefen jetzt"),
     );
     expect(mocks.transcribe).toHaveBeenCalledWith(expect.any(Blob), "ya-groq");
+  });
+
+  it("discards a held recording without uploading it or restarting the mic", async () => {
+    vi.stubGlobal("PointerEvent", MouseEvent);
+    vi.useFakeTimers();
+    try {
+      renderComposer();
+      const input = screen.getByRole<HTMLTextAreaElement>("textbox");
+      fireEvent.change(input, { target: { value: "Leave my draft here" } });
+      await act(async () => {
+        fireEvent.click(screen.getByRole("button", { name: "Dictate (Groq)" }));
+      });
+      const mic = screen.getByRole("button", { name: "Stop dictation" });
+      const press = new MouseEvent("pointerdown", { bubbles: true, button: 0 });
+      Object.defineProperty(press, "pointerType", { value: "touch" });
+      fireEvent(mic, press);
+      act(() => vi.advanceTimersByTime(510));
+      fireEvent.pointerUp(mic);
+      fireEvent.click(mic);
+      expect(screen.getByRole("button", { name: "Dictate (Groq)" })).toBe(mic);
+      expect(stopTrack).toHaveBeenCalledTimes(1);
+      expect(mocks.transcribe).not.toHaveBeenCalled();
+      expect(input.value).toBe("Leave my draft here");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("steers with the spoken and typed text and disables sending during transcription", async () => {
+    let answer: (value: { text: string }) => void = () => {};
+    mocks.transcribe.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          answer = resolve;
+        }),
+    );
+    renderComposer({
+      ...port,
+      processState: "in-turn",
+      status: { owner: "self", processId: "process-1" },
+    });
+    const input = screen.getByRole<HTMLTextAreaElement>("textbox");
+    fireEvent.change(input, { target: { value: "Look at" } });
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Dictate (Groq)" }));
+    });
+    const primary = screen.getByRole<HTMLButtonElement>("button", {
+      name: "End recording and steer",
+    });
+    fireEvent.click(primary);
+    expect(primary.disabled).toBe(true);
+    fireEvent.click(primary);
+    expect(mocks.fetch).not.toHaveBeenCalled();
+    expect(mocks.transcribe).toHaveBeenCalledTimes(1);
+    fireEvent.change(input, { target: { value: "Look at both" } });
+    await act(async () => answer({ text: "projects" }));
+    expect(mocks.fetch).toHaveBeenCalledTimes(1);
+    const [url, init] = mocks.fetch.mock.calls[0] ?? [];
+    expect(url).toBe("/sessions/session-1/messages");
+    expect(JSON.parse(init.body)).toMatchObject({
+      message: "Look at both projects",
+      messageMetadata: { deliveryIntent: "steer" },
+    });
+    expect(input.value).toBe("");
+  });
+
+  it("keeps the typed draft and reports silence after the direct-send arrow", async () => {
+    mocks.transcribe.mockResolvedValueOnce({ text: " " });
+    renderComposer();
+    const input = screen.getByRole<HTMLTextAreaElement>("textbox");
+    fireEvent.change(input, { target: { value: "Only typed text" } });
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Dictate (Groq)" }));
+    });
+    fireEvent.click(
+      screen.getByRole("button", { name: "End recording and send" }),
+    );
+    expect((await screen.findByRole("alert")).textContent).toContain(
+      "No speech detected",
+    );
+    expect(mocks.fetch).not.toHaveBeenCalled();
+    expect(input.value).toBe("Only typed text");
   });
 });
 

@@ -181,8 +181,9 @@
 
 .outline[aria-pressed="true"],
 .outline[data-selected="true"] {
-  background: var(--bg-hover);
-  border-color: var(--app-yep-green);
+  background: var(--outline-pressed-bg, var(--bg-hover));
+  border-color: var(--outline-pressed-border, var(--app-yep-green));
+  color: var(--outline-pressed-fg, var(--text-primary));
 }
 
 .secondary:hover:not(:disabled, [aria-disabled="true"]) {

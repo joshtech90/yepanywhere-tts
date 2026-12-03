@@ -48,6 +48,7 @@ import {
 } from "./CockpitAttachmentDropTarget";
 import { CockpitFolderPicker } from "./CockpitFolderPicker";
 import styles from "./CockpitNewSession.module.css";
+import runSettingsStyles from "./CockpitRunSettings.module.css";
 import { useCockpitAppShare } from "./useCockpitAppShare";
 import {
   CockpitProjectFavorites,
@@ -247,8 +248,14 @@ export function CockpitNewSession({
     null,
   );
   const dictatedCaretRef = useRef<number | null>(null);
-  const dictation = useCockpitDictation((text) => {
-    const selection = messageSelectionRef.current;
+  const dictation = useCockpitDictation(async (text, sendDirectly) => {
+    if (
+      sendDirectly &&
+      (await start(insertDictation(message, text, null).value))
+    )
+      return;
+    if (!mountedRef.current) return;
+    const selection = sendDirectly ? null : messageSelectionRef.current;
     // A share can land in the same render as the transcript, so the insert has
     // to build on the queued message rather than on what the DOM shows.
     setMessage((current) => {
@@ -421,13 +428,14 @@ export function CockpitNewSession({
         : addFavorite(current, currentPath, label),
     );
   };
-  const canStart =
+  const canConfigureStart =
     choices !== null &&
     !starting &&
-    // Starting now would throw away the recording or its pending transcript.
-    dictation.state === "idle" &&
-    message.trim().length > 0 &&
     (customFolder ? folderPath.length > 0 : projectChoice !== null);
+  const canStart =
+    canConfigureStart &&
+    (dictation.state === "recording" ||
+      (dictation.state === "idle" && message.trim().length > 0));
 
   const update = (patch: Partial<CockpitLaunchSelection>) =>
     setSelection((current) => (current ? { ...current, ...patch } : current));
@@ -533,8 +541,9 @@ export function CockpitNewSession({
     }
   };
 
-  const start = async () => {
-    if (!canStart || !choices) return;
+  const start = async (value: string) => {
+    const text = value.trim();
+    if (!canConfigureStart || !choices || !text) return false;
     const transport = runtime.transport;
     const sourceKey = runtime.sourceKey;
     setStarting(true);
@@ -552,7 +561,6 @@ export function CockpitNewSession({
         targetProjectId = added.project.id;
       }
       if (!targetProjectId) throw new Error(t("newSessionProjectNotFound"));
-      const text = message.trim();
       const options = launchOptions(choices);
       const result = await createSession(
         transport,
@@ -565,7 +573,7 @@ export function CockpitNewSession({
       if (remembered) {
         void updateSetting("newSessionDefaults", remembered).catch(() => {});
       }
-      if (!mountedRef.current) return;
+      if (!mountedRef.current) return true;
       navigate(navigation.session(result.projectId, result.sessionId), {
         state: createSessionNavigationState({
           initialTitle: text,
@@ -576,8 +584,9 @@ export function CockpitNewSession({
             undefined,
         }),
       });
+      return true;
     } catch (err) {
-      if (!mountedRef.current) return;
+      if (!mountedRef.current) return false;
       // A sleeping or unreachable host surfaced as the bare "signal timed
       // out" (Joscha 29.09.2026); say what is going on instead.
       setError(
@@ -589,6 +598,7 @@ export function CockpitNewSession({
       );
       setUploadProgress({});
       setStarting(false);
+      return false;
     }
   };
 
@@ -606,11 +616,19 @@ export function CockpitNewSession({
 
   const startLabel = starting
     ? t("cockpitNewSessionStarting")
-    : t("newSessionStartAction");
+    : dictation.state === "recording"
+      ? t("cockpitDictationEndAndStart")
+      : t("newSessionStartAction");
+
+  const submitMessage = () => {
+    if (!canStart) return;
+    if (dictation.state === "recording") dictation.stop(true);
+    else void start(message);
+  };
 
   const submit = (event: FormEvent) => {
     event.preventDefault();
-    void start();
+    submitMessage();
   };
 
   const onMessageKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
@@ -625,7 +643,7 @@ export function CockpitNewSession({
     // On touch keyboards Enter stays a line break; the button starts.
     if (window.matchMedia?.("(pointer: coarse)").matches) return;
     event.preventDefault();
-    void start();
+    submitMessage();
   };
 
   return (
@@ -658,7 +676,6 @@ export function CockpitNewSession({
                   end: event.currentTarget.selectionEnd,
                 };
               }}
-              placeholder="…"
               ref={messageRef}
               rows={5}
               value={message}
@@ -704,11 +721,7 @@ export function CockpitNewSession({
             >
               {t("cockpitNewSessionCancel")}
             </Button>
-            <CockpitDictationButton
-              className={styles.dictationButton}
-              dictation={dictation}
-              variant="ghost"
-            />
+            <CockpitDictationButton dictation={dictation} variant="ghost" />
             <ButtonBase
               aria-busy={starting || undefined}
               aria-label={startLabel}
@@ -874,7 +887,7 @@ export function CockpitNewSession({
               </span>
               <SegmentedControl
                 aria-label={t("newSessionProviderTitle")}
-                className={styles.providers}
+                className={runSettingsStyles.segments}
                 options={launchable.map((provider) => ({
                   value: provider.name,
                   label: provider.displayName,

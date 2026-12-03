@@ -44,9 +44,9 @@ export interface CockpitSessionDetailData {
   refreshSessionMetadata: () => Promise<void>;
   restoredFromSnapshot: boolean;
   session: SessionMetadata | null;
-  setSessionModel: (model: string) => void;
   sessionUpdatesConnected: boolean;
   sessionUpdatesResubscribing: boolean;
+  setSessionTitle: (customTitle: string) => void;
   status: SessionStatus;
   /** Another program is working in this session right now. */
   workingElsewhere: boolean;
@@ -192,9 +192,14 @@ export function useCockpitSessionDetail(
     refreshSessionMetadata: detail.refreshSessionMetadata,
     restoredFromSnapshot: detail.restoredFromSnapshot,
     session: detail.session,
-    setSessionModel: detail.setSessionModel,
     sessionUpdatesConnected: detail.sessionUpdatesConnected,
     sessionUpdatesResubscribing: detail.sessionUpdatesResubscribing,
+    setSessionTitle: (customTitle) =>
+      detail.updateSession((current) =>
+        current && current.customTitle !== customTitle
+          ? { ...current, customTitle }
+          : current,
+      ),
     status: detail.status,
     workingElsewhere,
   };

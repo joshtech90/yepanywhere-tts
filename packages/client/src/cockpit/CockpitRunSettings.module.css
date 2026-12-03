@@ -15,26 +15,5 @@
 }
 
 .segments {
-  flex-wrap: wrap;
-}
-
-.effort {
-  min-width: 0;
-  margin: 0;
-  padding: 6px 0 0;
-  border: 0;
-}
-
-.effort legend {
-  padding: 0;
-  color: var(--pc-text-muted);
-  font-size: var(--font-size-cockpit-xs);
-  font-weight: var(--cockpit-weight-strong);
-}
-
-.chips {
-  --radius-md: var(--radius-cockpit-pill);
-  --bg-secondary: var(--pc-surface);
-  --font-size-sm: var(--font-size-cockpit-sm);
-  --app-yep-green: var(--pc-accent);
+  justify-self: start;
 }

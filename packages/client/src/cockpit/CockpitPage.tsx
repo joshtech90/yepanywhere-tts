@@ -568,6 +568,12 @@ function CockpitSourcePage() {
           key={`${projectId}\0${sessionId}`}
           onWorkingElsewhereChange={reportWorkingElsewhere}
           projectId={projectId}
+          projectPath={
+            catalogData.catalog.projects.find(
+              (project) => project.id === projectId,
+            )?.path
+          }
+          renameSession={catalogData.organization.renameSession}
           sessionId={sessionId}
           shellKind={shellKind}
         />

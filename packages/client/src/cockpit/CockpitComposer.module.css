@@ -13,6 +13,7 @@
 }
 
 .composerBox {
+  position: relative;
   display: grid;
   min-height: 56px;
   padding-inline: 8px;
@@ -21,6 +22,19 @@
   border-radius: var(--radius-cockpit-composer);
   background: var(--pc-composer-bg);
   box-shadow: var(--pc-composer-shadow);
+}
+
+.focusSurface {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  cursor: text;
+}
+
+.input,
+.insertActions,
+.actions {
+  position: relative;
 }
 
 .expanded {
@@ -69,26 +83,6 @@
 .roundAction:disabled {
   color: var(--pc-text-muted);
   background: var(--pc-surface-2);
-}
-
-.dictationButton[data-state="recording"] {
-  animation: dictation-pulse 1.4s ease-in-out infinite;
-}
-
-.dictationButton[data-state="transcribing"] {
-  cursor: progress;
-}
-
-@keyframes dictation-pulse {
-  50% {
-    box-shadow: 0 0 0 3px color-mix(in srgb, var(--pc-danger) 25%, transparent);
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .dictationButton[data-state="recording"] {
-    animation: none;
-  }
 }
 
 .attachments {

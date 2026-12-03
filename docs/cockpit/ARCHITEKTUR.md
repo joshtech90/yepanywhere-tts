@@ -405,14 +405,29 @@ die fertige Aufnahme ueber den bestehenden `/api/speech/transcribe` an das
 Server-Backend `ya-groq` (Groq Whisper, Schluesselpool aus
 `YEP_STT_GROQ_API_KEY_FILES`). Der Knopf erscheint nur, wenn der Server
 `ya-groq` in `voiceBackends` meldet; ohne Schluessel gibt es keine tote
-Bedienung. Erster Druck startet, zweiter beendet, waehrend des Abschreibens ist
-er gesperrt. Das Ergebnis landet an der zuletzt bekannten Cursorposition des
-Textfelds (gemerkt ueber `onSelect`, weil der Knopf beim Druecken den Fokus
-nimmt), sonst am Ende. Tippen bleibt waehrend Aufnahme und Abschreiben
-unberuehrt; der Text wird erst beim Eintreffen in den aktuellen Draft
-eingefuegt. Am Handy bleibt der Fokus danach, wo er war, damit die Tastatur
-nicht ueber das Transkript springt. Mac- und Android-App geben das Mikrofon
-nur der eigenen HTTPS-Herkunft frei. Code: `useCockpitDictation.ts`.
+Bedienung. Das gilt fuer die offene und fuer die neue Sitzung. Waehrend
+der Aufnahme zeigt das Mikrofon einen gruenen Kern mit zwei pulsierenden
+Ringen. Ein Tipp beendet die Aufnahme und setzt das Transkript an der zuletzt
+bekannten Cursorposition ein, sonst ans Ende. Langes Druecken auf das
+Mikrofon (500 ms per Touch oder Stift, 750 ms per Maus) oder Escape
+am fokussierten Mikrofon verwirft die Aufnahme ohne
+Transkription. Am Handy bleibt der Fokus nach dem Einsetzen erhalten.
+
+Der primaere Pfeil beendet die laufende Aufnahme und haengt den gesprochenen
+Text an die aktuelle Eingabe an. Er uebergibt beides mit den Anhaengen direkt
+an die normale Aktion (Senden, Lenken, gegebenenfalls Einreihen oder in der
+neuen Sitzung Starten). Solange ein Anhang der offenen Sitzung noch auf den
+Upload wartet, ist der Pfeil gesperrt. Dateien fuer die erste Nachricht werden
+vor der Sitzungserstellung hochgeladen. Waehrend der Transkription ist der
+primaere Pfeil gesperrt. Der eigene Warteschlangenknopf verarbeitet weiterhin
+den geschriebenen Entwurf. Tippen bleibt jederzeit moeglich.
+
+Scheitert die Transkription, erscheint ein Fehler mit Wiederholungsaktion.
+Die Wiederholung setzt das Transkript zur Kontrolle ins Feld. Nach einem
+Sendefehler steht das Transkript im Entwurf. Bei einer leeren Aufnahme oder
+einem leeren Transkript zeigt der direkte Pfeil einen Hinweis und behaelt
+den Entwurf. Mac- und Android-App geben das
+Mikrofon nur der eigenen HTTPS-Herkunft frei. Code: `useCockpitDictation.ts`.
 
 ### Composer-Grenze aus Paket 7
 
@@ -433,10 +448,9 @@ sichtbar, bis der Server einen Upload bestaetigt hat.
 
 Der Draft ist source- und session-gebunden browserlokal gespeichert. Diese
 kleine versionierte Grenze kann Paket 9 spaeter um Prompt-History erweitern,
-ohne die Sendelogik oder den kanonischen Session-Store zu veraendern. Modell
-und Effort werden ueber den vorhandenen `ModelSwitchModal` samt
-Long-Context-Warnung geaendert; ein ruhiger Cockpit-Trigger ersetzt dabei nicht
-die vorhandenen serverautoritativen Konfigurationsaktionen.
+ohne die Sendelogik oder den kanonischen Session-Store zu veraendern.
+Die Auswahl von Modell und Denkstufe liegt im Cockpit bei „Neue Sitzung“.
+In der offenen Sitzung zeigt die Sitzungsinfo beide Werte an.
 
 Source, Projekt und Sitzung bilden zugleich die React-Identitaet des Composers.
 Ein Kontextwechsel demontiert deshalb seinen lokalen Draft-, Fehler- und
@@ -931,7 +945,7 @@ zugaenglicher Name und Tooltip erhalten.
   Uhrzeit wird nie abgeschnitten. Projektzeilen haben dieselben Groessen und
   zeigen „Zeit · Anzahl“.
 - **Neue Sitzung: Nachricht zuerst (02.12.2026).** Unter dem Titel steht
-  das Nachrichtenfeld mit „…“ und der Werkzeugzeile mit Anhaengen,
+  das Nachrichtenfeld ohne Platzhalter mit der Werkzeugzeile fuer Anhaengen,
   Diktieren und Start-Pfeil. Die Werkzeugzeile bleibt bei offener
   Handy-Tastatur erreichbar. Danach folgen Ordnerauswahl mit Ordnerdialog,
   Freitext-Pfad unter „Anderer Ordner“, Stern und Projekt-Favoriten,
@@ -941,20 +955,24 @@ zugaenglicher Name und Tooltip erhalten.
   Kurze Feldnamen stehen an den Bedienelementen. In der Kopfzeile steht der
   Seitentitel, am Handy mit Menuekreis. Erneutes Waehlen desselben Anbieters behaelt die
   aktuellen Einstellungen bei. Globale Buchstabenkuerzel greifen weder
-  in Feldern noch in offenen Menues. Auch das Eingabefeld der offenen
-  Sitzung zeigt „…“, beim Fortsetzen ebenso wie beim Einreihen.
+  in Feldern noch in offenen Menues. Die Eingabeflaeche der offenen Sitzung
+  bleibt ebenfalls ohne Platzhalter. Antippen der freien Flaeche fokussiert
+  das Textfeld. Favoriten, Stern, Anbieter und Denkstufe verwenden die
+  PocketClot-Auswahltokens aus der Navigation. Segmentgruppen halten auch
+  beim Umbruch Abstand zu ihrem Rahmen.
 - **Navigation (02.12.2026).** Der Desktop-Kopf ist 52 px hoch. Er zeigt
   Cockpit-Zeichen, Name, Suche und den optionalen Rechnerwechsel. Suchsymbol
-  und Zeile „Suche“ sind gemeinsam ein Tastaturziel mit dem Kuerzel /; die
+  und Zeile „Suchen“ sind gemeinsam ein Tastaturziel mit dem Kuerzel /; die
   Zeile steht buendig mit den uebrigen Eintraegen. Die
   Seitenleiste startet bei 272 px und behaelt die gespeicherte Breite. Ihre
   36-px-Zeilen bieten in jeder Ansicht den allgemeinen Einstieg „Neue
   Sitzung“ sowie „Alle Sitzungen“ und „Projekte“. Favoriten und die
   uebrige Liste scrollen darunter.
-  Am Handy oeffnet der Menuekreis das Seitenmenue mit Suchpille, denselben
+  Am Handy oeffnet der Menuekreis das Seitenmenue mit „Suchen“, denselben
   Listen und zwei schwebenden Fussaktionen. Der Listen- und Startseitenkopf
   bietet „Neue Sitzung“ in einer Pille, das geoeffnete Seitenmenue bietet
-  den Einstieg unten links. Der abgedeckte Arbeitsbereich ist dabei inaktiv.
+  den Einstieg unten links. Lupe und Suchtext stehen buendig mit den Symbolen
+  und Texten der Navigation. Der abgedeckte Arbeitsbereich ist dabei inaktiv.
   Die Sitzungskopfzeile und die Projekte behalten ihren projektspezifischen
   Einstieg. N folgt in der offenen Sitzung demselben Projekt.
 - **Cockpit-Einstellungen.** Das Zahnrad am Fuss der Desktop-Seitenleiste
@@ -970,8 +988,8 @@ zugaenglicher Name und Tooltip erhalten.
   ein Fehler zeigen den Text als Pille; am Handy erscheint sie nur bei
   „Offline“ und Fehler.
 - **Sitzungskopf.** Am Handy schweben der 44-px-Menuekreis und eine Pille
-  fuer Modell, Neue Sitzung und Mehr ueber dem Verlauf. Der Titel bleibt
-  einzeilig, mit dem Zustandspunkt davor. Am Desktop steht der Modellknopf
+  fuer Sitzungsinfo, Neue Sitzung und Mehr ueber dem Verlauf. Der Titel bleibt
+  einzeilig, mit dem Zustandspunkt davor. Am Desktop steht die Kontextzahl
   links in der 52-px-Zeile, Neue Sitzung und Mehr rechts. Die Trennlinie
   erscheint beim Scrollen. Der Projektname steht am Desktop ueber dem
   Sitzungstitel. Automatisch erzeugte Titel beginnen mit dem eigenen
@@ -980,17 +998,16 @@ zugaenglicher Name und Tooltip erhalten.
   Ausloeser. Die Eintraege richten Symbole und 14-px-Text buendig aus,
   sind mindestens 44 px hoch und zeigen den Vorlesen-Haken am rechten
   Rand. Die bisherige Ansicht ist dort erreichbar.
-- **Modell und Kontext.** Am Desktop zeigt der Modellknopf Name und Denkstufe
-  und oeffnet ein 340-px-Popover. Am Handy oeffnet der PocketClot-Tacho ein
-  Blatt von unten. Beide zeigen die Kontextmarke fuer einen bekannten
-  Prozentsatz. Fehlt der Prozentsatz, steht die verfuegbare Tokenzahl oder
-  der Hinweis auf fehlende Daten im Tooltip des Modellknopfs. Die
-  Modellwahl gruppiert Claude, Gemini, GPT und weitere Anbieter.
-  Ein Haken markiert die Auswahl, die Modellkennung steht im Tooltip.
-  Unterstuetzte Denkstufen stehen als Aufwand-Chips darunter. Die Sitzung
-  uebernimmt die Wahl per „Uebernehmen“. `cockpitModelName` in
-  `core/modelLabel.ts` formatiert Claude- und GPT-Kennungen auch in „Neue
-  Sitzung“. Unbekannte Kennungen bleiben erhalten.
+- **Sitzungsinfo und Kontext.** Die Kontextzahl (z. B. „16%“) steht als
+  Textknopf mit mindestens 44 px Trefferflaeche im Kopf. Bei unbekanntem
+  Prozentsatz zeigt er die verfuegbare Tokenzahl oder einen Strich. Er
+  oeffnet am Handy ein Blatt von unten und am Desktop ein Popover. Oben
+  steht der Sitzungsname, umbenennbar per Enter oder Fokusverlust, mit Esc
+  zum Verwerfen. Darunter stehen Modell, Denkstufe, Projektordner, Rechner
+  und Kontext. Der Ordnerpfad bleibt vollstaendig kopierbar. Der Rechner
+  kommt aus der aktiven Verbindung. `cockpitModelName` formatiert
+  Claude- und GPT-Kennungen auch in „Neue Sitzung“; unbekannte Kennungen
+  bleiben erhalten.
 - **Arbeitsanzeige.** Aktive Sitzungen zeigen ueber dem Eingabefeld einen
   Zustand mit gruener Anzeige und dem erkennbaren Schritt des aktuellen
   Turns. Bei laufendem Werkzeug steht dessen Kurzinfo, bei Live-Text

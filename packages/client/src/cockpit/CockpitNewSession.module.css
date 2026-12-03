@@ -1,4 +1,11 @@
 .root {
+  --segmented-gap: 4px;
+  --segmented-padding: 5px;
+  --segmented-selected-bg: var(--pc-selected-bg);
+  --segmented-selected-fg: var(--pc-selected-fg);
+  --outline-pressed-bg: var(--pc-selected-bg);
+  --outline-pressed-fg: var(--pc-selected-fg);
+  --outline-pressed-border: var(--pc-border);
   position: relative;
   display: grid;
   width: min(100%, 44rem);
@@ -64,15 +71,8 @@
   stroke-width: 1.8;
 }
 
-/* A favourite folder: a filled star in the accent colour. */
 .iconButton[aria-pressed="true"] svg {
   fill: currentColor;
-}
-
-.providers {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.4rem;
 }
 
 .loading {
@@ -183,26 +183,6 @@
   color: var(--pc-on-accent);
   background: var(--pc-accent);
   cursor: progress;
-}
-
-.dictationButton[data-state="recording"] {
-  animation: new-session-dictation-pulse 1.4s ease-in-out infinite;
-}
-
-.dictationButton[data-state="transcribing"] {
-  cursor: progress;
-}
-
-@keyframes new-session-dictation-pulse {
-  50% {
-    box-shadow: 0 0 0 3px color-mix(in srgb, var(--pc-danger) 25%, transparent);
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .dictationButton[data-state="recording"] {
-    animation: none;
-  }
 }
 
 /* The phone keeps the larger target, like the composer's send arrow. */

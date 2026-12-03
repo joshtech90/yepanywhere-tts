@@ -62,7 +62,7 @@ export function CockpitNavigation({
           ref={searchRef}
         >
           <PcIcon name="search" />
-          {t("cockpitGlobalSearchNav")}
+          {t("cockpitSearchPlaceholder")}
           <span aria-hidden="true" className={styles.shortcut}>
             /
           </span>

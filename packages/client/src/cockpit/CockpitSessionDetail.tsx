@@ -25,7 +25,7 @@ import { CockpitCopyResponseButton } from "./CockpitCopyResponseButton";
 import { useCockpitDrawerOpener } from "./CockpitMobileDrawer";
 import { CockpitReadAloudButton } from "./CockpitReadAloudButton";
 import { CockpitComposer } from "./CockpitComposer";
-import { CockpitModelControls } from "./CockpitModelControls";
+import { CockpitSessionInfo } from "./CockpitSessionInfo";
 import { CockpitQuickActions } from "./CockpitQuickActions";
 import { CockpitStatusLed } from "./CockpitStatusLed";
 import { CockpitStopButton } from "./CockpitStopButton";
@@ -53,7 +53,6 @@ import {
 } from "./core/sessionDetail";
 import { cockpitSessionTitle } from "./core/sessionTitle";
 import type { CockpitShellState } from "./core/shellState";
-import { cockpitContextUsage } from "./core/contextUsage";
 import { cockpitLedToneForState } from "./core/statusLed";
 import { selectCockpitTranscriptSnapshot } from "./core/transcriptScheduling";
 import {
@@ -72,6 +71,8 @@ export interface CockpitSessionDetailProps {
   /** Tells the list that this session works in another program right now. */
   onWorkingElsewhereChange?: (sessionId: string, working: boolean) => void;
   projectId: string;
+  projectPath?: string;
+  renameSession?: (id: string, title: string) => Promise<boolean>;
   sessionId: string;
   shellKind: CockpitShellState["kind"];
 }
@@ -488,6 +489,8 @@ export function CockpitSessionDetail({
   basePath,
   onWorkingElsewhereChange,
   projectId,
+  projectPath,
+  renameSession,
   sessionId,
   shellKind,
 }: CockpitSessionDetailProps) {
@@ -923,19 +926,6 @@ export function CockpitSessionDetail({
     projectLabelFromId(projectId) ||
     t("cockpitUnknownProject");
   const classicHref = navigation.classicSession(projectId, sessionId);
-  const contextUsage = cockpitContextUsage(
-    detail.session?.contextUsage,
-    locale,
-  );
-  const contextDescription = contextUsage
-    ? contextUsage.percent === null
-      ? t("cockpitSessionContextTokensTitle", { used: contextUsage.used })
-      : t("cockpitSessionContextUsageTitle", {
-          percent: contextUsage.percent,
-          used: contextUsage.used,
-          window: contextUsage.window,
-        })
-    : t("cockpitSessionContextUnavailable");
 
   return (
     <article
@@ -986,24 +976,22 @@ export function CockpitSessionDetail({
           </div>
         </div>
         <div className={styles.sessionActions}>
-          <div className={styles.modelAction}>
-            <CockpitModelControls
-              actualSessionId={detail.composer.actualSessionId}
-              contextUsage={{
-                label:
-                  contextUsage?.percent != null
-                    ? t("cockpitSessionContextUsage", {
-                        percent: contextUsage.percent,
-                      })
-                    : undefined,
-                description: contextDescription,
-              }}
-              projectId={projectId}
-              reconnectStream={detail.composer.reconnectStream}
+          <div className={styles.infoAction}>
+            <CockpitSessionInfo
+              onRename={
+                renameSession && detail.session
+                  ? async (next) => {
+                      const renamed = await renameSession(sessionId, next);
+                      if (renamed) detail.setSessionTitle(next);
+                      return renamed;
+                    }
+                  : undefined
+              }
+              projectPath={
+                projectPath || cockpitProjectPathFromId(projectId) || null
+              }
               session={detail.session}
-              setSessionModel={detail.setSessionModel}
-              setStatus={detail.composer.setStatus}
-              status={detail.status}
+              title={title}
             />
           </div>
           <div className={styles.rightActions}>

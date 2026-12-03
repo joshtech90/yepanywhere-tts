@@ -42,6 +42,10 @@
     }
   },
   "controls": {
+    "cockpit/CockpitSearchPanel.tsx": {
+      "count": 1,
+      "reason": "The phone drawer's adorned search field aligns its leading icon and text with the adjacent navigation rows while retaining the shared field focus and clear behavior."
+    },
     "components/ModelSwitchModal.tsx": {
       "count": 1,
       "reason": "The tab strip uses the surrounding model-switch panel background; leave the shared Tabs surface decision to the non-button pass."

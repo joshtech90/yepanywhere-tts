@@ -1,0 +1,48 @@
+.indicator {
+  display: grid;
+  place-items: center;
+  pointer-events: none;
+}
+
+.indicator[data-recording] {
+  position: relative;
+  width: 32px;
+  height: 32px;
+  border-radius: var(--radius-cockpit-pill);
+  color: var(--pc-success);
+  background: color-mix(in srgb, var(--pc-success) 18%, var(--pc-surface));
+}
+
+.indicator[data-recording]::before,
+.indicator[data-recording]::after {
+  position: absolute;
+  inset: 0;
+  border: 1px solid var(--pc-success);
+  border-radius: inherit;
+  animation: recording-pulse 1.4s linear infinite;
+  pointer-events: none;
+  content: "";
+}
+
+.indicator[data-recording]::after {
+  animation-delay: -0.7s;
+}
+
+@keyframes recording-pulse {
+  from {
+    opacity: 0.65;
+    transform: scale(0.9);
+  }
+
+  to {
+    opacity: 0;
+    transform: scale(1.25);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .indicator[data-recording]::before,
+  .indicator[data-recording]::after {
+    animation: none;
+  }
+}

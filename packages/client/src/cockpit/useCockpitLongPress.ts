@@ -23,6 +23,10 @@ export interface CockpitLongPressHandlers {
 export function useCockpitLongPress(
   onLongPress: (point: LongPressPoint) => void,
   delayMs = 500,
+  {
+    mouseDelayMs,
+    enabled = true,
+  }: { mouseDelayMs?: number; enabled?: boolean } = {},
 ): CockpitLongPressHandlers {
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const startPointRef = useRef<LongPressPoint | null>(null);
@@ -46,12 +50,13 @@ export function useCockpitLongPress(
 
   const onPointerDown = useCallback(
     (event: PointerEvent) => {
-      // Only touch and pen pointers trigger long press gestures
-      if (event.pointerType !== "touch" && event.pointerType !== "pen") {
-        return;
-      }
-      clearTimer();
       shouldSwallowClickRef.current = false;
+      const delay =
+        event.pointerType === "touch" || event.pointerType === "pen"
+          ? delayMs
+          : mouseDelayMs;
+      if (!enabled || event.button > 0 || delay === undefined) return;
+      clearTimer();
       const point = { x: event.clientX, y: event.clientY };
       startPointRef.current = point;
 
@@ -64,9 +69,9 @@ export function useCockpitLongPress(
           // Ignore vibration failures if unsupported or blocked by browser permissions
         }
         onLongPressRef.current(point);
-      }, delayMs);
+      }, delay);
     },
-    [clearTimer, delayMs],
+    [clearTimer, delayMs, enabled, mouseDelayMs],
   );
 
   const onPointerMove = useCallback(

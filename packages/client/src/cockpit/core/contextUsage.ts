@@ -4,7 +4,8 @@ export interface CockpitContextUsageView {
   /** Null when YA's window is evidently too small for the tokens in use. */
   percent: number | null;
   used: string;
-  window: string;
+  compactUsed: string;
+  compactWindow: string;
 }
 
 /**
@@ -19,10 +20,12 @@ export function cockpitContextUsage(
   if (!usage || !Number.isFinite(usage.inputTokens) || usage.inputTokens < 0) {
     return null;
   }
+  const windowSize = usage.contextWindow;
   const windowKnown =
-    typeof usage.contextWindow === "number" &&
-    usage.contextWindow > 0 &&
-    usage.contextWindow >= usage.inputTokens;
+    typeof windowSize === "number" &&
+    Number.isFinite(windowSize) &&
+    windowSize > 0 &&
+    windowSize >= usage.inputTokens;
   if (!windowKnown && usage.inputTokens === 0) return null;
   const percent =
     windowKnown &&
@@ -31,11 +34,14 @@ export function cockpitContextUsage(
     usage.percentage <= 100
       ? Math.round(usage.percentage)
       : null;
+  const compact = new Intl.NumberFormat(locale, {
+    notation: "compact",
+    maximumFractionDigits: 1,
+  });
   return {
     percent,
+    compactUsed: compact.format(usage.inputTokens),
+    compactWindow: windowKnown ? compact.format(windowSize) : "?",
     used: usage.inputTokens.toLocaleString(locale),
-    window: usage.contextWindow
-      ? usage.contextWindow.toLocaleString(locale)
-      : "?",
   };
 }

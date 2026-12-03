@@ -115,6 +115,7 @@ export function useCockpitComposer(
   );
   const attachmentsRef = useRef<CockpitComposerAttachment[]>([]);
   const [submitting, setSubmitting] = useState(false);
+  const submittingRef = useRef(false);
   const [error, setError] = useState<string | null>(null);
   const [promptHistory, setPromptHistory] = useState(() =>
     readCockpitPromptHistory(runtime.sourceKey),
@@ -185,7 +186,7 @@ export function useCockpitComposer(
   }, []);
 
   const setDraft = useCallback(
-    (next: string) => {
+    (next: string, preserveError = false) => {
       const now = new Date().toISOString();
       if (next.trim()) {
         typingStartedAtRef.current ??= now;
@@ -198,7 +199,7 @@ export function useCockpitComposer(
       draftRef.current = next;
       setDraftState(next);
       writeCockpitComposerDraft(draftKey, next);
-      setError(null);
+      if (!preserveError) setError(null);
     },
     [draftKey],
   );
@@ -351,8 +352,12 @@ export function useCockpitComposer(
   );
 
   const submit = useCallback(
-    async (action: CockpitComposerAction = actions.primary) => {
-      const text = draft.trim();
+    async (
+      action: CockpitComposerAction = actions.primary,
+      textOverride?: string,
+    ) => {
+      const submittedDraft = draftRef.current;
+      const text = (textOverride ?? submittedDraft).trim();
       const uploaded = attachments.flatMap((attachment) =>
         attachment.status === "ready" && attachment.uploaded
           ? [attachment.uploaded]
@@ -362,12 +367,14 @@ export function useCockpitComposer(
         attachments.map((attachment) => attachment.id),
       );
       const submittedDraftRevision = draftRevisionRef.current;
-      if ((!text && uploaded.length === 0) || submitting) return false;
+      if ((!text && uploaded.length === 0) || submittingRef.current)
+        return false;
       if (attachments.some((attachment) => attachment.status !== "ready")) {
         setError(t("sessionUploading"));
         return false;
       }
 
+      submittingRef.current = true;
       setSubmitting(true);
       setError(null);
       const submittedAt = new Date().toISOString();
@@ -444,11 +451,11 @@ export function useCockpitComposer(
         setPromptHistory(readCockpitPromptHistory(runtime.sourceKey));
         if (draftRevisionRef.current === submittedDraftRevision) {
           // Another mount or tab may already own a newer persisted draft.
-          if (readCockpitComposerDraft(draftKey) === draft) {
+          if (readCockpitComposerDraft(draftKey) === submittedDraft) {
             writeCockpitComposerDraft(draftKey, "");
             window.dispatchEvent(
               new CustomEvent(COCKPIT_DRAFT_SENT_EVENT, {
-                detail: { key: draftKey, text: draft },
+                detail: { key: draftKey, text: submittedDraft },
               }),
             );
           }
@@ -478,19 +485,18 @@ export function useCockpitComposer(
         );
         return false;
       } finally {
+        submittingRef.current = false;
         setSubmitting(false);
       }
     },
     [
       actions.primary,
       attachments,
-      draft,
       draftKey,
       projectId,
       runtime.sourceKey,
       runtime.transport,
       sessionPort,
-      submitting,
       t,
     ],
   );

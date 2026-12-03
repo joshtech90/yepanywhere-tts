@@ -11,7 +11,8 @@ describe("cockpitContextUsage", () => {
     ).toEqual({
       percent: 15,
       used: "29.963",
-      window: "200.000",
+      compactUsed: "29.963",
+      compactWindow: "200.000",
     });
   });
 

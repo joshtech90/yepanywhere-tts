@@ -234,6 +234,7 @@ export function CockpitSearchPanel({
           aria-label={t("cockpitGlobalSearchInputLabel")}
           className={styles.searchField}
           hideNativeSearchClear
+          inputClassName={inDrawer ? styles.drawerInput : undefined}
           leading={<PcIcon name="search" />}
           onChange={(event) => editQuery(event.currentTarget.value)}
           onKeyDown={handleInputKeyDown}

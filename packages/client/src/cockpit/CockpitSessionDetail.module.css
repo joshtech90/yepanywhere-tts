@@ -65,7 +65,7 @@
   display: contents;
 }
 
-.modelAction {
+.infoAction {
   min-width: 0;
   grid-column: 1;
   grid-row: 1;
@@ -297,7 +297,7 @@
 
   .title {
     color: var(--pc-text);
-    font-size: var(--font-size-cockpit-md);
+    font-size: var(--font-size-cockpit-chat);
     font-weight: var(--cockpit-weight-strong);
   }
 

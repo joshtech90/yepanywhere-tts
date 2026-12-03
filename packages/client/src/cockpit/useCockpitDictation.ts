@@ -33,10 +33,12 @@ function canRecord(): boolean {
 /**
  * Press-to-toggle dictation through the server's Groq backend (Grok stands in). The button is
  * offered only when the server advertises `ya-groq`, so hosts without a key
- * pool show no dead control. Typing stays untouched while recording or
- * transcribing: the text lands at the caret only once Groq answers.
+ * pool show no dead control. The caller inserts or submits the text only once
+ * Groq answers.
  */
-export function useCockpitDictation(onText: (text: string) => void) {
+export function useCockpitDictation(
+  onText: (text: string, sendDirectly: boolean) => void | Promise<void>,
+) {
   const { t } = useI18n();
   const { version } = useVersion();
   const [state, setState] = useState<CockpitDictationState>("idle");
@@ -49,6 +51,7 @@ export function useCockpitDictation(onText: (text: string) => void) {
   const recordingRef = useRef<{
     recorder: MediaRecorder;
     release: () => void;
+    sendDirectly: boolean;
   } | null>(null);
   const aliveRef = useRef(true);
   const onTextRef = useRef(onText);
@@ -75,31 +78,44 @@ export function useCockpitDictation(onText: (text: string) => void) {
     setState("idle");
   }, []);
 
-  const stop = useCallback(() => {
-    const recorder = recordingRef.current?.recorder;
-    if (recorder && recorder.state !== "inactive") recorder.stop();
+  const stop = useCallback((sendDirectly = false) => {
+    const recording = recordingRef.current;
+    if (!recording || recording.recorder.state === "inactive") return;
+    recording.sendDirectly = sendDirectly;
+    setState("transcribing");
+    recording.recorder.stop();
   }, []);
 
-  // A failed recording stays until the next one, so nothing has to be re-spoken.
-  const send = useCallback(
-    (audio: Blob) => {
-      if (aliveRef.current) {
-        setFailedAudio(null);
-        setError(null);
-        setState("transcribing");
+  const discard = useCallback(() => {
+    const recording = recordingRef.current;
+    if (!recording || recording.recorder.state === "inactive") return;
+    recordingRef.current = null;
+    recording.release();
+    finish();
+  }, [finish]);
+
+  const transcribe = useCallback(
+    async (audio: Blob, sendDirectly = false) => {
+      setFailedAudio(null);
+      setError(null);
+      setState("transcribing");
+      try {
+        const { text } = await transcribeSpeechAudio(
+          audio,
+          COCKPIT_DICTATION_BACKEND,
+        );
+        const spoken = text.trim();
+        if (spoken && aliveRef.current) {
+          await onTextRef.current(spoken, sendDirectly);
+        }
+        finish(
+          !spoken && sendDirectly ? t("cockpitDictationNoSpeech") : undefined,
+        );
+      } catch (cause) {
+        const message = cause instanceof Error ? cause.message : String(cause);
+        if (aliveRef.current) setFailedAudio(audio);
+        finish(t("cockpitDictationFailed", { message }));
       }
-      transcribeSpeechAudio(audio, COCKPIT_DICTATION_BACKEND)
-        .then(({ text }) => {
-          const spoken = text.trim();
-          if (spoken && aliveRef.current) onTextRef.current(spoken);
-          finish();
-        })
-        .catch((cause: unknown) => {
-          const message =
-            cause instanceof Error ? cause.message : String(cause);
-          if (aliveRef.current) setFailedAudio(audio);
-          finish(t("cockpitDictationFailed", { message }));
-        });
     },
     [finish, t],
   );
@@ -107,8 +123,8 @@ export function useCockpitDictation(onText: (text: string) => void) {
   const retry = useCallback(() => {
     if (busyRef.current || !failedAudio) return;
     busyRef.current = true;
-    send(failedAudio);
-  }, [failedAudio, send]);
+    void transcribe(failedAudio);
+  }, [failedAudio, transcribe]);
 
   const start = useCallback(async () => {
     if (busyRef.current) return;
@@ -160,7 +176,8 @@ export function useCockpitDictation(onText: (text: string) => void) {
       if (recorder.state !== "inactive") recorder.stop();
       releaseStream();
     };
-    recordingRef.current = { recorder, release };
+    const recording = { recorder, release, sendDirectly: false };
+    recordingRef.current = recording;
     recorder.onerror = () => {
       if (recordingRef.current?.recorder === recorder) {
         recordingRef.current = null;
@@ -177,16 +194,18 @@ export function useCockpitDictation(onText: (text: string) => void) {
         type: recorder.mimeType || "audio/webm",
       });
       if (audio.size === 0) {
-        finish();
+        finish(
+          recording.sendDirectly ? t("cockpitDictationNoSpeech") : undefined,
+        );
         return;
       }
-      send(audio);
+      void transcribe(audio, recording.sendDirectly);
     };
     timer = setTimeout(() => {
       if (recorder.state !== "inactive") recorder.stop();
     }, MAX_RECORDING_MS);
     setState("recording");
-  }, [finish, send, t]);
+  }, [finish, t, transcribe]);
 
   const toggle = useCallback(() => {
     if (state === "recording") stop();
@@ -196,9 +215,11 @@ export function useCockpitDictation(onText: (text: string) => void) {
   return {
     available,
     canRetry: failedAudio !== null,
+    discard,
     error,
     retry,
     state,
+    stop,
     toggle,
   };
 }

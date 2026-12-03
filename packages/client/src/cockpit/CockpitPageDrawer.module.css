@@ -67,6 +67,7 @@
   gap: 10px;
   border-radius: var(--radius-cockpit-inner);
   font-size: var(--font-size-cockpit-md);
+  font-weight: var(--cockpit-weight-medium);
   text-align: start;
   white-space: nowrap;
 }

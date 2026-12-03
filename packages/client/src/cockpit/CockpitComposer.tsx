@@ -1,6 +1,7 @@
 import {
   type MutableRefObject,
   useEffect,
+  useId,
   useLayoutEffect,
   useRef,
   useState,
@@ -60,6 +61,7 @@ function wrapsComposerInput(input: HTMLTextAreaElement) {
 
 function CockpitComposerSession(props: CockpitComposerProps) {
   const { t } = useI18n();
+  const composerInputId = useId();
   const composerInputRef = useRef<HTMLTextAreaElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [expanded, setExpanded] = useState(false);
@@ -74,14 +76,24 @@ function CockpitComposerSession(props: CockpitComposerProps) {
   // The mic button takes focus when pressed, so the caret is remembered from
   // the textarea's own selection events rather than read at insert time.
   const lastSelectionRef = useRef<{ start: number; end: number } | null>(null);
-  const dictation = useCockpitDictation((text) => {
-    const input = composerInputRef.current;
-    const next = insertDictation(
-      input?.value ?? composer.draft,
+  const dictatedDraft = (text: string, append = false) =>
+    insertDictation(
+      composerInputRef.current?.value ?? composer.draft,
       text,
-      lastSelectionRef.current,
+      append ? null : lastSelectionRef.current,
     );
-    composer.setDraft(next.value);
+  const dictation = useCockpitDictation(async (text, sendDirectly) => {
+    if (
+      sendDirectly &&
+      (await composer.submit(undefined, dictatedDraft(text, true).value))
+    ) {
+      lastSelectionRef.current = null;
+      return;
+    }
+    const input = composerInputRef.current;
+    if (!input) return;
+    const next = dictatedDraft(text, sendDirectly);
+    composer.setDraft(next.value, sendDirectly);
     lastSelectionRef.current = { start: next.caret, end: next.caret };
     // Phones would pop the keyboard over the transcript; leave focus there.
     if (hasCoarsePointer() && document.activeElement !== input) return;
@@ -113,9 +125,27 @@ function CockpitComposerSession(props: CockpitComposerProps) {
     : attachmentDrop.handlers;
   const draft = composer.draft;
   const primaryAction = composer.actions.primary;
+  const canSend =
+    !composer.submitting &&
+    !hasBlockedAttachment &&
+    (dictation.state === "recording" ||
+      (dictation.state === "idle" && hasContent));
+  const send = () => {
+    if (!canSend) return;
+    if (dictation.state === "recording") dictation.stop(true);
+    else void composer.submit();
+  };
   const primaryLabel = composer.submitting
     ? t("pushToggleSending")
-    : actionLabel(primaryAction, t);
+    : dictation.state === "recording"
+      ? t(
+          primaryAction === "steer"
+            ? "cockpitDictationEndAndSteer"
+            : primaryAction === "queue"
+              ? "cockpitDictationEndAndQueue"
+              : "cockpitDictationEndAndSend",
+        )
+      : actionLabel(primaryAction, t);
 
   useEffect(() => {
     if (!draft) {
@@ -213,6 +243,13 @@ function CockpitComposerSession(props: CockpitComposerProps) {
             : styles.composerBox
         }
       >
+        <label
+          aria-hidden="true"
+          className={styles.focusSurface}
+          htmlFor={composerInputId}
+        >
+          <span hidden>{t("sessionPlaceholderResume")}</span>
+        </label>
         <div className={styles.insertActions}>
           <input
             className={styles.fileInput}
@@ -292,6 +329,7 @@ function CockpitComposerSession(props: CockpitComposerProps) {
           aria-keyshortcuts="R"
           data-cockpit-shortcut="composer"
           enterKeyHint="send"
+          id={composerInputId}
           onChange={(event) => composer.setDraft(event.target.value)}
           onSelect={(event) => {
             lastSelectionRef.current = {
@@ -328,19 +366,14 @@ function CockpitComposerSession(props: CockpitComposerProps) {
               return;
             }
             event.preventDefault();
-            if (canSubmit) void composer.submit();
+            send();
           }}
-          placeholder="…"
           ref={composerInputRef}
           rows={expanded ? 3 : 1}
           value={draft}
         />
         <div className={styles.actions}>
-          <CockpitDictationButton
-            className={styles.dictationButton}
-            dictation={dictation}
-            variant="ghost"
-          />
+          <CockpitDictationButton dictation={dictation} variant="ghost" />
           {composer.actions.canQueue && primaryAction !== "queue" && (
             <IconButton
               aria-keyshortcuts="Control+Enter Meta+Enter"
@@ -362,8 +395,8 @@ function CockpitComposerSession(props: CockpitComposerProps) {
             data-cockpit-shortcut={
               primaryAction === "queue" ? "queue" : undefined
             }
-            disabled={!canSubmit}
-            onClick={() => void composer.submit()}
+            disabled={!canSend}
+            onClick={send}
             title={primaryLabel}
           >
             <PcIcon name="arrow-up" size="var(--pc-ic-lg)" />

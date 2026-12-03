@@ -4,6 +4,7 @@ import {
   fireEvent,
   render,
   screen,
+  waitFor,
   within,
 } from "@testing-library/react";
 import type { UrlProjectId } from "@yep-anywhere/shared";
@@ -133,14 +134,17 @@ function detailData(
     },
     sessionUpdatesConnected: false,
     sessionUpdatesResubscribing: false,
-    setSessionModel: vi.fn(),
+    setSessionTitle: vi.fn(),
     status: { owner: "none" },
     workingElsewhere: false,
     ...overrides,
   };
 }
 
-function detailTree(basePath = "") {
+function detailTree(
+  basePath = "",
+  renameSession?: (id: string, title: string) => Promise<boolean>,
+) {
   return (
     <MemoryRouter
       initialEntries={["/cockpit/projects/project-1/sessions/session-1"]}
@@ -149,6 +153,8 @@ function detailTree(basePath = "") {
         <CockpitSessionDetail
           basePath={basePath}
           projectId="project-1"
+          projectPath="/work/projects/atlas"
+          renameSession={renameSession}
           sessionId="session-1"
           shellKind="empty"
         />
@@ -209,7 +215,9 @@ describe("Cockpit session detail", () => {
       expect(link.getAttribute("target")).toBe("_blank");
       expect(link.getAttribute("rel")).toContain("noopener");
       expect(link.getAttribute("href")).toBe(expected);
-      expect(screen.getByPlaceholderText("…")).toBeTruthy();
+      expect(screen.getByRole("textbox").hasAttribute("placeholder")).toBe(
+        false,
+      );
     },
   );
 
@@ -266,7 +274,7 @@ describe("Cockpit session detail", () => {
       screen.getByRole("heading", { name: "Release summary", level: 3 }),
     ).toBeTruthy();
     expect(screen.getByText("Prepare the release summary.")).toBeTruthy();
-    expect(screen.getAllByText("Sonnet 4.5")).toHaveLength(2);
+    expect(screen.getByText("Sonnet 4.5")).toBeTruthy();
     expect(
       screen.getByRole("button", { name: "Read response aloud" }),
     ).toBeTruthy();
@@ -295,7 +303,7 @@ describe("Cockpit session detail", () => {
       if (!header) throw new Error("Missing session header");
       const actions = within(header as HTMLElement);
       expect(
-        actions.getAllByRole("button", { name: "Model and thinking" }),
+        actions.getAllByRole("button", { name: /^Session info/ }),
       ).toHaveLength(1);
       expect(
         actions.getAllByRole("button", { name: "More actions" }),
@@ -310,21 +318,24 @@ describe("Cockpit session detail", () => {
 
   it.each([
     {
-      usage: { percentage: 8, inputTokens: 8_000, contextWindow: 100_000 },
-      badge: "8%",
+      usage: { percentage: 16, inputTokens: 32_000, contextWindow: 200_000 },
+      badge: "16%",
+      context: "16% · 32K of 200K tokens",
     },
     {
       usage: { percentage: 0, inputTokens: 0, contextWindow: 100_000 },
       badge: "0%",
+      context: "0% · 0 of 100K tokens",
     },
     {
       usage: { percentage: 120, inputTokens: 120_000, contextWindow: 100_000 },
-      tooltip: "Context: 120,000 tokens (window size unknown)",
+      badge: "120K",
+      context: "Context: 120,000 tokens (window size unknown)",
     },
-    { usage: undefined, tooltip: "Context usage unavailable" },
+    { usage: undefined, badge: "—", context: "Context usage unavailable" },
   ])(
-    "shows known context percentages and describes unknown values",
-    ({ usage, badge, tooltip }) => {
+    "opens read-only session info from the $badge context trigger",
+    ({ usage, badge, context }) => {
       const data = detailData();
       if (!data.session) throw new Error("Missing session fixture");
       detailMocks.data = {
@@ -332,20 +343,77 @@ describe("Cockpit session detail", () => {
         session: {
           ...data.session,
           contextUsage: usage,
+          effectiveModelSettings: {
+            requestedModel: "sonnet",
+            thinking: { type: "adaptive" },
+            effort: "high",
+          },
         },
       };
       renderDetail();
-      const model = screen.getByRole("button", { name: "Model and thinking" });
-      if (badge) {
-        expect(within(model).getByText(badge)).toBeTruthy();
-      } else {
-        expect(within(model).queryByText(/^(?:—|\d+(?:k|%))$/)).toBeNull();
-        expect(model.getAttribute("title")).toBe(tooltip);
-      }
-      fireEvent.click(screen.getByRole("button", { name: "More actions" }));
-      expect(screen.queryByRole("menuitem", { name: /^Context/ })).toBeNull();
+      const trigger = screen.getByRole("button", { name: /^Session info/ });
+      expect(trigger.textContent).toBe(badge);
+      fireEvent.click(trigger);
+      const dialog = within(screen.getByRole("dialog", { name: "Session" }));
+      expect(dialog.getByText("Sonnet 4.5")).toBeTruthy();
+      expect(dialog.getByText("High")).toBeTruthy();
+      expect(dialog.getByText(context)).toBeTruthy();
+      expect(dialog.getByText("/work/projects/atlas").title).toBe(
+        "/work/projects/atlas",
+      );
+      expect(dialog.queryByRole("radio")).toBeNull();
+      expect(dialog.queryByRole("combobox")).toBeNull();
+      expect(
+        dialog.queryByRole("button", { name: /apply|sonnet|high/i }),
+      ).toBeNull();
     },
   );
+
+  it("renames through the session metadata action on Enter and blur, and discards on Escape", async () => {
+    const rename = vi.fn(async () => true);
+    render(detailTree("", rename));
+    fireEvent.click(screen.getByRole("button", { name: /^Session info/ }));
+    const dialog = within(screen.getByRole("dialog", { name: "Session" }));
+    const edit = (value: string) => {
+      fireEvent.click(dialog.getByRole("button", { name: /^Rename/ }));
+      const input = dialog.getByRole("textbox", { name: "Session name" });
+      fireEvent.change(input, { target: { value } });
+      return input;
+    };
+    fireEvent.keyDown(edit("Discard this"), { key: "Escape" });
+    expect(dialog.queryByRole("textbox")).toBeNull();
+    expect(rename).not.toHaveBeenCalled();
+
+    fireEvent.keyDown(edit("  New name  "), { key: "Enter" });
+    await waitFor(() => expect(dialog.queryByRole("textbox")).toBeNull());
+    expect(rename).toHaveBeenNthCalledWith(1, "session-1", "New name");
+    expect(detailMocks.data?.setSessionTitle).toHaveBeenCalledWith("New name");
+
+    fireEvent.blur(edit("Another name"));
+    await waitFor(() => expect(dialog.queryByRole("textbox")).toBeNull());
+    expect(rename).toHaveBeenNthCalledWith(2, "session-1", "Another name");
+    expect(rename).toHaveBeenCalledTimes(2);
+  });
+
+  it("keeps a failed rename visible when clicking outside the panel", async () => {
+    const rename = vi.fn(async () => false);
+    render(detailTree("", rename));
+    fireEvent.click(screen.getByRole("button", { name: /^Session info/ }));
+    const dialog = within(screen.getByRole("dialog", { name: "Session" }));
+    fireEvent.click(dialog.getByRole("button", { name: /^Rename/ }));
+    const input = dialog.getByRole<HTMLInputElement>("textbox", {
+      name: "Session name",
+    });
+    fireEvent.change(input, { target: { value: "Keep this title" } });
+    fireEvent.mouseDown(
+      screen.getByRole("heading", { name: "Release summary", level: 2 }),
+    );
+    expect((await dialog.findByRole("alert")).textContent).toBe(
+      "The session could not be renamed.",
+    );
+    expect(input.value).toBe("Keep this title");
+    expect(rename).toHaveBeenCalledTimes(1);
+  });
 
   it("keeps opened live thinking open when the answer starts streaming", () => {
     const thinkingOnly = {

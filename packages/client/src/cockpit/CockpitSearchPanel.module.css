@@ -335,6 +335,23 @@
   padding-inline: 4px;
 }
 
+.drawerField .searchField {
+  min-height: var(--pc-control-h);
+  padding-inline: 7px;
+  gap: 10px;
+  font-size: var(--font-size-cockpit-md);
+  font-weight: var(--cockpit-weight-medium);
+}
+
+.drawerField .drawerInput {
+  padding-inline: 0;
+  font: inherit;
+}
+
+.drawerField svg {
+  color: var(--pc-text-soft);
+}
+
 .drawerResults {
   min-height: 0;
   padding-inline: 4px;

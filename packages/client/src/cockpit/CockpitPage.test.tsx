@@ -527,7 +527,7 @@ describe("Cockpit shell", () => {
     renderShell();
 
     expect(await screen.findByText("Nächstes Zitat")).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Suche" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Suchen" })).toBeTruthy();
     // Connected is a dot that names its state only to assistive tech.
     expect(screen.getByRole("img", { name: "Verbunden" })).toBeTruthy();
     expect(screen.queryByText("Verbunden")).toBeNull();

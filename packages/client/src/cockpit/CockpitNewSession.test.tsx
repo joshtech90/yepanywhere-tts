@@ -249,7 +249,7 @@ describe("Cockpit new session dictation", () => {
     );
   });
 
-  it("holds the start until the recording has become text", async () => {
+  it("holds the start while transcribing a mic tap into the field", async () => {
     enableDictation();
     state.projects = [{ id: "os", name: "Smartzone OS", path: "/work/os" }];
     state.providers = [claudeProvider];
@@ -268,7 +268,10 @@ describe("Cockpit new session dictation", () => {
     expect(start.disabled).toBe(false);
 
     await record();
-    expect(start.disabled).toBe(true);
+    expect(start.getAttribute("aria-label")).toBe(
+      "End recording and start session",
+    );
+    expect(start.disabled).toBe(false);
     await stopRecording();
     expect(start.disabled).toBe(true);
 
@@ -277,6 +280,37 @@ describe("Cockpit new session dictation", () => {
     });
     expect(message.value).toBe("Note: the rest");
     expect(start.disabled).toBe(false);
+  });
+
+  it("starts from the direct dictation arrow with the transcript and draft", async () => {
+    enableDictation();
+    state.projects = [{ id: "os", name: "Smartzone OS", path: "/work/os" }];
+    state.providers = [claudeProvider];
+    let answer: (value: { text: string }) => void = () => {};
+    state.transcribe.mockReturnValue(
+      new Promise((resolve) => {
+        answer = resolve;
+      }),
+    );
+    renderPage();
+    const message = messageField();
+    fireEvent.change(message, { target: { value: "Note:" } });
+    await record();
+    const arrow = screen.getByRole<HTMLButtonElement>("button", {
+      name: "End recording and start session",
+    });
+    fireEvent.click(arrow);
+    expect(arrow.disabled).toBe(true);
+    fireEvent.click(arrow);
+    expect(state.fetch).not.toHaveBeenCalled();
+    await act(async () => answer({ text: "the first step" }));
+    expect(state.fetch).toHaveBeenCalledTimes(1);
+    const [url, init] = state.fetch.mock.calls[0] ?? [];
+    expect(url).toBe("/projects/os/session-creations");
+    expect(JSON.parse((init as RequestInit).body as string)).toMatchObject({
+      message: "Note: the first step",
+    });
+    expect(message.value).toBe("Note:");
   });
 
   it("keeps a share that lands in the same render as the transcript", async () => {
@@ -484,7 +518,7 @@ it("shows readable launch fields after the message and retains edits on provider
           Node.DOCUMENT_POSITION_FOLLOWING,
     ).toBeTruthy();
   }
-  expect(message.placeholder).toBe("…");
+  expect(message.hasAttribute("placeholder")).toBe(false);
 
   const codex = screen.getByRole("radio", { name: "Codex" });
   fireEvent.click(codex);
