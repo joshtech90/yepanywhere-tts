@@ -5,11 +5,11 @@ import {
   type MouseEvent,
   type ReactNode,
   useCallback,
+  useRef,
   useState,
 } from "react";
 import { api } from "../api/client";
 import { useServerSettings } from "../hooks/useServerSettings";
-import { hasCoarsePointer } from "../lib/deviceDetection";
 import { useI18n } from "../i18n";
 import { PcIcon } from "./pocketclot/PcIcon";
 import { CockpitSessionMenu } from "./CockpitSessionMenu";
@@ -17,6 +17,7 @@ import type { CockpitSessionMenuAnchor } from "./CockpitSessionRow";
 import {
   folderKey,
   moveFavorite,
+  moveFavoriteBy,
   removeFavorite,
   renameFavorite,
 } from "./core/projectFavorites";
@@ -42,7 +43,9 @@ export interface CockpitProjectFavoritesController {
  * The favourite folders live in the server settings, so the Mac and the
  * phone see the same list for the same host. Each change is applied to the
  * list freshly read from the server, so a change made on the other device
- * in the meantime is kept rather than overwritten.
+ * in the meantime is kept rather than overwritten. Changes from this device
+ * run one after another, so a quick reorder cannot overwrite a pending
+ * addition with the list both read before it was saved.
  */
 export function useCockpitProjectFavorites(): CockpitProjectFavoritesController {
   const { settings, updateSetting } = useServerSettings();
@@ -50,23 +53,33 @@ export function useCockpitProjectFavorites(): CockpitProjectFavoritesController 
   const [failed, setFailed] = useState(false);
   const ready = settings !== null;
   const favorites = settings?.cockpitProjectFavorites ?? [];
+  const queueRef = useRef<Promise<unknown>>(Promise.resolve());
+  const pendingRef = useRef(0);
   const save = useCallback(
-    async (change: CockpitProjectFavoritesChange) => {
+    (change: CockpitProjectFavoritesChange) => {
+      pendingRef.current += 1;
       setSaving(true);
       setFailed(false);
-      try {
-        const { settings: current } = await api.getServerSettings();
-        await updateSetting(
-          "cockpitProjectFavorites",
-          change(current.cockpitProjectFavorites ?? []),
-        );
-        return true;
-      } catch {
-        setFailed(true);
-        return false;
-      } finally {
-        setSaving(false);
-      }
+      const run = queueRef.current
+        .then(async () => {
+          try {
+            const { settings: current } = await api.getServerSettings();
+            await updateSetting(
+              "cockpitProjectFavorites",
+              change(current.cockpitProjectFavorites ?? []),
+            );
+            return true;
+          } catch {
+            setFailed(true);
+            return false;
+          }
+        })
+        .finally(() => {
+          pendingRef.current -= 1;
+          if (pendingRef.current === 0) setSaving(false);
+        });
+      queueRef.current = run;
+      return run;
     },
     [updateSetting],
   );
@@ -89,6 +102,7 @@ interface FavoriteDrag {
   enabled: boolean;
   start: (path: string) => void;
   over: (path: string) => void;
+  leave: (path: string) => void;
   drop: (path: string) => void;
   end: () => void;
 }
@@ -109,6 +123,8 @@ function FavoriteChip({
   drag,
 }: FavoriteChipProps) {
   const longPress = useCockpitLongPress((point) => onOpenMenu(favorite, point));
+  // Touch keeps long press for the menu; only a mouse or pen drags.
+  const pointerTypeRef = useRef("mouse");
   const handleContextMenu = (event: MouseEvent<HTMLButtonElement>) => {
     event.preventDefault();
     // A keyboard-invoked context menu reports no pointer position.
@@ -140,9 +156,17 @@ function FavoriteChip({
       title={favorite.path}
       type="button"
       {...longPress}
+      onPointerDown={(event) => {
+        pointerTypeRef.current = event.pointerType;
+        longPress.onPointerDown(event);
+      }}
       {...(drag.enabled && {
         draggable: true,
         onDragStart: (event: DragEvent<HTMLButtonElement>) => {
+          if (pointerTypeRef.current === "touch") {
+            event.preventDefault();
+            return;
+          }
           event.dataTransfer.effectAllowed = "move";
           event.dataTransfer.setData(FAVORITE_DRAG_TYPE, favorite.path);
           drag.start(favorite.path);
@@ -152,6 +176,13 @@ function FavoriteChip({
           event.preventDefault();
           event.dataTransfer.dropEffect = "move";
           drag.over(favorite.path);
+        },
+        onDragLeave: (event: DragEvent<HTMLButtonElement>) => {
+          const next = event.relatedTarget;
+          if (next instanceof Node && event.currentTarget.contains(next)) {
+            return;
+          }
+          drag.leave(favorite.path);
         },
         onDrop: (event: DragEvent<HTMLButtonElement>) => {
           if (!isFavoriteDrag(event)) return;
@@ -198,11 +229,11 @@ export function useCockpitProjectFavoriteMenu(
           folderKey(favorite.path) === folderKey(menu.favorite.path),
       )
     : -1;
-  const moveTo = (neighbour: CockpitProjectFavorite | undefined) => () => {
-    if (!menu || !neighbour) return;
-    void save((current) =>
-      moveFavorite(current, menu.favorite.path, neighbour.path),
-    );
+  // The neighbour is looked up in the list being saved, not the one shown.
+  const moveBy = (step: -1 | 1) => () => {
+    if (!menu) return;
+    const path = menu.favorite.path;
+    void save((current) => moveFavoriteBy(current, path, step));
   };
   const element = menu ? (
     <CockpitSessionMenu
@@ -224,7 +255,7 @@ export function useCockpitProjectFavoriteMenu(
           icon: <PcIcon name="arrow-back" />,
           label: t("cockpitProjectFavoriteMoveEarlier"),
           disabled: index <= 0,
-          onSelect: moveTo(favorites[index - 1]),
+          onSelect: moveBy(-1),
         },
         {
           id: "later",
@@ -235,7 +266,7 @@ export function useCockpitProjectFavoriteMenu(
           ),
           label: t("cockpitProjectFavoriteMoveLater"),
           disabled: index < 0 || index >= favorites.length - 1,
-          onSelect: moveTo(favorites[index + 1]),
+          onSelect: moveBy(1),
         },
       ]}
       key={menu.favorite.path}
@@ -267,6 +298,13 @@ export interface CockpitProjectFavoritesProps {
   ) => void;
 }
 
+function hasFinePointerAvailable() {
+  return (
+    typeof window !== "undefined" &&
+    window.matchMedia?.("(any-pointer: fine)").matches === true
+  );
+}
+
 /**
  * One click on a favourite picks its folder; right click, the context-menu
  * key or a long press moves, renames or removes it (Joscha 30.09.2026,
@@ -291,9 +329,11 @@ export function CockpitProjectFavorites({
   const drag: FavoriteDrag = {
     // A long press already opens the menu on touch screens; the menu moves
     // favourites there, and dragging stays with mouse and trackpad.
-    enabled: favorites.length > 1 && !hasCoarsePointer(),
+    enabled: favorites.length > 1 && hasFinePointerAvailable(),
     start: setDraggedPath,
     over: setTargetPath,
+    leave: (path) =>
+      setTargetPath((current) => (current === path ? null : current)),
     drop: (path) => {
       const moved = draggedPath;
       endDrag();

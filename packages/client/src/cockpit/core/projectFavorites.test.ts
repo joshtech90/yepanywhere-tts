@@ -5,6 +5,7 @@ import {
   findFavorite,
   folderKey,
   moveFavorite,
+  moveFavoriteBy,
   projectForFolder,
   removeFavorite,
   renameFavorite,
@@ -68,6 +69,22 @@ describe("Cockpit project favourites", () => {
     expect(labels(moveFavorite(three, "/elsewhere", szOs))).toEqual(
       labels(three),
     );
+  });
+
+  it("moves one step relative to the list being saved", () => {
+    const [szOs, autos] = favorites;
+    if (!szOs || !autos) throw new Error("fixture");
+    // Shown as "SZ OS, China Autos", but the other device swapped them:
+    // "earlier" for China Autos must not push it back behind SZ OS.
+    expect(moveFavoriteBy([autos, szOs], autos.path, -1)).toEqual([
+      autos,
+      szOs,
+    ]);
+    expect(moveFavoriteBy([szOs, autos], autos.path, -1)).toEqual([
+      autos,
+      szOs,
+    ]);
+    expect(moveFavoriteBy([szOs, autos], autos.path, 1)).toEqual([szOs, autos]);
   });
 
   it("finds the known project in a favourite's folder", () => {

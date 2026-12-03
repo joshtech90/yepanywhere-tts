@@ -81,6 +81,24 @@ export function moveFavorite(
   return next;
 }
 
+/**
+ * Swaps a favourite with its neighbour before (-1) or after (+1) it in the
+ * given list. Resolved on the list being saved, so a reorder made on the
+ * other device meanwhile cannot turn "earlier" into "later".
+ */
+export function moveFavoriteBy(
+  favorites: readonly CockpitProjectFavorite[],
+  path: string,
+  step: -1 | 1,
+): CockpitProjectFavorite[] {
+  const from = favorites.findIndex(
+    (favorite) => folderKey(favorite.path) === folderKey(path),
+  );
+  const neighbour = favorites[from + step];
+  if (from < 0 || !neighbour) return [...favorites];
+  return moveFavorite(favorites, path, neighbour.path);
+}
+
 /** The known project in a favourite's folder, if a session ever ran there. */
 export function projectForFolder<T extends { id: string; path: string }>(
   projects: readonly T[],

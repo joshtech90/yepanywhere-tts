@@ -1,13 +1,47 @@
 import "../../test/cockpitActWarnings";
 import type { CockpitProjectFavorite } from "@yep-anywhere/shared";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  renderHook,
+  screen,
+} from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { I18nProvider } from "../i18n";
 import {
   CockpitProjectFavorites,
   type CockpitProjectFavoritesController,
   useCockpitProjectFavoriteMenu,
+  useCockpitProjectFavorites,
 } from "./CockpitProjectFavorites";
+
+const server = vi.hoisted(() => ({
+  favorites: [] as CockpitProjectFavorite[],
+  reads: [] as Array<() => void>,
+}));
+
+vi.mock("../api/client", () => ({
+  api: {
+    // Each read waits until the test releases it, so two saves can overlap.
+    getServerSettings: () =>
+      new Promise((resolve) => {
+        server.reads.push(() =>
+          resolve({ settings: { cockpitProjectFavorites: server.favorites } }),
+        );
+      }),
+  },
+}));
+
+vi.mock("../hooks/useServerSettings", () => ({
+  useServerSettings: () => ({
+    settings: { cockpitProjectFavorites: server.favorites },
+    updateSetting: async (_key: string, value: CockpitProjectFavorite[]) => {
+      server.favorites = value;
+    },
+  }),
+}));
 
 afterEach(cleanup);
 
@@ -134,6 +168,32 @@ describe("Cockpit project favourites", () => {
     await vi.waitFor(() => expect(favorites.save).toHaveBeenCalledTimes(2));
     const remove = vi.mocked(favorites.save).mock.calls[1]?.[0];
     expect(remove?.(FAVORITES)).toEqual([FAVORITES[0]]);
+  });
+
+  it("saves changes one after another, so none overwrites the other", async () => {
+    server.favorites = [...FAVORITES];
+    server.reads = [];
+    const { result } = renderHook(() => useCockpitProjectFavorites());
+    const added = { path: "/Users/j/Projects/New", label: "New" };
+    let first: Promise<boolean> | undefined;
+    let second: Promise<boolean> | undefined;
+    act(() => {
+      first = result.current.save((current) => [...current, added]);
+      second = result.current.save((current) => [...current].reverse());
+    });
+    // The second change has not read the list while the first is pending.
+    await vi.waitFor(() => expect(server.reads).toHaveLength(1));
+    await act(async () => {
+      server.reads.shift()?.();
+      await first;
+    });
+    await vi.waitFor(() => expect(server.reads).toHaveLength(1));
+    await act(async () => {
+      server.reads.shift()?.();
+      await second;
+    });
+    expect(server.favorites).toEqual([added, FAVORITES[1], FAVORITES[0]]);
+    expect(result.current.saving).toBe(false);
   });
 
   it("moves a favourite one place through its context menu", async () => {

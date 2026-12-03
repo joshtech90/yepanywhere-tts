@@ -161,8 +161,8 @@
    button that greys out until there is something to send. */
 .startButton {
   display: grid;
-  width: 44px;
-  height: 44px;
+  width: 40px;
+  height: 40px;
   flex: none;
   place-items: center;
   border-radius: var(--radius-cockpit-pill);
@@ -202,5 +202,13 @@
 @media (prefers-reduced-motion: reduce) {
   .dictationButton[data-state="recording"] {
     animation: none;
+  }
+}
+
+/* The phone keeps the larger target, like the composer's send arrow. */
+@media (width <= 700px) {
+  .startButton {
+    width: 44px;
+    height: 44px;
   }
 }
