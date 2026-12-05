@@ -70,21 +70,33 @@ describe("GET /health/activity", () => {
     const res = await app.request("/health/activity");
 
     expect(res.status).toBe(200);
-    expect(await res.json()).toEqual({ inTurn: 0, waitingInput: 0, busy: 0 });
+    expect(await res.json()).toEqual({
+      inTurn: 0,
+      waitingInput: 0,
+      background: 0,
+      busy: 0,
+    });
   });
 
-  it("counts turns and pending input but not idle or ended sessions", () => {
-    const states = [
-      "in-turn",
-      "waiting-input",
-      "idle",
-      "terminated",
-      "in-turn",
+  it("counts turns, pending input and background work, not ended sessions", () => {
+    const processes = [
+      { state: { type: "in-turn" } },
+      { state: { type: "waiting-input" } },
+      { state: { type: "idle" } },
+      { state: { type: "idle" }, backgroundWork: true },
+      { state: { type: "idle" }, backgroundWork: true, isTerminated: true },
+      { state: { type: "terminated" }, isTerminated: true },
     ];
-    const counts = countBusyProcesses({
-      getAllProcesses: () => states.map((type) => ({ state: { type } })),
-    });
+    const counts = countBusyProcesses(
+      { getAllProcesses: () => processes },
+      (process) => process.backgroundWork === true,
+    );
 
-    expect(counts).toEqual({ inTurn: 2, waitingInput: 1, busy: 3 });
+    expect(counts).toEqual({
+      inTurn: 1,
+      waitingInput: 1,
+      background: 1,
+      busy: 3,
+    });
   });
 });

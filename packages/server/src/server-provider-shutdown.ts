@@ -114,6 +114,18 @@ export async function shutdownOwnedGateway(signal: string): Promise<boolean> {
   return verified;
 }
 
+/**
+ * Whether a supervisor restart (launchd/systemd send SIGTERM) would cut off
+ * work this session still owns. Long-silent unverified work does not hold a
+ * restart back: it would otherwise postpone every update indefinitely.
+ */
+export function restartWouldInterrupt(p: Process): boolean {
+  if (canReleaseWithoutInterruption("SIGTERM", p)) return false;
+  if (p.state.type === "in-turn" || p.state.type === "waiting-input")
+    return true;
+  return p.getLivenessSnapshot().derivedStatus !== "long-silent-unverified";
+}
+
 function canReleaseWithoutInterruption(signal: string, p: Process): boolean {
   if (p.queueDepth > 0 || p.hasVolatileDeferredMessages()) return false;
   if (
