@@ -50,6 +50,16 @@ Fuer das Cockpit wichtige Folgerungen:
   `routes/tts.ts` stellen `/api/tts/status`, `/plan` und `/synthesize` bereit.
   Das Cockpit nutzt spaeter denselben Client-Controller in
   `packages/client/src/lib/readAloud.ts`.
+- `/health/activity` (nur Zahlen, keine Sitzungsdaten) sagt den
+  Ausroll-Waechtern (`yep_nachbau.py`) auf Mac und aihub, ob ein Neustart
+  jetzt Arbeit abbrechen wuerde. `busy` zaehlt laufende Antworten, offene
+  Fragen und Sitzungen, die nach aussen ruhen, aber noch Hintergrundarbeit
+  besitzen (Hintergrund-Shells, Unteragenten, Sitzungs-Crons); `background`
+  weist letztere einzeln aus. Grundlage ist dieselbe Pruefung, mit der der
+  Server beim Beenden "is interrupting" meldet. Lange stumme, unbestaetigte
+  Arbeit haelt einen Neustart nicht auf, sonst bliebe jedes Update haengen
+  (05.12.2026: drei Ausrollvorgaenge am 03.12. hatten sechs Sitzungen
+  mitten in Hintergrundarbeit abgebrochen).
 
 ### Shared
 
