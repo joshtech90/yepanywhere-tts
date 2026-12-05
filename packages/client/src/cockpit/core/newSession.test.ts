@@ -1,6 +1,7 @@
 import type { NewSessionDefaults, ProviderInfo } from "@yep-anywhere/shared";
 import { describe, expect, it } from "vitest";
 import {
+  cockpitQueuedSessionRequest,
   initialLaunchSelection,
   launchChoices,
   launchOptions,
@@ -158,5 +159,36 @@ describe("Cockpit new-session selection", () => {
   it("trims typed folders but keeps the root", () => {
     expect(normalizeProjectPath("  ~/Projects/demo/ ")).toBe("~/Projects/demo");
     expect(normalizeProjectPath("/")).toBe("/");
+  });
+});
+
+describe("cockpitQueuedSessionRequest", () => {
+  it("queues a new session with the same launch choices as starting now", () => {
+    const request = cockpitQueuedSessionRequest(
+      "Probe",
+      {
+        provider: "claude",
+        model: "opus",
+        thinking: "on:high",
+        mode: "default",
+      },
+      42,
+    );
+    expect(request).toEqual({
+      target: {
+        type: "new-session",
+        provider: "claude",
+        model: "opus",
+        thinking: "on:high",
+        mode: "default",
+        title: "Probe",
+      },
+      message: {
+        text: "Probe",
+        mode: "default",
+        metadata: { deliveryIntent: "deferred", clientTimestamp: 42 },
+      },
+      createdFrom: { client: "new-session" },
+    });
   });
 });

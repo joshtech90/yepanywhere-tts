@@ -1,4 +1,5 @@
 import type {
+  CreateProjectQueueItemRequest,
   EffortLevel,
   ModelInfo,
   NewSessionDefaults,
@@ -188,4 +189,33 @@ export function rememberLaunch(
 export function normalizeProjectPath(input: string): string {
   const trimmed = input.trim();
   return trimmed.length > 1 ? trimmed.replace(/\/+$/, "") : trimmed;
+}
+
+/**
+ * A new session that starts only once its project is quiet: the server's
+ * Project Queue holds it and launches it after every session in the project
+ * finished (topics/project-queue.md). Same launch choices as "start now".
+ */
+export function cockpitQueuedSessionRequest(
+  text: string,
+  options: SessionOptions,
+  now: number = Date.now(),
+): CreateProjectQueueItemRequest {
+  const mode = options.mode ? { mode: options.mode } : {};
+  return {
+    target: {
+      type: "new-session",
+      ...(options.provider ? { provider: options.provider } : {}),
+      ...(options.model ? { model: options.model } : {}),
+      ...(options.thinking ? { thinking: options.thinking } : {}),
+      ...mode,
+      title: text,
+    },
+    message: {
+      text,
+      ...mode,
+      metadata: { deliveryIntent: "deferred", clientTimestamp: now },
+    },
+    createdFrom: { client: "new-session" },
+  };
 }

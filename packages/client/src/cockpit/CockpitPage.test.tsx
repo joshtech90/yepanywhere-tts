@@ -88,6 +88,17 @@ vi.mock("./useCockpitSearch", () => ({
   useCockpitSearch: () => pageMocks.search,
 }));
 
+// The home overview lists queued sessions; this shell test has none.
+vi.mock("../hooks/useProjectQueues", () => ({
+  useProjectQueues: () => ({
+    items: [],
+    dispatchState: { status: "running" },
+    deleteItem: async () => {},
+    retryItem: async () => {},
+    resumeDispatch: async () => {},
+  }),
+}));
+
 vi.mock("./CockpitCodexUpdateNotice", () => ({
   CockpitCodexUpdateNotice: () => null,
 }));

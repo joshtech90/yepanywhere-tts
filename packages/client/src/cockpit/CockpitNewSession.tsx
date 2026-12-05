@@ -21,6 +21,7 @@ import {
 } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import type { SessionOptions } from "../api/client";
+import type { ProjectQueueResponse } from "@yep-anywhere/shared";
 import { useCurrentSourceRuntime } from "../contexts/SourceRuntimeContext";
 import { isRequestDeadlineError } from "../api/requestDeadline";
 import {
@@ -67,6 +68,7 @@ import {
   requestCockpitSessionCreation,
 } from "./core/sessionCreation";
 import {
+  cockpitQueuedSessionRequest,
   initialLaunchSelection,
   launchableProviders,
   launchChoices,
@@ -233,6 +235,8 @@ export function CockpitNewSession({
   const [pickerOpen, setPickerOpen] = useState(false);
   const favorites = useCockpitProjectFavorites();
   const favoriteMenu = useCockpitProjectFavoriteMenu(favorites);
+  // Start only once the project is quiet: the server queues the session.
+  const [whenQuiet, setWhenQuiet] = useState(false);
   const [message, setMessageState] = useState("");
   const messageValueRef = useRef(message);
   const setMessage = (next: string) => {
@@ -542,6 +546,9 @@ export function CockpitNewSession({
     }
   };
 
+  // Files travel only with a session that starts now.
+  const queueing = whenQuiet && files.length === 0;
+
   const start = async (value: string) => {
     const text = value.trim();
     if (!canConfigureStart || !choices || !text) return false;
@@ -563,6 +570,23 @@ export function CockpitNewSession({
       }
       if (!targetProjectId) throw new Error(t("newSessionProjectNotFound"));
       const options = launchOptions(choices);
+      const remembered = rememberLaunch(defaults, choices.effective, legacy);
+      if (queueing) {
+        const queued = await transport.fetch<{ queue: ProjectQueueResponse }>(
+          `/projects/${targetProjectId}/queue`,
+          {
+            method: "POST",
+            body: JSON.stringify(cockpitQueuedSessionRequest(text, options)),
+          },
+        );
+        runtime.summary.reportProjectQueueCollectionSnapshot(queued.queue);
+        if (remembered) {
+          void updateSetting("newSessionDefaults", remembered).catch(() => {});
+        }
+        if (!mountedRef.current) return true;
+        navigate(navigation.cockpit);
+        return true;
+      }
       const result = await createSession(
         transport,
         sourceKey,
@@ -570,7 +594,6 @@ export function CockpitNewSession({
         text,
         options,
       );
-      const remembered = rememberLaunch(defaults, choices.effective, legacy);
       if (remembered) {
         void updateSetting("newSessionDefaults", remembered).catch(() => {});
       }
@@ -619,7 +642,9 @@ export function CockpitNewSession({
     ? t("cockpitNewSessionStarting")
     : dictation.state === "recording"
       ? t("cockpitDictationEndAndStart")
-      : t("newSessionStartAction");
+      : queueing
+        ? t("cockpitNewSessionQueue")
+        : t("newSessionStartAction");
 
   const submitMessage = () => {
     if (!canStart) return;
@@ -712,6 +737,21 @@ export function CockpitNewSession({
               <PcIcon name="attach" size="var(--pc-ic-lg)" />
             </IconButton>
             <span aria-hidden="true" className={styles.spacer} />
+            {files.length === 0 && (
+              <Button
+                aria-pressed={whenQuiet}
+                variant={whenQuiet ? "attention-outline" : "ghost"}
+                size="large"
+                touchTarget="large"
+                disabled={starting}
+                onClick={() => setWhenQuiet((current) => !current)}
+                title={t("cockpitNewSessionWhenQuietHint")}
+                type="button"
+              >
+                <PcIcon name="history" />
+                <span>{t("cockpitNewSessionWhenQuiet")}</span>
+              </Button>
+            )}
             <Button
               variant="ghost"
               size="large"

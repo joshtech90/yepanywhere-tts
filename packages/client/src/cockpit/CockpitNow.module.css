@@ -146,6 +146,27 @@
   gap: 0.05rem 0.4rem;
 }
 
+/* A queued session: like a run, with its actions at the right. */
+.queueRow {
+  display: grid;
+  min-width: 0;
+  min-height: 3rem;
+  padding: 0.4rem 0.2rem 0.4rem 0.55rem;
+  grid-template-areas:
+    "led title actions"
+    ". meta actions"
+    ". detail actions";
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 0.05rem 0.4rem;
+}
+
+.queueActions {
+  display: flex;
+  grid-area: actions;
+  align-items: center;
+}
+
 .runTitle {
   overflow: hidden;
   grid-area: title;

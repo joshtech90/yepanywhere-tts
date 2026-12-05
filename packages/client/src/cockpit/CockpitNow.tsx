@@ -18,10 +18,16 @@ import {
 } from "./core/now";
 import type { CockpitLedTone } from "./core/statusLed";
 import styles from "./CockpitNow.module.css";
+import {
+  type CockpitNowQueue,
+  CockpitNowQueueBlock,
+  cockpitQueueItems,
+} from "./CockpitNowQueue";
 import { CockpitNowUsage } from "./CockpitNowUsage";
 import { PcIcon } from "./pocketclot/PcIcon";
 import type { CockpitOrganizationController } from "./useCockpitOrganization";
 import { useCockpitNowPreviews } from "./useCockpitNowPreviews";
+import { useProjectQueues } from "../hooks/useProjectQueues";
 import { useCockpitRuns } from "./useCockpitRuns";
 import { useCockpitSessionMenu } from "./useCockpitSessionMenu";
 
@@ -54,9 +60,11 @@ function runStateLabel(state: CockpitRunState, t: TranslationFn): string {
 export function cockpitNowHasContent(
   view: CockpitNowView,
   runs: CockpitRunsResponse | null,
+  queue: CockpitNowQueue | null = null,
 ): boolean {
   return (
     !cockpitNowIsEmpty(view) ||
+    cockpitQueueItems(queue).length > 0 ||
     (runs?.configured === true &&
       (runs.runs.length > 0 || runs.updatedAt === null))
   );
@@ -183,6 +191,7 @@ export interface CockpitNowProps {
   basePath: string;
   now: number;
   organization: CockpitOrganizationController;
+  queue: CockpitNowQueue | null;
   runs: CockpitRunsResponse | null;
   view: CockpitNowView;
 }
@@ -196,6 +205,7 @@ export function CockpitNow({
   basePath,
   now,
   organization,
+  queue,
   runs,
   view,
 }: CockpitNowProps) {
@@ -246,6 +256,7 @@ export function CockpitNow({
         showSince
         title={t("cockpitNowWorking")}
       />
+      {queue && <CockpitNowQueueBlock queue={queue} />}
       <RunsBlock now={now} runs={runs} />
       <SessionBlock
         basePath={basePath}
@@ -270,10 +281,16 @@ export function CockpitNow({
  */
 export function CockpitHomeNow({
   fallback,
+  projectIds,
   ...props
-}: Omit<CockpitNowProps, "runs" | "now"> & { fallback: ReactNode }) {
+}: Omit<CockpitNowProps, "runs" | "now" | "queue"> & {
+  fallback: ReactNode;
+  /** Projects whose queued sessions the overview lists. */
+  projectIds: readonly string[];
+}) {
   const runs = useCockpitRuns();
+  const queue = useProjectQueues(projectIds);
   const now = Date.now();
-  if (!cockpitNowHasContent(props.view, runs)) return <>{fallback}</>;
-  return <CockpitNow {...props} now={now} runs={runs} />;
+  if (!cockpitNowHasContent(props.view, runs, queue)) return <>{fallback}</>;
+  return <CockpitNow {...props} now={now} queue={queue} runs={runs} />;
 }

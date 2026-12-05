@@ -78,6 +78,12 @@ Fuer das Cockpit wichtige Folgerungen:
   Ueberlast, Netz- oder Serverfehler), oder ab 80 % Kontextnutzung, und nur,
   solange die Sitzung ruht. Die Kontingentzeile fragt ohne eigenen Timer neu,
   wenn die Ansicht nach zehn Minuten wieder sichtbar wird.
+  "Wenn ruhig" in "Neue Sitzung" legt die Sitzung in die vorhandene Project
+  Queue des Servers (`POST /api/projects/:id/queue`, Ziel `new-session`,
+  gleiche Startwahl); sie startet, sobald im Projekt nichts mehr arbeitet.
+  Dateien gehen nur mit einem Sofortstart. Die Jetzt-Ansicht zeigt die
+  vorgemerkten Sitzungen ueber `useProjectQueues`, mit Entfernen (mit
+  Rueckfrage), Wiederholen und Fortsetzen einer angehaltenen Warteschlange.
 
 ### Shared
 

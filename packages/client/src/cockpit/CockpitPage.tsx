@@ -329,6 +329,13 @@ export function CockpitShell({
     () => createCockpitNow(catalogData.catalog),
     [catalogData.catalog],
   );
+  const nowProjectIds = useMemo(
+    () =>
+      catalogData.catalog.projects.flatMap((project) =>
+        project.id ? [project.id] : [],
+      ),
+    [catalogData.catalog],
+  );
   const homeState = (
     <section
       className={stateStyles.statePanel}
@@ -483,6 +490,7 @@ export function CockpitShell({
                     basePath={basePath}
                     fallback={null}
                     organization={catalogData.organization}
+                    projectIds={nowProjectIds}
                     view={nowView}
                   />
                 )}
@@ -494,6 +502,7 @@ export function CockpitShell({
                     basePath={basePath}
                     fallback={homeState}
                     organization={catalogData.organization}
+                    projectIds={nowProjectIds}
                     view={nowView}
                   />
                 ) : (
