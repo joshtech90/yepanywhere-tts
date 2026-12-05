@@ -10,7 +10,8 @@
   /* The status dot fills the first free cell, beside the title. */
   grid-template-areas:
     "led title"
-    ". meta";
+    ". meta"
+    ". preview";
   grid-template-columns: auto minmax(0, 1fr);
   align-items: center;
   gap: 0.05rem 0.4rem;
@@ -75,6 +76,21 @@
 
 .project {
   color: var(--cockpit-muted);
+}
+
+/* An unread finished session reads like an unread mail. */
+.row[data-unread="true"] .title {
+  font-weight: var(--cockpit-weight-strong);
+}
+
+/* The agent's last words for sessions that want the user, one quiet line. */
+.preview {
+  overflow: hidden;
+  grid-area: preview;
+  color: var(--cockpit-muted);
+  font-size: var(--font-size-cockpit-xs);
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .meta {

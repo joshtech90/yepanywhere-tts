@@ -34,6 +34,7 @@ import {
 } from "./CockpitMobileDrawer";
 import { CockpitMobileHeader } from "./CockpitMobileHeader";
 import { CockpitNavigation } from "./CockpitNavigation";
+import { CockpitHomeNow } from "./CockpitNow";
 import { PcIcon } from "./pocketclot/PcIcon";
 import { CockpitNewSession } from "./CockpitNewSession";
 import { CockpitQuote } from "./CockpitQuote";
@@ -49,6 +50,7 @@ import { CockpitSettings } from "./CockpitSettings";
 import { CockpitShortcutDialog } from "./CockpitShortcutHelp";
 import type { CockpitResolvedTheme } from "./core/appearance";
 import { markCockpitSessionWorkingElsewhere } from "./core/catalogSections";
+import { createCockpitNow, nextCockpitSession } from "./core/now";
 import {
   clearCockpitReturn,
   createCockpitNavigation,
@@ -323,6 +325,42 @@ export function CockpitShell({
     },
   }[shellState.kind];
 
+  const nowView = useMemo(
+    () => createCockpitNow(catalogData.catalog),
+    [catalogData.catalog],
+  );
+  const homeState = (
+    <section
+      className={stateStyles.statePanel}
+      data-catalog={hasCatalog ? "true" : "false"}
+      data-state={shellState.kind}
+    >
+      {shellState.kind === "empty" ? (
+        // Nothing to report: a line of German literature instead of
+        // an explanation (Joscha 26.09.2026).
+        <CockpitQuote />
+      ) : (
+        <>
+          <span className={stateStyles.stateIcon}>
+            <StateIcon kind={shellState.kind} />
+          </span>
+          <div
+            aria-live="polite"
+            role={shellState.kind === "error" ? "alert" : "status"}
+          >
+            <p className={styles.stateKicker}>{stateCopy.status}</p>
+            <h2>{stateCopy.title}</h2>
+            <p className={stateStyles.stateBody}>{stateCopy.body}</p>
+          </div>
+        </>
+      )}
+      <Link className={styles.secondaryAction} to={navigation.classicSessions}>
+        <PcIcon name="forum" />
+        <span>{t("cockpitOpenClassic")}</span>
+      </Link>
+    </section>
+  );
+
   return (
     <main
       className={`${themeStyles.root} ${pcTokens.cockpit}`}
@@ -440,43 +478,27 @@ export function CockpitShell({
               children
             ) : (
               <>
+                {mobileLayout && shellState.kind === "empty" && (
+                  <CockpitHomeNow
+                    basePath={basePath}
+                    fallback={null}
+                    organization={catalogData.organization}
+                    view={nowView}
+                  />
+                )}
                 {mobileLayout && (
                   <div className={styles.mobileCatalog}>{catalog}</div>
                 )}
-                <section
-                  className={stateStyles.statePanel}
-                  data-catalog={hasCatalog ? "true" : "false"}
-                  data-state={shellState.kind}
-                >
-                  {shellState.kind === "empty" ? (
-                    // Nothing to report: a line of German literature instead of
-                    // an explanation (Joscha 26.09.2026).
-                    <CockpitQuote />
-                  ) : (
-                    <>
-                      <span className={stateStyles.stateIcon}>
-                        <StateIcon kind={shellState.kind} />
-                      </span>
-                      <div
-                        aria-live="polite"
-                        role={shellState.kind === "error" ? "alert" : "status"}
-                      >
-                        <p className={styles.stateKicker}>{stateCopy.status}</p>
-                        <h2>{stateCopy.title}</h2>
-                        <p className={stateStyles.stateBody}>
-                          {stateCopy.body}
-                        </p>
-                      </div>
-                    </>
-                  )}
-                  <Link
-                    className={styles.secondaryAction}
-                    to={navigation.classicSessions}
-                  >
-                    <PcIcon name="forum" />
-                    <span>{t("cockpitOpenClassic")}</span>
-                  </Link>
-                </section>
+                {!mobileLayout && shellState.kind === "empty" ? (
+                  <CockpitHomeNow
+                    basePath={basePath}
+                    fallback={homeState}
+                    organization={catalogData.organization}
+                    view={nowView}
+                  />
+                ) : (
+                  homeState
+                )}
               </>
             )}
           </div>
@@ -529,6 +551,22 @@ function CockpitSourcePage() {
       : { ...baseCatalogData, catalog };
   }, [baseCatalogData, workingElsewhereId]);
 
+  const nextSession = useMemo(() => {
+    if (!sessionId) return undefined;
+    const next = nextCockpitSession(
+      createCockpitNow(catalogData.catalog),
+      sessionId,
+    );
+    if (!next?.session.projectId) return undefined;
+    return {
+      href: createCockpitNavigation(basePath).session(
+        next.session.projectId,
+        next.session.id,
+      ),
+      title: next.session.title,
+    };
+  }, [basePath, catalogData.catalog, sessionId]);
+
   return (
     <CockpitShell
       palettes={appearance.palettes}
@@ -570,6 +608,7 @@ function CockpitSourcePage() {
         <CockpitSessionDetail
           basePath={basePath}
           key={`${projectId}\0${sessionId}`}
+          nextSession={nextSession}
           onWorkingElsewhereChange={reportWorkingElsewhere}
           projectId={projectId}
           projectPath={

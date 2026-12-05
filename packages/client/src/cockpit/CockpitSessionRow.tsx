@@ -2,6 +2,7 @@ import { type MouseEvent, memo } from "react";
 import { Link } from "react-router-dom";
 import type { PopoverPoint } from "../components/ui/Popover";
 import { useI18n, type TranslationFn } from "../i18n";
+import type { CockpitLedTone } from "./core/statusLed";
 import {
   CockpitProviderLogo,
   cockpitProviderBrand,
@@ -13,7 +14,7 @@ import type {
   CockpitCatalogSession,
   CockpitSessionStatus,
 } from "./core/catalog";
-import { cockpitLedToneForStatus } from "./core/statusLed";
+import { cockpitLedToneForSession } from "./core/statusLed";
 import styles from "./CockpitSessionRow.module.css";
 import { useCockpitLongPress } from "./useCockpitLongPress";
 
@@ -25,6 +26,10 @@ export interface CockpitSessionRowProps {
   href: string;
   projectName?: string;
   session: CockpitCatalogSession;
+  /** Shows "since <time>" for a running turn instead of the last activity. */
+  since?: string;
+  /** Adds the agent's last words under sessions that want the user. */
+  withPreview?: boolean;
   onOpenMenu: (
     session: CockpitCatalogSession,
     anchor: CockpitSessionMenuAnchor,
@@ -53,6 +58,32 @@ export function cockpitSessionStatusLabel(
   }
 }
 
+/** The row's spoken state; an unread finished session says so. */
+export function cockpitSessionRowLabel(
+  session: Pick<CockpitCatalogSession, "status" | "unread">,
+  t: TranslationFn,
+): string {
+  return session.unread
+    ? t("cockpitSessionStatusUnread")
+    : cockpitSessionStatusLabel(session.status, t);
+}
+
+/**
+ * Sessions that want the user carry a grey line with the agent's last words,
+ * so the open question or answer is readable without opening them.
+ */
+export function cockpitSessionShowsPreview(
+  session: Pick<CockpitCatalogSession, "status" | "unread" | "preview">,
+): boolean {
+  if (!session.preview) return false;
+  return (
+    session.unread ||
+    session.status === "question" ||
+    session.status === "approval" ||
+    session.status === "error"
+  );
+}
+
 /**
  * One session in a Cockpit list. Right click, the keyboard's context-menu key
  * and a long press on touch screens all open the same session menu.
@@ -62,12 +93,27 @@ export const CockpitSessionRow = memo(function CockpitSessionRow({
   href,
   projectName,
   session,
+  since,
+  withPreview = false,
   onOpenMenu,
 }: CockpitSessionRowProps) {
   const { locale, t } = useI18n();
   const title = session.title || t("cockpitUntitledSession");
-  const time = formatCockpitActivityTime(session.lastActivityAt, locale);
-  const statusLabel = cockpitSessionStatusLabel(session.status, t);
+  const timeValue = since ?? session.lastActivityAt;
+  const activityTime = formatCockpitActivityTime(timeValue, locale);
+  const time =
+    since && activityTime
+      ? {
+          ...activityTime,
+          label: t("cockpitNowSince", { time: activityTime.label }),
+        }
+      : activityTime;
+  const statusLabel = cockpitSessionRowLabel(session, t);
+  const tone: CockpitLedTone = cockpitLedToneForSession(session);
+  const preview =
+    withPreview && cockpitSessionShowsPreview(session)
+      ? session.preview
+      : undefined;
   const brand = cockpitProviderBrand(session.provider);
   const logo = brand ? <CockpitProviderLogo brand={brand} /> : null;
   // Providers without a logo are still named for screen readers.
@@ -102,16 +148,13 @@ export const CockpitSessionRow = memo(function CockpitSessionRow({
       }`}
       aria-current={active ? "page" : undefined}
       className={styles.row}
+      data-unread={session.unread ? "true" : undefined}
       data-with-project={projectName ? "true" : "false"}
       onContextMenu={handleContextMenu}
       to={href}
       {...longPress}
     >
-      <CockpitStatusLed
-        quiet
-        label={statusLabel}
-        tone={cockpitLedToneForStatus(session.status)}
-      />
+      <CockpitStatusLed quiet label={statusLabel} tone={tone} />
       <span className={styles.title}>{title}</span>
       {/* The provider logo leads the project folder, or the time in lists
           grouped by project (Joscha 29.10.2026). */}
@@ -119,7 +162,7 @@ export const CockpitSessionRow = memo(function CockpitSessionRow({
         <span aria-hidden="true" className={styles.time}>
           {!projectName && logo}
           {time && (
-            <time dateTime={session.lastActivityAt} title={time.title}>
+            <time dateTime={timeValue} title={time.title}>
               {time.label}
             </time>
           )}
@@ -135,6 +178,11 @@ export const CockpitSessionRow = memo(function CockpitSessionRow({
           </span>
         )}
       </span>
+      {preview && (
+        <span className={styles.preview} title={preview}>
+          {preview}
+        </span>
+      )}
     </Link>
   );
 });

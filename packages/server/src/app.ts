@@ -297,7 +297,7 @@ import {
   createProjectQueueRoutes,
 } from "./routes/project-queue.js";
 import { createProjectsRoutes } from "./routes/projects.js";
-import { createDirectoryBrowseRoutes } from "./routes/directory-browse.js";
+import { createCockpitHostRoutes } from "./routes/cockpit-runs.js";
 import { createProvidersRoutes } from "./routes/providers.js";
 import { createCodexUpdateRoutes } from "./routes/codex-updates.js";
 import { mountPublicShareRoutes } from "./routes/public-share-mounting.js";
@@ -3922,8 +3922,8 @@ export function createApp(options: AppOptions): AppResult {
     }),
   );
 
-  // Server-host folder listing for the Cockpit's folder picker
-  app.route("/api/directories", createDirectoryBrowseRoutes());
+  // Cockpit-only host helpers: folder picker and background runs
+  app.route("/api", createCockpitHostRoutes());
 
   // Recents routes (recently visited sessions)
   if (options.recentsService) {

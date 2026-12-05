@@ -60,6 +60,17 @@ Fuer das Cockpit wichtige Folgerungen:
   Arbeit haelt einen Neustart nicht auf, sonst bliebe jedes Update haengen
   (05.12.2026: drei Ausrollvorgaenge am 03.12. hatten sechs Sitzungen
   mitten in Hintergrundarbeit abgebrochen).
+- `GET /api/cockpit/runs` (`routes/cockpit-runs.ts`) liefert die
+  Hintergrundlaeufe dieses Rechners fuer die Jetzt-Ansicht. Der Server
+  startet und prueft nichts selbst: er liest nur die JSON-Datei aus
+  `YEP_COCKPIT_RUNS_FILE`, die ein externer Schreiber (bei uns AI Worker,
+  jede Minute) fuellt, und begrenzt sie auf 50 Eintraege. Ohne Variable
+  antwortet die Route `configured: false` und der Block entfaellt; ein
+  veralteter Stand (aelter als 5 Minuten) wird im Cockpit als solcher
+  benannt. Die Jetzt-Ansicht holt fuer ihre wenigen wartenden und neu
+  fertigen Sitzungen den letzten Agententext ueber den vorhandenen
+  Hover-Karten-Abruf (`refresh-preview`), weil die kompakte Sitzungsliste
+  keinen Text traegt.
 
 ### Shared
 

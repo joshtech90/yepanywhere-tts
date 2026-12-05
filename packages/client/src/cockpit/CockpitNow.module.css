@@ -1,0 +1,168 @@
+/* The "Jetzt" overview: on a desktop it takes the empty canvas, on a phone
+   it sits above the session list. Blocks read top to bottom as one queue. */
+.root {
+  display: grid;
+  width: min(100%, 38rem);
+  max-height: 100%;
+  padding: 1rem 1rem 1.15rem;
+  align-content: start;
+  gap: 0.9rem;
+  overflow: auto;
+  border: 1px solid var(--cockpit-border);
+  border-radius: var(--radius-cockpit-card);
+  background: color-mix(
+    in srgb,
+    var(--cockpit-surface-raised) 90%,
+    transparent
+  );
+  box-shadow: var(--cockpit-elevation-low);
+  color: var(--cockpit-text);
+}
+
+.header {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+}
+
+.header h2 {
+  margin: 0;
+  font-size: var(--font-size-cockpit-title);
+  letter-spacing: var(--cockpit-tracking-tight);
+}
+
+/* "Next" is the one action here, so it is the one filled control. */
+.next {
+  display: inline-flex;
+  min-height: 2.5rem;
+  padding: 0 0.6rem 0 0.85rem;
+  align-items: center;
+  gap: 0.2rem;
+  border-radius: var(--radius-cockpit-control);
+  color: var(--cockpit-on-accent);
+  background: var(--cockpit-accent);
+  font-size: var(--font-size-cockpit-sm);
+  font-weight: var(--cockpit-weight-strong);
+  text-decoration: none;
+}
+
+.next:hover {
+  background: color-mix(in srgb, var(--cockpit-accent) 88%, black);
+}
+
+.next:focus-visible {
+  outline: 3px solid var(--cockpit-accent-ring);
+  outline-offset: 2px;
+}
+
+.calm {
+  margin: 0;
+  color: var(--cockpit-muted);
+  font-size: var(--font-size-cockpit-sm);
+}
+
+.block {
+  display: grid;
+  min-width: 0;
+  gap: 0.2rem;
+}
+
+.blockTitle {
+  display: flex;
+  margin: 0;
+  padding: 0 0.55rem;
+  align-items: baseline;
+  gap: 0.4rem;
+  color: var(--cockpit-muted);
+  font-size: var(--font-size-cockpit-xs);
+  font-weight: var(--cockpit-weight-strong);
+}
+
+.count {
+  color: var(--cockpit-faint);
+  font-variant-numeric: tabular-nums;
+}
+
+.list {
+  display: grid;
+  margin: 0;
+  padding: 0;
+  gap: 1px;
+  list-style: none;
+}
+
+.more,
+.stale {
+  margin: 0;
+  padding: 0.15rem 0.55rem;
+  color: var(--cockpit-faint);
+  font-size: var(--font-size-cockpit-xs);
+}
+
+.stale {
+  color: var(--cockpit-warning);
+}
+
+/* A run reads like a session row without a link: dot, title, state line. */
+.run {
+  display: grid;
+  min-width: 0;
+  min-height: 3rem;
+  padding: 0.4rem 0.55rem;
+  grid-template-areas:
+    "led title"
+    ". meta"
+    ". detail";
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  gap: 0.05rem 0.4rem;
+}
+
+.runTitle {
+  overflow: hidden;
+  grid-area: title;
+  font-size: var(--font-size-cockpit-sm);
+  font-weight: var(--cockpit-weight-medium);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.runMeta {
+  display: flex;
+  min-width: 0;
+  grid-area: meta;
+  flex-wrap: wrap;
+  gap: 0 0.5rem;
+  color: var(--cockpit-faint);
+  font-size: var(--font-size-cockpit-xs);
+  font-variant-numeric: tabular-nums;
+}
+
+.runDetail {
+  overflow: hidden;
+  grid-area: detail;
+  color: var(--cockpit-muted);
+  font-size: var(--font-size-cockpit-xs);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+@media (width <= 700px) {
+  .root {
+    width: 100%;
+    max-height: none;
+    padding: 0.75rem 0.5rem 0.85rem;
+    overflow: visible;
+  }
+
+  .run {
+    min-height: 3.4rem;
+    padding: 0.45rem 0.5rem;
+  }
+
+  .runTitle {
+    font-size: var(--font-size-cockpit-md);
+  }
+}

@@ -57,6 +57,16 @@ export interface CockpitCatalogSession {
   lastActivityAt?: string;
   pinned: boolean;
   status: CockpitSessionStatus;
+  /** Finished and not yet looked at (the server's read state). */
+  unread?: boolean;
+  /** The agent's last words, one line, for sessions that want attention. */
+  preview?: string;
+  /**
+   * When someone last wrote into a working session, which is when its running
+   * turn began. Taken from the server rather than the client's first sighting,
+   * so a reload does not restart the clock.
+   */
+  activeSince?: string;
 }
 
 export interface CockpitCatalogProject {
@@ -149,6 +159,17 @@ function deriveSessionStatus(
     return "question";
   }
   return "complete";
+}
+
+/** Longest preview the list carries; rows cut it further with an ellipsis. */
+const PREVIEW_MAX_CHARS = 160;
+
+function previewLine(text: string | undefined): string | undefined {
+  const line = text?.replace(/\s+/g, " ").trim();
+  if (!line) return undefined;
+  return line.length > PREVIEW_MAX_CHARS
+    ? `${line.slice(0, PREVIEW_MAX_CHARS - 1)}…`
+    : line;
 }
 
 function compareSessions(
@@ -249,6 +270,12 @@ export function createCockpitCatalog({
     }
 
     const lastActivityAt = sessionActivityAt(session);
+    const status = deriveSessionStatus(
+      session,
+      providerRuntimeBySessionId.get(session.id),
+      connection,
+      now,
+    );
     group.sessions.push({
       key: sessionKey(sourceKey, session.id),
       id: session.id,
@@ -258,12 +285,13 @@ export function createCockpitCatalog({
       model: session.model,
       lastActivityAt,
       pinned: session.isStarred === true,
-      status: deriveSessionStatus(
-        session,
-        providerRuntimeBySessionId.get(session.id),
-        connection,
-        now,
-      ),
+      status,
+      unread: status === "complete" && session.hasUnread === true,
+      preview: previewLine(session.lastAgentText),
+      ...((status === "active" || status === "external") &&
+      session.lastHumanTurnAt
+        ? { activeSince: session.lastHumanTurnAt }
+        : {}),
     });
   }
 

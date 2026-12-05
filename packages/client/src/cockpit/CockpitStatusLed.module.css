@@ -36,6 +36,11 @@
     color-mix(in srgb, var(--cockpit-warning) 22%, transparent);
 }
 
+/* Finished, not read yet: the accent, without the waiting halo. */
+.led[data-tone="fresh"] {
+  background: var(--cockpit-accent);
+}
+
 .led[data-tone="error"] {
   background: var(--cockpit-danger);
 }

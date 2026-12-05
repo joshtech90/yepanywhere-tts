@@ -34,6 +34,8 @@ export interface CockpitSessionDetailData {
   loadOlderMessages: () => Promise<void>;
   /** The latest turn ended in an abort rather than an answer. */
   latestTurnAborted: boolean;
+  /** Last live stream message, for marking what the reader saw as read. */
+  lastStreamActivityAt?: string | null;
   loading: boolean;
   loadingOlder: boolean;
   /** Sent prompts the provider has not taken yet, in delivery order. */
@@ -184,6 +186,7 @@ export function useCockpitSessionDetail(
     hasOlderMessages: detail.pagination?.hasOlderMessages === true,
     loadOlderMessages: detail.loadOlderMessages,
     latestTurnAborted: latestTurn.aborted === true,
+    lastStreamActivityAt: detail.lastStreamActivityAt ?? null,
     loading: detail.loading,
     loadingOlder: detail.loadingOlder,
     outgoing,

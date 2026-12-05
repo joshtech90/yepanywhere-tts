@@ -92,6 +92,11 @@
   text-decoration: none;
 }
 
+/* "Next" carries the accent: another session is waiting for the user. */
+.nextButton {
+  color: var(--pc-accent);
+}
+
 .newSessionButton:hover {
   background: var(--pc-hover);
 }

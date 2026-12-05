@@ -1,0 +1,107 @@
+import { describe, expect, it } from "vitest";
+import type { SessionCollectionRecord } from "../../lib/clientSummaryCollections";
+import { createCockpitCatalog } from "./catalog";
+import {
+  COCKPIT_NOW_FRESH_LIMIT,
+  createCockpitNow,
+  nextCockpitSession,
+} from "./now";
+
+const NOW = Date.parse("2026-12-06T12:00:00Z");
+
+function at(minutesAgo: number): string {
+  return new Date(NOW - minutesAgo * 60_000).toISOString();
+}
+
+function session(
+  id: string,
+  fields: Partial<SessionCollectionRecord>,
+): SessionCollectionRecord {
+  return { id, projectId: "p", observedAt: 1, ...fields };
+}
+
+function nowView(sessions: SessionCollectionRecord[]) {
+  const catalog = createCockpitCatalog({
+    sourceKey: "host",
+    projects: [],
+    sessions,
+    providerRuntimeBySessionId: new Map(),
+    connection: "online",
+    now: NOW,
+  });
+  return createCockpitNow(catalog, NOW);
+}
+
+const ids = (rows: { session: { id: string } }[]) =>
+  rows.map((row) => row.session.id);
+
+describe("Cockpit now overview", () => {
+  it("sorts each block as a queue and walks waiting before unread", () => {
+    const view = nowView([
+      session("read", { updatedAt: at(5), hasUnread: false }),
+      session("fresh-new", { updatedAt: at(10), hasUnread: true }),
+      session("fresh-old", { updatedAt: at(90), hasUnread: true }),
+      session("question", {
+        updatedAt: at(3),
+        pendingInputType: "user-question",
+      }),
+      session("approval", {
+        updatedAt: at(40),
+        pendingInputType: "tool-approval",
+      }),
+      session("working", {
+        updatedAt: at(1),
+        lastHumanTurnAt: at(30),
+        activity: "in-turn",
+        lastAgentText: "Baue gerade",
+      }),
+    ]);
+
+    expect(ids(view.waiting)).toEqual(["approval", "question"]);
+    expect(ids(view.working)).toEqual(["working"]);
+    expect(view.working[0]?.session.activeSince).toBe(at(30));
+    expect(ids(view.fresh)).toEqual(["fresh-old", "fresh-new"]);
+    expect(nextCockpitSession(view)?.session.id).toBe("approval");
+    expect(nextCockpitSession(view, "approval")?.session.id).toBe("question");
+  });
+
+  it("keeps old unread sessions out and caps the fresh block", () => {
+    const sessions = [
+      session("ancient", { updatedAt: at(48 * 60), hasUnread: true }),
+      ...Array.from({ length: COCKPIT_NOW_FRESH_LIMIT + 2 }, (_, index) =>
+        session(`fresh-${index}`, {
+          updatedAt: at(index + 1),
+          hasUnread: true,
+        }),
+      ),
+    ];
+    const view = nowView(sessions);
+
+    expect(view.fresh).toHaveLength(COCKPIT_NOW_FRESH_LIMIT);
+    expect(view.freshHidden).toBe(2);
+    expect(ids(view.fresh)).not.toContain("ancient");
+  });
+
+  it("does not call a waiting or working session unread", () => {
+    const view = nowView([
+      session("asking", {
+        updatedAt: at(2),
+        hasUnread: true,
+        pendingInputType: "user-question",
+        lastAgentText: "Soll ich   weitermachen?\nJa oder nein",
+      }),
+      session("busy", {
+        updatedAt: at(2),
+        hasUnread: true,
+        activity: "in-turn",
+      }),
+    ]);
+
+    expect(view.fresh).toEqual([]);
+    expect(view.waiting[0]?.session.unread).toBe(false);
+    expect(view.waiting[0]?.session.preview).toBe(
+      "Soll ich weitermachen? Ja oder nein",
+    );
+    expect(view.working[0]?.session.unread).toBe(false);
+  });
+});

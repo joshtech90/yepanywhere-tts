@@ -65,9 +65,12 @@ import {
 import { cockpitProjectName, cockpitProjectPathFromId } from "./core/catalog";
 import { useCockpitAutoReadAloud } from "./useCockpitAutoReadAloud";
 import { useCockpitSessionDetail } from "./useCockpitSessionDetail";
+import { useCockpitSessionRead } from "./useCockpitSessionRead";
 
 export interface CockpitSessionDetailProps {
   basePath: string;
+  /** The next session that needs the user, offered as "Next" in the header. */
+  nextSession?: { href: string; title: string };
   /** Tells the list that this session works in another program right now. */
   onWorkingElsewhereChange?: (sessionId: string, working: boolean) => void;
   projectId: string;
@@ -488,6 +491,7 @@ const TranscriptEntry = memo(function TranscriptEntry({
 
 export function CockpitSessionDetail({
   basePath,
+  nextSession,
   onWorkingElsewhereChange,
   projectId,
   projectPath,
@@ -516,6 +520,7 @@ export function CockpitSessionDetail({
     [basePath],
   );
   const detail = useCockpitSessionDetail(projectId, sessionId);
+  useCockpitSessionRead(detail);
   const navigate = useNavigate();
   const location = useLocation();
   const actualSessionId = detail.composer.actualSessionId;
@@ -1008,6 +1013,20 @@ export function CockpitSessionDetail({
             />
           </div>
           <div className={styles.rightActions}>
+            {nextSession && (
+              <Link
+                aria-label={t("cockpitNowNextTitle", {
+                  name: nextSession.title || t("cockpitUntitledSession"),
+                })}
+                className={`${styles.newSessionButton} ${styles.nextButton}`}
+                title={t("cockpitNowNextTitle", {
+                  name: nextSession.title || t("cockpitUntitledSession"),
+                })}
+                to={nextSession.href}
+              >
+                <PcIcon name="chevron-right" size="var(--pc-ic-lg)" />
+              </Link>
+            )}
             <Link
               aria-keyshortcuts="N"
               aria-label={t("sidebarNewSession")}

@@ -92,6 +92,9 @@ fi
 # hier, die Schluessel bleiben in den Dateien. Fehlende Dateien uebergeht er.
 export YEP_STT_GROQ_API_KEY_FILES="$HOME/Projects/Smartzone OS/credentials/groq_api_key.txt:$HOME/Projects/Smartzone OS/credentials/groq_api_keys.txt"
 export YEP_STT_GROQ_LANGUAGE="${YEP_STT_GROQ_LANGUAGE:-de}"
+# Hintergrundlaeufe fuer die Jetzt-Ansicht (06.12.2026): AI Worker schreibt
+# die Datei jede Minute (scripts/cockpit_laeufe.py, LaunchAgent).
+export YEP_COCKPIT_RUNS_FILE="$HOME/.local/state/ai-worker/cockpit-laeufe.json"
 # Nur Warnungen ins launchd-Protokoll: mit INFO wuchs es auf ueber 200 MB.
 # Beim Start wird ein zu grosses Protokoll geleert (launchd rotiert nicht).
 export LOG_LEVEL="${LOG_LEVEL:-warn}"
