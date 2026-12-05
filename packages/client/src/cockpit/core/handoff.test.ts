@@ -70,6 +70,7 @@ describe("cockpitHandoffSuggestion", () => {
   it("offers a fresh start after a failure or near a full context only", () => {
     const failed = { kind: "terminal", reason: "unknown" };
     const limited = { kind: "terminal", reason: "rate_limit" };
+    const flaky = { kind: "terminal", reason: "network" };
     expect(
       cockpitHandoffSuggestion({ runtime: failed, contextPercent: 10 }),
     ).toBe("crashed");

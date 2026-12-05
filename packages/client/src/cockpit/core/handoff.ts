@@ -79,9 +79,11 @@ export function buildCockpitHandoffMessage(input: {
 export const COCKPIT_HANDOFF_FULL_PERCENT = 80;
 
 /**
- * When to offer "start fresh" outside the menu: the last turn ended in a
- * provider failure, or the context is nearly full. A rate limit is left out,
- * because a new session would hit the same limit.
+ * When to offer "start fresh" outside the menu: the last turn failed for a
+ * reason a retry does not cure (such as a prompt the model refuses as too
+ * long), or the context is nearly full. Rate limits, overload, network and
+ * server errors are left out: a new session would hit them the same way, and
+ * a retry here is the better answer.
  */
 export function cockpitHandoffSuggestion({
   runtime,
@@ -90,7 +92,7 @@ export function cockpitHandoffSuggestion({
   runtime: { kind: string; reason?: string } | null | undefined;
   contextPercent: number | null | undefined;
 }): "crashed" | "full" | undefined {
-  if (runtime?.kind === "terminal" && runtime.reason !== "rate_limit") {
+  if (runtime?.kind === "terminal" && runtime.reason === "unknown") {
     return "crashed";
   }
   if (

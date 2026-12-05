@@ -73,8 +73,11 @@ Fuer das Cockpit wichtige Folgerungen:
   keinen Text traegt. Die Kontingentzeile darunter nutzt den vorhandenen
   `useProviderSubscriptionUsage`-Abruf; Anbieter ohne Werte entfallen.
   "Frisch weitermachen" im Sitzungskopf ist die vorhandene Uebergabe als
-  sichtbarer Knopf, nur nach einem Anbieterfehler (ausser Ratenlimit) oder ab
-  80 % Kontextnutzung und nur, solange die Sitzung ruht.
+  sichtbarer Knopf, nur nach einem Anbieterfehler, den ein neuer Versuch
+  nicht behebt (Grund `unknown`, etwa zu langer Prompt; nicht bei Ratenlimit,
+  Ueberlast, Netz- oder Serverfehler), oder ab 80 % Kontextnutzung, und nur,
+  solange die Sitzung ruht. Die Kontingentzeile fragt ohne eigenen Timer neu,
+  wenn die Ansicht nach zehn Minuten wieder sichtbar wird.
 
 ### Shared
 
