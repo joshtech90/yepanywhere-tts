@@ -70,7 +70,11 @@ Fuer das Cockpit wichtige Folgerungen:
   benannt. Die Jetzt-Ansicht holt fuer ihre wenigen wartenden und neu
   fertigen Sitzungen den letzten Agententext ueber den vorhandenen
   Hover-Karten-Abruf (`refresh-preview`), weil die kompakte Sitzungsliste
-  keinen Text traegt.
+  keinen Text traegt. Die Kontingentzeile darunter nutzt den vorhandenen
+  `useProviderSubscriptionUsage`-Abruf; Anbieter ohne Werte entfallen.
+  "Frisch weitermachen" im Sitzungskopf ist die vorhandene Uebergabe als
+  sichtbarer Knopf, nur nach einem Anbieterfehler (ausser Ratenlimit) oder ab
+  80 % Kontextnutzung und nur, solange die Sitzung ruht.
 
 ### Shared
 

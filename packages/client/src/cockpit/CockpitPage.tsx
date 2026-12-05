@@ -552,7 +552,8 @@ function CockpitSourcePage() {
   }, [baseCatalogData, workingElsewhereId]);
 
   const nextSession = useMemo(() => {
-    if (!sessionId) return undefined;
+    // Offline or failing, every session reads as an error; no queue then.
+    if (!sessionId || shellKind !== "empty") return undefined;
     const next = nextCockpitSession(
       createCockpitNow(catalogData.catalog),
       sessionId,
@@ -565,7 +566,7 @@ function CockpitSourcePage() {
       ),
       title: next.session.title,
     };
-  }, [basePath, catalogData.catalog, sessionId]);
+  }, [basePath, catalogData.catalog, sessionId, shellKind]);
 
   return (
     <CockpitShell

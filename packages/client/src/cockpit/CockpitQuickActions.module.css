@@ -1,23 +1,16 @@
 .root {
   position: relative;
-}
-
-.trigger {
-  position: relative;
-  display: grid;
-  width: var(--pc-control-h);
-  height: var(--pc-control-h);
-  place-items: center;
-  border-radius: var(--radius-cockpit-control);
-  color: var(--pc-text);
-}
-
-.trigger:hover,
-.trigger[aria-expanded="true"] {
-  background: var(--pc-hover);
+  display: flex;
+  align-items: center;
+  gap: 0.25rem;
 }
 
 @media (width <= 700px) {
+  /* On a phone the header keeps only the icon; the name stays for readers. */
+  .freshLabel {
+    display: none;
+  }
+
   .trigger {
     width: 44px;
     height: 44px;

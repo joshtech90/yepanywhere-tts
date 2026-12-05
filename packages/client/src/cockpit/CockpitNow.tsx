@@ -18,6 +18,7 @@ import {
 } from "./core/now";
 import type { CockpitLedTone } from "./core/statusLed";
 import styles from "./CockpitNow.module.css";
+import { CockpitNowUsage } from "./CockpitNowUsage";
 import { PcIcon } from "./pocketclot/PcIcon";
 import type { CockpitOrganizationController } from "./useCockpitOrganization";
 import { useCockpitNowPreviews } from "./useCockpitNowPreviews";
@@ -212,7 +213,10 @@ export function CockpitNow({
   return (
     <section aria-labelledby={titleId} className={styles.root}>
       <header className={styles.header}>
-        <h2 id={titleId}>{t("cockpitNowTitle")}</h2>
+        <div className={styles.heading}>
+          <h2 id={titleId}>{t("cockpitNowTitle")}</h2>
+          <CockpitNowUsage />
+        </div>
         {next?.session.projectId && (
           <Link
             className={styles.next}

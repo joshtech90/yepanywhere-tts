@@ -66,6 +66,9 @@ import { cockpitProjectName, cockpitProjectPathFromId } from "./core/catalog";
 import { useCockpitAutoReadAloud } from "./useCockpitAutoReadAloud";
 import { useCockpitSessionDetail } from "./useCockpitSessionDetail";
 import { useCockpitSessionRead } from "./useCockpitSessionRead";
+import { cockpitContextUsage } from "./core/contextUsage";
+import { cockpitHandoffSuggestion } from "./core/handoff";
+import { useProviderRuntimeStatusForSession } from "../lib/clientSummaryStore";
 
 export interface CockpitSessionDetailProps {
   basePath: string;
@@ -589,6 +592,14 @@ export function CockpitSessionDetail({
     state === "active" ||
     state === "external" ||
     detail.processState !== "idle";
+  const runtimeStatus = useProviderRuntimeStatusForSession(
+    actualSessionId ?? sessionId,
+  );
+  const suggestHandoff = cockpitHandoffSuggestion({
+    runtime: runtimeStatus,
+    contextPercent: cockpitContextUsage(detail.session?.contextUsage, locale)
+      ?.percent,
+  });
   // Completion uses the same transcript snapshot as the idle state, so an
   // older deferred tail cannot briefly be classified as unfinished.
   const transcriptEntries = sessionWorking
@@ -1051,6 +1062,7 @@ export function CockpitSessionDetail({
               projectId={projectId}
               sessionId={sessionId}
               sessionTitle={title}
+              suggestHandoff={suggestHandoff}
             />
           </div>
         </div>

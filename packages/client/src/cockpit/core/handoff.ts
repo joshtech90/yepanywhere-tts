@@ -74,3 +74,30 @@ export function buildCockpitHandoffMessage(input: {
     "Prüfe den Stand kurz und fahre dann mit dem nächsten Schritt fort.",
   ].join("\n");
 }
+
+/** From this context use on the handoff is offered as a visible button. */
+export const COCKPIT_HANDOFF_FULL_PERCENT = 80;
+
+/**
+ * When to offer "start fresh" outside the menu: the last turn ended in a
+ * provider failure, or the context is nearly full. A rate limit is left out,
+ * because a new session would hit the same limit.
+ */
+export function cockpitHandoffSuggestion({
+  runtime,
+  contextPercent,
+}: {
+  runtime: { kind: string; reason?: string } | null | undefined;
+  contextPercent: number | null | undefined;
+}): "crashed" | "full" | undefined {
+  if (runtime?.kind === "terminal" && runtime.reason !== "rate_limit") {
+    return "crashed";
+  }
+  if (
+    typeof contextPercent === "number" &&
+    contextPercent >= COCKPIT_HANDOFF_FULL_PERCENT
+  ) {
+    return "full";
+  }
+  return undefined;
+}

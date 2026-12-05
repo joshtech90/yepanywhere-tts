@@ -57,14 +57,16 @@ export function createCockpitNow(
   const fresh: CockpitFavoriteSession[] = [];
   for (const row of flattenCockpitCatalog(catalog)) {
     const { session } = row;
-    if (isCockpitSessionWaiting(session)) waiting.push(row);
+    const recent =
+      now - time(session.lastActivityAt) < COCKPIT_NOW_FRESH_WINDOW_MS;
+    // A failed turn waits like a question, but only while it is news; an old
+    // failure would otherwise lead the queue for good.
+    if (session.status === "error") {
+      if (recent) waiting.push(row);
+    } else if (isCockpitSessionWaiting(session)) waiting.push(row);
     else if (session.status === "active" || session.status === "external")
       working.push(row);
-    else if (
-      session.unread &&
-      now - time(session.lastActivityAt) < COCKPIT_NOW_FRESH_WINDOW_MS
-    )
-      fresh.push(row);
+    else if (session.unread && recent) fresh.push(row);
   }
   waiting.sort(oldestFirst((session) => session.lastActivityAt));
   working.sort(

@@ -46,6 +46,7 @@ function actionsTree(
   busy: boolean,
   processState: CockpitComposerSessionPort["processState"] = "idle",
   autoReadAloud?: { enabled: boolean; toggle: () => void },
+  suggestHandoff?: "crashed" | "full",
 ) {
   const port = {
     actualSessionId: "24e22f93-9d63-44d6-b237-6d765a2b8346",
@@ -66,6 +67,7 @@ function actionsTree(
           projectId={PROJECT_ID}
           sessionId="24e22f93-9d63-44d6-b237-6d765a2b8346"
           sessionTitle="Test"
+          suggestHandoff={suggestHandoff}
         />
       </I18nProvider>
     </MemoryRouter>
@@ -144,6 +146,15 @@ describe("Cockpit quick actions", () => {
       "no longer working",
     );
     expect(handoff.querySelector("svg")).not.toBeNull();
+  });
+
+  it("offers a fresh start outside the menu only while the session rests", () => {
+    const { rerender } = render(actionsTree(false, "idle", undefined, "full"));
+    fireEvent.click(screen.getByRole("button", { name: "Start fresh" }));
+    expect(mocks.handoff.reset).toHaveBeenCalledTimes(1);
+
+    rerender(actionsTree(true, "in-turn", undefined, "full"));
+    expect(screen.queryByRole("button", { name: "Start fresh" })).toBeNull();
   });
 
   it("keeps Cancel reachable when the session asks for an approval mid-handoff", () => {

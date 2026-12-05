@@ -286,7 +286,12 @@ export function createCockpitCatalog({
       lastActivityAt,
       pinned: session.isStarred === true,
       status,
-      unread: status === "complete" && session.hasUnread === true,
+      // Another program's session cannot be marked read here (the read hook
+      // skips it) and its bookkeeping keeps touching it; it would never leave.
+      unread:
+        status === "complete" &&
+        session.hasUnread === true &&
+        session.ownership?.owner !== "external",
       preview: previewLine(session.lastAgentText),
       ...((status === "active" || status === "external") &&
       session.lastHumanTurnAt

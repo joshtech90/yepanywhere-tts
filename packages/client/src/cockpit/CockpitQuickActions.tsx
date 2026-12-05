@@ -46,6 +46,11 @@ export interface CockpitQuickActionsProps {
   sessionTitle: string;
   /** The session is busy here or in another program; no handoff then. */
   busy: boolean;
+  /**
+   * Offers the handoff as a visible button: the last turn failed, or the
+   * context is nearly full. Otherwise it waits in the menu.
+   */
+  suggestHandoff?: "crashed" | "full";
 }
 
 /** What the last menu action reported, shown on the trigger for a moment. */
@@ -71,6 +76,7 @@ export function CockpitQuickActions({
   projectId,
   sessionId,
   sessionTitle,
+  suggestHandoff,
 }: CockpitQuickActionsProps) {
   const { t } = useI18n();
   const navigate = useNavigate();
@@ -128,6 +134,16 @@ export function CockpitQuickActions({
             : "";
 
   const label = t("cockpitQuickActions");
+  const freshLabel = t("cockpitQuickHandoffFresh");
+  const freshTooltip = useTextTooltipAttributes(
+    suggestHandoff === "crashed"
+      ? t("cockpitQuickHandoffFreshCrashed")
+      : t("cockpitQuickHandoffFreshFull"),
+  );
+  const openHandoff = () => {
+    handoff.reset();
+    setDialogOpen(true);
+  };
   const tooltip = useTextTooltipAttributes(
     noticeText ||
       (autoReadAloud?.enabled
@@ -137,6 +153,19 @@ export function CockpitQuickActions({
 
   return (
     <div className={styles.root}>
+      {suggestHandoff && !busy && (
+        <Button
+          {...freshTooltip}
+          aria-label={freshLabel}
+          onClick={openHandoff}
+          size="large"
+          touchTarget="large"
+          variant="attention-outline"
+        >
+          <PcIcon name="loop" />
+          <span className={styles.freshLabel}>{freshLabel}</span>
+        </Button>
+      )}
       <ButtonBase
         {...menu.triggerProps}
         {...tooltip}
@@ -179,10 +208,7 @@ export function CockpitQuickActions({
         </MenuItem>
         <MenuItem
           disabled={busy}
-          onSelect={() => {
-            handoff.reset();
-            setDialogOpen(true);
-          }}
+          onSelect={openHandoff}
           icon={<PcIcon name="loop" />}
           tooltip={t(
             busy ? "cockpitQuickHandoffBusy" : "cockpitQuickHandoffHint",

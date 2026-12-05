@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   buildCockpitHandoffMessage,
   COCKPIT_HANDOFF_PROMPT,
+  cockpitHandoffSuggestion,
   extractCockpitHandoffSummary,
 } from "./handoff";
 import type { CockpitTranscriptEntry } from "./sessionDetail";
@@ -62,5 +63,24 @@ describe("buildCockpitHandoffMessage", () => {
     expect(message).toContain("„Gboard APK patchen“");
     expect(message).toContain("\n\n1. Ziel\n\n");
     expect(message.endsWith("nächsten Schritt fort.")).toBe(true);
+  });
+});
+
+describe("cockpitHandoffSuggestion", () => {
+  it("offers a fresh start after a failure or near a full context only", () => {
+    const failed = { kind: "terminal", reason: "unknown" };
+    const limited = { kind: "terminal", reason: "rate_limit" };
+    expect(
+      cockpitHandoffSuggestion({ runtime: failed, contextPercent: 10 }),
+    ).toBe("crashed");
+    expect(
+      cockpitHandoffSuggestion({ runtime: limited, contextPercent: 10 }),
+    ).toBeUndefined();
+    expect(
+      cockpitHandoffSuggestion({ runtime: null, contextPercent: 85 }),
+    ).toBe("full");
+    expect(
+      cockpitHandoffSuggestion({ runtime: null, contextPercent: null }),
+    ).toBeUndefined();
   });
 });

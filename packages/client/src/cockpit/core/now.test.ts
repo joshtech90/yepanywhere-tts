@@ -1,5 +1,8 @@
 import { describe, expect, it } from "vitest";
-import type { SessionCollectionRecord } from "../../lib/clientSummaryCollections";
+import type {
+  ProviderRuntimeStatusRecord,
+  SessionCollectionRecord,
+} from "../../lib/clientSummaryCollections";
 import { createCockpitCatalog } from "./catalog";
 import {
   COCKPIT_NOW_FRESH_LIMIT,
@@ -20,12 +23,30 @@ function session(
   return { id, projectId: "p", observedAt: 1, ...fields };
 }
 
-function nowView(sessions: SessionCollectionRecord[]) {
+function failed(id: string): [string, ProviderRuntimeStatusRecord] {
+  return [
+    id,
+    {
+      sessionId: id,
+      status: {
+        kind: "terminal",
+        provider: "claude",
+        reason: "server_error",
+        message: "fixture failure",
+        occurredAt: at(5),
+        source: "fixture",
+      },
+      observedAt: 1,
+    },
+  ];
+}
+
+function nowView(sessions: SessionCollectionRecord[], failures: string[] = []) {
   const catalog = createCockpitCatalog({
     sourceKey: "host",
     projects: [],
     sessions,
-    providerRuntimeBySessionId: new Map(),
+    providerRuntimeBySessionId: new Map(failures.map(failed)),
     connection: "online",
     now: NOW,
   });
@@ -80,6 +101,24 @@ describe("Cockpit now overview", () => {
     expect(view.fresh).toHaveLength(COCKPIT_NOW_FRESH_LIMIT);
     expect(view.freshHidden).toBe(2);
     expect(ids(view.fresh)).not.toContain("ancient");
+  });
+
+  it("drops old failures and other programs' sessions from the queue", () => {
+    const view = nowView(
+      [
+        session("old-failure", { updatedAt: at(48 * 60) }),
+        session("new-failure", { updatedAt: at(5) }),
+        session("terminal", {
+          updatedAt: at(5),
+          hasUnread: true,
+          ownership: { owner: "external" },
+        }),
+      ],
+      ["old-failure", "new-failure"],
+    );
+
+    expect(ids(view.waiting)).toEqual(["new-failure"]);
+    expect(view.fresh).toEqual([]);
   });
 
   it("does not call a waiting or working session unread", () => {
