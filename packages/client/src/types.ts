@@ -91,6 +91,8 @@ export interface SessionMetadata extends SessionSummary {
   effectiveLaunchSettings?: EffectiveSessionLaunchSettings;
   promptSuggestionMode?: PromptSuggestionMode;
   recapAfterSeconds?: number;
+  /** The session's own model does all the work (shared/own-model-only.ts). */
+  ownModelOnly?: boolean;
 }
 
 /**

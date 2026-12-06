@@ -37,6 +37,8 @@ import { useCockpitHandoff } from "./useCockpitHandoff";
 export interface CockpitQuickActionsProps {
   /** Per-session auto read-aloud switch; the entry is hidden without it. */
   autoReadAloud?: { enabled: boolean; toggle: () => void };
+  /** Per-session "own model only" switch; the entry is hidden without it. */
+  ownModelOnly?: { enabled: boolean; failed: boolean; toggle: () => void };
   basePath: string;
   classicHref?: string;
   entries: readonly CockpitTranscriptEntry[];
@@ -68,6 +70,7 @@ type QuickActionNotice =
  */
 export function CockpitQuickActions({
   autoReadAloud,
+  ownModelOnly,
   basePath,
   busy,
   classicHref,
@@ -131,7 +134,9 @@ export function CockpitQuickActions({
           ? t("cockpitQuickSessionIdCopied")
           : notice === "error"
             ? t("cockpitQuickCopyFailed")
-            : "";
+            : ownModelOnly?.failed
+              ? t("cockpitQuickOwnModelFailed")
+              : "";
 
   const label = t("cockpitQuickActions");
   const freshLabel = t("cockpitQuickHandoffFresh");
@@ -224,6 +229,16 @@ export function CockpitQuickActions({
             tooltip={t("cockpitQuickAutoReadHint")}
           >
             {t("cockpitQuickAutoRead")}
+          </MenuItem>
+        )}
+        {ownModelOnly && (
+          <MenuItem
+            checked={ownModelOnly.enabled}
+            onSelect={ownModelOnly.toggle}
+            icon={<PcIcon name="person" />}
+            tooltip={t("cockpitQuickOwnModelHint")}
+          >
+            {t("cockpitQuickOwnModel")}
           </MenuItem>
         )}
         {classicHref && (

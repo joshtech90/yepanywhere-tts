@@ -1,8 +1,19 @@
+import { OWN_MODEL_ONLY_NOTE } from "@yep-anywhere/shared";
 import { describe, expect, it } from "vitest";
 import { parseUserPrompt } from "../parseUserPrompt";
 import { stripQueuedTurnMarkers } from "../queuedTurnMarkers";
 
 describe("stripQueuedTurnMarkers", () => {
+  it("hides the own-model-only note ahead of an uploaded-files list", () => {
+    const parsed = parseUserPrompt(
+      `message\n\n${OWN_MODEL_ONLY_NOTE}\n\nUser uploaded files:\n- [a.png](</tmp/a.png>) (1 kb, image/png)`,
+    );
+    expect(parsed.text).toBe("message");
+    expect(parsed.uploadedFiles.map((file) => file.path)).toEqual([
+      "/tmp/a.png",
+    ]);
+  });
+
   it("strips a legacy leading time marker", () => {
     expect(stripQueuedTurnMarkers("(343s ago)\n\nreal message")).toBe(
       "real message",

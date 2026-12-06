@@ -1,4 +1,7 @@
-import { parseProviderSteeringState } from "@yep-anywhere/shared";
+import {
+  appendOwnModelOnlyNote,
+  parseProviderSteeringState,
+} from "@yep-anywhere/shared";
 import { observeProviderInputIds } from "../sdk/providers/creation-runtime-identity.js";
 import { randomUUID } from "node:crypto";
 import {

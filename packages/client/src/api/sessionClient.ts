@@ -267,6 +267,7 @@ export function createSessionApi(fetchJSON: typeof FetchJson) {
         sidebarCategory?: string | null;
         parentSessionId?: string | null;
         promptSuggestionMode?: PromptSuggestionMode | null;
+        ownModelOnly?: boolean;
       },
     ) =>
       fetchJSON<{ updated: boolean }>(`/sessions/${sessionId}/metadata`, {

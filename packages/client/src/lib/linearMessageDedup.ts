@@ -1,3 +1,4 @@
+import { stripOwnModelOnlyNote } from "@yep-anywhere/shared";
 import { getMessageIds } from "@yep-anywhere/shared/transcript/message";
 import type { Message } from "../types";
 import { isUnconfirmedSelfSend } from "./deliveryState";
@@ -296,7 +297,7 @@ function extractAttachmentPaths(value: unknown): string[] {
 }
 
 function normalizeVisibleText(text: string): string {
-  return text.replace(/\r\n/g, "\n").trim();
+  return stripOwnModelOnlyNote(text.replace(/\r\n/g, "\n")).trim();
 }
 
 function getVisibleUserTurnFingerprint(message: Message): string | null {

@@ -64,6 +64,7 @@ import {
 } from "./core/turnFold";
 import { cockpitProjectName, cockpitProjectPathFromId } from "./core/catalog";
 import { useCockpitAutoReadAloud } from "./useCockpitAutoReadAloud";
+import { useCockpitOwnModelOnly } from "./useCockpitOwnModelOnly";
 import { useCockpitSessionDetail } from "./useCockpitSessionDetail";
 import { useCockpitSessionRead } from "./useCockpitSessionRead";
 import { cockpitContextUsage } from "./core/contextUsage";
@@ -615,6 +616,10 @@ export function CockpitSessionDetail({
     workingElsewhere: detail.workingElsewhere,
   });
   const { skipTurn: skipAutoReadTurn } = autoReadAloud;
+  const ownModelOnly = useCockpitOwnModelOnly(
+    actualSessionId ?? sessionId,
+    detail.session?.ownModelOnly,
+  );
   const attentionStop = detail.attention.stop;
   // A turn the user stops has no final answer to read.
   const stopTurn = useCallback(() => {
@@ -989,6 +994,17 @@ export function CockpitSessionDetail({
               id="cockpit-session-title"
               title={title}
             >
+              {ownModelOnly.enabled && (
+                <span
+                  aria-label={t("cockpitOwnModelBadge")}
+                  className={styles.ownModelBadge}
+                  data-cockpit-own-model=""
+                  role="img"
+                  title={t("cockpitOwnModelBadge")}
+                >
+                  <PcIcon name="person" size="1em" />
+                </span>
+              )}
               {title}
             </h2>
           </div>
@@ -1049,6 +1065,7 @@ export function CockpitSessionDetail({
             </Link>
             <CockpitQuickActions
               autoReadAloud={autoReadAloud}
+              ownModelOnly={ownModelOnly}
               basePath={basePath}
               classicHref={classicHref}
               busy={

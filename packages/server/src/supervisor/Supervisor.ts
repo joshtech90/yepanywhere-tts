@@ -5,6 +5,7 @@ import {
   shouldYaOrchestrateCompactThreshold,
 } from "./compactThreshold.js";
 import { resolveProviderLaunchModel } from "./providerLaunchModel.js";
+import { publishOwnModelOnlyLookup } from "./ownModelOnlySessions.js";
 import { instructionLaunchOptions } from "./instruction-launch-options.js";
 import { assertProviderExecutable } from "../sdk/providers/retired-provider.js";
 import type { HarnessRelationshipObserver } from "../sessions/NestedHarnessRelationshipService.js";
@@ -222,7 +223,6 @@ export {
   type SessionReactivationOptions,
   type SessionReactivationOverrides,
 } from "./SessionActivationCoordinator.js";
-import { publishOwnModelOnlyLookup } from "./ownModelOnlySessions.js";
 
 /** Maximum number of terminated processes to retain */
 const MAX_TERMINATED_PROCESSES = 50;

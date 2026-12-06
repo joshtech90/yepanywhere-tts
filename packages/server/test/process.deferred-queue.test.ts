@@ -1,4 +1,5 @@
-import type { EffortLevel } from "@yep-anywhere/shared";
+import { type EffortLevel, OWN_MODEL_ONLY_NOTE } from "@yep-anywhere/shared";
+import { publishOwnModelOnlyLookup } from "../src/supervisor/ownModelOnlySessions.js";
 import { prepareClaudeInput } from "../src/sdk/providers/claude-delivery.js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { getLogger } from "../src/logging/logger.js";
@@ -1681,6 +1682,62 @@ describe("Process", () => {
 
       controller.finish();
       await process.abort();
+    });
+
+    it("appends the own-model-only note while the session switch is on", async () => {
+      const on = new Set(["sess-own"]);
+      publishOwnModelOnlyLookup((id) => on.has(id));
+      try {
+        const controller = createControllableIterator();
+        const process = new Process(controller.iterator, {
+          projectPath: "/test",
+          projectId: "proj-1" as UrlProjectId,
+          sessionId: "sess-own",
+          provider: "claude",
+          idleTimeoutMs: 100,
+          queue: new MessageQueue(),
+          deferredDelivery: {
+            joinWindowSeconds: 0,
+            composeAnchors: false,
+            turnTimestamps: "off",
+          },
+        });
+        const events: ProcessEvent[] = [];
+        process.subscribe((event) => {
+          events.push(event);
+        });
+        const userContents = () =>
+          events.flatMap((event) =>
+            event.type === "message" && event.message.type === "user"
+              ? [event.message.message?.content as string]
+              : [],
+          );
+
+        process.deferMessage({
+          text: "do it yourself",
+          metadata: { deliveryIntent: "deferred" },
+        });
+        controller.push({ type: "result", session_id: "sess-own" });
+        await waitFor(() => expect(userContents()).toHaveLength(1));
+        expect(userContents()[0]).toBe(
+          `do it yourself\n\n${OWN_MODEL_ONLY_NOTE}`,
+        );
+
+        // Switched off, the next turn goes out verbatim.
+        on.delete("sess-own");
+        process.deferMessage({
+          text: "plain again",
+          metadata: { deliveryIntent: "deferred" },
+        });
+        controller.push({ type: "result", session_id: "sess-own" });
+        await waitFor(() => expect(userContents()).toHaveLength(2));
+        expect(userContents()[1]).toBe("plain again");
+
+        controller.finish();
+        await process.abort();
+      } finally {
+        publishOwnModelOnlyLookup(() => false);
+      }
     });
 
     it("promotes deferred messages after turn completion, not completed tool results", async () => {
