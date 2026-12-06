@@ -1,4 +1,4 @@
-import { stripOwnModelOnlyNote } from "@yep-anywhere/shared";
+import { stripOwnModelOnlyNote } from "@yep-anywhere/shared/own-model-only";
 
 /**
  * Server-injected queued-turn markers that are not part of the user's typed

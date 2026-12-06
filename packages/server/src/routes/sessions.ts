@@ -137,6 +137,8 @@ import {
   normalizeOptionalServiceTier,
   parseHelperSettings,
 } from "./session-request-helpers.js";
+import { messageContent } from "./message-content.js";
+import { stripOwnModelOnlyNote } from "@yep-anywhere/shared/own-model-only";
 import { resolveCompactModelSettings } from "../sessions/session-compact-thresholds.js";
 import {
   isClaudeSdkProviderName,
@@ -366,11 +368,6 @@ function messageRole(message: Message): string {
   );
 }
 
-function messageContent(message: Message): unknown {
-  const nested = message.message as { content?: unknown } | undefined;
-  return nested?.content ?? (message as { content?: unknown }).content;
-}
-
 function messageHasToolResult(message: Message): boolean {
   if (message.toolUseResult !== undefined) {
     return true;
@@ -497,7 +494,7 @@ function formatRestartMessage(message: Message): string | null {
 
   const isUser = isHumanUserMessage(message);
   const content = isUser
-    ? renderRestartContent(messageContent(message))
+    ? stripOwnModelOnlyNote(renderRestartContent(messageContent(message)))
     : renderRestartActivityContent(message);
   const trimmed = content.trim();
 

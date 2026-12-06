@@ -1,4 +1,4 @@
-import { OWN_MODEL_ONLY_NOTE } from "@yep-anywhere/shared";
+import { OWN_MODEL_ONLY_NOTE } from "@yep-anywhere/shared/own-model-only";
 import { describe, expect, it } from "vitest";
 import { parseUserPrompt } from "../parseUserPrompt";
 import { stripQueuedTurnMarkers } from "../queuedTurnMarkers";
@@ -12,6 +12,11 @@ describe("stripQueuedTurnMarkers", () => {
     expect(parsed.uploadedFiles.map((file) => file.path)).toEqual([
       "/tmp/a.png",
     ]);
+  });
+
+  it("keeps typed text that only mentions the own-model-only tag", () => {
+    const typed = "Bitte [own-model-only] im Code suchen.";
+    expect(parseUserPrompt(typed).text).toBe(typed);
   });
 
   it("strips a legacy leading time marker", () => {

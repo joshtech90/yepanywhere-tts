@@ -1,4 +1,5 @@
-import { type EffortLevel, OWN_MODEL_ONLY_NOTE } from "@yep-anywhere/shared";
+import type { EffortLevel } from "@yep-anywhere/shared";
+import { OWN_MODEL_ONLY_NOTE } from "@yep-anywhere/shared/own-model-only";
 import { publishOwnModelOnlyLookup } from "../src/supervisor/ownModelOnlySessions.js";
 import { prepareClaudeInput } from "../src/sdk/providers/claude-delivery.js";
 import { afterEach, describe, expect, it, vi } from "vitest";

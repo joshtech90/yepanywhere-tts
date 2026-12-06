@@ -1,3 +1,4 @@
+import { stripOwnModelOnlyNote } from "./own-model-only.js";
 import { isClaudeProviderName, type ProviderName } from "./types.js";
 
 /** Native-reader capability; the fallback covers servers predating its metadata field. */
@@ -66,7 +67,9 @@ export interface SessionContentSearchBatch {
 }
 
 export function normalizeSearchPreviewText(text: string): string {
-  return text.replace(/\r\n?/g, "\n").replace(/\\n/g, "\n");
+  return stripOwnModelOnlyNote(
+    text.replace(/\r\n?/g, "\n").replace(/\\n/g, "\n"),
+  );
 }
 
 export function getCollapsedSearchPreviewText(

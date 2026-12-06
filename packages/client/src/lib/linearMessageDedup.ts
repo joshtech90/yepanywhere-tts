@@ -1,4 +1,4 @@
-import { stripOwnModelOnlyNote } from "@yep-anywhere/shared";
+import { stripOwnModelOnlyNote } from "@yep-anywhere/shared/own-model-only";
 import { getMessageIds } from "@yep-anywhere/shared/transcript/message";
 import type { Message } from "../types";
 import { isUnconfirmedSelfSend } from "./deliveryState";
