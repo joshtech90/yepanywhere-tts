@@ -86,6 +86,7 @@ import {
   type DeferredDeliverySettings,
   resolveDeferredDeliverySettings,
 } from "./deferredDeliverySettings.js";
+import { isOwnModelOnlySession } from "./ownModelOnlySessions.js";
 import {
   ProcessViewerLifecycle,
   type ProcessViewerLifecycleOptions,
@@ -3477,12 +3478,28 @@ export class Process {
     };
   }
 
+  /**
+   * The "own model only" note on every provider-bound turn while the
+   * session's switch is on (shared/own-model-only.ts). Slash commands stay
+   * verbatim so a command's arguments do not swallow the note.
+   */
+  private applyOwnModelOnly(message: UserMessage): UserMessage {
+    if (
+      !isOwnModelOnlySession(this._sessionId) ||
+      message.text.trimStart().startsWith("/")
+    )
+      return message;
+    return { ...message, text: appendOwnModelOnlyNote(message.text) };
+  }
+
   private prepareProviderMessage(
     message: UserMessage,
     composeAnchor?: string | null,
   ): UserMessage {
     const prepared = this.applyComposeAnchor(
-      this.applyTurnTimestamp(this.expandEmulatedSlashCommand(message)),
+      this.applyTurnTimestamp(
+        this.applyOwnModelOnly(this.expandEmulatedSlashCommand(message)),
+      ),
       composeAnchor,
     );
     if (this.provider === "codex-oss")

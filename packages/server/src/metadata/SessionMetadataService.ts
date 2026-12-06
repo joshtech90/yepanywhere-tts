@@ -164,6 +164,8 @@ export interface SessionMetadata {
   wakeTurnsEnabled?: boolean;
   /** Explicit Kill blocks YA-owned automatic resume without hiding history. */
   autoResumeDisabled?: boolean;
+  /** The session's own model does all the work (own-model-only.ts). */
+  ownModelOnly?: boolean;
   /** Per-session prompt-suggestion preference (off | native) */
   promptSuggestionMode?: PromptSuggestionMode;
   /** Browser-away duration before YA asks the live process for a recap. */
@@ -1186,6 +1188,7 @@ export class SessionMetadataService {
       forkLineageRootId?: string | null;
       wakeTurnsEnabled?: boolean | null;
       autoResumeDisabled?: boolean;
+      ownModelOnly?: boolean;
       promptSuggestionMode?: PromptSuggestionMode | null;
       recapAfterSeconds?: number | null;
       recapMode?: RecapMode | null;
@@ -1250,6 +1253,10 @@ export class SessionMetadataService {
 
       if (updates.autoResumeDisabled !== undefined) {
         result.autoResumeDisabled = updates.autoResumeDisabled || undefined;
+      }
+
+      if (updates.ownModelOnly !== undefined) {
+        result.ownModelOnly = updates.ownModelOnly || undefined;
       }
 
       // null clears the preference (revert to default); "off"/"native" store
@@ -1383,6 +1390,7 @@ export class SessionMetadataService {
     if (updated.autoResumeDisabled) {
       cleaned.autoResumeDisabled = updated.autoResumeDisabled;
     }
+    if (updated.ownModelOnly) cleaned.ownModelOnly = updated.ownModelOnly;
     if (updated.promptSuggestionMode) {
       cleaned.promptSuggestionMode = updated.promptSuggestionMode;
     }

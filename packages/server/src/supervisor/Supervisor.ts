@@ -222,6 +222,7 @@ export {
   type SessionReactivationOptions,
   type SessionReactivationOverrides,
 } from "./SessionActivationCoordinator.js";
+import { publishOwnModelOnlyLookup } from "./ownModelOnlySessions.js";
 
 /** Maximum number of terminated processes to retain */
 const MAX_TERMINATED_PROCESSES = 50;
@@ -828,6 +829,13 @@ export class Supervisor {
     this.interruptTimeoutMs =
       options.interruptTimeoutMs ?? DEFAULT_INTERRUPT_TIMEOUT_MS;
     this.sessionMetadataService = options.sessionMetadataService;
+    const metadataService = options.sessionMetadataService;
+    if (metadataService) {
+      publishOwnModelOnlyLookup(
+        (sessionId) =>
+          metadataService.getMetadata(sessionId)?.ownModelOnly === true,
+      );
+    }
     this.creationAttachments = options.creationAttachments;
     this.agentAuthRouter = options.agentAuthRouter;
     this.notificationService = options.notificationService;

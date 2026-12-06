@@ -13,6 +13,7 @@ export interface SessionMetadataPatch {
   sidebarCategory?: string | null;
   parentSessionId?: string | null;
   wakeTurnsEnabled?: boolean | null;
+  ownModelOnly?: boolean;
   promptSuggestionMode?: PromptSuggestionMode | null;
   recapAfterSeconds?: number | null;
 }
@@ -24,6 +25,7 @@ interface SessionMetadataPatchBody {
   sidebarCategory?: unknown;
   parentSessionId?: string | null;
   wakeTurnsEnabled?: unknown;
+  ownModelOnly?: unknown;
   promptSuggestionMode?: unknown;
   recapAfterSeconds?: unknown;
 }
@@ -69,6 +71,7 @@ export function parseSessionMetadataPatch(
     body.sidebarCategory === undefined &&
     body.parentSessionId === undefined &&
     body.wakeTurnsEnabled === undefined &&
+    body.ownModelOnly === undefined &&
     body.promptSuggestionMode === undefined &&
     body.recapAfterSeconds === undefined
   ) {
@@ -81,6 +84,12 @@ export function parseSessionMetadataPatch(
     typeof body.wakeTurnsEnabled !== "boolean"
   ) {
     return invalidPatch("wakeTurnsEnabled must be a boolean or null");
+  }
+  if (
+    body.ownModelOnly !== undefined &&
+    typeof body.ownModelOnly !== "boolean"
+  ) {
+    return invalidPatch("ownModelOnly must be a boolean");
   }
   if (
     body.parentSessionId !== undefined &&
@@ -152,6 +161,7 @@ export function parseSessionMetadataPatch(
       sidebarCategory,
       parentSessionId,
       wakeTurnsEnabled: body.wakeTurnsEnabled as boolean | null | undefined,
+      ownModelOnly: body.ownModelOnly as boolean | undefined,
       promptSuggestionMode,
       recapAfterSeconds,
     },

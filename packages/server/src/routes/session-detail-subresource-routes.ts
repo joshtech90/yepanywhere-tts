@@ -400,6 +400,7 @@ export function registerSessionDetailSubresourceRoutes(
           metadata?.initialPrompt ?? sessionSummary?.fullTitle ?? undefined,
         ...nativeViewerFields(storedIdentityFor(sessionId)?.native),
         wakeTurnsEnabled: metadata?.wakeTurnsEnabled,
+        ownModelOnly: metadata?.ownModelOnly,
         promptSuggestionMode: metadata?.promptSuggestionMode,
         recapAfterSeconds: metadata?.recapAfterSeconds,
         workingProjectId: metadata?.workingProjectId,

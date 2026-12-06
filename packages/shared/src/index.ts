@@ -327,6 +327,12 @@ export {
   agentApiBootstrapInstructions,
 } from "./agent-api-bootstrap.js";
 export {
+  OWN_MODEL_ONLY_NOTE,
+  OWN_MODEL_ONLY_TAG,
+  appendOwnModelOnlyNote,
+  stripOwnModelOnlyNote,
+} from "./own-model-only.js";
+export {
   type AgentContextHints,
   buildEffectiveAgentContext,
   LATEX_MATH_RENDERING_CLIENT_CAPABILITY,

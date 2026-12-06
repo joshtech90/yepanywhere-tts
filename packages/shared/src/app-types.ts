@@ -808,6 +808,8 @@ export interface SessionMetadataPayload
   effectiveLaunchSettings?: EffectiveSessionLaunchSettings;
   /** Per-session wake-turn override; absent inherits the server default. */
   wakeTurnsEnabled?: boolean;
+  /** The session's own model does all the work; see own-model-only.ts. */
+  ownModelOnly?: boolean;
   /** Per-session prompt-suggestion preference (off | native) */
   promptSuggestionMode?: PromptSuggestionMode;
   /** Browser-away duration before YA asks the live process for a recap. */
