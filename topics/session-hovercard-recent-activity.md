@@ -78,7 +78,7 @@ prior text block or a short tool label (see Content below).
 
 | Dimension | Opted choice |
 |---|---|
-| Content | **Last ~3 lines** of the last regular visible agent turn, light-stripped; **tool-call fallback** label when the turn ends with no trailing prose. Long one-line excerpts clip at the end, never by taking a middle/tail slice with a leading ellipsis. |
+| Content | **Last ~3 lines** of the last regular visible agent turn, light-stripped; **tool-call fallback** label when the turn ends with no trailing prose. Over the 500-character cap the oldest of the three lines is dropped first (down to two), so a long paragraph cannot push out a closing line such as the Cockpit's `Next step:`; what is still too long clips at the end, never by taking a middle/tail slice with a leading ellipsis. |
 | Source | **Persisted assistant→user text excerpt or provider recap** from the session index. Not hidden thinking and not the live thinking/tool tail (that is phase 2). |
 | Layout slot | A dedicated block **below the badge/meta line** (`turn` → `meta` → `reply`). Deliberate "nice separation"; slightly unconventional vs. putting it directly under the request. |
 | Width | **Same treatment as the request.** The card is `max-content`; the request already forces the width, the reply wraps in it. `--wide` (880px) applies to both. No special narrowing, no one-line-beside-badges. |

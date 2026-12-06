@@ -13,7 +13,8 @@ export type CockpitSessionOutcome = "done" | "needs-you" | "aborted";
 
 // The server's excerpt strips bold and list markers; tolerate them anyway in
 // case a provider path keeps them.
-const NEXT_STEP = /^[\s>*_-]*next step:[\s*_]*(.+)$/gim;
+// Spaces only: a bare "Next step:" must not borrow the following line.
+const NEXT_STEP = /^[ \t>*_-]*next step:[ \t*_]*(.+)$/gim;
 
 export interface CockpitSessionClosing {
   outcome: CockpitSessionOutcome;

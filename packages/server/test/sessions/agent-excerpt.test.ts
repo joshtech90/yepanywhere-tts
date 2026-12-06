@@ -83,6 +83,14 @@ describe("extractLastAgentExcerpt (provider-independent)", () => {
     );
   });
 
+  it("keeps a long closing line's start ahead of its trailer", () => {
+    const excerpt = formatAgentExcerpt(
+      `Intro.\nNext step: ${"Sag mir ".repeat(70)}\nOrchestrierung: 100% Claude`,
+    );
+    expect(excerpt.startsWith("Next step: Sag mir")).toBe(true);
+    expect(excerpt.endsWith("…")).toBe(true);
+  });
+
   it("labels the trailing tool when there is no agent prose", () => {
     const messages: Message[] = [
       assistant({

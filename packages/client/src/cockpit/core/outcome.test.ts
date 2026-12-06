@@ -16,6 +16,7 @@ describe("cockpitSessionClosing", () => {
     );
     expect(read("Nichtsdestotrotz fertig.")).toBeUndefined();
     expect(read("Next step:")).toBeUndefined();
+    expect(read("Next step: **\nOrchestrierung: 100% Claude")).toBeUndefined();
     expect(cockpitSessionClosing(undefined)).toBeUndefined();
   });
 });

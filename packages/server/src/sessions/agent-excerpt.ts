@@ -13,10 +13,10 @@ import type { Message } from "../supervisor/types.js";
 
 // The excerpt keeps the last nonblank lines of the latest visible turn (where
 // an agent's conclusion/question lands) and caps length, so the session index
-// stays small. Over the cap it first drops whole leading lines, so a long
-// paragraph cannot push out the closing line the Cockpit reads; only a last
-// line that alone is too long gets clipped. The clip cuts the end, never the
-// beginning: a leading ellipsis plus the client's own visual clamp makes the
+// stays small. Over the cap it drops the oldest line, so a long paragraph
+// cannot push out the closing "Next step" line the Cockpit reads, but it keeps
+// at least the last two lines so a short trailer never stands alone. What is
+// still too long gets clipped. The clip cuts the end, never the beginning: a leading ellipsis plus the client's own visual clamp makes the
 // preview look like a random middle slice.
 const AGENT_EXCERPT_MAX_LINES = 3;
 const AGENT_EXCERPT_MAX_CHARS = 500;
@@ -47,7 +47,7 @@ export function formatAgentExcerpt(raw: string): string {
     .filter((line) => line.trim().length > 0);
   if (lines.length === 0) return "";
   const kept = lines.slice(-AGENT_EXCERPT_MAX_LINES);
-  while (kept.length > 1 && kept.join("\n").length > AGENT_EXCERPT_MAX_CHARS) {
+  while (kept.length > 2 && kept.join("\n").length > AGENT_EXCERPT_MAX_CHARS) {
     kept.shift();
   }
   let excerpt = kept.join("\n").trim();

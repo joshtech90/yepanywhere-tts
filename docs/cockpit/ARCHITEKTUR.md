@@ -67,10 +67,16 @@ Fuer das Cockpit wichtige Folgerungen:
   jede Minute) fuellt, und begrenzt sie auf 50 Eintraege. Ohne Variable
   antwortet die Route `configured: false` und der Block entfaellt; ein
   veralteter Stand (aelter als 5 Minuten) wird im Cockpit als solcher
-  benannt. Die Jetzt-Ansicht holt fuer ihre wenigen wartenden und neu
-  fertigen Sitzungen den letzten Agententext ueber den vorhandenen
-  Hover-Karten-Abruf (`refresh-preview`), weil die kompakte Sitzungsliste
-  keinen Text traegt. Die Kontingentzeile darunter nutzt den vorhandenen
+  benannt. Die Jetzt-Ansicht holt fuer ihre wartenden und alle ungelesenen
+  Sitzungen der letzten 24 Stunden den letzten Agententext ueber den
+  vorhandenen Hover-Karten-Abruf (`refresh-preview`), weil die kompakte
+  Sitzungsliste keinen Text traegt; nach einer neuen Runde erneut, weil nur
+  Claude-Sitzungen frischen Text von selbst liefern. Aus der Schlusszeile
+  `Next step:` liest sie nur den festen Anfang (`core/outcome.ts`): "Nichts"
+  heisst erledigt, "Abgebrochen" gescheitert, alles andere braucht den
+  Nutzer; die beiden letzten ruecken ungelesen nach "Wartet auf dich". Ohne
+  Zeile bleibt die Sitzung neutral. Eine Anbieter-Zusammenfassung (Recap)
+  ersetzt den Text und damit auch die Einordnung. Die Kontingentzeile darunter nutzt den vorhandenen
   `useProviderSubscriptionUsage`-Abruf; Anbieter ohne Werte entfallen.
   "Frisch weitermachen" im Sitzungskopf ist die vorhandene Uebergabe als
   sichtbarer Knopf, nur nach einem Anbieterfehler, den ein neuer Versuch
