@@ -789,6 +789,7 @@
   "cockpitNowQueueRemoveTitle": "Remove this queued session?",
   "cockpitNowQueuePaused": "The queue is paused, nothing in it starts.",
   "cockpitNowQueueResume": "Resume",
+  "cockpitNowQueueActionFailed": "That did not work. Check the connection and try again.",
   "cockpitRunRunning": "Running",
   "cockpitRunStuck": "Stuck",
   "cockpitRunFinished": "Finished, review pending",

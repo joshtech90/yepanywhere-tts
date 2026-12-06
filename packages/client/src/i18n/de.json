@@ -85,6 +85,7 @@
   "cockpitNowQueueRemoveTitle": "Vorgemerkte Sitzung entfernen?",
   "cockpitNowQueuePaused": "Die Warteschlange ist angehalten, nichts darin startet.",
   "cockpitNowQueueResume": "Fortsetzen",
+  "cockpitNowQueueActionFailed": "Hat nicht geklappt. Verbindung prüfen und nochmal versuchen.",
   "cockpitRunRunning": "Läuft",
   "cockpitRunStuck": "Hängt",
   "cockpitRunFinished": "Beendet, Abnahme offen",

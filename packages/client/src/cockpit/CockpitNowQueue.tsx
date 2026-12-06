@@ -17,11 +17,16 @@ export type CockpitNowQueue = Pick<
   "items" | "dispatchState" | "deleteItem" | "retryItem" | "resumeDispatch"
 >;
 
-/** Items a user put in a project's queue; recovered session work stays out. */
+/**
+ * New sessions waiting for a quiet project. Messages queued for an existing
+ * session belong to that session's own view, so they stay out here.
+ */
 export function cockpitQueueItems(
   queue: Pick<CockpitNowQueue, "items"> | null,
 ): readonly ProjectQueueItemSummary[] {
-  return queue?.items ?? [];
+  return (queue?.items ?? []).filter(
+    (item) => item.target.type === "new-session",
+  );
 }
 
 function QueueRow({
@@ -33,6 +38,7 @@ function QueueRow({
 }) {
   const { t } = useI18n();
   const [busy, setBusy] = useState(false);
+  const [failed, setFailed] = useState(false);
   const project = cockpitProjectName(
     undefined,
     cockpitProjectPathFromId(item.projectId),
@@ -47,10 +53,12 @@ function QueueRow({
 
   const act = async (action: () => Promise<void>) => {
     setBusy(true);
+    setFailed(false);
     try {
       await action();
     } catch {
-      // The hook keeps the error; the row stays as it was.
+      // The server refused or was unreachable; the row stays as it was.
+      setFailed(true);
     } finally {
       setBusy(false);
     }
@@ -85,6 +93,11 @@ function QueueRow({
       </span>
       {item.status === "failed" && item.lastError && (
         <span className={styles.runDetail}>{item.lastError}</span>
+      )}
+      {failed && (
+        <span className={styles.runDetail} role="alert">
+          {t("cockpitNowQueueActionFailed")}
+        </span>
       )}
       <span className={styles.queueActions}>
         {item.status === "failed" && (
@@ -128,6 +141,8 @@ function pausedAfterTrouble(state: ProjectQueueDispatchState): boolean {
 export function CockpitNowQueueBlock({ queue }: { queue: CockpitNowQueue }) {
   const { t } = useI18n();
   const titleId = useId();
+  const [resuming, setResuming] = useState(false);
+  const [resumeFailed, setResumeFailed] = useState(false);
   const items = cockpitQueueItems(queue);
   if (items.length === 0) return null;
   return (
@@ -142,10 +157,21 @@ export function CockpitNowQueueBlock({ queue }: { queue: CockpitNowQueue }) {
           <Button
             size="small"
             variant="outline"
-            onClick={() => void queue.resumeDispatch().catch(() => {})}
+            disabled={resuming}
+            onClick={() => {
+              setResuming(true);
+              setResumeFailed(false);
+              void queue
+                .resumeDispatch()
+                .catch(() => setResumeFailed(true))
+                .finally(() => setResuming(false));
+            }}
           >
             {t("cockpitNowQueueResume")}
           </Button>
+          {resumeFailed && (
+            <span role="alert"> {t("cockpitNowQueueActionFailed")}</span>
+          )}
         </p>
       )}
       <ul className={styles.list}>

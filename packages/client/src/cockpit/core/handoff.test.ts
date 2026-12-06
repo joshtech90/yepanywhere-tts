@@ -78,6 +78,9 @@ describe("cockpitHandoffSuggestion", () => {
       cockpitHandoffSuggestion({ runtime: limited, contextPercent: 10 }),
     ).toBeUndefined();
     expect(
+      cockpitHandoffSuggestion({ runtime: flaky, contextPercent: 10 }),
+    ).toBeUndefined();
+    expect(
       cockpitHandoffSuggestion({ runtime: null, contextPercent: 85 }),
     ).toBe("full");
     expect(
