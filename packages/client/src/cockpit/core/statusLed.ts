@@ -1,4 +1,5 @@
 import type { CockpitSessionStatus } from "./catalog";
+import type { CockpitSessionOutcome } from "./outcome";
 import type { CockpitSessionState } from "./sessionDetail";
 
 /**
@@ -15,12 +16,19 @@ export type CockpitLedTone =
   | "error"
   | "unknown";
 
-/** A finished session the user has not opened since shows as new. */
+/**
+ * A finished session the user has not opened since shows as new, amber when
+ * its closing line asks for the user and red when it gave up.
+ */
 export function cockpitLedToneForSession(session: {
   status: CockpitSessionStatus;
   unread?: boolean;
+  outcome?: CockpitSessionOutcome;
 }): CockpitLedTone {
-  return session.unread ? "fresh" : cockpitLedToneForStatus(session.status);
+  if (!session.unread) return cockpitLedToneForStatus(session.status);
+  if (session.outcome === "needs-you") return "waiting";
+  if (session.outcome === "aborted") return "error";
+  return "fresh";
 }
 
 export function cockpitLedToneForStatus(

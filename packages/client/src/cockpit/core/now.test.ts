@@ -86,6 +86,44 @@ describe("Cockpit now overview", () => {
     expect(nextCockpitSession(view, "approval")?.session.id).toBe("question");
   });
 
+  it("sorts finished sessions by their closing line", () => {
+    const view = nowView([
+      session("done", {
+        updatedAt: at(4),
+        hasUnread: true,
+        lastAgentText: "Alles gebaut.\nNext step: Nichts, läuft schon.",
+      }),
+      session("ask", {
+        updatedAt: at(6),
+        hasUnread: true,
+        lastAgentText:
+          "Zwei Wege.\nNext step: Sag mir, ob A oder B.\nOrchestrierung: 100% Claude",
+      }),
+      session("gave-up", {
+        updatedAt: at(8),
+        hasUnread: true,
+        lastAgentText: "Next step: Abgebrochen, Zugang fehlt; bitte Passwort.",
+      }),
+      session("plain", {
+        updatedAt: at(10),
+        hasUnread: true,
+        lastAgentText: "Kurze Antwort.",
+      }),
+      session("ask-read", {
+        updatedAt: at(2),
+        hasUnread: false,
+        lastAgentText: "Next step: Sag mir, ob A oder B.",
+      }),
+    ]);
+
+    expect(ids(view.waiting)).toEqual(["gave-up", "ask"]);
+    expect(view.waiting[1]?.session.nextStep).toBe("Sag mir, ob A oder B.");
+    expect(ids(view.fresh)).toEqual(["plain", "done"]);
+    expect(view.fresh[1]?.session.outcome).toBe("done");
+    expect(ids(view.needText)).toEqual(["gave-up", "ask", "plain", "done"]);
+    expect(nextCockpitSession(view)?.session.id).toBe("gave-up");
+  });
+
   it("keeps old unread sessions out and caps the fresh block", () => {
     const sessions = [
       session("ancient", { updatedAt: at(48 * 60), hasUnread: true }),
@@ -100,6 +138,8 @@ describe("Cockpit now overview", () => {
 
     expect(view.fresh).toHaveLength(COCKPIT_NOW_FRESH_LIMIT);
     expect(view.freshHidden).toBe(2);
+    // Hidden ones still get their text read: one may need the user.
+    expect(view.needText).toHaveLength(COCKPIT_NOW_FRESH_LIMIT + 2);
     expect(ids(view.fresh)).not.toContain("ancient");
   });
 

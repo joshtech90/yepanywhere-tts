@@ -101,6 +101,23 @@
   gap: 0.35rem;
 }
 
+/* How an unread turn ended, in the dot's colour: done reads green like
+   work that went well, a request amber, a give-up red. */
+.outcome {
+  flex: none;
+  color: var(--cockpit-working);
+  font-size: var(--font-size-cockpit-xs);
+  font-weight: 600;
+}
+
+.outcome[data-outcome="needs-you"] {
+  color: var(--cockpit-warning);
+}
+
+.outcome[data-outcome="aborted"] {
+  color: var(--cockpit-danger);
+}
+
 .time:empty {
   display: none;
 }

@@ -74,6 +74,15 @@ describe("extractLastAgentExcerpt (provider-independent)", () => {
     expect(excerpt.endsWith("…")).toBe(true);
   });
 
+  it("drops a long leading paragraph rather than the closing line", () => {
+    const excerpt = formatAgentExcerpt(
+      `${"long reasoning ".repeat(40)}\n\n**Next step:** Nichts, done.\n\nOrchestrierung: 100% Claude`,
+    );
+    expect(excerpt).toBe(
+      "Next step: Nichts, done.\nOrchestrierung: 100% Claude",
+    );
+  });
+
   it("labels the trailing tool when there is no agent prose", () => {
     const messages: Message[] = [
       assistant({

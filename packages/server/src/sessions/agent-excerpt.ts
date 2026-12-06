@@ -13,9 +13,11 @@ import type { Message } from "../supervisor/types.js";
 
 // The excerpt keeps the last nonblank lines of the latest visible turn (where
 // an agent's conclusion/question lands) and caps length, so the session index
-// stays small. The cap clips the end, never the beginning: a leading ellipsis
-// plus the client's own visual clamp makes the preview look like a random
-// middle slice.
+// stays small. Over the cap it first drops whole leading lines, so a long
+// paragraph cannot push out the closing line the Cockpit reads; only a last
+// line that alone is too long gets clipped. The clip cuts the end, never the
+// beginning: a leading ellipsis plus the client's own visual clamp makes the
+// preview look like a random middle slice.
 const AGENT_EXCERPT_MAX_LINES = 3;
 const AGENT_EXCERPT_MAX_CHARS = 500;
 const RECAP_HINT_SUFFIX = /\s*\(disable recaps in \/config\)\s*$/u;
@@ -44,7 +46,11 @@ export function formatAgentExcerpt(raw: string): string {
     .map((line) => stripLightMarkdown(line).trimEnd())
     .filter((line) => line.trim().length > 0);
   if (lines.length === 0) return "";
-  let excerpt = lines.slice(-AGENT_EXCERPT_MAX_LINES).join("\n").trim();
+  const kept = lines.slice(-AGENT_EXCERPT_MAX_LINES);
+  while (kept.length > 1 && kept.join("\n").length > AGENT_EXCERPT_MAX_CHARS) {
+    kept.shift();
+  }
+  let excerpt = kept.join("\n").trim();
   if (excerpt.length > AGENT_EXCERPT_MAX_CHARS) {
     excerpt = `${excerpt.slice(0, AGENT_EXCERPT_MAX_CHARS).trimEnd()}…`;
   }

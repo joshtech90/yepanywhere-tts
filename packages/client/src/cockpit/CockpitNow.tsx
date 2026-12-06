@@ -1,4 +1,4 @@
-import { type ReactNode, useId, useMemo } from "react";
+import { type ReactNode, useId } from "react";
 import { Link } from "react-router-dom";
 import type {
   CockpitRun,
@@ -214,11 +214,7 @@ export function CockpitNow({
   const menu = useCockpitSessionMenu(organization);
   const navigation = createCockpitNavigation(basePath);
   const next = nextCockpitSession(view);
-  const previewRows = useMemo(
-    () => [...view.waiting, ...view.fresh],
-    [view.waiting, view.fresh],
-  );
-  useCockpitNowPreviews(previewRows);
+  useCockpitNowPreviews(view.needText);
 
   return (
     <section aria-labelledby={titleId} className={styles.root}>

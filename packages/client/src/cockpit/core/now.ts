@@ -15,6 +15,11 @@ export interface CockpitNowView {
   fresh: CockpitFavoriteSession[];
   /** Finished, unread sessions beyond the block's limit. */
   freshHidden: number;
+  /**
+   * Rows whose agent text the overview needs: an unread session can only be
+   * sorted into "done" or "needs you" once its closing line is known.
+   */
+  needText: CockpitFavoriteSession[];
 }
 
 /**
@@ -48,6 +53,20 @@ export function isCockpitSessionWaiting(
   );
 }
 
+/**
+ * A finished turn whose closing line asks something of the user, or reports
+ * that the job could not be done. Only unread ones: having read the line is
+ * having seen the request, like an answered question.
+ */
+export function cockpitSessionAsksUser(
+  session: Pick<CockpitCatalogSession, "unread" | "outcome">,
+): boolean {
+  return (
+    session.unread === true &&
+    (session.outcome === "needs-you" || session.outcome === "aborted")
+  );
+}
+
 export function createCockpitNow(
   catalog: CockpitCatalogView,
   now: number = Date.now(),
@@ -66,7 +85,10 @@ export function createCockpitNow(
     } else if (isCockpitSessionWaiting(session)) waiting.push(row);
     else if (session.status === "active" || session.status === "external")
       working.push(row);
-    else if (session.unread && recent) fresh.push(row);
+    else if (session.unread && recent) {
+      if (cockpitSessionAsksUser(session)) waiting.push(row);
+      else fresh.push(row);
+    }
   }
   waiting.sort(oldestFirst((session) => session.lastActivityAt));
   working.sort(
@@ -78,6 +100,8 @@ export function createCockpitNow(
     working,
     fresh: fresh.slice(0, COCKPIT_NOW_FRESH_LIMIT),
     freshHidden: Math.max(0, fresh.length - COCKPIT_NOW_FRESH_LIMIT),
+    // Hidden unread ones too: one of them may turn out to need the user.
+    needText: [...waiting, ...fresh],
   };
 }
 

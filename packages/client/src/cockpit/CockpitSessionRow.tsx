@@ -14,6 +14,7 @@ import type {
   CockpitCatalogSession,
   CockpitSessionStatus,
 } from "./core/catalog";
+import { cockpitSessionAsksUser } from "./core/now";
 import { cockpitLedToneForSession } from "./core/statusLed";
 import styles from "./CockpitSessionRow.module.css";
 import { useCockpitLongPress } from "./useCockpitLongPress";
@@ -58,14 +59,25 @@ export function cockpitSessionStatusLabel(
   }
 }
 
-/** The row's spoken state; an unread finished session says so. */
+/**
+ * The row's spoken state; an unread finished session says how it ended when
+ * its closing line tells.
+ */
 export function cockpitSessionRowLabel(
-  session: Pick<CockpitCatalogSession, "status" | "unread">,
+  session: Pick<CockpitCatalogSession, "status" | "unread" | "outcome">,
   t: TranslationFn,
 ): string {
-  return session.unread
-    ? t("cockpitSessionStatusUnread")
-    : cockpitSessionStatusLabel(session.status, t);
+  if (!session.unread) return cockpitSessionStatusLabel(session.status, t);
+  switch (session.outcome) {
+    case "done":
+      return t("cockpitSessionOutcomeDone");
+    case "needs-you":
+      return t("cockpitSessionOutcomeNeedsYou");
+    case "aborted":
+      return t("cockpitSessionOutcomeAborted");
+    default:
+      return t("cockpitSessionStatusUnread");
+  }
 }
 
 /**
@@ -110,9 +122,11 @@ export const CockpitSessionRow = memo(function CockpitSessionRow({
       : activityTime;
   const statusLabel = cockpitSessionRowLabel(session, t);
   const tone: CockpitLedTone = cockpitLedToneForSession(session);
+  // A session that needs the user shows what it asks for, not how it began
+  // its last answer.
   const preview =
     withPreview && cockpitSessionShowsPreview(session)
-      ? session.preview
+      ? (cockpitSessionAsksUser(session) && session.nextStep) || session.preview
       : undefined;
   const brand = cockpitProviderBrand(session.provider);
   const logo = brand ? <CockpitProviderLogo brand={brand} /> : null;
@@ -159,6 +173,15 @@ export const CockpitSessionRow = memo(function CockpitSessionRow({
       {/* The provider logo leads the project folder, or the time in lists
           grouped by project (Joscha 29.10.2026). */}
       <span className={styles.meta}>
+        {session.unread && session.outcome && (
+          <span
+            aria-hidden="true"
+            className={styles.outcome}
+            data-outcome={session.outcome}
+          >
+            {statusLabel}
+          </span>
+        )}
         <span aria-hidden="true" className={styles.time}>
           {!projectName && logo}
           {time && (

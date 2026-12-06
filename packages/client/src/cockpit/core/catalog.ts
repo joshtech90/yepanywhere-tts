@@ -1,4 +1,5 @@
 import { projectDisplayName } from "@yep-anywhere/shared";
+import { type CockpitSessionOutcome, cockpitSessionClosing } from "./outcome";
 import type {
   ProjectCollectionRecord,
   ProviderRuntimeStatusRecord,
@@ -61,6 +62,10 @@ export interface CockpitCatalogSession {
   unread?: boolean;
   /** The agent's last words, one line, for sessions that want attention. */
   preview?: string;
+  /** How a finished turn ended, from the agent's "Next step" line. */
+  outcome?: CockpitSessionOutcome;
+  /** That line's request, shown instead of the preview when the user is needed. */
+  nextStep?: string;
   /**
    * When someone last wrote into a working session, which is when its running
    * turn began. Taken from the server rather than the client's first sighting,
@@ -170,6 +175,15 @@ function previewLine(text: string | undefined): string | undefined {
   return line.length > PREVIEW_MAX_CHARS
     ? `${line.slice(0, PREVIEW_MAX_CHARS - 1)}…`
     : line;
+}
+
+function closingFields(
+  text: string | undefined,
+): Pick<CockpitCatalogSession, "outcome" | "nextStep"> {
+  const closing = cockpitSessionClosing(text);
+  return closing
+    ? { outcome: closing.outcome, nextStep: previewLine(closing.nextStep) }
+    : {};
 }
 
 function compareSessions(
@@ -293,6 +307,7 @@ export function createCockpitCatalog({
         session.hasUnread === true &&
         session.ownership?.owner !== "external",
       preview: previewLine(session.lastAgentText),
+      ...(status === "complete" ? closingFields(session.lastAgentText) : {}),
       ...((status === "active" || status === "external") &&
       session.lastHumanTurnAt
         ? { activeSince: session.lastHumanTurnAt }
