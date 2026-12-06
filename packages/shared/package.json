@@ -25,6 +25,11 @@
       "import": "./dist/agent-context.js",
       "types": "./dist/agent-context.d.ts"
     },
+    "./own-model-only": {
+      "source": "./src/own-model-only.ts",
+      "import": "./dist/own-model-only.js",
+      "types": "./dist/own-model-only.d.ts"
+    },
     "./agent-api-bootstrap": {
       "source": "./src/agent-api-bootstrap.ts",
       "import": "./dist/agent-api-bootstrap.js",

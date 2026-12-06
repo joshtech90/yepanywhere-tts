@@ -1,7 +1,4 @@
-import {
-  appendOwnModelOnlyNote,
-  parseProviderSteeringState,
-} from "@yep-anywhere/shared";
+import { parseProviderSteeringState } from "@yep-anywhere/shared";
 import { observeProviderInputIds } from "../sdk/providers/creation-runtime-identity.js";
 import { randomUUID } from "node:crypto";
 import {
@@ -83,13 +80,17 @@ import type {
   PersistedSessionQueuedMessage,
   SessionQueuePersistenceService,
 } from "../services/SessionQueuePersistenceService.js";
-import { composeSeenNeedle, composeTimeAnchors } from "./composeTimeAnchor.js";
+import {
+  composeSeenNeedle,
+  composeTimeAnchors,
+  withComposeAnchor,
+} from "./composeTimeAnchor.js";
 import { applyModelAndEffort, ConfigurationHold } from "./configurationHold.js";
 import {
   type DeferredDeliverySettings,
   resolveDeferredDeliverySettings,
 } from "./deferredDeliverySettings.js";
-import { isOwnModelOnlySession } from "./ownModelOnlySessions.js";
+import { ownModelOnlyTurn } from "./ownModelOnlySessions.js";
 import {
   ProcessViewerLifecycle,
   type ProcessViewerLifecycleOptions,
@@ -3443,27 +3444,12 @@ export class Process {
   }
 
   /**
-   * Prefix a delivered message with a compose-time context anchor (e.g.
-   * `(45s ago)`). Applied after slash-command expansion so a queued `/command`
-   * is still detected; the anchor rides ahead of the expanded provider text and
-   * the matching echo. No-op when `anchor` is absent — including always, by
-   * default, since anchors are opt-in (YEP_COMPOSE_ANCHORS=1).
-   */
-  private applyComposeAnchor(
-    message: UserMessage,
-    anchor?: string | null,
-  ): UserMessage {
-    if (!anchor) return message;
-    return { ...message, text: `${anchor}\n\n${message.text}` };
-  }
-
-  /**
    * Absolute compose-time marker on provider-bound user turns
    * (YEP_TURN_TIMESTAMPS=before|after; default off). Experimental: the
    * model gets a wall-clock anchor in the same ISO-8601 format as the
    * provider session jsonl; the client hides `[sent …]` in presentation.
    * Applied after slash-command expansion (same placement invariant as
-   * applyComposeAnchor); "before" placement stays inside the compose
+   * withComposeAnchor); "before" placement stays inside the compose
    * anchor so a leading `(Ns ago)` still opens the delivered text.
    */
   private applyTurnTimestamp(message: UserMessage): UserMessage {
@@ -3481,28 +3467,13 @@ export class Process {
     };
   }
 
-  /**
-   * The "own model only" note on every provider-bound turn while the
-   * session's switch is on (shared/own-model-only.ts). Slash commands stay
-   * verbatim so a command's arguments do not swallow the note.
-   */
-  private applyOwnModelOnly(message: UserMessage): UserMessage {
-    if (
-      !isOwnModelOnlySession(this._sessionId) ||
-      message.text.trimStart().startsWith("/")
-    )
-      return message;
-    return { ...message, text: appendOwnModelOnlyNote(message.text) };
-  }
-
   private prepareProviderMessage(
     message: UserMessage,
     composeAnchor?: string | null,
   ): UserMessage {
-    const prepared = this.applyComposeAnchor(
-      this.applyTurnTimestamp(
-        this.applyOwnModelOnly(this.expandEmulatedSlashCommand(message)),
-      ),
+    const expanded = this.expandEmulatedSlashCommand(message);
+    const prepared = withComposeAnchor(
+      this.applyTurnTimestamp(ownModelOnlyTurn(this._sessionId, expanded)),
       composeAnchor,
     );
     if (this.provider === "codex-oss")

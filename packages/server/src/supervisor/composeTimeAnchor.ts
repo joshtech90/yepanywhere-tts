@@ -98,3 +98,18 @@ export function composeTimeAnchors(
     ),
   );
 }
+
+/**
+ * Prefix a delivered message with a compose-time context anchor (e.g.
+ * `(45s ago)`). Applied after slash-command expansion so a queued `/command`
+ * is still detected; the anchor rides ahead of the expanded provider text and
+ * the matching echo. No-op when `anchor` is absent — including always, by
+ * default, since anchors are opt-in (YEP_COMPOSE_ANCHORS=1).
+ */
+export function withComposeAnchor<T extends { text: string }>(
+  message: T,
+  anchor?: string | null,
+): T {
+  if (!anchor) return message;
+  return { ...message, text: `${anchor}\n\n${message.text}` };
+}

@@ -42,6 +42,7 @@ import {
   type SessionRelationshipWriter,
 } from "../sessions/SessionRelationshipWriter.js";
 import type { SqliteDatabase } from "../storage/sqlite.js";
+import { publishOwnModelOnlyLookup } from "../supervisor/ownModelOnlySessions.js";
 import {
   encodeMetadata,
   encodedMetadataBytes,
@@ -339,6 +340,7 @@ export class SessionMetadataService {
       (id) => this.rows.read(id),
       this.dirtySessionIds,
     );
+    publishOwnModelOnlyLookup((id) => !!this.getMetadata(id)?.ownModelOnly);
   }
 
   /**

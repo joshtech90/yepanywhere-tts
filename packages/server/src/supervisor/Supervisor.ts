@@ -5,7 +5,6 @@ import {
   shouldYaOrchestrateCompactThreshold,
 } from "./compactThreshold.js";
 import { resolveProviderLaunchModel } from "./providerLaunchModel.js";
-import { publishOwnModelOnlyLookup } from "./ownModelOnlySessions.js";
 import { instructionLaunchOptions } from "./instruction-launch-options.js";
 import { assertProviderExecutable } from "../sdk/providers/retired-provider.js";
 import type { HarnessRelationshipObserver } from "../sessions/NestedHarnessRelationshipService.js";
@@ -829,13 +828,6 @@ export class Supervisor {
     this.interruptTimeoutMs =
       options.interruptTimeoutMs ?? DEFAULT_INTERRUPT_TIMEOUT_MS;
     this.sessionMetadataService = options.sessionMetadataService;
-    const metadataService = options.sessionMetadataService;
-    if (metadataService) {
-      publishOwnModelOnlyLookup(
-        (sessionId) =>
-          metadataService.getMetadata(sessionId)?.ownModelOnly === true,
-      );
-    }
     this.creationAttachments = options.creationAttachments;
     this.agentAuthRouter = options.agentAuthRouter;
     this.notificationService = options.notificationService;

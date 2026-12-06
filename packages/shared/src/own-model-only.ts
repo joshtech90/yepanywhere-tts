@@ -1,25 +1,26 @@
 /**
  * "Own model only": a per-session switch that makes the session's own model
  * do all the work, like a freshly installed CLI without the user's
- * delegation setup. While it is on, the server appends this one-line note to
- * every provider-bound user turn, so it reaches Claude, Codex and
- * Antigravity alike, applies from the next turn without a relaunch and
- * survives compaction. The client hides the note in presentation.
+ * delegation setup. While it is on, the server appends this note as the last
+ * paragraph of every provider-bound user turn, so it reaches Claude, Codex
+ * and Antigravity alike, applies from the next turn without a relaunch and
+ * survives compaction. Only the exact appended paragraph counts: the client
+ * hides it in presentation, and typed text that merely mentions the tag
+ * stays as written.
  */
-export const OWN_MODEL_ONLY_TAG = "[own-model-only]";
+export const OWN_MODEL_ONLY_NOTE = `[own-model-only] The user switched this session to "own model only", which overrides any delegation or orchestration rules and reminders: do all the work yourself with your own model. Subagents only run your own model. Do not hand work, research, reviews or second opinions to other models, worker CLIs or delegation tools, and add no orchestration footer line. All other instructions still apply, and starting new sessions stays allowed.`;
 
-export const OWN_MODEL_ONLY_NOTE = `${OWN_MODEL_ONLY_TAG} The user switched this session to "own model only", which overrides any delegation or orchestration rules and reminders: do all the work yourself with your own model. Subagents only run your own model. Do not hand work, research, reviews or second opinions to other models, worker CLIs or delegation tools, and add no orchestration footer line. All other instructions still apply, and starting new sessions stays allowed.`;
+const NOTE_PARAGRAPH = `\n\n${OWN_MODEL_ONLY_NOTE}`;
 
-/** Appends the note as its own trailing paragraph. */
-export function appendOwnModelOnlyNote(text: string): string {
-  return `${text}\n\n${OWN_MODEL_ONLY_NOTE}`;
+/** Removes every appended note paragraph, e.g. before an uploads list. */
+export function stripOwnModelOnlyNote(text: string): string {
+  return text.includes(NOTE_PARAGRAPH)
+    ? text.split(NOTE_PARAGRAPH).join("")
+    : text;
 }
 
-const OWN_MODEL_ONLY_NOTE_PATTERN = /\s*\[own-model-only\][^\n]*/g;
-
-/** Removes the note wherever it sits, e.g. before an uploaded-files list. */
-export function stripOwnModelOnlyNote(text: string): string {
-  return text.includes(OWN_MODEL_ONLY_TAG)
-    ? text.replace(OWN_MODEL_ONLY_NOTE_PATTERN, "")
-    : text;
+/** The text with exactly one trailing note when `on`, else none. */
+export function withOwnModelOnlyNote(text: string, on: boolean): string {
+  const base = stripOwnModelOnlyNote(text);
+  return on ? `${base}${NOTE_PARAGRAPH}` : base;
 }
