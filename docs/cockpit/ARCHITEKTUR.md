@@ -1079,6 +1079,22 @@ zugaenglicher Name und Tooltip erhalten.
   (`cockpitProjectName` in `core/catalog.ts`), in Listen, Seitenleiste,
   Sitzungskopf und Ordnerauswahl.
 
+### Nur eigenes Modell (06.12.2026)
+
+Ein Schalter im Drei-Punkte-Menue jeder Sitzung laesst das Hauptmodell alles
+selbst machen, wie eine frisch installierte CLI ohne Delegations-Setup:
+Unteragenten nur mit dem eigenen Modell, keine Weitergabe an andere Modelle
+oder Worker-CLIs, keine Orchestrierungszeile; neue Sitzungen starten bleibt
+erlaubt. Gespeichert wird er als `ownModelOnly` in den Sitzungsmetadaten
+(`PUT /api/sessions/:id/metadata`). Solange er an ist, haengt
+`Process.prepareProviderMessage` an jede an den Provider gehende Nachricht die
+einzeilige Notiz aus `shared/src/own-model-only.ts` (Kennzeichen
+`[own-model-only]`). So gilt er fuer Claude, Codex und Antigravity gleich,
+wirkt ab der naechsten Nachricht ohne Neustart und uebersteht Kompaktierung.
+Slash-Befehle bleiben unveraendert. Der Client blendet die Notiz wie die
+Zeitmarken aus (`stripQueuedTurnMarkers`). Ein Personensymbol vor dem
+Sitzungstitel zeigt, dass der Schalter an ist.
+
 ### Android-App „Yep Cockpit“ (22.10.2026)
 
 `packages/android-cockpit` ist wie die Mac-App eine schlanke native Huelle:
