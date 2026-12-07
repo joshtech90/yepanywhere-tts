@@ -1,0 +1,83 @@
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { homedir, tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, describe, expect, it } from "vitest";
+import {
+  LIMITED_USER_VIEWS_FILE,
+  buildLimitedUserViewArgs,
+  loadLimitedUserView,
+} from "../src/limited-user-view.js";
+
+const dirs: string[] = [];
+async function tempDir(): Promise<string> {
+  const dir = await mkdtemp(join(tmpdir(), "ya-view-"));
+  dirs.push(dir);
+  return dir;
+}
+afterEach(async () => {
+  await Promise.all(dirs.splice(0).map((dir) => rm(dir, { recursive: true })));
+});
+
+describe("limited user view", () => {
+  it("is absent without a file or an entry, and refuses a broken entry", async () => {
+    const dataDir = await tempDir();
+    expect(loadLimitedUserView(dataDir, "kati")).toBeUndefined();
+    await writeFile(
+      join(dataDir, LIMITED_USER_VIEWS_FILE),
+      JSON.stringify({ other: { lesen: [] }, kati: { lesen: "~/x" } }),
+    );
+    expect(loadLimitedUserView(dataDir, "nobody")).toBeUndefined();
+    expect(loadLimitedUserView(dataDir, undefined)).toBeUndefined();
+    expect(() => loadLimitedUserView(dataDir, "kati")).toThrow(/lesen/);
+    await writeFile(
+      join(dataDir, LIMITED_USER_VIEWS_FILE),
+      JSON.stringify({ kati: { schreiben: ["~"] } }),
+    );
+    expect(() => loadLimitedUserView(dataDir, "kati")).toThrow(/home/);
+    await writeFile(
+      join(dataDir, LIMITED_USER_VIEWS_FILE),
+      JSON.stringify({ kati: { lesen: ["relative/path"] } }),
+    );
+    expect(() => loadLimitedUserView(dataDir, "kati")).toThrow(/absolute/);
+  });
+
+  it("empties the home, re-adds read before write, and masks last", async () => {
+    const root = await tempDir();
+    const project = join(root, "Kleinanzeigen");
+    const own = join(project, "kati");
+    const secret = join(project, "credentials");
+    const secretFile = join(project, "token.json");
+    await mkdir(own, { recursive: true });
+    await mkdir(secret);
+    await writeFile(secretFile, "{}");
+    const dataDir = await tempDir();
+    await writeFile(
+      join(dataDir, LIMITED_USER_VIEWS_FILE),
+      JSON.stringify({
+        kati: {
+          lesen: [project, join(root, "missing")],
+          schreiben: [own],
+          verbergen: [secret, secretFile, join(root, "gone")],
+          claudeVorlage: "~/Vorlage/",
+        },
+      }),
+    );
+    const view = loadLimitedUserView(dataDir, "kati")!;
+    expect(view.claudeVorlage).toBe(join(homedir(), "Vorlage"));
+    const { hide, mask } = buildLimitedUserViewArgs(view);
+    expect(hide.slice(0, 2)).toEqual(["--tmpfs", homedir()]);
+    const readAt = hide.indexOf(project);
+    const writeAt = hide.indexOf(own);
+    expect(hide[readAt - 1]).toBe("--ro-bind");
+    expect(hide[writeAt - 1]).toBe("--bind");
+    expect(readAt).toBeLessThan(writeAt);
+    expect(hide).not.toContain(join(root, "missing"));
+    expect(mask).toEqual([
+      "--tmpfs",
+      secret,
+      "--ro-bind",
+      "/dev/null",
+      secretFile,
+    ]);
+  });
+});

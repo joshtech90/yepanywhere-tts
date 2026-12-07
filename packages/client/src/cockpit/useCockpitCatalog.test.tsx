@@ -80,13 +80,31 @@ vi.mock("../lib/clientSummaryStore", () => ({
     records[query],
 }));
 
+const acting = vi.hoisted(() => ({ username: null as string | null }));
+
+vi.mock("../hooks/useActingPrincipal", () => ({
+  useActingPrincipal: () => ({
+    principal: { username: acting.username },
+    resolved: true,
+  }),
+}));
+
 vi.mock("../hooks/useSidebarSessionOrder", () => ({
   useSidebarSessionOrder: (
-    sessions: Array<{ id: string; isStarred?: boolean }>,
+    sessions: Array<{
+      id: string;
+      isStarred?: boolean;
+      createdByUser?: string;
+    }>,
     starred: Array<{ id: string }>,
+    _categorized: unknown,
+    groupByCreator = false,
   ) => ({
     starred,
-    recent: sessions.filter((session) => !session.isStarred),
+    recent: sessions.filter(
+      (session) =>
+        !session.isStarred && !(groupByCreator && session.createdByUser),
+    ),
     older: [],
   }),
 }));
@@ -109,6 +127,34 @@ vi.mock("./core/catalog", async (importOriginal) => ({
 }));
 
 describe("useCockpitCatalog", () => {
+  it("leaves limited users' sessions out of the superuser's Cockpit", () => {
+    const own = {
+      id: "kati-chat",
+      projectId: "katharina",
+      title: "Mails",
+      provider: "claude",
+      createdByUser: "kati",
+      updatedAt: "2026-11-22T13:00:00.000Z",
+      ownership: { owner: "none" },
+    };
+    const ownPin = { ...own, id: "kati-pin", isStarred: true };
+    records.recent.push(own);
+    records.starred.push(ownPin);
+    try {
+      renderHook(() => useCockpitCatalog("ready" as never));
+      expect(catalogInput.orderedSessionIds).not.toContain("kati-chat");
+      expect(catalogInput.orderedSessionIds).not.toContain("kati-pin");
+      acting.username = "kati";
+      renderHook(() => useCockpitCatalog("ready" as never));
+      expect(catalogInput.orderedSessionIds).toContain("kati-chat");
+      expect(catalogInput.orderedSessionIds).toContain("kati-pin");
+    } finally {
+      acting.username = null;
+      records.recent.pop();
+      records.starred.pop();
+    }
+  });
+
   it("keeps pins that fell out of the recent page", () => {
     renderHook(() => useCockpitCatalog("ready" as never));
 
