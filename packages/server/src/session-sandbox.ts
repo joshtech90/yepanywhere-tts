@@ -1319,7 +1319,6 @@ export async function prepareSessionSandbox(
   }
 
   const root = await resolveSandboxStateRoot(options.stateRoot);
-  // The view file sits in the YA data directory, next to the state root.
   const view = loadLimitedUserView(
     dirname(sessionSandboxStateRoot(options.stateRoot)),
     options.username,
@@ -1381,6 +1380,8 @@ export async function prepareSessionSandbox(
     stateDir,
   });
 
+  const viewArgs = view ? buildLimitedUserViewArgs(view) : undefined; // before the anchor opens
+
   const initialProjectAnchor = openProjectDirectoryAnchor(projectPath);
   const projectIdentity = initialProjectAnchor.identity;
   const baseArgs = buildBwrapBaseArgs({
@@ -1396,7 +1397,7 @@ export async function prepareSessionSandbox(
     networkResolvConf: networkFirewall
       ? { source: networkResolvConf, mountPoint: await resolvConfMountPoint() }
       : undefined,
-    view: view ? buildLimitedUserViewArgs(view) : undefined,
+    view: viewArgs,
   });
   try {
     if (networkTools && blockedDestinations) {

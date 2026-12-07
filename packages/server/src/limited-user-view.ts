@@ -23,7 +23,7 @@
  * entry refuses the launch rather than falling back to the wider view.
  */
 
-import { readFileSync, statSync } from "node:fs";
+import { readFileSync, realpathSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, isAbsolute, normalize, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -88,7 +88,9 @@ export function loadLimitedUserView(
   if (!all || typeof all !== "object" || Array.isArray(all)) {
     throw new Error(`${LIMITED_USER_VIEWS_FILE} must be a JSON object.`);
   }
-  for (const [name, entry] of Object.entries(all)) {
+  // Validate every entry before choosing one, so a broken later entry
+  // refuses the launch however the file is ordered.
+  const entries = Object.entries(all).map(([name, entry]) => {
     if (!entry || typeof entry !== "object" || Array.isArray(entry)) {
       throw new Error(`Limited user view for ${name} must be an object.`);
     }
@@ -98,21 +100,23 @@ export function loadLimitedUserView(
         `Limited user view for ${name}: unknown field ${unknown.join(", ")}.`,
       );
     }
-    const projects = pathList(
-      (entry as Record<string, unknown>).projekte,
-      "projekte",
-      name,
+    const record = entry as Record<string, unknown>;
+    // Launch paths arrive resolved; resolve the configured roots the same way.
+    const projects = pathList(record.projekte, "projekte", name).map((root) =>
+      existingKind(root) ? realpathSync(root) : root,
     );
-    const inProject =
+    return { name, view: parseView(record, name), projects };
+  });
+  // A project binding wins over the user name: it holds for every process
+  // in that project, whoever starts it.
+  const inProject = entries.find(
+    ({ projects }) =>
       projectPath !== undefined &&
       projects.some(
         (root) => projectPath === root || projectPath.startsWith(`${root}/`),
-      );
-    if (name === username || inProject) {
-      return parseView(entry as Record<string, unknown>, name);
-    }
-  }
-  return undefined;
+      ),
+  );
+  return (inProject ?? entries.find(({ name }) => name === username))?.view;
 }
 
 const FIELDS = new Set([

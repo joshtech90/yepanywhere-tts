@@ -24,11 +24,16 @@ describe("limited user view", () => {
     expect(loadLimitedUserView(dataDir, "kati")).toBeUndefined();
     await writeFile(
       join(dataDir, LIMITED_USER_VIEWS_FILE),
-      JSON.stringify({ other: { lesen: [] }, kati: { lesen: "~/x" } }),
+      JSON.stringify({ other: { lesen: [] } }),
     );
     expect(loadLimitedUserView(dataDir, "nobody")).toBeUndefined();
     expect(loadLimitedUserView(dataDir, undefined)).toBeUndefined();
-    expect(() => loadLimitedUserView(dataDir, "kati")).toThrow(/lesen/);
+    await writeFile(
+      join(dataDir, LIMITED_USER_VIEWS_FILE),
+      JSON.stringify({ other: { lesen: [] }, kati: { lesen: "~/x" } }),
+    );
+    // Every entry is checked, so a broken one refuses any lookup.
+    expect(() => loadLimitedUserView(dataDir, "other")).toThrow(/lesen/);
     await writeFile(
       join(dataDir, LIMITED_USER_VIEWS_FILE),
       JSON.stringify({ kati: { schreiben: ["~"] } }),
