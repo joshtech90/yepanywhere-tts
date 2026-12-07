@@ -143,19 +143,21 @@ class MainActivityTest {
             assertFalse(antippen(r.pfad("/cockpit?view=sessions")))
             assertNull(gestartet.nextStartedActivity)
 
-            // Fremde Webadressen, auch derselbe Host mit anderem Port oder ohne https: Browser-Tab.
+            // Fremde Webadressen, auch derselbe Host mit anderem Port oder ohne https:
+            // externer Browser als eigene Aufgabe, kein Custom Tab ueber der App.
             for (url in listOf("https://example.com/seite?a=1", "https://mac.example:8080/", "http://mac.example:3400/")) {
                 assertTrue(antippen(url))
-                val tab = gestartet.nextStartedActivity
-                assertEquals(Intent.ACTION_VIEW, tab.action)
-                assertEquals(url, tab.dataString)
-                assertTrue(tab.hasCategory(Intent.CATEGORY_BROWSABLE))
-                assertTrue(tab.hasExtra("android.support.customtabs.extra.SESSION"))
+                val browser = gestartet.nextStartedActivity
+                assertEquals(Intent.ACTION_VIEW, browser.action)
+                assertEquals(url, browser.dataString)
+                assertTrue(browser.hasCategory(Intent.CATEGORY_BROWSABLE))
+                assertTrue(browser.flags and Intent.FLAG_ACTIVITY_NEW_TASK != 0)
+                assertFalse(browser.hasExtra("android.support.customtabs.extra.SESSION"))
             }
 
-            // Mail geht ohne Browser-Tab an die Mail-App, unbekannte Schemata nirgendwohin.
+            // Mail geht an die Mail-App, unbekannte Schemata nirgendwohin.
             assertTrue(antippen("mailto:post@example.com"))
-            assertFalse(gestartet.nextStartedActivity.hasExtra("android.support.customtabs.extra.SESSION"))
+            assertEquals("mailto:post@example.com", gestartet.nextStartedActivity.dataString)
             assertTrue(antippen("intent://x#Intent;package=de.joscha.yepcockpit;end"))
             assertNull(gestartet.nextStartedActivity)
         } finally {

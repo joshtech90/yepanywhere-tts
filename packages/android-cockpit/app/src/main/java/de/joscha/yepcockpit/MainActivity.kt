@@ -540,23 +540,18 @@ class MainActivity : Activity() {
         /** Downloads laufen als data:-URL durch den Speicher; groessere gehen im Browser. */
         private const val MAX_DOWNLOAD = 50 * 1024 * 1024
 
-        /** Kennzeichnet eine Absicht als Custom Tab; ohne Sitzung genuegt der leere Eintrag. */
-        private const val CUSTOM_TAB_SITZUNG = "android.support.customtabs.extra.SESSION"
-
         /**
-         * Webadressen oeffnen als Browser-Tab (Custom Tab) ueber der App; Zurueck
-         * fuehrt ins Cockpit. Ein normales Chrome-Fenster schloss sich auf Joschas
-         * vivo (Android 16, Chrome 155) nach dem Kaltstart sofort wieder (24.10.2026).
-         * Hat eine App die Adresse fest uebernommen, etwa GitHub, oeffnet weiter
-         * diese. Mail und Telefon gehen an ihre App.
+         * Webadressen oeffnen im externen Standardbrowser, nicht als Custom Tab
+         * ueber der App (Joscha 07.12.2026). Der Browser startet als eigene
+         * Aufgabe: ohne NEW_TASK schloss sich Chrome auf Joschas vivo nach dem
+         * Kaltstart sofort wieder (24.10.2026). Hat eine App die Adresse fest
+         * uebernommen, etwa GitHub, oeffnet diese. Mail und Telefon gehen an ihre App.
          */
         fun fremdeAbsicht(uri: Uri): Intent? {
-            val absicht = Intent(Intent.ACTION_VIEW, uri).addCategory(Intent.CATEGORY_BROWSABLE)
-            return when (uri.scheme) {
-                "http", "https" -> absicht.putExtras(Bundle().apply { putBinder(CUSTOM_TAB_SITZUNG, null) })
-                "mailto", "tel" -> absicht
-                else -> null
-            }
+            if (uri.scheme !in setOf("http", "https", "mailto", "tel")) return null
+            return Intent(Intent.ACTION_VIEW, uri)
+                .addCategory(Intent.CATEGORY_BROWSABLE)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
     }
 }
