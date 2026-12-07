@@ -1381,7 +1381,6 @@ export async function prepareSessionSandbox(
   });
 
   const viewArgs = view ? buildLimitedUserViewArgs(view) : undefined; // before the anchor opens
-
   const initialProjectAnchor = openProjectDirectoryAnchor(projectPath);
   const projectIdentity = initialProjectAnchor.identity;
   const baseArgs = buildBwrapBaseArgs({
