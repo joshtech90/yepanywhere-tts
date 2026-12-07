@@ -57,6 +57,7 @@ describe("limited user view", () => {
         kati: {
           lesen: [project, join(root, "missing")],
           schreiben: [own],
+          schuetzen: [join(own, ".git"), own],
           verbergen: [secret, secretFile, join(root, "gone")],
           claudeVorlage: "~/Vorlage/",
         },
@@ -73,6 +74,9 @@ describe("limited user view", () => {
     expect(readAt).toBeLessThan(writeAt);
     expect(hide).not.toContain(join(root, "missing"));
     expect(mask).toEqual([
+      "--ro-bind",
+      own,
+      own,
       "--tmpfs",
       secret,
       "--ro-bind",

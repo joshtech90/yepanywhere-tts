@@ -9,7 +9,11 @@
  *
  *   <YA data dir>/limited-user-views.json
  *   { "<username>": { "lesen": [...], "schreiben": [...],
- *                     "verbergen": [...], "claudeVorlage": "~/dir" } }
+ *                     "schuetzen": [...], "verbergen": [...],
+ *                     "claudeVorlage": "~/dir" } }
+ *
+ * `schuetzen` makes paths inside writable ones read-only again, for
+ * anything a host-side process later executes (a project's `.git`).
  *
  * A user without an entry keeps the plain sandbox. A present but invalid
  * entry refuses the launch rather than falling back to the wider view.
@@ -24,6 +28,7 @@ import { expandHomePath } from "./utils/expandHomePath.js";
 export interface LimitedUserView {
   lesen: string[];
   schreiben: string[];
+  schuetzen: string[];
   verbergen: string[];
   /** Replaces the host's Claude settings, skills and CLAUDE.md for this user. */
   claudeVorlage?: string;
@@ -87,6 +92,7 @@ export function loadLimitedUserView(
   const view: LimitedUserView = {
     lesen: pathList(entry.lesen, "lesen", username),
     schreiben: pathList(entry.schreiben, "schreiben", username),
+    schuetzen: pathList(entry.schuetzen, "schuetzen", username),
     verbergen: pathList(entry.verbergen, "verbergen", username),
   };
   if (entry.claudeVorlage !== undefined) {
@@ -127,7 +133,7 @@ const byDepth = (a: string, b: string) =>
  * Bubblewrap arguments for a view. `hide` goes right after the root bind
  * and before every other bind, so the sandbox's own state, temp and project
  * mounts land on top of the emptied home. `mask` goes last, after the
- * project bind, so masked paths stay hidden inside the project too.
+ * project bind, so protected and masked paths hold inside the project too.
  * Missing paths are skipped: a listed project that does not exist yet must
  * not block every launch.
  */
@@ -146,6 +152,9 @@ export function buildLimitedUserViewArgs(view: LimitedUserView): {
     if (existingKind(path)) hide.push("--bind", path, path);
   }
   const mask: string[] = [];
+  for (const path of [...new Set(view.schuetzen)].sort(byDepth)) {
+    if (existingKind(path)) mask.push("--ro-bind", path, path);
+  }
   for (const path of [...new Set(view.verbergen)].sort(byDepth)) {
     const kind = existingKind(path);
     if (kind === "dir") mask.push("--tmpfs", path);
