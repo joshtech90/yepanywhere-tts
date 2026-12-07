@@ -171,6 +171,10 @@ const SPEECH_USE_ROUTES: readonly string[] = [
   "POST /api/speech/transcribe",
   "POST /api/speech/prewarm",
   "POST /api/speech/xai-client-secret",
+  // Reading an answer aloud: synthesizes only the text the client sends.
+  "GET /api/tts/status",
+  "POST /api/tts/plan",
+  "POST /api/tts/synthesize",
 ];
 
 const READ_METHODS = new Set(["GET", "HEAD", "OPTIONS"]);

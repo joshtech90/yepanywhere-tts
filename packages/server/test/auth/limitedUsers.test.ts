@@ -110,6 +110,9 @@ describe("limited-user route policy", () => {
       ["POST", "/api/speech/transcribe"],
       ["POST", "/api/speech/prewarm"],
       ["POST", "/api/speech/xai-client-secret"],
+      ["GET", "/api/tts/status"],
+      ["POST", "/api/tts/plan"],
+      ["POST", "/api/tts/synthesize"],
     ] as const) {
       expect(decide(method, url), `${method} ${url}`).toEqual({
         kind: "allow",

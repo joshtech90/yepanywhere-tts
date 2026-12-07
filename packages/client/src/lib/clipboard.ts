@@ -1,13 +1,29 @@
 export async function writeClipboardText(text: string): Promise<boolean> {
-  if (!navigator.clipboard?.writeText) {
-    return false;
-  }
-
   try {
-    await navigator.clipboard.writeText(text);
-    return true;
+    if (navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(text);
+      return true;
+    }
+  } catch {
+    // Some Android WebViews refuse the async clipboard; try the old way.
+  }
+  return copyWithTextarea(text);
+}
+
+function copyWithTextarea(text: string): boolean {
+  const textarea = document.createElement("textarea");
+  textarea.value = text;
+  textarea.setAttribute("readonly", "");
+  textarea.style.position = "fixed";
+  textarea.style.opacity = "0";
+  document.body.appendChild(textarea);
+  textarea.select();
+  try {
+    return document.execCommand("copy");
   } catch {
     return false;
+  } finally {
+    textarea.remove();
   }
 }
 
