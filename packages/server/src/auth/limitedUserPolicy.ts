@@ -125,19 +125,21 @@ const PUBLIC_GET_PREFIXES: readonly string[] = [
   "/api/users/me",
   "/api/push/vapid-public-key",
   "/api/push/settings",
-  "/api/push/subscriptions",
   "/api/browser-profiles",
   "/api/client",
   // Pinned third-party renderer code; no project content.
   "/api/pdfjs",
 ];
 
-/** Writes that only touch the caller's own device or identity. */
+/**
+ * Writes that only touch the caller's own device or identity.
+ * Push subscribe/unsubscribe and the subscription list are not here: push
+ * fans out to every subscription regardless of who owns the session, so a
+ * limited user would see the superuser's session titles and answers.
+ */
 const SELF_WRITE_PATHS: readonly string[] = [
   "/api/users/logout",
   "/api/auth/logout",
-  "/api/push/subscribe",
-  "/api/push/unsubscribe",
   "/api/client-logs",
 ];
 

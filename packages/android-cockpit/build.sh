@@ -10,6 +10,9 @@
 # - Symbole und Farben: "AI Worker/hosts/cockpit-icons/<rechner>/zeichen.svg"
 # - Firebase-Client: "Smartzone OS/cockpit-apps/yep-cockpit-google-services.json"
 #   (Projekt smartzone-cockpit-push); fehlt sie, baut die App ohne Push
+#
+# Fuer andere Nutzer (z.B. Kati, nur aihub): YEP_RECHNER=aihub YEP_OHNE_PUSH=1
+# build.sh baut nur diese Rechner, ohne Push, als ~/Desktop/Yep-Cockpit-aihub.apk.
 # - Signatur: eigener Schluessel (CN=joshtech90) aus ~/.yepcockpit-signing,
 #   gesichert im privaten Repo claude-memory (projects-container/android-signierung)
 set -euo pipefail
@@ -20,6 +23,8 @@ SZ="$HOME/Projects/Smartzone OS/cockpit-apps"
 ROLLEN="$AIW/hosts/rollen.json"
 SYMBOLE="$AIW/hosts/cockpit-icons"
 FIREBASE="$SZ/yep-cockpit-google-services.json"
+[[ -n ${YEP_OHNE_PUSH:-} ]] && FIREBASE=/dev/null/ohne-push
+RECHNER=${YEP_RECHNER:-mac,aihub}
 SIGNATUR_ORDNER="$HOME/.yepcockpit-signing"
 SIGNATUR="$SIGNATUR_ORDNER/signing.properties"
 GENERIERT="$HIER/app/src/generiert/res"
@@ -31,11 +36,12 @@ export ANDROID_HOME=${ANDROID_HOME:-"$HOME/Library/Android/sdk"}
 [[ -f $ROLLEN ]] || { echo "Fehlt: $ROLLEN" >&2; exit 1; }
 
 # Rechnerliste, Push-Bruecke, Firebase-Werte und Symbole erzeugen.
-EIGENSCHAFTEN=$(python3 - "$ROLLEN" "$SYMBOLE" "$FIREBASE" "$GENERIERT" "$PAKET" <<'PY'
+EIGENSCHAFTEN=$(python3 - "$ROLLEN" "$SYMBOLE" "$FIREBASE" "$GENERIERT" "$PAKET" "$RECHNER" <<'PY'
 import json, re, sys
 from pathlib import Path
 
-rollen_pfad, symbole, firebase, generiert, paket = sys.argv[1:]
+rollen_pfad, symbole, firebase, generiert, paket, wahl = sys.argv[1:]
+wahl = wahl.split(",")
 rollen = json.load(open(rollen_pfad))["rollen"]
 gen = Path(generiert)
 for unter in ("drawable", "mipmap-anydpi-v26", "values"):
@@ -63,7 +69,7 @@ def striche_xml(striche, farbe=None, breite_faktor=1.0):
 
 NS = 'xmlns:android="http://schemas.android.com/apk/res/android"'
 rechner, farben = [], {}
-for schluessel, name, rolle in (("mac", "Mac", "arbeitsplatz"), ("aihub", "aihub", "dienste")):
+for schluessel, name, rolle in [r for r in (("mac", "Mac", "arbeitsplatz"), ("aihub", "aihub", "dienste")) if r[0] in wahl]:
     kachel, striche = zeichen(schluessel)
     farben[schluessel] = kachel
     rechner.append({
@@ -80,7 +86,7 @@ for schluessel, name, rolle in (("mac", "Mac", "arbeitsplatz"), ("aihub", "aihub
     </group>
 </vector>
 ''')
-    if schluessel == "mac":
+    if schluessel == wahl[0]:
         # Adaptives App-Symbol: Kachel als Hintergrund, Zeichen im 108er-Raster
         # so gross wie die Kachel im 64er-Raster (60 -> 72 dp sichtbarer Bereich).
         vorne = f'''<vector {NS}
@@ -103,7 +109,7 @@ for schluessel, name, rolle in (("mac", "Mac", "arbeitsplatz"), ("aihub", "aihub
 ''')
 (gen / "values" / "farben_generiert.xml").write_text(f'''<?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <color name="ic_launcher_hinten">{farben["mac"]}</color>
+    <color name="ic_launcher_hinten">{farben[wahl[0]]}</color>
 </resources>
 ''')
 (gen / "mipmap-anydpi-v26" / "ic_launcher.xml").write_text(f'''<?xml version="1.0" encoding="utf-8"?>
@@ -148,5 +154,6 @@ fi
 ./gradlew --quiet "${ARGS[@]}" testReleaseUnitTest assembleRelease
 APK="$HIER/app/build/outputs/apk/release/app-release.apk"
 [[ -f $APK ]] || APK="$HIER/app/build/outputs/apk/release/app-release-unsigned.apk"
-cp "$APK" "$HOME/Desktop/Yep-Cockpit.apk"
-echo "APK: $HOME/Desktop/Yep-Cockpit.apk"
+ZIEL="$HOME/Desktop/Yep-Cockpit${YEP_RECHNER:+-${YEP_RECHNER//,/-}}.apk"
+cp "$APK" "$ZIEL"
+echo "APK: $ZIEL"

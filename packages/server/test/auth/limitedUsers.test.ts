@@ -37,6 +37,13 @@ describe("limited-user route policy", () => {
     expect(decide("POST", "/api/some-new-surface")).toEqual({ kind: "deny" });
   });
 
+  it("refuses push subscriptions, because push reaches every subscriber", () => {
+    expect(decide("POST", "/api/push/subscribe")).toEqual({ kind: "deny" });
+    expect(decide("POST", "/api/push/unsubscribe")).toEqual({ kind: "deny" });
+    expect(decide("GET", "/api/push/subscriptions")).toEqual({ kind: "deny" });
+    expect(decide("GET", "/api/push/vapid-public-key")).toEqual({ kind: "allow" });
+  });
+
   it("refuses provider sign-in, including the status read carrying a device code", () => {
     expect(decide("GET", "/api/providers")).toEqual({ kind: "allow" });
     expect(decide("GET", "/api/providers/codex/login")).toEqual({
