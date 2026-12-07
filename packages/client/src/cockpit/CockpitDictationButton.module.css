@@ -11,39 +11,44 @@
   pointer-events: none;
 }
 
+/* Wie PocketClot (webui `.mic-btn.recording`): weisses Mikrofon auf vollem
+   Gruen, dahinter zwei gefuellte Wellen, die im Wechsel nach aussen laufen. */
 .indicator[data-recording] {
   position: relative;
-  width: 32px;
-  height: 32px;
-  border-radius: var(--radius-cockpit-pill);
-  color: var(--pc-success);
-  background: color-mix(in srgb, var(--pc-success) 18%, var(--pc-surface));
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  color: #fff;
+  background: var(--pc-success);
+  isolation: isolate;
 }
 
 .indicator[data-recording]::before,
 .indicator[data-recording]::after {
   position: absolute;
-  inset: 0;
-  border: 1px solid var(--pc-success);
-  border-radius: inherit;
+  z-index: -1;
+  inset: 2px;
+  border-radius: 50%;
+  background: var(--pc-success);
+  opacity: 0;
   animation: recording-pulse 1.4s linear infinite;
   pointer-events: none;
   content: "";
 }
 
 .indicator[data-recording]::after {
-  animation-delay: -0.7s;
+  animation-delay: 0.7s;
 }
 
 @keyframes recording-pulse {
   from {
-    opacity: 0.65;
-    transform: scale(0.9);
+    opacity: 0.5;
+    transform: scale(1);
   }
 
   to {
     opacity: 0;
-    transform: scale(1.25);
+    transform: scale(1.7);
   }
 }
 
