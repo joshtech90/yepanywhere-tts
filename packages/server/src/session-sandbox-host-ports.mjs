@@ -10,7 +10,9 @@
  * inside the sandbox's user and network namespaces, outside Bubblewrap, so
  * the agent can neither see nor signal it: the relay listens on
  * 127.0.0.1:<port> inside the namespace and forwards each connection to that
- * socket. Every other host port stays unreachable.
+ * socket. Every other host port stays unreachable. The launcher brings the
+ * namespace's loopback up first and lets the session start only after this
+ * relay prints "ready", so the session's first connection finds it.
  *
  * Arguments: <port>=<absolute socket path> ...
  */
@@ -19,9 +21,6 @@ import { connect, createServer } from "node:net";
 
 const MAX_CONNECTIONS = 64;
 const IDLE_TIMEOUT_MS = 10 * 60_000;
-/** Loopback comes up only after the launcher lets the namespace go on. */
-const LISTEN_RETRY_MS = 50;
-const LISTEN_DEADLINE_MS = 10_000;
 
 const routes = process.argv.slice(2).map((entry) => {
   const match = /^([0-9]{1,5})=(\/.+)$/.exec(entry);
@@ -60,16 +59,10 @@ function listen({ port, socketPath }) {
     splice(client, connect(socketPath)),
   );
   server.maxConnections = MAX_CONNECTIONS;
-  const deadline = Date.now() + LISTEN_DEADLINE_MS;
-  const attempt = () => server.listen({ host: "127.0.0.1", port });
-  server.on("error", (error) => {
-    if (error?.code === "EADDRNOTAVAIL" && Date.now() < deadline) {
-      setTimeout(attempt, LISTEN_RETRY_MS);
-      return;
-    }
-    console.error(`[session-sandbox-host-ports] ${port}: ${error.message}`);
+  return new Promise((resolve, reject) => {
+    server.once("error", reject);
+    server.listen({ host: "127.0.0.1", port }, resolve);
   });
-  attempt();
 }
 
 // The launcher holds our stdin; its exit, however abrupt, ends us.
@@ -79,4 +72,10 @@ process.stdin.resume();
 process.on("SIGTERM", () => process.exit(0));
 process.on("SIGINT", () => process.exit(0));
 
-for (const route of routes) listen(route);
+Promise.all(routes.map(listen)).then(
+  () => process.stdout.write("ready\n"),
+  (error) => {
+    console.error(`[session-sandbox-host-ports] ${error.message}`);
+    process.exit(1);
+  },
+);

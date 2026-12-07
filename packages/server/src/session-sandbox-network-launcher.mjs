@@ -9,6 +9,8 @@ import { fileURLToPath } from "node:url";
 const HOST_PORT_RELAY = fileURLToPath(
   new URL("./session-sandbox-host-ports.mjs", import.meta.url),
 );
+const HOST_PORT_READY_TIMEOUT_MS = 5_000;
+const HOST_PORT_IDLE_TIMEOUT_MS = 10 * 60_000;
 
 const READY_TIMEOUT_MS = 10_000;
 const MAX_PID_LINE_BYTES = 64;
@@ -110,54 +112,68 @@ function removeSocket(path) {
  */
 async function openHostPortSockets(directory, ports) {
   const sockets = [];
-  for (const port of ports) {
-    const path = `${directory}/${process.pid}-host-${port}.sock`;
-    removeSocket(path);
-    const server = createServer({ allowHalfOpen: false }, (client) => {
-      const upstream = connect({ host: "127.0.0.1", port });
-      for (const socket of [client, upstream]) {
-        socket.on("error", () => {
-          client.destroy();
-          upstream.destroy();
-        });
-      }
-      client.pipe(upstream);
-      upstream.pipe(client);
-      client.once("close", (hadError) =>
-        hadError ? upstream.destroy() : upstream.end(),
-      );
-      upstream.once("close", (hadError) =>
-        hadError ? client.destroy() : client.end(),
-      );
-    });
-    server.maxConnections = 64;
-    sockets.push({ server, path, port });
-    try {
+  try {
+    for (const port of ports) {
+      const path = `${directory}/${process.pid}-host-${port}.sock`;
+      const connections = new Set();
+      const server = createServer({ allowHalfOpen: false }, (client) => {
+        const upstream = connect({ host: "127.0.0.1", port });
+        for (const socket of [client, upstream]) {
+          connections.add(socket);
+          socket.once("close", () => connections.delete(socket));
+          socket.on("error", () => {
+            client.destroy();
+            upstream.destroy();
+          });
+          socket.setTimeout(HOST_PORT_IDLE_TIMEOUT_MS, () => {
+            client.destroy();
+            upstream.destroy();
+          });
+        }
+        client.pipe(upstream);
+        upstream.pipe(client);
+        client.once("close", (hadError) =>
+          hadError ? upstream.destroy() : upstream.end(),
+        );
+        upstream.once("close", (hadError) =>
+          hadError ? client.destroy() : client.end(),
+        );
+      });
+      server.maxConnections = 64;
+      sockets.push({ server, path, port, connections });
+      removeSocket(path);
       await new Promise((resolve, reject) => {
         server.once("error", reject);
         server.listen(path, () => {
-          chmodSync(path, 0o600);
-          resolve();
+          try {
+            chmodSync(path, 0o600);
+            resolve();
+          } catch (error) {
+            reject(error);
+          }
         });
       });
-    } catch (error) {
-      closeHostPortSockets(sockets);
-      throw error;
     }
+    return sockets;
+  } catch (error) {
+    closeHostPortSockets(sockets);
+    throw error;
   }
-  return sockets;
 }
 
 function closeHostPortSockets(sockets) {
-  for (const { server, path } of sockets) {
+  for (const { server, path, connections } of sockets) {
     server.close();
-    removeSocket(path);
+    for (const socket of connections) socket.destroy();
+    try {
+      removeSocket(path);
+    } catch {}
   }
 }
 
-/** Start the in-namespace half of the allowed host ports. */
-function startHostPortRelay(broker, namespacePid, sockets) {
-  const child = spawn(
+/** Run one command in the namespace's user and network namespaces. */
+function runInNamespace(broker, namespacePid, command, stdout = "ignore") {
+  return spawn(
     broker.nsenterPath,
     [
       `--target=${namespacePid}`,
@@ -165,18 +181,65 @@ function startHostPortRelay(broker, namespacePid, sockets) {
       "--net",
       "--preserve-credentials",
       "--",
+      ...command,
+    ],
+    { cwd: "/", env: {}, stdio: ["pipe", stdout, "inherit"] },
+  );
+}
+
+/**
+ * Bring the namespace's loopback up (the setup script does it again after
+ * "go", harmlessly), start the in-namespace relay and wait until it listens,
+ * so the session never starts before its allowed ports work.
+ */
+async function startHostPortRelay(configuration, namespacePid, sockets) {
+  const broker = configuration.portBroker;
+  const loopback = runInNamespace(broker, namespacePid, [
+    configuration.ipPath,
+    "link",
+    "set",
+    "lo",
+    "up",
+  ]);
+  loopback.stdin.end();
+  const { code } = await childExit(loopback, "loopback setup failed");
+  if (code !== 0) throw new Error(`loopback setup exited with ${code}`);
+  const relay = runInNamespace(
+    broker,
+    namespacePid,
+    [
       broker.nodePath,
       HOST_PORT_RELAY,
       ...sockets.map(({ port, path }) => `${port}=${path}`),
     ],
-    { cwd: "/", env: {}, stdio: ["pipe", "ignore", "inherit"] },
+    "pipe",
   );
-  child.once("error", (error) => {
-    console.error(
-      `[session-sandbox-network] host port relay could not start: ${error.message}`,
-    );
-  });
-  return child;
+  try {
+    await new Promise((resolve, reject) => {
+      let timer;
+      const done = (error) => {
+        clearTimeout(timer);
+        relay.stdout.off("data", onData);
+        if (error) reject(error);
+        else resolve();
+      };
+      const onData = (chunk) => {
+        if (chunk.toString("utf8").includes("ready")) done();
+      };
+      timer = setTimeout(
+        () => done(new Error("host port relay did not become ready")),
+        HOST_PORT_READY_TIMEOUT_MS,
+      );
+      relay.stdout.on("data", onData);
+      relay.once("error", done);
+      relay.once("exit", () => done(new Error("host port relay exited")));
+    });
+  } catch (error) {
+    relay.kill("SIGTERM");
+    throw error;
+  }
+  relay.stdout.resume();
+  return relay;
 }
 
 /**
@@ -402,26 +465,27 @@ async function main() {
     pidStream.destroy();
     if (configuration.hostPorts?.length) {
       // Like the broker: a failure leaves only these ports unreachable.
-      hostPortSockets = await openHostPortSockets(
-        configuration.portBroker.directory,
-        configuration.hostPorts,
-      ).catch((error) => {
+      try {
+        hostPortSockets = await openHostPortSockets(
+          configuration.portBroker.directory,
+          configuration.hostPorts,
+        );
+        hostPortRelay = await startHostPortRelay(
+          configuration,
+          namespacePid,
+          hostPortSockets,
+        );
+      } catch (error) {
         console.error(
           `[session-sandbox-network] host ports unavailable: ${error.message}`,
         );
-        return [];
-      });
+        closeHostPortSockets(hostPortSockets);
+        hostPortSockets = [];
+      }
     }
     gate.end("go\n");
     if (configuration.portBroker) {
       portBroker = startPortBroker(configuration.portBroker, namespacePid);
-    }
-    if (hostPortSockets.length) {
-      hostPortRelay = startHostPortRelay(
-        configuration.portBroker,
-        namespacePid,
-        hostPortSockets,
-      );
     }
 
     const outcome = await Promise.race([
