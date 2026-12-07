@@ -927,6 +927,7 @@ export class Supervisor {
       projectPath,
       executor: modelSettings?.executor,
       stateKey: modelSettings?.sandboxStateKey,
+      username,
       resumeSessionId,
       stateRoot: this.sandboxStateRoot,
     };
@@ -3547,13 +3548,15 @@ export class Supervisor {
     ) => {
       if (saved)
         await options.creation!.authorize(store!.assertCurrent(saved.attempt));
+      const inherited = this.newSessionSandboxOptions(
+        provider.name,
+        options.projectPath,
+        undefined,
+        options.sessionId,
+      );
       const sessionSandbox = await prepareSessionSandbox({
-        instructions: this.newSessionSandboxOptions(
-          provider.name,
-          options.projectPath,
-          undefined,
-          options.sessionId,
-        ).instructions,
+        instructions: inherited.instructions,
+        username: inherited.username,
         level: options.sandboxLevel,
         networkFirewall: options.sandboxNetworkFirewall,
         provider: provider.name,

@@ -46,6 +46,10 @@ import type {
   SessionSandboxHostPackage,
   SessionSandboxLevel,
 } from "@yep-anywhere/shared";
+import {
+  buildLimitedUserViewArgs,
+  loadLimitedUserView,
+} from "./limited-user-view.js";
 import { getDefaultCodexHomeDir } from "./projects/codex-scanner.js";
 import { stripYaControlPlaneCredentials } from "./sdk/providers/env-filter.js";
 
@@ -180,6 +184,8 @@ export interface PrepareSessionSandboxOptions {
   executor?: string;
   /** Restores the project-private state selected by persisted metadata. */
   stateKey?: string;
+  /** Limited user whose optional filesystem view narrows the sandbox. */
+  username?: string;
   resumeSessionId?: string;
   /** Test-only override; production intentionally uses trusted system paths. */
   bwrapPath?: string;
@@ -814,6 +820,8 @@ async function bootstrapProviderState(options: {
   provider: ProviderName;
   providerStateDir: string;
   privateClaudeJson: string;
+  /** A limited user's own Claude settings instead of the host's. */
+  claudeTemplateDir?: string;
 }): Promise<void> {
   const marker = join(
     dirname(options.providerStateDir),
@@ -840,11 +848,17 @@ async function bootstrapProviderState(options: {
     }
   } else {
     // .credentials.json is shared, not copied: see sharedClaudeCredentials.
-    const source = hostClaudeConfigDir();
-    for (const entry of ["settings.json", "plugins", "skills"]) {
+    const source = options.claudeTemplateDir ?? hostClaudeConfigDir();
+    const entries = options.claudeTemplateDir
+      ? ["settings.json", "plugins", "skills", "CLAUDE.md"]
+      : ["settings.json", "plugins", "skills"];
+    for (const entry of entries) {
       await copyBootstrapEntry(source, options.providerStateDir, entry);
     }
-    const hostClaudeJson = join(homedir(), ".claude.json");
+    // A view user must not inherit the host's MCP servers and project list.
+    const hostClaudeJson = options.claudeTemplateDir
+      ? join(options.claudeTemplateDir, "claude.json")
+      : join(homedir(), ".claude.json");
     try {
       await copyFile(
         hostClaudeJson,
@@ -1041,6 +1055,7 @@ function buildBwrapBaseArgs(options: {
   sharedCredentials?: { source: string; target: string };
   providerHostRuntimeDir?: string;
   networkResolvConf?: { source: string; mountPoint: string };
+  view?: { hide: string[]; mask: string[] };
 }): string[] {
   const args = [
     "--unshare-all",
@@ -1058,6 +1073,7 @@ function buildBwrapBaseArgs(options: {
     "/dev",
     "--tmpfs",
     "/run",
+    ...(options.view?.hide ?? []),
     "--bind",
     options.tempDir,
     "/tmp",
@@ -1100,6 +1116,7 @@ function buildBwrapBaseArgs(options: {
     }
     args.push("--ro-bind", source, mountPoint);
   }
+  if (options.view) args.push(...options.view.mask);
   args.push(
     "--chdir",
     options.projectPath,
@@ -1404,6 +1421,8 @@ export async function prepareSessionSandbox(
   }
 
   const root = await resolveSandboxStateRoot(options.stateRoot);
+  // The view file sits in the YA data directory, next to the state root.
+  const view = loadLimitedUserView(dirname(root), options.username);
   const stateDir = resolve(root, stateKey);
   if (!isWithin(root, stateDir)) {
     throw new Error("Session sandbox state escaped its configured root");
@@ -1444,6 +1463,7 @@ export async function prepareSessionSandbox(
     provider: options.provider,
     providerStateDir,
     privateClaudeJson,
+    claudeTemplateDir: view?.claudeVorlage,
   });
   if (networkFirewall) {
     await writeNetworkResolvConf(networkResolvConf);
@@ -1474,6 +1494,7 @@ export async function prepareSessionSandbox(
     networkResolvConf: networkFirewall
       ? { source: networkResolvConf, mountPoint: await resolvConfMountPoint() }
       : undefined,
+    view: view ? buildLimitedUserViewArgs(view) : undefined,
   });
   try {
     if (networkTools && blockedDestinations) {

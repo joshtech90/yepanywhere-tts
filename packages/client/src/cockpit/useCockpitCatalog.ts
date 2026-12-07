@@ -1,5 +1,6 @@
 import { useMemo } from "react";
 import { useCurrentSourceRuntime } from "../contexts/SourceRuntimeContext";
+import { useActingPrincipal } from "../hooks/useActingPrincipal";
 import { useGlobalSessionsFeed } from "../hooks/useGlobalSessionsFeed";
 import { useProjects } from "../hooks/useProjects";
 import { useSidebarSessionOrder } from "../hooks/useSidebarSessionOrder";
@@ -74,10 +75,26 @@ export function useCockpitCatalog(
       (session) => session.isStarred === true && session.isArchived !== true,
     );
   }, [sessions, starredRecords]);
-  const ordered = useSidebarSessionOrder(sessions, starredSessions);
+  // The superuser's Cockpit leaves out limited users' sessions: they file
+  // under their creator and the Cockpit draws no creator sections. A limited
+  // user sees only their own sessions anyway, so nothing is grouped there.
+  const { principal, resolved } = useActingPrincipal();
+  const hideOtherUsers = resolved && principal.username === null;
+  const ordered = useSidebarSessionOrder(
+    sessions,
+    starredSessions,
+    undefined,
+    hideOtherUsers,
+  );
   const orderedSessions = useMemo(
-    () => [...ordered.starred, ...ordered.recent, ...ordered.older],
-    [ordered.starred, ordered.recent, ordered.older],
+    () => [
+      ...(hideOtherUsers
+        ? ordered.starred.filter((session) => !session.createdByUser)
+        : ordered.starred),
+      ...ordered.recent,
+      ...ordered.older,
+    ],
+    [hideOtherUsers, ordered.starred, ordered.recent, ordered.older],
   );
   const summaryState = useClientSummaryState();
   const now = useCockpitActivityClock((current) => {
