@@ -1,6 +1,6 @@
 import { type ChildProcess, spawn } from "node:child_process";
 import { existsSync } from "node:fs";
-import { mkdir, mkdtemp, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { type AddressInfo, connect, createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -11,6 +11,7 @@ import {
   probeSessionSandboxAvailability,
   sandboxPortBrokerSocketPath,
 } from "../src/session-sandbox.js";
+import { LIMITED_USER_VIEWS_FILE } from "../src/limited-user-view.js";
 
 const probeStateRoot = await mkdtemp(join(tmpdir(), "ya-sandbox-probe-"));
 afterAll(() => rm(probeStateRoot, { recursive: true }));
@@ -198,6 +199,85 @@ describe("session sandbox port broker", { timeout: 20_000 }, () => {
       child.kill("SIGTERM");
       await new Promise((resolve) => child.once("exit", resolve));
       await waitFor(() => !existsSync(socketPath), "broker socket removal");
+    },
+  );
+
+  t(
+    "lets a limited-user view reach its listed host ports, and no others",
+    async () => {
+      const root = await mkdtemp(join(tmpdir(), "ya-host-ports-"));
+      roots.push(root);
+      const projectPath = join(root, "project");
+      await mkdir(projectPath);
+      const hostServer = (reply: string) =>
+        new Promise<ReturnType<typeof createServer>>((resolve) => {
+          const server = createServer((socket) => socket.end(reply));
+          server.listen(0, "127.0.0.1", () => resolve(server));
+        });
+      const allowed = await hostServer("allowed");
+      const other = await hostServer("other");
+      const portOf = (server: ReturnType<typeof createServer>) =>
+        (server.address() as AddressInfo).port;
+      try {
+        // The view's data directory is the parent of the sandbox state root.
+        await writeFile(
+          join(root, LIMITED_USER_VIEWS_FILE),
+          JSON.stringify({
+            kati: { lesen: [process.execPath], ports: [portOf(allowed)] },
+          }),
+        );
+        const runtime = await prepareSessionSandbox({
+          level: "project-write",
+          provider: "claude",
+          projectPath,
+          stateKey: "host-ports-test",
+          stateRoot: join(root, "state"),
+          username: "kati",
+        });
+        if (!runtime) throw new Error("sandbox runtime was not prepared");
+        expect(runtime.enforcement.networkFirewall).toBe(true);
+        // Retries: the relay listens once the namespace's loopback is up.
+        const probe = `
+          const net = require("net");
+          const read = (port, left) => new Promise((done) => {
+            const s = net.connect(port, "127.0.0.1");
+            let got = "";
+            s.on("data", (c) => (got += c));
+            s.on("end", () => done(got));
+            s.on("error", () => left > 0
+              ? setTimeout(() => read(port, left - 1).then(done), 100)
+              : done("blocked"));
+          });
+          (async () => {
+            console.log("a=" + await read(${portOf(allowed)}, 50));
+            console.log("b=" + await read(${portOf(other)}, 3));
+          })();`;
+        const spawned = runtime.wrapSpawn(process.execPath, ["-e", probe], {
+          ...process.env,
+        });
+        const child = (() => {
+          try {
+            return spawn(spawned.command, spawned.args, {
+              cwd: spawned.cwd,
+              env: spawned.env,
+              stdio: spawned.stdio,
+            });
+          } finally {
+            spawned.release();
+          }
+        })();
+        children.push(child);
+        let stdout = "";
+        child.stdout?.on("data", (chunk: Buffer) => {
+          stdout += chunk.toString("utf8");
+        });
+        await new Promise((resolve) => child.once("exit", resolve));
+        expect(stdout).toContain("a=allowed");
+        expect(stdout).toContain("b=blocked");
+      } finally {
+        allowed.close();
+        other.close();
+      }
     },
   );
 });

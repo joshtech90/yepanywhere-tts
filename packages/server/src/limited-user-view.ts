@@ -10,7 +10,8 @@
  *   <YA data dir>/limited-user-views.json
  *   { "<username>": { "lesen": [...], "schreiben": [...],
  *                     "schuetzen": [...], "verbergen": [...],
- *                     "projekte": [...], "claudeVorlage": "~/dir" } }
+ *                     "projekte": [...], "claudeVorlage": "~/dir",
+ *                     "codexVorlage": "~/dir", "ports": [2461] } }
  *
  * `projekte` binds the view to those project directories as well: every
  * sandboxed process there (resumed or forked sessions, project apps,
@@ -18,6 +19,9 @@
  *
  * `schuetzen` makes paths inside writable ones read-only again, for
  * anything a host-side process later executes (a project's `.git`).
+ *
+ * `ports` lets the firewalled sandbox reach these host loopback ports, and
+ * only these (session-sandbox-host-ports.mjs).
  *
  * A user without an entry keeps the plain sandbox. A present but invalid
  * entry refuses the launch rather than falling back to the wider view.
@@ -36,6 +40,10 @@ export interface LimitedUserView {
   verbergen: string[];
   /** Replaces the host's Claude settings, skills and CLAUDE.md for this user. */
   claudeVorlage?: string;
+  /** Replaces the host's Codex home (config.toml, AGENTS.md, skills). */
+  codexVorlage?: string;
+  /** Host loopback ports the firewalled sandbox may reach. */
+  ports: number[];
 }
 
 export const LIMITED_USER_VIEWS_FILE = "limited-user-views.json";
@@ -126,6 +134,8 @@ const FIELDS = new Set([
   "verbergen",
   "projekte",
   "claudeVorlage",
+  "codexVorlage",
+  "ports",
 ]);
 
 function parseView(
@@ -137,18 +147,17 @@ function parseView(
     schreiben: pathList(entry.schreiben, "schreiben", username),
     schuetzen: pathList(entry.schuetzen, "schuetzen", username),
     verbergen: pathList(entry.verbergen, "verbergen", username),
+    ports: portList(entry.ports, username),
   };
-  if (entry.claudeVorlage !== undefined) {
-    if (typeof entry.claudeVorlage !== "string") {
+  for (const field of ["claudeVorlage", "codexVorlage"] as const) {
+    const value = entry[field];
+    if (value === undefined) continue;
+    if (typeof value !== "string") {
       throw new Error(
-        `Limited user view for ${username}: claudeVorlage must be a path.`,
+        `Limited user view for ${username}: ${field} must be a path.`,
       );
     }
-    view.claudeVorlage = checkedPath(
-      entry.claudeVorlage,
-      "claudeVorlage",
-      username,
-    );
+    view[field] = checkedPath(value, field, username);
   }
   const home = normalize(homedir());
   if (view.schreiben.some((path) => path === home)) {
@@ -157,6 +166,20 @@ function parseView(
     );
   }
   return view;
+}
+
+function portList(value: unknown, username: string): number[] {
+  if (value === undefined) return [];
+  if (
+    !Array.isArray(value) ||
+    value.length > 16 ||
+    value.some((port) => !Number.isInteger(port) || port < 1 || port > 65535)
+  ) {
+    throw new Error(
+      `Limited user view for ${username}: ports must be up to 16 port numbers.`,
+    );
+  }
+  return [...new Set(value as number[])];
 }
 
 /** Only a path that does not exist is skipped; any other error refuses. */

@@ -44,6 +44,20 @@ describe("limited user view", () => {
       JSON.stringify({ kati: { lesen: ["relative/path"] } }),
     );
     expect(() => loadLimitedUserView(dataDir, "kati")).toThrow(/absolute/);
+    await writeFile(
+      join(dataDir, LIMITED_USER_VIEWS_FILE),
+      JSON.stringify({ kati: { ports: [2461, 0] } }),
+    );
+    expect(() => loadLimitedUserView(dataDir, "kati")).toThrow(/ports/);
+    await writeFile(
+      join(dataDir, LIMITED_USER_VIEWS_FILE),
+      JSON.stringify({
+        kati: { ports: [2461, 2461, 8844], codexVorlage: "~/codex" },
+      }),
+    );
+    const view = loadLimitedUserView(dataDir, "kati");
+    expect(view?.ports).toEqual([2461, 8844]);
+    expect(view?.codexVorlage).toBe(join(homedir(), "codex"));
   });
 
   it("binds a view to its projects whoever starts the process", async () => {

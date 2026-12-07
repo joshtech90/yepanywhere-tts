@@ -102,6 +102,7 @@ try {
   assert.equal(manifest.version, expectedVersion);
   if (release) {
     for (const file of [
+      "session-sandbox-host-ports.mjs",
       "session-sandbox-network-launcher.mjs",
       "session-sandbox-port-broker.mjs",
     ]) {

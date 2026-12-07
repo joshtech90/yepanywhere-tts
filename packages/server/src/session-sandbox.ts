@@ -23,7 +23,7 @@ import {
   writeFile,
   type FileHandle,
 } from "node:fs/promises";
-import { homedir, networkInterfaces, tmpdir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import {
   basename,
   dirname,
@@ -53,6 +53,7 @@ import {
   hostClaudeConfigDir,
   writeEmptyFile,
 } from "./session-sandbox-bootstrap.js";
+import { blockedIpv4Destinations } from "./session-sandbox-blocked-destinations.js";
 import { stripYaControlPlaneCredentials } from "./sdk/providers/env-filter.js";
 
 const BWRAP_CANDIDATES = ["/usr/bin/bwrap", "/bin/bwrap"] as const;
@@ -74,22 +75,6 @@ const NETWORK_LAUNCHER_PATH = fileURLToPath(
 const PORT_BROKER_PATH = fileURLToPath(
   new URL("./session-sandbox-port-broker.mjs", import.meta.url),
 );
-const NETWORK_BLOCKED_IPV4_DESTINATIONS = [
-  "0.0.0.0/8",
-  "10.0.0.0/8",
-  "100.64.0.0/10",
-  "127.0.0.0/8",
-  "169.254.0.0/16",
-  "172.16.0.0/12",
-  "192.0.0.0/24",
-  "192.0.2.0/24",
-  "192.168.0.0/16",
-  "198.18.0.0/15",
-  "198.51.100.0/24",
-  "203.0.113.0/24",
-  "224.0.0.0/4",
-  "240.0.0.0/4",
-] as const;
 /**
  * Mount point for one launch's session-environment bridge, inside the
  * sandbox's fresh /run tmpfs, where no other session's bridge can appear.
@@ -424,18 +409,6 @@ async function resolveSessionSandboxPortBroker(): Promise<
   };
 }
 
-function blockedIpv4Destinations(): string[] {
-  const destinations = new Set<string>(NETWORK_BLOCKED_IPV4_DESTINATIONS);
-  for (const addresses of Object.values(networkInterfaces())) {
-    for (const address of addresses ?? []) {
-      if (address.family === "IPv4") {
-        destinations.add(`${address.address}/32`);
-      }
-    }
-  }
-  return [...destinations];
-}
-
 function buildNetworkLauncherArgs(options: {
   tools: SessionSandboxNetworkTools;
   bwrapPath: string;
@@ -443,6 +416,7 @@ function buildNetworkLauncherArgs(options: {
   blockedDestinations: readonly string[];
   passProjectFd: boolean;
   portBroker?: SessionSandboxPortBroker;
+  hostPorts?: readonly number[]; // limited-user view, needs the broker
   command: string;
   commandArgs: readonly string[];
 }): string[] {
@@ -457,6 +431,7 @@ function buildNetworkLauncherArgs(options: {
       blockedDestinations: options.blockedDestinations,
       passProjectFd: options.passProjectFd,
       ...(options.portBroker ? { portBroker: options.portBroker } : {}),
+      hostPorts: options.hostPorts,
     }),
     options.command,
     ...options.commandArgs,
@@ -1365,6 +1340,7 @@ export async function prepareSessionSandbox(
     providerStateDir,
     privateClaudeJson,
     claudeTemplateDir: view?.claudeVorlage,
+    codexTemplateDir: view?.codexVorlage,
   });
   if (networkFirewall) {
     await writeNetworkResolvConf(networkResolvConf);
@@ -1489,7 +1465,7 @@ export async function prepareSessionSandbox(
                 bwrapArgs: launchArgs,
                 blockedDestinations,
                 passProjectFd: true,
-                ...(portBroker ? { portBroker } : {}),
+                ...(portBroker ? { portBroker, hostPorts: view?.ports } : {}),
                 command,
                 commandArgs: args,
               })

@@ -117,9 +117,6 @@
     "packages/server/src/services/SecurityClientService.ts": {
       "maxLines": 1753
     },
-    "packages/server/src/session-sandbox.ts": {
-      "maxLines": 1511
-    },
     "packages/server/src/sessions/codex-reader.ts": {
       "maxLines": 3682
     },

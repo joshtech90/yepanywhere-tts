@@ -71,6 +71,8 @@ export async function bootstrapProviderState(options: {
   privateClaudeJson: string;
   /** A limited user's own Claude settings instead of the host's. */
   claudeTemplateDir?: string;
+  /** A limited user's own Codex home instead of the host's. */
+  codexTemplateDir?: string;
 }): Promise<void> {
   const marker = join(
     dirname(options.providerStateDir),
@@ -84,15 +86,19 @@ export async function bootstrapProviderState(options: {
   }
 
   if (options.provider === "codex") {
-    const source = getDefaultCodexHomeDir();
-    for (const entry of [
-      "auth.json",
-      "config.toml",
-      "models_cache.json",
-      "plugins",
-      "rules",
-      "skills",
-    ]) {
+    // A view user gets their own Codex home: never the host's auth.json.
+    const source = options.codexTemplateDir ?? getDefaultCodexHomeDir();
+    const entries = options.codexTemplateDir
+      ? ["config.toml", "AGENTS.md", "skills"]
+      : [
+          "auth.json",
+          "config.toml",
+          "models_cache.json",
+          "plugins",
+          "rules",
+          "skills",
+        ];
+    for (const entry of entries) {
       await copyBootstrapEntry(source, options.providerStateDir, entry);
     }
   } else {

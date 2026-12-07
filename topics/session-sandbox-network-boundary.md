@@ -121,6 +121,19 @@ its first line and is spliced to `127.0.0.1:<port>` inside the namespace.
   replies from servers that close right after writing (Python `http.server`,
   repo-view), breaking PDFs and large pages on reserved app hosts.
 
+### Outbound exception: host ports of a limited-user view
+
+A [limited-user view](limited-users.md) may list host loopback ports
+(`ports`, at most 16), for example a local model gateway the user may use.
+Only those become reachable, and only from that user's sandboxes. The
+launcher listens for each on a Unix socket in the same private broker
+directory and splices it to `127.0.0.1:<port>` on the host. A relay started
+like the broker (namespaces only, outside Bubblewrap) listens on
+`127.0.0.1:<port>` inside the namespace and forwards to that socket.
+Firewall routes are unchanged; every other host address and port stays
+blocked. Without a broker directory or `nsenter`, or when a socket cannot
+open, the listed ports stay unreachable and the session launches as before.
+
 Servers bound to the sandbox's loopback need no change. How YA offers such a
 server to the logged-in user is the session-app contract in
 [session right pane](session-right-pane.md#sandboxed-session-apps).

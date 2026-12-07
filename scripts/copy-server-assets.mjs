@@ -44,6 +44,7 @@ for (const expected of [
 }
 
 for (const name of [
+  "session-sandbox-host-ports.mjs",
   "session-sandbox-network-launcher.mjs",
   "session-sandbox-port-broker.mjs",
 ]) {

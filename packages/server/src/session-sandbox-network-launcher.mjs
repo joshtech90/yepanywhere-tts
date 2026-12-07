@@ -1,7 +1,14 @@
 #!/usr/bin/env node
 
 import { spawn } from "node:child_process";
+import { chmodSync, unlinkSync } from "node:fs";
+import { connect, createServer } from "node:net";
 import { constants as osConstants } from "node:os";
+import { fileURLToPath } from "node:url";
+
+const HOST_PORT_RELAY = fileURLToPath(
+  new URL("./session-sandbox-host-ports.mjs", import.meta.url),
+);
 
 const READY_TIMEOUT_MS = 10_000;
 const MAX_PID_LINE_BYTES = 64;
@@ -71,7 +78,105 @@ function parseConfiguration(raw) {
       );
     }
   }
+  if (value.hostPorts !== undefined) {
+    if (
+      !value.portBroker ||
+      !Array.isArray(value.hostPorts) ||
+      value.hostPorts.length > 16 ||
+      !value.hostPorts.every(
+        (port) => Number.isInteger(port) && port >= 1 && port <= 65535,
+      )
+    ) {
+      throw new Error(
+        "Session sandbox network configuration has invalid host ports",
+      );
+    }
+  }
   return value;
+}
+
+function removeSocket(path) {
+  try {
+    unlinkSync(path);
+  } catch (error) {
+    if (error?.code !== "ENOENT") throw error;
+  }
+}
+
+/**
+ * Host half of the allowed host ports (see session-sandbox-host-ports.mjs):
+ * one Unix socket per port, in the broker's private host directory, spliced
+ * to 127.0.0.1:<port> in this, the host's, network namespace.
+ */
+async function openHostPortSockets(directory, ports) {
+  const sockets = [];
+  for (const port of ports) {
+    const path = `${directory}/${process.pid}-host-${port}.sock`;
+    removeSocket(path);
+    const server = createServer({ allowHalfOpen: false }, (client) => {
+      const upstream = connect({ host: "127.0.0.1", port });
+      for (const socket of [client, upstream]) {
+        socket.on("error", () => {
+          client.destroy();
+          upstream.destroy();
+        });
+      }
+      client.pipe(upstream);
+      upstream.pipe(client);
+      client.once("close", (hadError) =>
+        hadError ? upstream.destroy() : upstream.end(),
+      );
+      upstream.once("close", (hadError) =>
+        hadError ? client.destroy() : client.end(),
+      );
+    });
+    server.maxConnections = 64;
+    sockets.push({ server, path, port });
+    try {
+      await new Promise((resolve, reject) => {
+        server.once("error", reject);
+        server.listen(path, () => {
+          chmodSync(path, 0o600);
+          resolve();
+        });
+      });
+    } catch (error) {
+      closeHostPortSockets(sockets);
+      throw error;
+    }
+  }
+  return sockets;
+}
+
+function closeHostPortSockets(sockets) {
+  for (const { server, path } of sockets) {
+    server.close();
+    removeSocket(path);
+  }
+}
+
+/** Start the in-namespace half of the allowed host ports. */
+function startHostPortRelay(broker, namespacePid, sockets) {
+  const child = spawn(
+    broker.nsenterPath,
+    [
+      `--target=${namespacePid}`,
+      "--user",
+      "--net",
+      "--preserve-credentials",
+      "--",
+      broker.nodePath,
+      HOST_PORT_RELAY,
+      ...sockets.map(({ port, path }) => `${port}=${path}`),
+    ],
+    { cwd: "/", env: {}, stdio: ["pipe", "ignore", "inherit"] },
+  );
+  child.once("error", (error) => {
+    console.error(
+      `[session-sandbox-network] host port relay could not start: ${error.message}`,
+    );
+  });
+  return child;
 }
 
 /**
@@ -255,6 +360,8 @@ async function main() {
 
   let slirpProcess;
   let portBroker;
+  let hostPortSockets = [];
+  let hostPortRelay;
   const forwardSigint = () => namespaceProcess.kill("SIGINT");
   const forwardSigterm = () => namespaceProcess.kill("SIGTERM");
   process.on("SIGINT", forwardSigint);
@@ -293,9 +400,28 @@ async function main() {
     await waitForReady(ready, slirpExited);
     ready.destroy();
     pidStream.destroy();
+    if (configuration.hostPorts?.length) {
+      // Like the broker: a failure leaves only these ports unreachable.
+      hostPortSockets = await openHostPortSockets(
+        configuration.portBroker.directory,
+        configuration.hostPorts,
+      ).catch((error) => {
+        console.error(
+          `[session-sandbox-network] host ports unavailable: ${error.message}`,
+        );
+        return [];
+      });
+    }
     gate.end("go\n");
     if (configuration.portBroker) {
       portBroker = startPortBroker(configuration.portBroker, namespacePid);
+    }
+    if (hostPortSockets.length) {
+      hostPortRelay = startHostPortRelay(
+        configuration.portBroker,
+        namespacePid,
+        hostPortSockets,
+      );
     }
 
     const outcome = await Promise.race([
@@ -327,6 +453,8 @@ async function main() {
   } finally {
     // Ending its stdin stops the broker, which removes its own socket.
     portBroker?.stdin.end();
+    hostPortRelay?.stdin.end();
+    closeHostPortSockets(hostPortSockets);
     process.off("SIGINT", forwardSigint);
     process.off("SIGTERM", forwardSigterm);
   }
