@@ -3548,21 +3548,16 @@ export class Supervisor {
     ) => {
       if (saved)
         await options.creation!.authorize(store!.assertCurrent(saved.attempt));
-      const inherited = this.newSessionSandboxOptions(
-        provider.name,
-        options.projectPath,
-        undefined,
-        options.sessionId,
-      );
       const sessionSandbox = await prepareSessionSandbox({
-        instructions: inherited.instructions,
-        username: inherited.username,
+        ...this.newSessionSandboxOptions(
+          provider.name,
+          options.projectPath,
+          undefined,
+          options.sessionId,
+        ),
         level: options.sandboxLevel,
         networkFirewall: options.sandboxNetworkFirewall,
-        provider: provider.name,
-        projectPath: options.projectPath,
         stateKey: options.sandboxStateKey,
-        stateRoot: this.sandboxStateRoot,
       });
       if (kind === "clone" && !sessionSandbox && nativeSource)
         await assertClaudeCopyRoot(nativeSource.native.storageScope);

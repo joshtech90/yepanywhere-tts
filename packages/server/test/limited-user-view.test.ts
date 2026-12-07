@@ -41,6 +41,32 @@ describe("limited user view", () => {
     expect(() => loadLimitedUserView(dataDir, "kati")).toThrow(/absolute/);
   });
 
+  it("binds a view to its projects whoever starts the process", async () => {
+    const dataDir = await tempDir();
+    await writeFile(
+      join(dataDir, LIMITED_USER_VIEWS_FILE),
+      JSON.stringify({
+        kati: { lesen: ["/srv/a"], projekte: ["~/Projects/Katharina"] },
+      }),
+    );
+    const project = join(homedir(), "Projects", "Katharina");
+    expect(loadLimitedUserView(dataDir, undefined, project)?.lesen).toEqual([
+      "/srv/a",
+    ]);
+    expect(
+      loadLimitedUserView(dataDir, undefined, join(project, "sub")),
+    ).toBeDefined();
+    expect(
+      loadLimitedUserView(dataDir, undefined, `${project}-other`),
+    ).toBeUndefined();
+    expect(loadLimitedUserView(dataDir, "kati", "/elsewhere")).toBeDefined();
+    await writeFile(
+      join(dataDir, LIMITED_USER_VIEWS_FILE),
+      JSON.stringify({ kati: { lessen: [] } }),
+    );
+    expect(() => loadLimitedUserView(dataDir, "kati")).toThrow(/unknown/);
+  });
+
   it("empties the home, re-adds read before write, and masks last", async () => {
     const root = await tempDir();
     const project = join(root, "Kleinanzeigen");

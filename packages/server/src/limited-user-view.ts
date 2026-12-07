@@ -10,7 +10,11 @@
  *   <YA data dir>/limited-user-views.json
  *   { "<username>": { "lesen": [...], "schreiben": [...],
  *                     "schuetzen": [...], "verbergen": [...],
- *                     "claudeVorlage": "~/dir" } }
+ *                     "projekte": [...], "claudeVorlage": "~/dir" } }
+ *
+ * `projekte` binds the view to those project directories as well: every
+ * sandboxed process there (resumed or forked sessions, project apps,
+ * template setup) gets it, whoever or whatever starts it.
  *
  * `schuetzen` makes paths inside writable ones read-only again, for
  * anything a host-side process later executes (a project's `.git`).
@@ -71,8 +75,8 @@ function checkedPath(raw: string, field: string, username: string): string {
 export function loadLimitedUserView(
   dataDir: string,
   username: string | undefined,
+  projectPath?: string,
 ): LimitedUserView | undefined {
-  if (!username) return undefined;
   let text: string;
   try {
     text = readFileSync(resolve(dataDir, LIMITED_USER_VIEWS_FILE), "utf8");
@@ -84,11 +88,46 @@ export function loadLimitedUserView(
   if (!all || typeof all !== "object" || Array.isArray(all)) {
     throw new Error(`${LIMITED_USER_VIEWS_FILE} must be a JSON object.`);
   }
-  if (!Object.hasOwn(all, username)) return undefined;
-  const entry = all[username] as Record<string, unknown> | null;
-  if (!entry || typeof entry !== "object" || Array.isArray(entry)) {
-    throw new Error(`Limited user view for ${username} must be an object.`);
+  for (const [name, entry] of Object.entries(all)) {
+    if (!entry || typeof entry !== "object" || Array.isArray(entry)) {
+      throw new Error(`Limited user view for ${name} must be an object.`);
+    }
+    const unknown = Object.keys(entry).filter((key) => !FIELDS.has(key));
+    if (unknown.length) {
+      throw new Error(
+        `Limited user view for ${name}: unknown field ${unknown.join(", ")}.`,
+      );
+    }
+    const projects = pathList(
+      (entry as Record<string, unknown>).projekte,
+      "projekte",
+      name,
+    );
+    const inProject =
+      projectPath !== undefined &&
+      projects.some(
+        (root) => projectPath === root || projectPath.startsWith(`${root}/`),
+      );
+    if (name === username || inProject) {
+      return parseView(entry as Record<string, unknown>, name);
+    }
   }
+  return undefined;
+}
+
+const FIELDS = new Set([
+  "lesen",
+  "schreiben",
+  "schuetzen",
+  "verbergen",
+  "projekte",
+  "claudeVorlage",
+]);
+
+function parseView(
+  entry: Record<string, unknown>,
+  username: string,
+): LimitedUserView {
   const view: LimitedUserView = {
     lesen: pathList(entry.lesen, "lesen", username),
     schreiben: pathList(entry.schreiben, "schreiben", username),
@@ -116,13 +155,15 @@ export function loadLimitedUserView(
   return view;
 }
 
+/** Only a path that does not exist is skipped; any other error refuses. */
 function existingKind(path: string): "dir" | "file" | undefined {
   try {
-    const info = statSync(path);
-    if (info.isDirectory()) return "dir";
-    return "file";
-  } catch {
-    return undefined;
+    return statSync(path).isDirectory() ? "dir" : "file";
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
+    throw new Error(`Limited user view cannot check ${path}`, {
+      cause: error,
+    });
   }
 }
 
