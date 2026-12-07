@@ -288,9 +288,9 @@ describe("SessionShareModal", () => {
     });
   });
 
-  it("shows manual copy guidance without legacy copy fallbacks", async () => {
+  it("shows manual copy guidance when every copy path is refused", async () => {
     writeText.mockRejectedValueOnce(new Error("Document is not focused"));
-    const execCommand = vi.fn();
+    const execCommand = vi.fn(() => false);
     Object.defineProperty(document, "execCommand", {
       configurable: true,
       value: execCommand,
@@ -318,7 +318,7 @@ describe("SessionShareModal", () => {
         ),
       ).toBeTruthy();
     });
-    expect(execCommand).not.toHaveBeenCalled();
+    expect(execCommand).toHaveBeenCalledWith("copy");
     expect(screen.queryByText("Document is not focused")).toBeNull();
     expect(
       screen.getByDisplayValue(
