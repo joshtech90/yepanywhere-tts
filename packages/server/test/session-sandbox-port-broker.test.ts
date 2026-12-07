@@ -236,7 +236,7 @@ describe("session sandbox port broker", { timeout: 20_000 }, () => {
         });
         if (!runtime) throw new Error("sandbox runtime was not prepared");
         expect(runtime.enforcement.networkFirewall).toBe(true);
-        // Retries: the relay listens once the namespace's loopback is up.
+        // One attempt each: the session starts only after the relay listens.
         const probe = `
           const net = require("net");
           const read = (port, left) => new Promise((done) => {
@@ -249,8 +249,8 @@ describe("session sandbox port broker", { timeout: 20_000 }, () => {
               : done("blocked"));
           });
           (async () => {
-            console.log("a=" + await read(${portOf(allowed)}, 50));
-            console.log("b=" + await read(${portOf(other)}, 3));
+            console.log("a=" + await read(${portOf(allowed)}, 0));
+            console.log("b=" + await read(${portOf(other)}, 0));
           })();`;
         const spawned = runtime.wrapSpawn(process.execPath, ["-e", probe], {
           ...process.env,
