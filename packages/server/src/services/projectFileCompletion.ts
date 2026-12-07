@@ -1,4 +1,5 @@
 import { lstat, mkdir } from "node:fs/promises";
+import { devNull } from "node:os";
 import { join, resolve } from "node:path";
 import { fromUrlProjectId } from "@yep-anywhere/shared";
 import type {
@@ -27,6 +28,16 @@ const MAX_RETAINED_BYTES = 128 * 1024 * 1024;
 /** Accounted path storage across every project's published inventory. */
 const MAX_TOTAL_RETAINED_BYTES = 256 * 1024 * 1024;
 const MAX_ACTIVE_QUERIES = 8;
+const EMPTY_GIT_ENV = {
+  GIT_CONFIG_NOSYSTEM: "1",
+  GIT_CONFIG_GLOBAL: devNull,
+  GIT_CONFIG_COUNT: "0",
+  GIT_CONFIG_PARAMETERS: undefined,
+  GIT_DIR: undefined,
+  GIT_COMMON_DIR: undefined,
+  GIT_INDEX_FILE: undefined,
+  GIT_WORK_TREE: undefined,
+};
 
 /** An inventory path, and whether Git's index lists it. */
 export interface InventoryEntry extends ProjectFileCompletionEntry {
@@ -70,6 +81,7 @@ interface Inventory {
   retainedBytes: number;
   truncated: boolean;
   args: string[];
+  gitDirectory: string;
   metadata: GitMetadataPaths | null;
   fingerprint: string;
   checking?: Promise<void>;
@@ -174,15 +186,13 @@ export class ProjectFileCompletion {
     visit: (path: string) => boolean,
     signal: AbortSignal,
   ): Promise<void> {
-    const gitArgs = [
-      `--git-dir=${await this.emptyGitDir()}`,
-      `--work-tree=${directory}`,
-    ];
+    const empty = await this.emptyGitDir();
     await enumerateProjectFiles(
-      directory,
-      [...gitArgs, ...args],
+      empty,
+      [`--git-dir=${empty}`, `--work-tree=${directory}`, ...args],
       visit,
       AbortSignal.any([this.abort.signal, signal]),
+      EMPTY_GIT_ENV,
     );
   }
 
@@ -218,6 +228,7 @@ export class ProjectFileCompletion {
         retainedBytes: 0,
         truncated: false,
         args: [],
+        gitDirectory: project,
         metadata: null,
         fingerprint: "",
         generation: 0,
@@ -307,10 +318,11 @@ export class ProjectFileCompletion {
       eligible: (paths) => this.eligible(project, state, paths),
       enumerate: (args, visit, signal) =>
         enumerateProjectFiles(
-          project,
+          state.gitDirectory,
           [...state.args, ...args],
           visit,
           AbortSignal.any([this.abort.signal, signal]),
+          state.args.length ? EMPTY_GIT_ENV : undefined,
         ),
     };
   }
@@ -362,11 +374,12 @@ export class ProjectFileCompletion {
     if (paths.length) {
       try {
         const { stdout } = await runGit(
-          project,
+          state.gitDirectory,
           [...state.args, "check-ignore", "--no-index", "-z", "--stdin"],
           {
             input: `${paths.join("\0")}\0`,
             maxBuffer: MAX_BUFFER,
+            env: state.args.length ? EMPTY_GIT_ENV : undefined,
           },
         );
         for (const path of splitPaths(stdout)) ignored.add(path);
@@ -443,6 +456,11 @@ export class ProjectFileCompletion {
     const generation = state.generation;
     state.metadata = await resolveGitMetadata(project);
     const before = await this.fingerprint(project, state.metadata);
+    state.gitDirectory = state.metadata ? project : await this.emptyGitDir();
+    state.args = state.metadata
+      ? []
+      : [`--git-dir=${state.gitDirectory}`, `--work-tree=${project}`];
+    const env = state.metadata ? undefined : EMPTY_GIT_ENV;
     if (state.metadata) {
       await enumerateProjectFiles(
         project,
@@ -450,14 +468,9 @@ export class ProjectFileCompletion {
         (path) => inventory.add(path, true),
         this.abort.signal,
       );
-      state.args = [];
     } else {
-      state.args = [
-        `--git-dir=${await this.emptyGitDir()}`,
-        `--work-tree=${project}`,
-      ];
       await enumerateProjectFiles(
-        project,
+        state.gitDirectory,
         [
           ...state.args,
           "ls-files",
@@ -469,13 +482,14 @@ export class ProjectFileCompletion {
         ],
         (path) => inventory.add(path, false),
         this.abort.signal,
+        env,
       );
     }
     if (initial || inventory.truncated) this.publish(state, inventory);
     if (!inventory.truncated) {
       ready();
       await enumerateProjectFiles(
-        project,
+        state.gitDirectory,
         [
           ...state.args,
           "ls-files",
@@ -489,12 +503,14 @@ export class ProjectFileCompletion {
           return true;
         },
         this.abort.signal,
+        env,
       );
       await enumerateProjectFiles(
-        project,
+        state.gitDirectory,
         [...state.args, "ls-files", "-z", "--others", "--exclude-standard"],
         (path) => inventory.add(path, false),
         this.abort.signal,
+        env,
       );
       this.publish(state, inventory);
     }
@@ -532,7 +548,13 @@ export class ProjectFileCompletion {
     this.emptyGitDirectory ??= (async () => {
       const path = join(this.dataDir, "indexes", "file-completion-empty.git");
       await mkdir(path, { recursive: true });
-      await runGit(this.dataDir, ["init", "--bare", "--template=", path]);
+      await runGit(
+        path,
+        [`--git-dir=${path}`, "init", "--bare", "--template="],
+        {
+          env: EMPTY_GIT_ENV,
+        },
+      );
       return path;
     })();
     return this.emptyGitDirectory;

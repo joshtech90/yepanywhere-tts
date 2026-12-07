@@ -32,6 +32,7 @@ import { buildGitDiffResultFromBytes } from "../git/diffResult.js";
 import {
   GIT_DECODE_PATHS_ARGS,
   buildGitArgs,
+  hostGitDirectory,
   runGit,
   runGitBytes,
 } from "../git/gitExec.js";
@@ -577,6 +578,8 @@ export function createGitStatusRoutes(deps: GitStatusDeps): Hono {
       return c.json({ error: "Project not found" }, 404);
     }
 
+    if (hostGitDirectory(project.path) === null)
+      return c.json({ error: "Git repository unavailable" }, 404);
     let body: {
       path: string;
       staged: boolean;

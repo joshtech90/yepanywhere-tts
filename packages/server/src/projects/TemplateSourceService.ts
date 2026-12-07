@@ -1,4 +1,3 @@
-import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import {
   cp,
@@ -10,9 +9,16 @@ import {
   rename,
   writeFile,
 } from "node:fs/promises";
-import { basename, isAbsolute, join, relative, resolve, sep } from "node:path";
+import {
+  basename,
+  dirname,
+  isAbsolute,
+  join,
+  relative,
+  resolve,
+  sep,
+} from "node:path";
 import { homedir } from "node:os";
-import { promisify } from "node:util";
 import {
   DEFAULT_PROJECT_TEMPLATE_SOURCES,
   type ProjectTemplateSourceConfig,
@@ -21,9 +27,9 @@ import {
   type ProjectTemplateSourceState,
 } from "@yep-anywhere/shared";
 import { z } from "zod";
+import { runGit } from "../git/gitExec.js";
 import { TemplateLibrary } from "./template-library.js";
 
-const execute = promisify(execFile);
 const githubRepository =
   /^https:\/\/github\.com\/[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+(?:\.git)?$/;
 const sourceEntry = z.strictObject({
@@ -117,16 +123,23 @@ export type TemplateSourceGit = (
 export function isolatedTemplateSourceGit(
   emptyConfig: string,
 ): TemplateSourceGit {
-  return (args, options) =>
-    execute("git", args, {
-      ...options,
-      env: {
-        ...process.env,
-        GIT_CONFIG_NOSYSTEM: "1",
-        GIT_CONFIG_GLOBAL: emptyConfig,
-        GIT_TERMINAL_PROMPT: "0",
+  return (args, options) => {
+    const [first, directory, ...rest] = args;
+    return runGit(
+      first === "-C" && directory
+        ? directory
+        : (options.cwd ?? dirname(emptyConfig)),
+      first === "-C" && directory ? rest : args,
+      {
+        ...options,
+        disableTerminalPrompt: true,
+        env: {
+          GIT_CONFIG_NOSYSTEM: "1",
+          GIT_CONFIG_GLOBAL: emptyConfig,
+        },
       },
-    });
+    );
+  };
 }
 
 /** Fetching is injectable so route tests use local fixtures without network. */
@@ -159,10 +172,10 @@ async function localSnapshot(
   let repository = content;
   let commit: string | null = null;
   const git = (args: string[]) =>
-    execute("git", ["-C", content, ...args], {
+    runGit(content, args, {
       timeout: 30_000,
       maxBuffer: 64 * 1024,
-      env: { ...process.env, LC_ALL: "C", GIT_TERMINAL_PROMPT: "0" },
+      disableTerminalPrompt: true,
     });
   try {
     repository = await realpath(

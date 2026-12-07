@@ -1,7 +1,7 @@
 import { readFile, stat } from "node:fs/promises";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 import { getLogger } from "../logging/logger.js";
-import { runGit } from "./gitExec.js";
+import { hostGitDirectory, runGit } from "./gitExec.js";
 
 /**
  * HEAD's commit id read from the repository's own files instead of a `git`
@@ -16,7 +16,9 @@ import { runGit } from "./gitExec.js";
  * commit (an unborn branch) or the path is not inside a repository.
  */
 export async function readHeadSha(cwd: string): Promise<string | null> {
-  const repo = await findGitDirs(cwd);
+  const directory = hostGitDirectory(cwd);
+  if (directory === null) return null;
+  const repo = await findGitDirs(directory);
   if (!repo) return null;
   if (await exists(join(repo.commonDir, "reftable")))
     return revParseHead(cwd, "reftable ref storage");

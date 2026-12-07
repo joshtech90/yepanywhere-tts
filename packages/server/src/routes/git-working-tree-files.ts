@@ -11,12 +11,17 @@ import { join, relative, sep } from "node:path";
 import type { Context } from "hono";
 import { Hono } from "hono";
 import { PRINCIPAL_VARIABLE, type Principal } from "../auth/principal.js";
-import { GIT_DECODE_PATHS_ARGS, runGit } from "../git/gitExec.js";
+import {
+  GIT_DECODE_PATHS_ARGS,
+  hostGitDirectory,
+  runGit,
+} from "../git/gitExec.js";
 import { listLocallyExcludedPaths } from "../git/locallyExcluded.js";
 import { compareWorktreePaths } from "../projects/projectWorktreeCoverage.js";
 import type { ProjectScanner } from "../projects/scanner.js";
 import type { DirtyFileEditorService } from "../services/DirtyFileEditorService.js";
 import { GitUntrackedCacheService } from "../services/GitUntrackedCacheService.js";
+import { ProjectFileCompletion } from "../services/projectFileCompletion.js";
 import { createLocalResourcePathPolicy } from "./local-resource-policy.js";
 import { resolveProjectPath } from "./projectParam.js";
 
@@ -29,6 +34,7 @@ export interface GitWorkingTreeFilesDeps {
   dataDir: string;
   dirtyFileEditorService?: DirtyFileEditorService;
   untrackedCache?: GitUntrackedCacheService;
+  fileCompletion?: ProjectFileCompletion;
   /** The host file-access allow-set; without it `root` requests are refused. */
   allowedPaths?: string[] | (() => string[]);
   includeProjects?: () => boolean;
@@ -48,6 +54,8 @@ export function createGitWorkingTreeFilesRoutes(
   const untrackedCache =
     deps.untrackedCache ??
     new GitUntrackedCacheService({ dataDir: deps.dataDir });
+  const fileCompletion =
+    deps.fileCompletion ?? new ProjectFileCompletion(deps.dataDir);
   const pathPolicy =
     deps.allowedPaths !== undefined
       ? createLocalResourcePathPolicy({
@@ -56,6 +64,29 @@ export function createGitWorkingTreeFilesRoutes(
           includeProjects: deps.includeProjects,
         })
       : undefined;
+
+  async function listFilesWithoutGit(
+    directory: string,
+    limit: number,
+    signal: AbortSignal,
+  ): Promise<GitWorkingTreeFileListResult> {
+    const files: GitWorkingTreeFile[] = [];
+    let truncated = false;
+    await fileCompletion.enumerateDirectory(
+      directory,
+      ["ls-files", "-z", "--others", "--exclude-standard"],
+      (path) => {
+        if (files.length === limit) {
+          truncated = true;
+          return false;
+        }
+        files.push({ path, tracked: false, kind: "untracked" });
+        return true;
+      },
+      signal,
+    );
+    return { files, truncated, limit };
+  }
 
   /**
    * `root=<absolute path>`: a one-shot inventory of an allowed directory
@@ -88,7 +119,9 @@ export function createGitWorkingTreeFilesRoutes(
           : resolved.directory;
       const inventory = checkout
         ? await listWorkingTreeFiles(rootPath, limit)
-        : await listDirectoryFiles(rootPath, limit);
+        : hostGitDirectory(rootPath) === null
+          ? await listFilesWithoutGit(rootPath, limit, c.req.raw.signal)
+          : await listDirectoryFiles(rootPath, limit);
       const root: LocalSourceRoot = {
         path: rootPath,
         isGitRepo: checkout !== null,
@@ -121,6 +154,13 @@ export function createGitWorkingTreeFilesRoutes(
       ignored: queryEnabled(c.req.query("ignored"), false),
     };
     try {
+      if (hostGitDirectory(projectPath) === null) {
+        return c.json(
+          coverage.untracked
+            ? await listFilesWithoutGit(projectPath, limit, c.req.raw.signal)
+            : { files: [], truncated: false, limit },
+        );
+      }
       const untracked = coverage.untracked
         ? await untrackedCache.all(projectPath)
         : undefined;
@@ -138,6 +178,8 @@ export function createGitWorkingTreeFilesRoutes(
   routes.get("/:projectId/git/untracked-files", async (c) => {
     const projectPath = await resolveProjectPath(c, deps.scanner);
     if (typeof projectPath !== "string") return projectPath;
+    if (hostGitDirectory(projectPath) === null)
+      return c.json({ error: "Git repository unavailable" }, 404);
     const path = c.req.query("path");
     if (path !== undefined && !isValidFolderPath(path)) {
       return c.json({ error: "Invalid untracked folder path" }, 400);
@@ -227,7 +269,7 @@ const MAX_DIRECTORY_WALK_DIRECTORIES = 20_000;
  * Bounded breadth-first file inventory of a directory outside Git. `.git`
  * and symlinked directories are not entered, so the walk stays under `root`.
  */
-export async function listDirectoryFiles(
+async function listDirectoryFiles(
   root: string,
   limit = DEFAULT_WORKING_TREE_FILE_LIMIT,
 ): Promise<GitWorkingTreeFileListResult> {
@@ -249,9 +291,10 @@ export async function listDirectoryFiles(
       continue;
     }
     for (const entry of entries) {
+      if (entry.name === ".git") continue;
       const path = prefix ? `${prefix}/${entry.name}` : entry.name;
       if (entry.isDirectory()) {
-        if (entry.name !== ".git") pending.push(path);
+        pending.push(path);
       } else if (entry.isFile()) {
         files.push({ path, tracked: false, kind: "untracked" });
       }

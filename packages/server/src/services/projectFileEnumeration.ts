@@ -10,12 +10,13 @@ export function enumerateProjectFiles(
   args: readonly string[],
   visit: (path: string) => boolean,
   signal?: AbortSignal,
+  env?: NodeJS.ProcessEnv,
 ): Promise<void> {
   return new Promise((resolve, reject) => {
     signal?.throwIfAborted();
     const child = spawn("git", buildGitArgs(project, args), {
       stdio: ["ignore", "pipe", "pipe"],
-      env: { ...process.env, LC_ALL: "C" },
+      env: { ...process.env, ...env, LC_ALL: "C" },
     });
     let stopped = false;
     let failure: Error | undefined;

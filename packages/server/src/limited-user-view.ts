@@ -17,8 +17,7 @@
  * sandboxed process there (resumed or forked sessions, project apps,
  * template setup) gets it, whoever or whatever starts it.
  *
- * `schuetzen` makes paths inside writable ones read-only again, for
- * anything a host-side process later executes (a project's `.git`).
+ * `schuetzen` mounts existing paths inside writable ones read-only.
  *
  * `ports` lets the firewalled sandbox reach these host loopback ports, and
  * only these (session-sandbox-host-ports.mjs).
@@ -85,36 +84,14 @@ export function loadLimitedUserView(
   username: string | undefined,
   projectPath?: string,
 ): LimitedUserView | undefined {
-  let text: string;
-  try {
-    text = readFileSync(resolve(dataDir, LIMITED_USER_VIEWS_FILE), "utf8");
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
-    throw error;
-  }
-  const all = JSON.parse(text) as Record<string, unknown>;
-  if (!all || typeof all !== "object" || Array.isArray(all)) {
-    throw new Error(`${LIMITED_USER_VIEWS_FILE} must be a JSON object.`);
-  }
-  // Validate every entry before choosing one, so a broken later entry
-  // refuses the launch however the file is ordered.
-  const entries = Object.entries(all).map(([name, entry]) => {
-    if (!entry || typeof entry !== "object" || Array.isArray(entry)) {
-      throw new Error(`Limited user view for ${name} must be an object.`);
-    }
-    const unknown = Object.keys(entry).filter((key) => !FIELDS.has(key));
-    if (unknown.length) {
-      throw new Error(
-        `Limited user view for ${name}: unknown field ${unknown.join(", ")}.`,
-      );
-    }
-    const record = entry as Record<string, unknown>;
-    // Launch paths arrive resolved; resolve the configured roots the same way.
-    const projects = pathList(record.projekte, "projekte", name).map((root) =>
-      existingKind(root) ? realpathSync(root) : root,
-    );
-    return { name, view: parseView(record, name), projects };
-  });
+  const entries = loadLimitedUserViews(dataDir).map(
+    ({ projects, ...entry }) => ({
+      ...entry,
+      projects: projects.map((root) =>
+        existingKind(root) ? realpathSync(root) : root,
+      ),
+    }),
+  );
   // A project binding wins over the user name: it holds for every process
   // in that project, whoever starts it.
   const inProject = entries.find(
@@ -125,6 +102,43 @@ export function loadLimitedUserView(
       ),
   );
   return (inProject ?? entries.find(({ name }) => name === username))?.view;
+}
+
+export function loadLimitedUserViews(dataDir: string): Array<{
+  name: string;
+  view: LimitedUserView;
+  projects: string[];
+}> {
+  const all = readOptionalJsonObject(resolve(dataDir, LIMITED_USER_VIEWS_FILE));
+  return Object.entries(all).map(([name, entry]) => {
+    if (!entry || typeof entry !== "object" || Array.isArray(entry)) {
+      throw new Error(`Limited user view for ${name} must be an object.`);
+    }
+    const unknown = Object.keys(entry).filter((key) => !FIELDS.has(key));
+    if (unknown.length) {
+      throw new Error(
+        `Limited user view for ${name}: unknown field ${unknown.join(", ")}.`,
+      );
+    }
+    const record = entry as Record<string, unknown>;
+    const projects = pathList(record.projekte, "projekte", name);
+    return { name, view: parseView(record, name), projects };
+  });
+}
+
+export function readOptionalJsonObject(path: string): Record<string, unknown> {
+  let text: string;
+  try {
+    text = readFileSync(path, "utf8");
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return {};
+    throw error;
+  }
+  const data = JSON.parse(text);
+  if (!data || typeof data !== "object" || Array.isArray(data)) {
+    throw new Error(`${path} must be a JSON object.`);
+  }
+  return data;
 }
 
 const FIELDS = new Set([

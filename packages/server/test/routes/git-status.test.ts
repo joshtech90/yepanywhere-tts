@@ -1,5 +1,12 @@
 import { execFile } from "node:child_process";
-import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
+import {
+  mkdtemp,
+  mkdir,
+  realpath,
+  rm,
+  symlink,
+  writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
@@ -13,7 +20,7 @@ import {
   type GitUntrackedFolderInfo,
   toUrlProjectId,
 } from "@yep-anywhere/shared";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ProjectScanner } from "../../src/projects/scanner.js";
 import { createGitStatusRoutes } from "../../src/routes/git-status.js";
 import { DirtyFileEditorService } from "../../src/services/DirtyFileEditorService.js";
@@ -75,6 +82,111 @@ describe("git-status routes", () => {
 
   afterEach(async () => {
     await rm(tempDir, { recursive: true, force: true });
+  });
+
+  it("uses the non-Git status and operation responses for a writable checkout", async () => {
+    const repo = await createRepoWithUpstream();
+    const physical = await realpath(repo);
+    const dataDir = join(tempDir, "data");
+    const viewFile = join(dataDir, "limited-user-views.json");
+    const setView = (schuetzen: string[]) =>
+      writeFile(
+        viewFile,
+        JSON.stringify({ kati: { schreiben: [repo], schuetzen } }),
+      );
+    await mkdir(dataDir);
+    vi.stubEnv("YEP_DATA_DIR", dataDir);
+
+    try {
+      const { routes, projectId } = createRoutesForProject(repo);
+      const endpoint = `/${projectId}/git`;
+      const status = () => routes.request(`${endpoint}?fresh`);
+      expect(await (await status()).json()).toMatchObject({ isGitRepo: true });
+
+      await setView([join(physical, ".git")]);
+      expect(await (await status()).json()).toMatchObject({ isGitRepo: false });
+
+      await setView([]);
+      const alias = join(tempDir, "alias");
+      await symlink(physical, alias, "junction");
+      const aliasProject = createRoutesForProject(alias);
+      expect(
+        await (
+          await aliasProject.routes.request(`/${aliasProject.projectId}/git`)
+        ).json(),
+      ).toMatchObject({ isGitRepo: false });
+      expect(await (await status()).json()).toMatchObject({
+        isGitRepo: false,
+        files: [],
+        recentCommits: [],
+      });
+      expect(
+        (
+          await routes.request(`${endpoint}/diff`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              path: "README.md",
+              status: "?",
+              staged: false,
+            }),
+          })
+        ).status,
+      ).toBe(404);
+      for (const operation of ["pull", "push"]) {
+        expect(
+          await (
+            await routes.request(`${endpoint}/${operation}`, {
+              method: "POST",
+            })
+          ).json(),
+        ).toMatchObject({ status: "not-a-git-repo" });
+      }
+
+      const reverse = join(repo, "alias");
+      const outside = join(tempDir, "outside");
+      await mkdir(outside);
+      await runGit(outside, ["init"]);
+      await symlink(outside, reverse, "junction");
+      const reverseProject = createRoutesForProject(reverse);
+      expect(
+        await (
+          await reverseProject.routes.request(
+            `/${reverseProject.projectId}/git`,
+          )
+        ).json(),
+      ).toMatchObject({ isGitRepo: false });
+
+      await rm(viewFile);
+      await writeFile(
+        join(dataDir, "limited-users.json"),
+        JSON.stringify({
+          version: 2,
+          users: { kati: { projectRoot: repo } },
+        }),
+      );
+      expect(await (await status()).json()).toMatchObject({ isGitRepo: false });
+
+      const usersFile = join(dataDir, "limited-users.json");
+      for (const [grant, isGitRepo] of [
+        [{ viewProjects: [projectId] }, true],
+        [{ joinProjects: [projectId] }, false],
+        [{ pathGrants: [{ level: "join", path: repo }] }, false],
+      ] as const) {
+        await writeFile(usersFile, JSON.stringify({ users: { kati: grant } }));
+        expect(await (await status()).json()).toMatchObject({ isGitRepo });
+      }
+
+      const child = join(repo, "writable");
+      await mkdir(child);
+      await writeFile(
+        usersFile,
+        JSON.stringify({ users: { kati: { projectRoot: child } } }),
+      );
+      expect(await (await status()).json()).toMatchObject({ isGitRepo: false });
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
 
   async function createRepoWithUpstream(): Promise<string> {

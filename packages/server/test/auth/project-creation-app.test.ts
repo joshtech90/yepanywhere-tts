@@ -33,6 +33,7 @@ describe("a limited user's project creation through the app", () => {
       join(base, `project-creation-app-${randomUUID()}`),
     );
     const dataDir = join(testDir, "data");
+    vi.stubEnv("YEP_DATA_DIR", dataDir);
     root = join(testDir, "archer");
     outside = join(testDir, "outside");
     await mkdir(dataDir, { recursive: true });
@@ -75,6 +76,7 @@ describe("a limited user's project creation through the app", () => {
 
   afterEach(async () => {
     await instance.disposeSessionReaders();
+    vi.unstubAllEnvs();
     await rm(testDir, { recursive: true, force: true });
   });
 
@@ -136,7 +138,10 @@ describe("a limited user's project creation through the app", () => {
     const projectPath = join(root, "games", "scooter-race");
     const response = await addProject(projectPath);
     expect(response.status, await response.text()).toBe(200);
-    expect((await stat(join(projectPath, ".git"))).isDirectory()).toBe(true);
+    expect((await stat(projectPath)).isDirectory()).toBe(true);
+    await expect(stat(join(projectPath, ".git"))).rejects.toMatchObject({
+      code: "ENOENT",
+    });
     expect(
       projectMetadataService.getMetadata(toUrlProjectId(projectPath))
         ?.ownerUsername,

@@ -180,9 +180,9 @@ back to an unsandboxed process.
 the directory the superuser configured for them, judged where the filesystem
 resolves it: symbolic links on the way are followed, and a project path that
 is itself a symbolic link is refused. The check runs again once the directory
-exists and before the project is registered, so a link swapped in during the
-request can at worst leave an empty repository outside that directory; it is
-never registered as a project. Creating a project grants its creator
+exists and before the project is registered. A link swapped in during the
+request can leave a directory outside that root. Registration still requires
+containment. Creating a project grants its creator
 new-session access to it, as an ordinary grant the superuser can revoke.
 
 **Outside the boundary.**

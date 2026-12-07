@@ -14,7 +14,7 @@
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
 import type { Context } from "hono";
-import { runGit } from "../git/gitExec.js";
+import { hostGitDirectory, runGit } from "../git/gitExec.js";
 import { expandHomePath } from "../utils/expandHomePath.js";
 import { principalFor } from "../auth/limitedLaunchPolicy.js";
 
@@ -51,6 +51,7 @@ export async function initializeProjectGit(
   projectPath: string,
   trackFiles = false,
 ): Promise<void> {
+  if (hostGitDirectory(projectPath) === null) return;
   await runGit(projectPath, ["init"]);
   if (trackFiles) await runGit(projectPath, ["add", "--all"]);
   const identified = await hasCommitIdentity(projectPath);
@@ -203,7 +204,7 @@ export async function probeProjectFolder(
 /**
  * Make a project directory that does not exist yet: create it, `git init`,
  * and leave one empty commit so the project has a root revision to diff
- * against from its very first change, unless the caller declines Git. An
+ * against from its very first change, when host Git is allowed and requested. An
  * existing empty directory under `create` is initialized the same way; any
  * other existing directory is left exactly as it is — YA never runs
  * `git init` over somebody's tree.

@@ -16,6 +16,8 @@ import {
 } from "../../src/auth/limitedLaunchPolicy.js";
 import type { ModelSettings } from "../../src/supervisor/Supervisor.js";
 import { buildUserMessageMetadata } from "../../src/routes/session-request-helpers.js";
+import { createTtsRoutes } from "../../src/routes/tts.js";
+import type { TtsService } from "../../src/services/TtsService.js";
 import {
   PRINCIPAL_VARIABLE,
   signActingUser,
@@ -41,7 +43,9 @@ describe("limited-user route policy", () => {
     expect(decide("POST", "/api/push/subscribe")).toEqual({ kind: "deny" });
     expect(decide("POST", "/api/push/unsubscribe")).toEqual({ kind: "deny" });
     expect(decide("GET", "/api/push/subscriptions")).toEqual({ kind: "deny" });
-    expect(decide("GET", "/api/push/vapid-public-key")).toEqual({ kind: "allow" });
+    expect(decide("GET", "/api/push/vapid-public-key")).toEqual({
+      kind: "allow",
+    });
   });
 
   it("refuses provider sign-in, including the status read carrying a device code", () => {
@@ -932,6 +936,24 @@ describe("limited-user middleware", () => {
     );
     app.post("/api/speech/xai-client-key", (c) => c.json({ apiKey: "raw" }));
     app.get("/api/speech/backends", (c) => c.json({ catalog: [] }));
+    app.route(
+      "/api/tts",
+      createTtsRoutes({
+        ttsService: {
+          getStatus: () => ({
+            enabled: true,
+            credentialsPath: "/private/tts.json",
+          }),
+          planChunks: (text: string) => [text],
+          synthesizeAudio: async (text: string) => {
+            if (text === "Fail synthesis") {
+              throw new Error("Cannot read /private/tts.json");
+            }
+            return { audio: Buffer.from("audio"), mimeType: "audio/mpeg" };
+          },
+        } as unknown as TtsService,
+      }),
+    );
     return app;
   };
 
@@ -953,13 +975,34 @@ describe("limited-user middleware", () => {
     await fs.rm(dir, { recursive: true, force: true });
   });
 
-  it("lets a limited login dictate but not administer speech", async () => {
+  it("lets a limited login dictate and read aloud while speech administration stays restricted", async () => {
     const app = await buildApp();
     const post = (url: string) => app.request(url, { method: "POST" });
     expect((await post("/api/speech/transcribe")).status).toBe(200);
     expect((await post("/api/speech/xai-client-secret")).status).toBe(200);
     expect((await post("/api/speech/xai-client-key")).status).toBe(403);
     expect((await app.request("/api/speech/backends")).status).toBe(403);
+    const status = await app.request("/api/tts/status");
+    expect(status.status).toBe(200);
+    expect(await status.json()).toEqual({ enabled: true });
+
+    const text = "Read this aloud";
+    const readAloud = (url: string, input = text) =>
+      app.request(url, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ text: input }),
+      });
+    const plan = await readAloud("/api/tts/plan");
+    expect(plan.status).toBe(200);
+    expect(await plan.json()).toEqual({ chunks: [text] });
+    const audio = await readAloud("/api/tts/synthesize");
+    expect(audio.status).toBe(200);
+    expect(audio.headers.get("Content-Type")).toBe("audio/mpeg");
+    expect(await audio.text()).toBe("audio");
+    const failure = await readAloud("/api/tts/synthesize", "Fail synthesis");
+    expect(failure.status).toBe(500);
+    expect(await failure.json()).toEqual({ error: "TTS synthesis failed" });
   });
 
   it("answers 404, not 403, for a project outside the grants", async () => {

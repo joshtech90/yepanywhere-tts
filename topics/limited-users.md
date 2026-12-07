@@ -379,7 +379,8 @@ percent-encoding is refused.
 | Project Queue | global list and promote-now responses include only ordinary items, recovered items and project statuses (including blocker session titles) in granted projects; the route builds them from the user's grants so other projects' entries are never read for them, and a response-field allowlist backs that up. The global dispatch pause remains visible because it gates the user's own items. Promote-now needs `newSessionProjects` on the project in its path; pausing or resuming dispatch 403 |
 | Project Queue items | queuing needs `newSessionProjects`; a new-session target is held to the create rule (sandbox and its firewall forced, a firewall opt-out refused, lock applied, remote executor refused) and an existing-session target may name neither a remote executor nor a value outside the lock; a queued YA command 403. The item records the user, who alone may edit, retry, reorder, or delete it (404 otherwise). At dispatch their grants are read again: without `newSessionProjects` the item fails, an existing-session target must run sandboxed with its firewall on and be in the item's project or one they started, and the turn and any new session are attributed to them. Staged attachments are taken only from their own draft store and stay in it through restart, dispatch and cleanup; a reference from another account's store is refused (400), and a superuser edit of their item cannot add the superuser's drafts to it ([Project Queue § Attachments](project-queue.md#attachments)) |
 | settings | `GET /api/settings` only, answered with a projection holding the fields their client reads to render and default their own work; secrets and host inventory (webhook URL and token, remote executors, gateway and Ollama endpoints and start commands, file-access rules, the readiness command, global instructions) are withheld, and a field added later is withheld until listed. Every write and every other settings subpath (browser-settings backup, remote executors, cache-billing events, file-access and host-awake status) 403; `GET /api/settings/limited-user-defaults` is theirs to read ([browser defaults](#browser-defaults-for-limited-users)) |
-| speech | dictation through the backends the superuser configured: the streaming socket (`GET /api/speech/ws`, and the relayed speech channel), `POST /api/speech/transcribe` and `/prewarm`, and `POST /api/speech/xai-client-secret`, the five-minute xAI secret the direct Grok method streams with. A fresh browser starts on the server-wide speech default in `/api/version` `clientDefaults`, as any client does. `POST /api/speech/xai-client-key` 403 even when the superuser shares the raw key with their own browsers, since a limited user could keep it; backend setup (`/api/speech/backends*`) and the learned vocabulary (`/api/speech/vocabulary*`), drawn from every session's text, 403. Reading an answer aloud (`GET /api/tts/status`, `POST /api/tts/plan` and `/synthesize`) is allowed |
+| speech | dictation through the backends the superuser configured: the streaming socket (`GET /api/speech/ws`, and the relayed speech channel), `POST /api/speech/transcribe` and `/prewarm`, and `POST /api/speech/xai-client-secret`, the five-minute xAI secret the direct Grok method streams with. A fresh browser starts on the server-wide speech default in `/api/version` `clientDefaults`, as any client does. `POST /api/speech/xai-client-key` 403 even when the superuser shares the raw key with their own browsers, since a limited user could keep it; backend setup (`/api/speech/backends*`) and the learned vocabulary (`/api/speech/vocabulary*`), drawn from every session's text, 403. |
+| read aloud | `GET /api/tts/status` reports backend availability and backend name. `POST /api/tts/plan` and `POST /api/tts/synthesize` use the configured backend. Synthesis failures return a generic message. |
 | recents | the install's shared list, read filtered; clearing 403; `POST /api/recents/visit` answers `{recorded: false}` and records nothing |
 | activity REST (`/api/activity/*`) | 403: watcher status and every connected tab and browser profile are host inventory with no project to filter by |
 | user administration | 403 except `GET /api/users/me` and `POST /api/users/logout` |
@@ -817,7 +818,7 @@ A limited user creates projects only where the superuser said they may.
   folder's project, which a grant on the link's project does not cover.
 - **A directory that does not exist yet** is offered rather than refused.
   The client asks, and only a request that explicitly says `create` makes
-  it: YA creates the directory, runs `git init`, and leaves one empty commit
+  it. Where host Git is allowed, YA runs `git init` and leaves one empty commit
   so the first real change has a root revision to diff against. A host that
   configures no Git identity — the fresh machine this is most for — still
   gets that commit, from a fallback identity used for the scaffolding commit
@@ -851,6 +852,25 @@ A limited user creates projects only where the superuser said they may.
   a project is named for a person to pick — the Projects page, the project
   selector, the sidebar — because two people's `notes` are otherwise the
   same row. A project code name still wins where one is set.
+
+A limited user's new projects start as folders, including projects made from
+templates. They can initialize Git inside their sandbox. To give the whole
+creation root writable access from their sessions, list the same path under
+their `schreiben` in `limited-user-views.json`. Listing it under `projekte`
+also applies their view to sandboxed launches there that have no matching
+acting username.
+
+Host-side source control treats paths writable by a limited-user sandbox as
+outside Git. This applies to configured `projectRoot` paths, writable views,
+private No project directories and projects with start or join grants,
+including directory grants. It also applies when `schuetzen` lists `.git`,
+when linked Git metadata is in a writable area, or when a repository contains
+a writable subdirectory. File completion and the working-tree file list in
+these projects honor `.gitignore` through an empty repository in YA's data
+directory. When a limited-user settings file cannot be read or parsed, or a
+checkout cannot be inspected, the server logs a warning and denies host Git.
+After revoking write or join access, inspect the directory's `.git/config` and
+`.git/hooks`, or recreate `.git`, before host Git runs there again.
 
 ### Out of v1
 

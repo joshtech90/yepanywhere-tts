@@ -20,8 +20,9 @@ runtime dependency. It validates the complete inventory without executing setup,
 retains the loaded file bytes, and refuses drafts through its creation accessor.
 Settings now fetches ordered GitHub sources into private, revision-stamped
 snapshots, reads local overlays directly, and shows their combined inventory.
-Fresh-target materialization, setup, Git initialization, registration and
-preparation dispatch are connected for both principal kinds. Template permissions
+Fresh-target materialization, setup, registration and preparation dispatch are
+connected for both principal kinds. Git initialization follows the
+[host Git policy](limited-users.md#project-creation). Template permissions
 and project-confined setup are implemented. Retained App access and project
 address settings are implemented under separate capabilities; personal-workspace
 scope and project-local identity remain open. See the
@@ -56,9 +57,10 @@ GitHub sources still require an explicit Fetch / update before new bytes appear.
 `POST /api/project-templates/operations` accepts a client UUID, source/template
 identity, fresh project path, name, intent and session settings. The operation
 retains its validated bytes, allocates the directory exclusively, executes setup
-as argv with bounded output, verifies the built starter, initializes Git using
-the existing project-creation identity policy, and calls the normal project and
-session routes. Preparation now uses one deterministic keyed
+as argv with bounded output, verifies the built starter and calls the normal
+project and session routes. Where host Git is allowed, it initializes Git
+using the existing project-creation identity policy. Preparation now uses one
+deterministic keyed
 [durable admission](session-identity.md#creation-consolidation--november-3) with
 the full composed prompt and staged files before native startup. It retains a
 public session id when queued or failed; there is no create/upload/send engine.
@@ -378,9 +380,10 @@ thumbnail presentation remain proposed.
 1. Validate permission, source revision, prerequisites, fresh target and app
    name reservation before executing source-controlled setup. Resolve and
    vendor the complete selected content into the new directory.
-2. Run deterministic setup, initialize Git and register the project with its
-   ownership. Make the starter visible in the App pane as soon as its build
-   is usable; do not wait for the agent's preparation turn.
+2. Run deterministic setup, initialize Git where host Git is allowed, and
+   register the project with its ownership. Make the starter visible in the App
+   pane as soon as its build is usable; do not wait for the agent's preparation
+   turn.
 3. Open a project-context session and automatically send the vendored prepare
    prompt with the entered intent as user data. Use the user's provider/model
    settings and enforce limited-user locks and sandboxing. The turn customizes

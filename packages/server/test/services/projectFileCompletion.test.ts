@@ -1,9 +1,10 @@
+import { EventEmitter } from "node:events";
 import { mkdtemp, mkdir, writeFile, rm, readdir } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
 import { spawn } from "node:child_process";
-import { writeFileSync } from "node:fs";
+import { type FSWatcher, writeFileSync } from "node:fs";
 import * as directoryWatcher from "../../src/watcher/SharedDirectoryWatcher.js";
 import { EventBus } from "../../src/watcher/EventBus.js";
 import { getProjectPathIndex } from "../../src/projects/projectPathIndex.js";
@@ -63,6 +64,43 @@ it("stops a project inventory at its path budget", async () => {
   expect(result.pending).toBe(false);
   expect(result.truncated).toBe(true);
   expect(result.entries.map((entry) => entry.path)).toEqual(["a.txt", "b.txt"]);
+});
+
+it("completes files in a writable checkout using its ignores without loading its Git config", async () => {
+  const root = await mkdtemp(join(tmpdir(), "ya-completion-writable-"));
+  temporary.push(root);
+  const project = join(root, "project");
+  await mkdir(join(project, "nested"), { recursive: true });
+  await runGit(project, ["init", "--template="]);
+  await writeFile(join(project, ".git", "config"), "[invalid config\n");
+  await writeFile(join(project, ".gitignore"), "/node_modules/\n");
+  await writeFile(join(project, "nested", ".gitignore"), "/dist/\n");
+  await writeFile(join(project, "nested", "notes.txt"), "fixture");
+  for (const path of ["node_modules", "nested/dist"]) {
+    const directory = join(project, path);
+    await mkdir(directory);
+    await writeFile(join(directory, "generated.txt"), "fixture");
+  }
+  await writeFile(
+    join(root, "limited-user-views.json"),
+    JSON.stringify({
+      kati: { schreiben: [project] },
+    }),
+  );
+  vi.stubEnv("YEP_DATA_DIR", root);
+  try {
+    const service = createService(root, { maxPaths: 5 });
+    const result = await completed(service, project);
+    expect(result.truncated).toBe(false);
+    expect(result.entries.map(({ path }) => path)).toEqual([
+      ".gitignore",
+      "nested/",
+      "nested/.gitignore",
+      "nested/notes.txt",
+    ]);
+  } finally {
+    vi.unstubAllEnvs();
+  }
 });
 
 it("serves Git paths through the project route, ranking recency first and rechecking changed ignores", async () => {

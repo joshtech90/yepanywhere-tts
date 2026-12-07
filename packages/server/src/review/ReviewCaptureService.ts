@@ -1,6 +1,5 @@
 /** Exact source capture and append-only git-object pinning. */
 
-import { spawn } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import { open, readFile, rename, unlink } from "node:fs/promises";
 import { dirname } from "node:path";
@@ -13,7 +12,7 @@ import type {
 } from "@yep-anywhere/shared";
 import { DEFAULT_SNIPPET_CONTEXT_RADIUS } from "@yep-anywhere/shared";
 import { getDataDir } from "../config.js";
-import { buildGitArgs, runGit, runGitBytes } from "../git/gitExec.js";
+import { runGit, runGitBytes } from "../git/gitExec.js";
 import { HttpError } from "../middleware/error-handler.js";
 import { ProjectStoragePolicy } from "../projects/projectStoragePolicy.js";
 import { syncDirectory } from "../utils/syncDirectory.js";
@@ -512,40 +511,10 @@ async function writeCaptureTree(
   blobIds: string[],
 ): Promise<string> {
   const input = blobIds.map((id) => `100644 blob ${id}\t${id}\0`).join("");
-  const output = await runGitWithInput(projectPath, ["mktree", "-z"], input);
-  const treeId = output.trim();
+  const { stdout } = await runGit(projectPath, ["mktree", "-z"], { input });
+  const treeId = stdout.trim();
   if (!OBJECT_ID_RE.test(treeId)) {
     throw new Error("git mktree returned an invalid object id");
   }
   return treeId;
-}
-
-function runGitWithInput(
-  projectPath: string,
-  args: string[],
-  input: string,
-): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const child = spawn("git", buildGitArgs(projectPath, args), {
-      stdio: ["pipe", "pipe", "pipe"],
-    });
-    const stdout: Buffer[] = [];
-    const stderr: Buffer[] = [];
-    const timeout = setTimeout(() => {
-      child.kill();
-      reject(new Error("git mktree timed out"));
-    }, 10_000);
-    child.stdout.on("data", (chunk: Buffer) => stdout.push(chunk));
-    child.stderr.on("data", (chunk: Buffer) => stderr.push(chunk));
-    child.on("error", (error) => {
-      clearTimeout(timeout);
-      reject(error);
-    });
-    child.on("close", (code) => {
-      clearTimeout(timeout);
-      if (code === 0) resolve(Buffer.concat(stdout).toString("utf-8"));
-      else reject(new Error(Buffer.concat(stderr).toString("utf-8")));
-    });
-    child.stdin.end(input);
-  });
 }

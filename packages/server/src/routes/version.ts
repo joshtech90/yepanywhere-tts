@@ -9,6 +9,7 @@ import * as path from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { getLogger } from "../logging/logger.js";
+import { runGit } from "../git/gitExec.js";
 import { isProviderHostDegraded } from "../sdk/providers/provider-host-status.js";
 import {
   APPROVAL_AUDIT_LOG_CAPABILITY,
@@ -124,10 +125,13 @@ export function normalizeGitDescribeVersion(version: string): string | null {
 
 async function getGitVersion(): Promise<string | null> {
   try {
-    const { stdout } = await execAsync(
-      "git describe --tags --always --match 'v[0-9]*.[0-9]*.[0-9]*'",
-      { encoding: "utf-8" },
-    );
+    const { stdout } = await runGit(process.cwd(), [
+      "describe",
+      "--tags",
+      "--always",
+      "--match",
+      "v[0-9]*.[0-9]*.[0-9]*",
+    ]);
     return normalizeGitDescribeVersion(stdout);
   } catch {
     return null;
@@ -182,20 +186,22 @@ export function porcelainPaths(output: string): string[] {
 
 async function getSourceRevision(): Promise<SourceRevision | undefined> {
   try {
-    const { stdout: top } = await execAsync("git rev-parse --show-toplevel", {
-      encoding: "utf-8",
-    });
+    const { stdout: top } = await runGit(process.cwd(), [
+      "rev-parse",
+      "--show-toplevel",
+    ]);
     const root = top.trim();
     const [{ stdout: head }, { stdout: status }] = await Promise.all([
-      execAsync("git log -1 --format=%H%x09%cI", {
-        cwd: root,
-        encoding: "utf-8",
-      }),
+      runGit(root, ["log", "-1", "--format=%H%x09%cI"]),
       // Untracked files individually, so a new file's own time counts.
-      execAsync("git status --porcelain -z --untracked-files=all -- packages", {
-        cwd: root,
-        encoding: "utf-8",
-      }),
+      runGit(root, [
+        "status",
+        "--porcelain",
+        "-z",
+        "--untracked-files=all",
+        "--",
+        "packages",
+      ]),
     ]);
     const [commit, committedAt] = head.trim().split("\t");
     if (!commit || !committedAt) return undefined;

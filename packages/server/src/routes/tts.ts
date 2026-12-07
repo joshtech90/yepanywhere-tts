@@ -1,5 +1,6 @@
 import { Hono } from "hono";
 import { getLogger } from "../logging/logger.js";
+import { principalFor } from "../auth/limitedLaunchPolicy.js";
 import type { TtsService } from "../services/TtsService.js";
 
 const logger = getLogger();
@@ -18,7 +19,12 @@ export function createTtsRoutes(deps: TtsDeps): Hono {
   const { ttsService } = deps;
 
   routes.get("/status", (c) => {
-    return c.json(ttsService.getStatus());
+    const status = ttsService.getStatus();
+    return c.json(
+      principalFor(c).kind === "limited"
+        ? { enabled: status.enabled, backend: status.backend }
+        : status,
+    );
   });
 
   // Plan endpoint: returns the ordered chunk texts for a message. The client
@@ -79,7 +85,15 @@ export function createTtsRoutes(deps: TtsDeps): Hono {
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
       logger.error({ component: "tts", err: message }, "TTS synthesis failed");
-      return c.json({ error: message }, 500);
+      return c.json(
+        {
+          error:
+            principalFor(c).kind === "limited"
+              ? "TTS synthesis failed"
+              : message,
+        },
+        500,
+      );
     }
   });
 

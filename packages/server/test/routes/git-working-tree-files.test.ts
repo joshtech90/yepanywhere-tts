@@ -8,7 +8,7 @@ import {
   type GitWorkingTreeFileListResult,
   toUrlProjectId,
 } from "@yep-anywhere/shared";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ProjectScanner } from "../../src/projects/scanner.js";
 import { createGitWorkingTreeFilesRoutes } from "../../src/routes/git-working-tree-files.js";
 import type { Project } from "../../src/supervisor/types.js";
@@ -64,9 +64,31 @@ describe("git-working-tree-files routes", () => {
   });
 
   afterEach(async () => {
+    vi.unstubAllEnvs();
     await Promise.all([
       rm(dir, { recursive: true, force: true }),
       rm(dataDir, { recursive: true, force: true }),
+    ]);
+  });
+
+  it("lists writable project files using .gitignore and leaves project Git metadata alone", async () => {
+    vi.stubEnv("YEP_DATA_DIR", dataDir);
+    await writeFile(
+      join(dataDir, "limited-user-views.json"),
+      JSON.stringify({ kati: { schreiben: [dir] } }),
+    );
+    await writeFile(join(dir, ".git", "config"), "[invalid config\n");
+    await writeFile(join(dir, "ignored.txt"), "ignored\n");
+    const { projectId, routes } = createRoutesForProject(dir, dataDir);
+    const response = await routes.request(
+      `/${projectId}/git/working-tree-files`,
+    );
+    expect(response.status).toBe(200);
+    const body = (await response.json()) as GitWorkingTreeFileListResult;
+    expect(body.files.map(({ path, kind }) => [path, kind])).toEqual([
+      [".gitignore", "untracked"],
+      ["clean.ts", "untracked"],
+      ["deleted.ts", "untracked"],
     ]);
   });
 

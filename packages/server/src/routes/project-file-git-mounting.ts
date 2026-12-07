@@ -114,6 +114,7 @@ export function mountProjectFileAndGitRoutes(
     createGitWorkingTreeFilesRoutes({
       scanner,
       dataDir: effectiveDataDir,
+      fileCompletion: projectFileCompletion,
       dirtyFileEditorService,
       allowedPaths: getAllowedFilePaths,
       includeProjects: shouldIncludeProjects,

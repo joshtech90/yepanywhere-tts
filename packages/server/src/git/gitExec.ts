@@ -1,5 +1,8 @@
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
+import { hostGitDirectory } from "./limitedUserGitPolicy.js";
+
+export { hostGitDirectory };
 
 const execFileAsync = promisify(execFile);
 
@@ -29,7 +32,12 @@ export function buildGitProcessArgs(args: readonly string[]): string[] {
 
 /** Build Git arguments scoped to one working tree without optional locks. */
 export function buildGitArgs(cwd: string, args: readonly string[]): string[] {
-  return buildGitProcessArgs(["-C", cwd, ...args]);
+  const directory = hostGitDirectory(cwd);
+  if (directory === null) {
+    const stderr = "fatal: not a git repository";
+    throw Object.assign(new Error(stderr), { code: 128, stderr });
+  }
+  return buildGitProcessArgs(["-C", directory, ...args]);
 }
 
 /**
