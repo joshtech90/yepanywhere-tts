@@ -194,52 +194,58 @@ function runInNamespace(broker, namespacePid, command, stdout = "ignore") {
  */
 async function startHostPortRelay(configuration, namespacePid, sockets) {
   const broker = configuration.portBroker;
-  const loopback = runInNamespace(broker, namespacePid, [
-    configuration.ipPath,
-    "link",
-    "set",
-    "lo",
-    "up",
-  ]);
-  loopback.stdin.end();
-  const { code } = await childExit(loopback, "loopback setup failed");
-  if (code !== 0) throw new Error(`loopback setup exited with ${code}`);
-  const relay = runInNamespace(
-    broker,
-    namespacePid,
-    [
-      broker.nodePath,
-      HOST_PORT_RELAY,
-      ...sockets.map(({ port, path }) => `${port}=${path}`),
-    ],
-    "pipe",
-  );
+  const helpers = [];
+  let timer;
+  // One deadline covers both steps; a helper that hangs is killed with it.
+  const deadline = new Promise((_, reject) => {
+    timer = setTimeout(
+      () => reject(new Error("host port relay did not become ready")),
+      HOST_PORT_READY_TIMEOUT_MS,
+    );
+  });
   try {
-    await new Promise((resolve, reject) => {
-      let timer;
-      const done = (error) => {
-        clearTimeout(timer);
-        relay.stdout.off("data", onData);
-        if (error) reject(error);
-        else resolve();
-      };
-      const onData = (chunk) => {
-        if (chunk.toString("utf8").includes("ready")) done();
-      };
-      timer = setTimeout(
-        () => done(new Error("host port relay did not become ready")),
-        HOST_PORT_READY_TIMEOUT_MS,
-      );
-      relay.stdout.on("data", onData);
-      relay.once("error", done);
-      relay.once("exit", () => done(new Error("host port relay exited")));
+    const loopback = runInNamespace(broker, namespacePid, [
+      configuration.ipPath,
+      "link",
+      "set",
+      "lo",
+      "up",
+    ]);
+    helpers.push(loopback);
+    loopback.stdin.end();
+    const { code } = await Promise.race([
+      childExit(loopback, "loopback setup failed"),
+      deadline,
+    ]);
+    if (code !== 0) throw new Error(`loopback setup exited with ${code}`);
+    const relay = runInNamespace(
+      broker,
+      namespacePid,
+      [
+        broker.nodePath,
+        HOST_PORT_RELAY,
+        ...sockets.map(({ port, path }) => `${port}=${path}`),
+      ],
+      "pipe",
+    );
+    helpers.push(relay);
+    const ready = new Promise((resolve, reject) => {
+      relay.stdout.on("data", (chunk) => {
+        if (chunk.toString("utf8").includes("ready")) resolve();
+      });
+      relay.once("error", reject);
+      relay.once("exit", () => reject(new Error("host port relay exited")));
     });
+    await Promise.race([ready, deadline]);
+    relay.stdout.resume();
+    return relay;
   } catch (error) {
-    relay.kill("SIGTERM");
+    for (const helper of helpers) helper.kill("SIGTERM");
     throw error;
+  } finally {
+    clearTimeout(timer);
+    deadline.catch(() => {});
   }
-  relay.stdout.resume();
-  return relay;
 }
 
 /**
