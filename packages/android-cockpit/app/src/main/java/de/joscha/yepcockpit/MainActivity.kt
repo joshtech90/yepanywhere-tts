@@ -17,6 +17,7 @@ import android.os.Bundle
 import android.provider.MediaStore
 import android.util.Base64
 import android.util.Log
+import android.view.HapticFeedbackConstants
 import android.view.View
 import android.view.WindowInsets
 import android.view.WindowInsetsController
@@ -275,9 +276,16 @@ class MainActivity : Activity() {
             WebViewCompat.addWebMessageListener(
                 this, "YepApp",
                 RechnerListe.alle.map { it.basis.toString() }.toSet(),
-            ) { _, nachricht, herkunft, istHauptrahmen, _ ->
-                if (istHauptrahmen && RechnerListe.zu(herkunft) != null) {
-                    nachricht.data?.let(::speichernAusSeite)
+            ) { ansicht, nachricht, herkunft, istHauptrahmen, _ ->
+                val von = RechnerListe.zu(herkunft)
+                when {
+                    !istHauptrahmen || von == null -> Unit
+                    // Antwort fertig (useCockpitAutoReadAloud.ts): leichtes
+                    // Antippen, nur fuer den Rechner, den Joscha gerade sieht.
+                    nachricht.data == HAPTIK -> if (vordergrund && von == aktiv) {
+                        ansicht.performHapticFeedback(HapticFeedbackConstants.CONFIRM)
+                    }
+                    else -> nachricht.data?.let(::speichernAusSeite)
                 }
             }
         }
@@ -511,6 +519,7 @@ class MainActivity : Activity() {
         private const val ANFRAGE_MELDUNGEN = 3
         const val EXTRA_ZIEL = "de.joscha.yepcockpit.ZIEL"
         const val ZIEL_NEU = "neu"
+        private const val HAPTIK = "haptik"
         /** Haelt Blobs bis eine Minute nach dem Freigeben, damit ein Download sie noch lesen kann. */
         private val BLOB_MERKER = """
             (() => {

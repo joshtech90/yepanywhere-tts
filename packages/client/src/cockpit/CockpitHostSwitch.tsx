@@ -12,6 +12,33 @@ import {
 // never reached the server (offline, proxy error) is retried on reconnect.
 let peerRequest: Promise<CockpitPeerConfig | null> | null = null;
 
+/**
+ * The last answer is kept on the device: when this machine is down, the
+ * cached page and the service worker's offline page still offer the other
+ * one instead of leaving only a retry.
+ */
+const PEER_STORAGE_KEY = "yep-cockpit-peer";
+
+function rememberPeer(raw: unknown): void {
+  try {
+    if (raw === null) localStorage.removeItem(PEER_STORAGE_KEY);
+    else localStorage.setItem(PEER_STORAGE_KEY, JSON.stringify(raw));
+  } catch {
+    // Private mode or full storage: the switch only lacks the offline copy.
+  }
+}
+
+function rememberedPeer(): CockpitPeerConfig | null {
+  try {
+    const raw = localStorage.getItem(PEER_STORAGE_KEY);
+    return raw
+      ? parseCockpitPeerConfig(JSON.parse(raw), window.location.origin)
+      : null;
+  } catch {
+    return null;
+  }
+}
+
 function loadCockpitPeer(): Promise<CockpitPeerConfig | null> {
   if (!peerRequest) {
     peerRequest =
@@ -21,13 +48,27 @@ function loadCockpitPeer(): Promise<CockpitPeerConfig | null> {
               if (response.status >= 500) {
                 throw new Error("Peer discovery unavailable");
               }
-              // A missing file answers with 404 or the app page (no JSON).
-              return response.ok ? response.json().catch(() => null) : null;
+              // A missing file answers with 404 or the app page (no JSON). A
+              // body cut off by the network rejects and keeps the stored copy.
+              return response.ok ? response.text() : null;
             })
-            .then((raw) => parseCockpitPeerConfig(raw, window.location.origin))
+            .then((text) => {
+              let raw: unknown = null;
+              try {
+                raw = text === null ? null : JSON.parse(text);
+              } catch {
+                // The app page instead of the file: no peer.
+              }
+              const config = parseCockpitPeerConfig(
+                raw,
+                window.location.origin,
+              );
+              rememberPeer(config.peer ? raw : null);
+              return config;
+            })
             .catch(() => {
               peerRequest = null;
-              return null;
+              return rememberedPeer();
             })
         : Promise.resolve(null);
   }
@@ -40,7 +81,8 @@ export function forgetCockpitPeer(): void {
 }
 
 export function useCockpitPeerConfig(): CockpitPeerConfig | null {
-  const [config, setConfig] = useState<CockpitPeerConfig | null>(null);
+  // The stored copy shows at once; a request to a sleeping machine may hang.
+  const [config, setConfig] = useState(rememberedPeer);
   useEffect(() => {
     let active = true;
     const load = () => {

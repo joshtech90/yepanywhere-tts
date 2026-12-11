@@ -149,6 +149,32 @@ describe("useCockpitAutoReadAloud", () => {
     expect(mocks.playReadAloud).not.toHaveBeenCalled();
   });
 
+  it("taps the Android app once per finished answer, switch on or off", () => {
+    const postMessage = vi.fn();
+    vi.stubGlobal("YepApp", { postMessage });
+    try {
+      const { update } = setup();
+      settle();
+      expect(postMessage).not.toHaveBeenCalled();
+
+      update({ working: true });
+      update({
+        working: false,
+        entries: [user("u1"), answer("a1", "Alt"), answer("a2", "Neu")],
+      });
+      settle();
+      expect(postMessage).toHaveBeenCalledExactlyOnceWith("haptik");
+
+      update({ working: true, entries: [user("u3")] });
+      update({ working: false, aborted: true });
+      settle();
+      expect(postMessage).toHaveBeenCalledTimes(1);
+      expect(mocks.playReadAloud).not.toHaveBeenCalled();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it("reads the final answer once a turn of the open session ends", () => {
     const { result, update } = setup();
     act(() => result.current.toggle());

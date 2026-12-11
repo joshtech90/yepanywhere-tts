@@ -849,6 +849,15 @@ Cockpit im selben Fenster. Joschas Release-Skript
 (`AI Worker/scripts/yep_nachbau.py`, `gegenstelle_setzen`) schreibt Datei
 und Symbol je Rechner aus `hosts/rollen.json`.
 
+**Rechner aus (11.12.2026).** Ist der eigene Rechner weg, laedt der Service
+Worker die gecachte Seite oder seine 503-Seite „Connection timed out / Retry“;
+die Fehlerseite der Android-App greift dann nie. Damit man trotzdem
+weiterkommt, merkt sich das Cockpit die letzte gueltige Gegenstelle auf dem
+Geraet (`localStorage` `yep-cockpit-peer`) und nutzt sie, wenn
+`cockpit-peer.json` nicht erreichbar ist. Die 503-Seite liest sie per
+Inline-Skript und bietet „Zu <Rechner> wechseln“ (nur http(s)-Adressen), und
+der Offline- bzw. Fehlerzustand der Startseite zeigt den Wechselknopf.
+
 ### Offene Sitzung, Handy-Liste und Neue Sitzung (30.09.2026)
 
 **Offene Sitzung markiert.** In der Seitenleiste und in der Handy-Seitenleiste
@@ -1114,6 +1123,13 @@ wieder (24.10.2026). Hat eine App die Adresse fest uebernommen (App Link),
 oeffnet diese; Mail- und Telefonlinks gehen an ihre App, andere Schemata
 nirgendwohin.
 Mikrofon (Diktierknopf) gibt die App nur den eigenen Rechnern frei.
+
+**Antwort fertig.** Endet ein Durchgang der offenen Sitzung mit einer fertigen
+Antwort (dieselbe Erkennung wie das Auto-Vorlesen, unabhaengig von dessen
+Schalter), schickt die Seite `"haptik"` an den Kanal `YepApp`. Die App tippt
+dann einmal leicht an (`HapticFeedbackConstants.CONFIRM`), aber nur, wenn sie
+vorne ist und die Nachricht vom gerade sichtbaren Rechner kommt (Joscha
+11.12.2026, wie die ChatGPT-App).
 
 **Push.** Die App ist fuer jeden Yep-Server ein gewoehnliches Web-Push-Abo
 (`POST /api/push/subscribe`, `browserProfileId` `android-app-<installation>`).

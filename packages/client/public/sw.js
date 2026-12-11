@@ -645,6 +645,14 @@ function createNavigationFallbackResponse(url, scopeUrl) {
     "<h1>Connection timed out</h1>" +
     "<p>Could not reach Yep Anywhere right now. Check your connection and try again.</p>" +
     `<a href="${retryHref}">Retry</a>` +
+    // The Cockpit remembers its other machine (CockpitHostSwitch.tsx); with
+    // this one down, that is the way on instead of retrying.
+    "<script>(function(){try{" +
+    "var p=JSON.parse(localStorage.getItem('yep-cockpit-peer')),u=new URL(p.url);" +
+    "if(!/^https?:$/.test(u.protocol)||typeof p.label!=='string'||!p.label)return;" +
+    "var a=document.createElement('a');a.href=u.href;a.style.marginLeft='8px';" +
+    "a.textContent=/^de/i.test(navigator.language)?'Zu '+p.label+' wechseln':'Switch to '+p.label;" +
+    "document.querySelector('main').appendChild(a)}catch(e){}})()</script>" +
     "</main></body></html>";
   return new Response(html, {
     status: 503,

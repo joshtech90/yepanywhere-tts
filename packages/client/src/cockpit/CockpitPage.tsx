@@ -361,6 +361,11 @@ export function CockpitShell({
           </div>
         </>
       )}
+      {/* With this machine down, the other one is the way on. A cached page
+          may report its transport ready, so a failed catalog counts too. */}
+      {peer && (shellState.kind !== "empty" || catalogData.error) && (
+        <CockpitHostSwitch peer={peer} variant="full" />
+      )}
       <Link className={styles.secondaryAction} to={navigation.classicSessions}>
         <PcIcon name="forum" />
         <span>{t("cockpitOpenClassic")}</span>

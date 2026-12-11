@@ -18,7 +18,19 @@ import type { CockpitTranscriptEntry } from "./core/sessionDetail";
  * switch: once a turn of the open session ends, its final answer is read
  * aloud through the shared read-aloud controller. The switch is remembered
  * per session on this device and does nothing for sessions that are not open.
+ * Every final answer of the open session also asks the Android app for a
+ * light tap, switch or not, like the ChatGPT app does.
  */
+
+interface CockpitAppBridge {
+  postMessage(message: string): void;
+}
+
+/** Only the Android app (MainActivity's "YepApp" channel) can vibrate. */
+function tapAnswerDone(): void {
+  const app = (window as { YepApp?: CockpitAppBridge }).YepApp;
+  if (document.visibilityState === "visible") app?.postMessage("haptik");
+}
 
 const STORAGE_KEY = "yep-cockpit-auto-read-sessions";
 /** Oldest switched-on sessions drop out beyond this many. */
@@ -258,7 +270,6 @@ export function useCockpitAutoReadAloud({
     const endedAt = watch.endedAt;
     if (endedAt === null) return;
     if (
-      !enabled ||
       !loaded ||
       aborted ||
       skippedRef.current ||
@@ -287,7 +298,9 @@ export function useCockpitAutoReadAloud({
       if (current.endedAt !== endedAt || skippedRef.current) return;
       current.endedAt = null;
       current.baseline = answerKey;
+      tapAnswerDone();
       if (
+        !enabled ||
         getReadAloudToken() === answerEntryKey ||
         current.manualEntryKey === answerEntryKey
       ) {

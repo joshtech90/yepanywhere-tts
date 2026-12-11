@@ -384,7 +384,7 @@ describe("service worker frontend reload and navigation resilience", () => {
     expect(expiredResult.response?.status).toBe(503);
     const fallbackHtml = (await expiredResult.response?.text()) ?? "";
     expect(fallbackHtml).toContain("Connection timed out");
-    expect(fallbackHtml).not.toContain("<script>");
+    expect(fallbackHtml).not.toContain("<script>alert");
     const hrefMatch = /href="([^"]+)"/.exec(fallbackHtml);
     expect(hrefMatch?.[1]).toBeTruthy();
     const resolvedRetry = new URL(
@@ -392,6 +392,36 @@ describe("service worker frontend reload and navigation resilience", () => {
       "https://example.test/",
     );
     expect(resolvedRetry.origin).toBe("https://example.test");
+
+    // The page also offers the Cockpit's remembered other machine, never a
+    // script address planted in its place.
+    const pageScript =
+      /<script>([\s\S]*?)<\/script>/.exec(fallbackHtml)?.[1] ?? "";
+    const offered = (stored: unknown) => {
+      const links: { href?: string; textContent?: string }[] = [];
+      vm.runInNewContext(pageScript, {
+        URL,
+        localStorage: { getItem: () => JSON.stringify(stored) },
+        navigator: { language: "de-DE" },
+        document: {
+          createElement: () => ({ style: {} }),
+          querySelector: () => ({
+            appendChild: (link: (typeof links)[number]) => links.push(link),
+          }),
+        },
+      });
+      return links;
+    };
+    expect(
+      offered({ label: "aihub", url: "https://aihub.example.ts.net/cockpit" }),
+    ).toEqual([
+      expect.objectContaining({
+        href: "https://aihub.example.ts.net/cockpit",
+        textContent: "Zu aihub wechseln",
+      }),
+    ]);
+    expect(offered({ label: "x", url: "javascript:alert(1)" })).toEqual([]);
+    expect(offered(null)).toEqual([]);
   });
 
   it("prevents a late-finishing older response from overwriting a newer cached shell", async () => {
