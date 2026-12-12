@@ -1104,6 +1104,35 @@ Slash-Befehle bleiben unveraendert. Der Client blendet die Notiz wie die
 Zeitmarken aus (`stripQueuedTurnMarkers`). Ein Personensymbol vor dem
 Sitzungstitel zeigt, dass der Schalter an ist.
 
+### Codex-Konto beim Start (12.12.2026)
+
+Joscha will groessere Codex-Sitzungen gezielt auf einem bestimmten Konto
+(Joti) starten, ohne das direkt angemeldete Codex zu nutzen: direkte
+Anmeldungen erneuern den Refresh-Token und werfen dasselbe Konto aus dem
+CodexLB-Pool. Jedes Konto ist deshalb ein eigener
+`[model_providers.<id>]`-Eintrag in Codex' `config.toml` (Joti: CodexLB mit
+dem nur an Joti gebundenen Schluessel `codex_joti`), und das Cockpit waehlt nur
+den Eintrag.
+
+- `GET /api/providers` liefert fuer Codex `launchAccounts` (id, `name` als
+  Beschriftung, Standard zuerst), sobald `config.toml` mindestens zwei
+  Eintraege enthaelt und der oberste `model_provider` einer davon ist; sonst
+  fehlt das Feld und das Formular sieht aus wie bisher.
+- Neue Sitzung zeigt dann bei Codex die Zeile „Konto“. Vorgewaehlt ist immer
+  der Standard; die Wahl wird nicht als Voreinstellung gemerkt. Nur ein
+  anderes Konto geht als `modelProvider` an `session-creations` bzw. an das
+  Projekt-Warteschlangenziel („wenn ruhig“) und von dort als `thread/start`
+  `modelProvider` an Codex.
+- Codex speichert das Konto im Thread. Fortsetzen und Neustart bleiben ohne
+  weiteres Zutun darauf; einen Wechsel beim Fortsetzen lehnt Codex ab.
+  Abzweigen (`thread/fork`) startete Codex auf dem Standard, daher uebernimmt
+  YA beim Abzweigen das Konto der Quelle aus deren Rollout-Kopf, solange es
+  noch konfiguriert ist (nicht in Sandbox-Sitzungen).
+- Die Sitzungsinfo zeigt „Konto“ mit der Beschriftung, wenn das Rollout ein
+  konfiguriertes Konto nennt (`codexAccount` in den Sitzungsmetadaten).
+- Eingeschraenkte Nutzer koennen kein Konto waehlen (403 wie bei
+  Router-Auswahl).
+
 ### Android-App „Yep Cockpit“ (22.10.2026)
 
 `packages/android-cockpit` ist wie die Mac-App eine schlanke native Huelle:

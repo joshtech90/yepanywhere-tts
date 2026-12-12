@@ -900,10 +900,7 @@ export class CodexProvider implements AgentProvider {
       );
       const modelProvider = options.sessionSandbox
         ? undefined
-        : await codexForkModelProvider(
-            forkEnv,
-            options.nativeSource?.filePath,
-          );
+        : await codexForkModelProvider(forkEnv, options.nativeSource?.filePath);
       const fork = await appServer.request<ThreadForkResponse>(
         "thread/fork",
         createThreadForkParams(

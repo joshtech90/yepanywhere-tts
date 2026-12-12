@@ -106,6 +106,37 @@ describe("Cockpit new-session selection", () => {
     });
   });
 
+  it("sends a chosen Codex account, now and queued, but never the default", () => {
+    const withAccounts = provider({
+      ...codex,
+      launchAccounts: [
+        { id: "codexlb", label: "CodexLB", isDefault: true },
+        { id: "codexjoti", label: "Joti", isDefault: false },
+      ],
+    });
+    const selection = {
+      provider: "codex" as const,
+      model: "gpt-a",
+      thinkingMode: "off" as const,
+      effortLevel: "high" as const,
+      permissionMode: "default" as const,
+    };
+    const joti = launchOptions(
+      launchChoices({ ...selection, modelProvider: "codexjoti" }, withAccounts),
+    );
+    expect(joti.modelProvider).toBe("codexjoti");
+    expect(cockpitQueuedSessionRequest("Probe", joti).target).toMatchObject({
+      modelProvider: "codexjoti",
+    });
+    for (const modelProvider of ["codexlb", "gone", undefined]) {
+      expect(
+        launchOptions(
+          launchChoices({ ...selection, modelProvider }, withAccounts),
+        ),
+      ).not.toHaveProperty("modelProvider");
+    }
+  });
+
   it("remembers the launch per provider for the next form", () => {
     const remembered = rememberLaunch(
       { provider: "claude", providers: { claude: { model: "sonnet" } } },
