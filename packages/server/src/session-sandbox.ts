@@ -48,7 +48,7 @@ import {
   buildLimitedUserViewArgs,
   loadLimitedUserView,
 } from "./limited-user-view.js";
-import { projectStorageKey } from "./projects/projectStoragePolicy.js";
+import { ProjectStoragePolicy } from "./projects/projectStoragePolicy.js";
 import {
   bootstrapProviderState,
   hostClaudeConfigDir,
@@ -1300,14 +1300,13 @@ export async function prepareSessionSandbox(
   if (view) {
     // Chat attachments live in YA's app data under the emptied home; the
     // agent must read what the user uploads, also later in a running chat.
-    const attachments = join(
+    const storage = new ProjectStoragePolicy({
       dataDir,
-      "projects",
-      projectStorageKey(projectPath),
-      "attachments",
+      getMode: () => "app-data",
+    });
+    view.lesen.push(
+      await storage.ensureWriteDirectory(projectPath, "attachments"),
     );
-    await mkdir(attachments, { recursive: true });
-    view.lesen.push(attachments);
   }
   const stateDir = resolve(root, stateKey);
   if (!isWithin(root, stateDir)) {
