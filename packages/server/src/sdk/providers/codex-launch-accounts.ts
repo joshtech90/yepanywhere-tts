@@ -28,9 +28,10 @@ export function parseCodexModelProviders(
   for (const line of text.split("\n")) {
     if (/^\s*\[/.test(line)) {
       topLevel = false;
-      const id = /^\s*\[model_providers\.([A-Za-z0-9_-]{1,64})\]\s*(?:#.*)?$/.exec(
-        line,
-      )?.[1];
+      const id =
+        /^\s*\[model_providers\.([A-Za-z0-9_-]{1,64})\]\s*(?:#.*)?$/.exec(
+          line,
+        )?.[1];
       current = id ? { id, label: id, isDefault: false } : undefined;
       if (current) providers.push(current);
       continue;

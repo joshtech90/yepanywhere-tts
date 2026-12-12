@@ -10,6 +10,7 @@ import { Hono } from "hono";
 import { detectDesktopProviderApplication } from "../desktop/providerDetection.js";
 import { SourceVersionedSingleFlight } from "../lib/sourceVersionedSingleFlight.js";
 import { getAllProviders } from "../sdk/providers/index.js";
+import { principalFor } from "../auth/limitedLaunchPolicy.js";
 import type {
   AgentProvider,
   ProviderLoginLaunch,
@@ -340,6 +341,13 @@ export function createProvidersRoutes(deps: ProviderRouteDeps = {}): Hono {
     }
   };
 
+  // Choosing an account is the owner's; limitedLaunchPolicy refuses it.
+  const visibleTo = (c: Context, info: ProviderInfo): ProviderInfo => {
+    if (!info.launchAccounts || principalFor(c).kind !== "limited") return info;
+    const { launchAccounts: _ownerOnly, ...visible } = info;
+    return visible;
+  };
+
   // GET /api/providers - Get all available providers with auth status and models
   routes.get("/", async (c) => {
     const forceRefresh = isRefreshRequest(c);
@@ -349,7 +357,9 @@ export function createProvidersRoutes(deps: ProviderRouteDeps = {}): Hono {
       ),
     );
 
-    return c.json({ providers: providerInfos });
+    return c.json({
+      providers: providerInfos.map((info) => visibleTo(c, info)),
+    });
   });
 
   // Enumeration must not wait for any provider's runtime or account probes.
@@ -385,7 +395,7 @@ export function createProvidersRoutes(deps: ProviderRouteDeps = {}): Hono {
     }
 
     const providerInfo = await getProviderInfo(provider, forceRefresh);
-    return c.json({ provider: providerInfo });
+    return c.json({ provider: visibleTo(c, providerInfo) });
   });
 
   const resolveLoginLaunch = async (

@@ -1127,11 +1127,14 @@ den Eintrag.
   weiteres Zutun darauf; einen Wechsel beim Fortsetzen lehnt Codex ab.
   Abzweigen (`thread/fork`) startete Codex auf dem Standard, daher uebernimmt
   YA beim Abzweigen das Konto der Quelle aus deren Rollout-Kopf, solange es
-  noch konfiguriert ist (nicht in Sandbox-Sitzungen).
-- Die Sitzungsinfo zeigt „Konto“ mit der Beschriftung, wenn das Rollout ein
-  konfiguriertes Konto nennt (`codexAccount` in den Sitzungsmetadaten).
-- Eingeschraenkte Nutzer koennen kein Konto waehlen (403 wie bei
-  Router-Auswahl).
+  noch als `[model_providers.<id>]` konfiguriert ist (nicht in
+  Sandbox-Sitzungen). Der Uebergabe-Neustart der alten Oberflaeche startet
+  eine neue Sitzung und nimmt den Standard; das Cockpit bietet ihn nicht an.
+- Die Sitzungsinfo fragt beim Oeffnen die Sitzungsmetadaten ab und zeigt
+  „Konto“ mit der Beschriftung, wenn das Rollout ein Konto der Auswahl nennt
+  (`codexAccount`). Ohne Auswahl liest der Server das Rollout dafuer nicht.
+- Eingeschraenkte Nutzer sehen keine `launchAccounts` und koennen kein Konto
+  waehlen (403 wie bei Router-Auswahl).
 
 ### Android-App „Yep Cockpit“ (22.10.2026)
 

@@ -72,6 +72,7 @@ export function CockpitSessionInfo({
   const [open, setOpen] = useState(false);
   const [launchSettings, setLaunchSettings] =
     useState<SessionMetadata["effectiveLaunchSettings"]>();
+  const [codexAccount, setCodexAccount] = useState<string>();
   const [draft, setDraft] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState(false);
@@ -108,13 +109,15 @@ export function CockpitSessionInfo({
         : t("cockpitSessionContextUnavailable");
 
   useEffect(() => {
-    if (!open || !processId) return;
+    if (!open) return;
     let active = true;
     const api = createSessionApi((path, init) => transport.fetch(path, init));
     void api.getSessionMetadata(projectId, sessionId).then(
       ({ session, ownership }) => {
+        if (!active) return;
+        if (session.codexAccount) setCodexAccount(session.codexAccount);
         if (
-          active &&
+          processId &&
           ownership.owner === "self" &&
           ownership.processId === processId
         ) {
@@ -126,6 +129,7 @@ export function CockpitSessionInfo({
     return () => {
       active = false;
       setLaunchSettings(undefined);
+      setCodexAccount(undefined);
     };
   }, [open, processId, projectId, sessionId, transport]);
 
@@ -278,10 +282,10 @@ export function CockpitSessionInfo({
           </dd>
           <dt>{t("cockpitRunThinkingLabel")}</dt>
           <dd>{effortLabel ?? "—"}</dd>
-          {session?.codexAccount && (
+          {codexAccount && (
             <>
               <dt>{t("cockpitAccountLabel")}</dt>
-              <dd>{session.codexAccount}</dd>
+              <dd>{codexAccount}</dd>
             </>
           )}
           <dt>{t("newSessionProjectPathLabel")}</dt>
