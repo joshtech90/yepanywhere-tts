@@ -16,6 +16,8 @@ interface LocalResourcePolicyDeps {
   platform?: NodeJS.Platform;
   /** Whether scanned project paths are part of the allow-set (default: true). */
   includeProjects?: () => boolean;
+  /** Paths refused even inside an allowed one, with everything below them. */
+  deniedPaths?: () => string[];
 }
 
 interface LocalResourceFile {
@@ -175,6 +177,17 @@ export function createLocalResourcePathPolicy(deps: LocalResourcePolicyDeps) {
     );
   }
 
+  async function getDeniedPaths(): Promise<string[]> {
+    return Promise.all((deps.deniedPaths?.() ?? []).map(realpathOrOriginal));
+  }
+
+  function isDenied(resolvedPath: string, denied: readonly string[]): boolean {
+    return denied.some(
+      (prefix) =>
+        resolvedPath === prefix || isPathInsideDirectory(resolvedPath, prefix),
+    );
+  }
+
   async function getAllowedPaths(): Promise<string[]> {
     return Array.from(
       new Set([
@@ -206,9 +219,10 @@ export function createLocalResourcePathPolicy(deps: LocalResourcePolicyDeps) {
       return { error: "File not found", ok: false, status: 404 };
     }
 
-    const isAllowed = allowedPaths.some((prefix) =>
-      isPathInsideDirectory(resolvedPath, prefix),
-    );
+    const isAllowed =
+      allowedPaths.some((prefix) =>
+        isPathInsideDirectory(resolvedPath, prefix),
+      ) && !isDenied(resolvedPath, await getDeniedPaths());
     if (!isAllowed) {
       return {
         error: "Path not in allowed directories",
@@ -272,11 +286,17 @@ export function createLocalResourcePathPolicy(deps: LocalResourcePolicyDeps) {
     };
   }
 
+  /** A directory is served whole, so it must not contain a denied path. */
   async function isAllowedDirectory(directory: string): Promise<boolean> {
     const allowedPaths = await getAllowedPaths();
-    return allowedPaths.some(
-      (prefix) =>
-        directory === prefix || isPathInsideDirectory(directory, prefix),
+    const denied = await getDeniedPaths();
+    return (
+      allowedPaths.some(
+        (prefix) =>
+          directory === prefix || isPathInsideDirectory(directory, prefix),
+      ) &&
+      !isDenied(directory, denied) &&
+      !denied.some((path) => isPathInsideDirectory(path, directory))
     );
   }
 

@@ -1,10 +1,12 @@
 import { existsSync } from "node:fs";
-import { isAbsolute, join, relative } from "node:path";
+import { dirname, isAbsolute, join, relative } from "node:path";
 import type { UrlProjectId } from "@yep-anywhere/shared";
 import type { Context } from "hono";
 import { type Principal, PRINCIPAL_VARIABLE } from "../auth/principal.js";
+import { loadLimitedUserView } from "../limited-user-view.js";
 import type { SessionMetadataService } from "../metadata/index.js";
 import { decodeProjectId } from "../projects/paths.js";
+import { projectStorageKey } from "../projects/projectStoragePolicy.js";
 import { sandboxPrivateTempDirs } from "../session-sandbox.js";
 import { expandHomePath } from "../utils/expandHomePath.js";
 
@@ -16,6 +18,7 @@ export interface SessionPathScope {
   hostPath: string;
   allowedPaths: () => string[];
   includeProjects: () => boolean;
+  deniedPaths?: () => string[];
 }
 
 export type SessionPathScopeResolver = (
@@ -42,7 +45,9 @@ function reroot(path: string, root: string, hostRoot: string): string | null {
  * A limited user may read through a session only its project and its
  * sandbox's private temp directories, never the host-wide file allow-set the
  * superuser's reads use; the session itself is already one they may read
- * (the limited-user middleware judged the session in the path).
+ * (the limited-user middleware judged the session in the path). A user with
+ * a filesystem view (limited-user-view.ts) also reads what that view lets
+ * the session's agent read, and nothing it hides.
  */
 export function createSessionPathScopeResolver(deps: {
   sessionMetadataService?: Pick<SessionMetadataService, "getMetadata">;
@@ -100,10 +105,31 @@ export function createSessionPathScopeResolver(deps: {
       return { status: 404, error: "Session not found" };
     }
     const confined = [projectPath, ...tempRoots];
+    const dataDir = dirname(deps.sandboxStateRoot);
+    let view: ReturnType<typeof loadLimitedUserView>;
+    try {
+      view = loadLimitedUserView(dataDir, principal.username, projectPath);
+    } catch {
+      view = undefined; // a broken view file widens nothing
+    }
+    if (view) {
+      confined.push(...view.lesen, ...view.schreiben);
+      // The sandbox's bind of the chat attachments (session-sandbox.ts).
+      confined.push(
+        join(
+          dataDir,
+          "projects",
+          projectStorageKey(projectPath),
+          "attachments",
+        ),
+      );
+    }
+    const denied = view?.verbergen ?? [];
     return {
       hostPath,
       allowedPaths: () => confined,
       includeProjects: () => false,
+      deniedPaths: () => denied,
     };
   };
 }

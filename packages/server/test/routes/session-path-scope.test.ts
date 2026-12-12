@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Hono } from "hono";
@@ -9,6 +9,9 @@ import {
 } from "../../src/auth/principal.js";
 import { createLocalFileRoutes } from "../../src/routes/local-file.js";
 import { createLocalImageRoutes } from "../../src/routes/local-image.js";
+import { LIMITED_USER_VIEWS_FILE } from "../../src/limited-user-view.js";
+import { projectStorageKey } from "../../src/projects/projectStoragePolicy.js";
+import { createLocalResourcePathPolicy } from "../../src/routes/local-resource-policy.js";
 import { createSessionPathScopeResolver } from "../../src/routes/session-path-scope.js";
 
 const limited: Principal = {
@@ -67,7 +70,7 @@ describe("session-scoped local files", () => {
       allowedPaths: () => [outside, projectPath],
       includeProjects: () => false,
     });
-    return { projectPath, outside, scope };
+    return { root, projectPath, outside, scope };
   }
 
   function app(
@@ -138,6 +141,51 @@ describe("session-scoped local files", () => {
       `/api/sessions/sandboxed/local-file?path=${join(outside, "secret.txt")}`,
     );
     expect(sandboxed.status).not.toBe(200);
+  });
+
+  it("lets a limited user read what their view shows the agent", async () => {
+    const { root, projectPath, outside, scope } = await fixture();
+    const shared = join(root, "Leben");
+    const hidden = join(shared, "menschen");
+    const attachments = join(
+      root,
+      "projects",
+      projectStorageKey(projectPath),
+      "attachments",
+      "chat",
+    );
+    await mkdir(hidden, { recursive: true });
+    await mkdir(attachments, { recursive: true });
+    await writeFile(join(shared, "brief.txt"), "brief\n");
+    await writeFile(join(hidden, "akte.txt"), "geheim\n");
+    await writeFile(join(attachments, "foto.png"), "png");
+    await writeFile(
+      join(root, LIMITED_USER_VIEWS_FILE),
+      JSON.stringify({ archer: { lesen: [shared], verbergen: [hidden] } }),
+    );
+    const asLimited = app(scope, limited);
+    const read = (path: string) =>
+      asLimited.request(`/api/sessions/plain/local-file?path=${path}`);
+    expect((await read(join(shared, "brief.txt"))).status).toBe(200);
+    expect((await read(join(hidden, "akte.txt"))).status).toBe(403);
+    expect((await read(join(outside, "secret.txt"))).status).toBe(403);
+    expect(
+      (
+        await asLimited.request(
+          `/api/sessions/plain/local-image?path=${join(attachments, "foto.png")}`,
+        )
+      ).status,
+    ).toBe(200);
+    // A preview serves a whole directory, so one holding a hidden path is out.
+    const policy = createLocalResourcePathPolicy({
+      allowedPaths: [shared],
+      deniedPaths: () => [hidden],
+    });
+    await mkdir(join(shared, "familie"));
+    const real = await realpath(shared); // callers pass resolved directories
+    expect(await policy.isAllowedDirectory(real)).toBe(false);
+    expect(await policy.isAllowedDirectory(join(real, "menschen"))).toBe(false);
+    expect(await policy.isAllowedDirectory(join(real, "familie"))).toBe(true);
   });
 
   it("leaves an unsandboxed session's paths as they are", async () => {

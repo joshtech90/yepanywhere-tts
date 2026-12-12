@@ -1,4 +1,4 @@
-import { isAbsolute } from "node:path";
+import { dirname, isAbsolute } from "node:path";
 import { Hono } from "hono";
 import type { ArtifactServer } from "../artifacts/ArtifactServer.js";
 import type { ProjectScanner } from "../projects/scanner.js";
@@ -56,11 +56,15 @@ export function createSessionLocalFileRoutes(deps: {
     const scoped = deps.scope(c, path);
     if ("status" in scoped)
       return c.json({ error: scoped.error }, scoped.status);
-    const allowed = await createLocalResourcePathPolicy({
+    const policy = createLocalResourcePathPolicy({
       ...scoped,
       scanner: deps.scanner,
-    }).resolveAllowedFilePath(scoped.hostPath);
+    });
+    const allowed = await policy.resolveAllowedFilePath(scoped.hostPath);
     if (!allowed.ok) return c.json({ error: allowed.error }, allowed.status);
+    // The grant serves the entry's whole directory.
+    if (!(await policy.isAllowedDirectory(dirname(allowed.file.resolvedPath))))
+      return c.json({ error: "Directory holds hidden files" }, 403);
     const grant = await deps.artifactServer.createGrant(
       allowed.file.resolvedPath,
       audience,
