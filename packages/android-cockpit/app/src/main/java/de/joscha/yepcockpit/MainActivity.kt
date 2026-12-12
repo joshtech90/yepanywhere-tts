@@ -241,7 +241,20 @@ class MainActivity : Activity() {
                 )
                 .build()
         }
-        runCatching { sm.dynamicShortcuts = liste }
+        // Ton und Vibration fuer "Fertig" stellt Android ein, jeder Ton des Handys.
+        val ton = ShortcutInfo.Builder(this, "ton")
+            .setShortLabel("Antwort-Ton")
+            .setLongLabel("Ton für fertige Antworten")
+            .setRank(liste.size)
+            .setIcon(Icon.createWithResource(this, android.R.drawable.ic_lock_silent_mode_off))
+            .setIntent(
+                Intent(android.provider.Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS)
+                    .putExtra(android.provider.Settings.EXTRA_APP_PACKAGE, packageName)
+                    .putExtra(android.provider.Settings.EXTRA_CHANNEL_ID, Meldungen.KANAL_FERTIG),
+            )
+            .build()
+        val alle = if (liste.size < sm.maxShortcutCountPerActivity) liste + ton else liste
+        runCatching { sm.dynamicShortcuts = alle }
     }
 
     // MARK: WebView

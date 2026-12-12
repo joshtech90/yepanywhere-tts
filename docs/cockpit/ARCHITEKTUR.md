@@ -1179,6 +1179,10 @@ verweist sie auf den Browser. Fremde Adressen oeffnen im Browser.
 **Schnellstart.** Langes Druecken auf das App-Symbol bietet „Neu · Mac“ und
 „Neu · aihub“. Von aussen (Meldung, Verknuepfung, Teilen) oeffnet die App nur
 Sitzungen mit gepruefter Kennung oder „Neue Sitzung“, nie freie Pfade.
+„Antwort-Ton“ daneben oeffnet die Android-Einstellungen des Kanals „Fertig“
+(Ton, Vibration). „Fertig“ kommt fuer jede Sitzung ausser der gerade
+sichtbaren, also auch bei offener App in einer anderen Sitzung (Joscha
+12.12.2026); die sichtbare tippt nur leicht an.
 
 ## Verworfene Alternativen
 
