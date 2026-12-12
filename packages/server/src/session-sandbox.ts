@@ -48,6 +48,7 @@ import {
   buildLimitedUserViewArgs,
   loadLimitedUserView,
 } from "./limited-user-view.js";
+import { projectStorageKey } from "./projects/projectStoragePolicy.js";
 import {
   bootstrapProviderState,
   hostClaudeConfigDir,
@@ -1294,11 +1295,20 @@ export async function prepareSessionSandbox(
   }
 
   const root = await resolveSandboxStateRoot(options.stateRoot);
-  const view = loadLimitedUserView(
-    dirname(sessionSandboxStateRoot(options.stateRoot)),
-    options.username,
-    projectPath,
-  );
+  const dataDir = dirname(sessionSandboxStateRoot(options.stateRoot));
+  const view = loadLimitedUserView(dataDir, options.username, projectPath);
+  if (view) {
+    // Chat attachments live in YA's app data under the emptied home; the
+    // agent must read what the user uploads, also later in a running chat.
+    const attachments = join(
+      dataDir,
+      "projects",
+      projectStorageKey(projectPath),
+      "attachments",
+    );
+    await mkdir(attachments, { recursive: true });
+    view.lesen.push(attachments);
+  }
   const stateDir = resolve(root, stateKey);
   if (!isWithin(root, stateDir)) {
     throw new Error("Session sandbox state escaped its configured root");

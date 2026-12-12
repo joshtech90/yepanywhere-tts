@@ -184,6 +184,48 @@ describe("session sandbox", { timeout: 20_000 }, () => {
     );
   });
 
+  t("lets a limited user's agent read the chat attachments", async () => {
+    // Under the home, which the view empties; /tmp is replaced anyway and
+    // the repository stays readable as the YA install.
+    const root = await fixtureRoot(homedir());
+    const projectPath = join(root, "project");
+    await mkdir(projectPath);
+    await writeFile(
+      join(root, LIMITED_USER_VIEWS_FILE),
+      JSON.stringify({ kati: {} }),
+    );
+    const runtime = await prepareSessionSandbox({
+      level: "project-write",
+      provider: "codex",
+      projectPath,
+      stateRoot: join(root, "state"),
+      username: "kati",
+    });
+    // Uploaded after the launch, like a photo sent into a running chat.
+    const upload = join(
+      root,
+      "projects",
+      projectStorageKey(await realpath(projectPath)),
+      "attachments",
+      "session",
+    );
+    await mkdir(upload);
+    await writeFile(join(upload, "photo.jpg"), "pixels");
+    await runSandboxed(
+      runtime!.wrapSpawn(
+        process.execPath,
+        [
+          "-e",
+          `const fs = require('node:fs'); fs.writeFileSync('seen.txt', fs.readFileSync(${JSON.stringify(join(upload, "photo.jpg"))}))`,
+        ],
+        process.env,
+      ),
+    );
+    expect(await readFile(join(projectPath, "seen.txt"), "utf8")).toBe(
+      "pixels",
+    );
+  });
+
   it("distinguishes missing and untrusted Linux backends", async () => {
     const root = await fixtureRoot();
     const missingPath = join(root, "missing-bwrap");
