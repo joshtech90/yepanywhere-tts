@@ -18,12 +18,14 @@ import {
   symlink,
   writeFile,
 } from "node:fs/promises";
-import { networkInterfaces, tmpdir } from "node:os";
+import { homedir, networkInterfaces, tmpdir } from "node:os";
 import { dirname, join, relative } from "node:path";
 import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
 import { AuthService } from "../src/auth/AuthService.js";
 import { SESSION_COOKIE_NAME } from "../src/auth/routes.js";
 import { createAuthMiddleware } from "../src/middleware/auth.js";
+import { LIMITED_USER_VIEWS_FILE } from "../src/limited-user-view.js";
+import { projectStorageKey } from "../src/projects/projectStoragePolicy.js";
 import {
   getClaudeSandboxProjectDir,
   getCodexSandboxSessionsDir,
@@ -209,7 +211,7 @@ describe("session sandbox", { timeout: 20_000 }, () => {
       "attachments",
       "session",
     );
-    await mkdir(upload);
+    await mkdir(upload, { recursive: true });
     await writeFile(join(upload, "photo.jpg"), "pixels");
     await runSandboxed(
       runtime!.wrapSpawn(
