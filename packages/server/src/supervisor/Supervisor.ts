@@ -2820,6 +2820,7 @@ export class Supervisor {
         retainedRuntimeOnly: resume?.retainedRuntimeOnly,
         routerLaunch,
         machineControl: modelSettings?.machineControl,
+        modelProvider: modelSettings?.modelProvider,
         cwd: projectPath,
         resumeSessionId: resume?.source?.native.id ?? resumeSessionId,
         newSessionId:

@@ -166,6 +166,15 @@ function optionalRouterSelection(
   };
 }
 
+function optionalModelProvider(value: unknown): { modelProvider?: string } {
+  const modelProvider = optionalString(value, "target.modelProvider");
+  if (modelProvider === undefined) return {};
+  if (!/^[A-Za-z0-9_-]{1,64}$/.test(modelProvider)) {
+    throw new ProjectQueueValidationError("target.modelProvider is invalid");
+  }
+  return { modelProvider };
+}
+
 export function normalizeTarget(raw: unknown): ProjectQueueTarget {
   if (!isRecord(raw)) {
     throw new ProjectQueueValidationError("target must be an object");
@@ -219,6 +228,7 @@ export function normalizeTarget(raw: unknown): ProjectQueueTarget {
       ),
       ...common,
       ...router,
+      ...optionalModelProvider(raw.modelProvider),
     };
   }
 

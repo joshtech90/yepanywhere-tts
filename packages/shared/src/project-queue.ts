@@ -247,6 +247,8 @@ export type ProjectQueueTarget =
       routerPolicy?: string;
       /** Claude only, with a pool or account. */
       routerClaudeAiConnectors?: boolean;
+      /** Codex account route (`[model_providers.<id>]`) for the new thread. */
+      modelProvider?: string;
     };
 
 export interface ProjectQueueCreatedFrom {

@@ -810,6 +810,8 @@ export interface SessionMetadataPayload
   wakeTurnsEnabled?: boolean;
   /** The session's own model does all the work; see own-model-only.ts. */
   ownModelOnly?: boolean;
+  /** Label of the configured Codex account route the session runs on. */
+  codexAccount?: string;
   /** Per-session prompt-suggestion preference (off | native) */
   promptSuggestionMode?: PromptSuggestionMode;
   /** Browser-away duration before YA asks the live process for a recap. */

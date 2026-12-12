@@ -3,6 +3,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import type { ProviderInfo } from "@yep-anywhere/shared";
 import { readCodexSessionMeta } from "../../sessions/codex-rollout-lineage.js";
+import type { ResolvedSessionSource } from "../../sessions/provider-resolution.js";
 
 export type ProviderLaunchAccount = NonNullable<
   ProviderInfo["launchAccounts"]
@@ -39,7 +40,7 @@ export function parseCodexLaunchAccounts(
   }
   for (const account of accounts) account.isDefault = account.id === defaultId;
   return accounts.length > 1 && accounts.some((account) => account.isDefault)
-    ? accounts
+    ? accounts.sort((a, b) => Number(b.isDefault) - Number(a.isDefault))
     : [];
 }
 
@@ -71,4 +72,25 @@ export async function codexForkModelProvider(
   return accounts.some((account) => account.id === provider)
     ? provider
     : undefined;
+}
+
+/**
+ * The configured account a Codex session runs on, by label, from its rollout
+ * header. Absent when the operator configured no account choice.
+ */
+export async function codexSessionAccount(
+  resolved: ResolvedSessionSource | null | undefined,
+  env: NodeJS.ProcessEnv = process.env,
+): Promise<string | undefined> {
+  if (resolved?.source.provider !== "codex") return undefined;
+  const file = await resolved.source.reader
+    .getSessionFilePath?.(resolved.nativeSessionId)
+    .catch(() => null);
+  if (!file) return undefined;
+  const [meta, accounts] = await Promise.all([
+    readCodexSessionMeta(file).catch(() => undefined),
+    readCodexLaunchAccounts(env),
+  ]);
+  return accounts.find((account) => account.id === meta?.payload.model_provider)
+    ?.label;
 }

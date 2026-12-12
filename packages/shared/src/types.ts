@@ -493,16 +493,6 @@ export interface ModelCatalogStatus {
 }
 
 /**
- * A Codex model provider from the operator's `config.toml`, offered as the
- * account route a new session starts on.
- */
-export interface ProviderLaunchAccount {
-  id: string;
-  label: string;
-  isDefault: boolean;
-}
-
-/**
  * Provider info for UI display.
  */
 /** Exposed provider identity; does not assert installation or launch readiness. */
@@ -524,8 +514,11 @@ export interface ProviderInfo extends ProviderDescriptor {
   user?: { email?: string; name?: string };
   /** Available models for this provider */
   models?: ModelInfo[];
-  /** Account routes a new session can choose; absent unless there are two. */
-  launchAccounts?: ProviderLaunchAccount[];
+  /**
+   * Codex model providers from the operator's `config.toml`, offered as the
+   * account route a new session starts on; absent unless there are two.
+   */
+  launchAccounts?: { id: string; label: string; isDefault: boolean }[];
   /** Provenance of `models`; absent from servers that predate it. */
   modelCatalog?: ModelCatalogStatus;
   /** Server-maintained opt-in choices that do not enter models by default. */

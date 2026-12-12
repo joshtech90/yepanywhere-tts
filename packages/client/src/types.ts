@@ -93,6 +93,8 @@ export interface SessionMetadata extends SessionSummary {
   recapAfterSeconds?: number;
   /** The session's own model does all the work (shared/own-model-only.ts). */
   ownModelOnly?: boolean;
+  /** Label of the configured Codex account route the session runs on. */
+  codexAccount?: string;
 }
 
 /**

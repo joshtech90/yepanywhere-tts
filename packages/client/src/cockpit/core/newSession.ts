@@ -32,7 +32,12 @@ export interface CockpitLaunchSelection {
   thinkingMode: ThinkingMode;
   effortLevel: EffortLevel;
   permissionMode: PermissionMode;
+  /** Codex account route; absent starts on the configured default. */
+  modelProvider?: string;
 }
+
+/** Launch options plus the Codex account route, sent only when chosen. */
+export type CockpitSessionOptions = SessionOptions & { modelProvider?: string };
 
 /** Choices the current provider and model actually offer. */
 export interface CockpitLaunchChoices {
@@ -43,6 +48,8 @@ export interface CockpitLaunchChoices {
   permissionModes: PermissionMode[];
   supportsPermissionMode: boolean;
   supportsThinking: boolean;
+  /** Account routes to choose from; empty when there is no choice. */
+  accounts: NonNullable<ProviderInfo["launchAccounts"]>;
   /** The selection with every value snapped to what is offered. */
   effective: CockpitLaunchSelection;
 }
@@ -123,6 +130,10 @@ export function launchChoices(
   const supportsThinking =
     provider?.supportsThinkingToggle !== false &&
     thinkingModes.some((mode) => mode !== "off");
+  const accounts = provider?.launchAccounts ?? [];
+  const chosenAccount = accounts.find(
+    (account) => account.id === selection.modelProvider && !account.isDefault,
+  );
   return {
     models,
     modelInfo,
@@ -131,8 +142,10 @@ export function launchChoices(
     permissionModes,
     supportsPermissionMode,
     supportsThinking,
+    accounts,
     effective: {
       ...selection,
+      modelProvider: chosenAccount?.id,
       thinkingMode: resolveSupportedThinkingMode(
         selection.thinkingMode,
         thinkingModes,
@@ -148,9 +161,14 @@ export function launchChoices(
   };
 }
 
-export function launchOptions(choices: CockpitLaunchChoices): SessionOptions {
+export function launchOptions(
+  choices: CockpitLaunchChoices,
+): CockpitSessionOptions {
   const { effective } = choices;
   return {
+    ...(effective.modelProvider
+      ? { modelProvider: effective.modelProvider }
+      : {}),
     provider: effective.provider ?? undefined,
     model: effective.model ?? undefined,
     thinking: choices.supportsThinking
@@ -198,7 +216,7 @@ export function normalizeProjectPath(input: string): string {
  */
 export function cockpitQueuedSessionRequest(
   text: string,
-  options: SessionOptions,
+  options: CockpitSessionOptions,
   now: number = Date.now(),
 ): CreateProjectQueueItemRequest {
   const mode = options.mode ? { mode: options.mode } : {};
@@ -208,6 +226,9 @@ export function cockpitQueuedSessionRequest(
       ...(options.provider ? { provider: options.provider } : {}),
       ...(options.model ? { model: options.model } : {}),
       ...(options.thinking ? { thinking: options.thinking } : {}),
+      ...(options.modelProvider
+        ? { modelProvider: options.modelProvider }
+        : {}),
       ...mode,
       title: text,
     },

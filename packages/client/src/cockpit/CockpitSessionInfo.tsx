@@ -278,6 +278,12 @@ export function CockpitSessionInfo({
           </dd>
           <dt>{t("cockpitRunThinkingLabel")}</dt>
           <dd>{effortLabel ?? "—"}</dd>
+          {session?.codexAccount && (
+            <>
+              <dt>{t("cockpitAccountLabel")}</dt>
+              <dd>{session.codexAccount}</dd>
+            </>
+          )}
           <dt>{t("newSessionProjectPathLabel")}</dt>
           <dd className={styles.path} title={projectPath ?? undefined}>
             {projectPath ?? "—"}

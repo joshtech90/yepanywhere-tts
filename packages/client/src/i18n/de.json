@@ -181,6 +181,7 @@
   "cockpitSessionInfoTitle": "Sitzung",
   "cockpitSessionInfoTrigger": "Sitzungsinfo, {context}",
   "cockpitSessionInfoContextPercent": "Kontext {percent}",
+  "cockpitAccountLabel": "Konto",
   "cockpitSessionInfoHost": "Rechner",
   "cockpitSessionInfoContext": "Kontext",
   "cockpitDictationEndAndSend": "Aufnahme beenden und senden",

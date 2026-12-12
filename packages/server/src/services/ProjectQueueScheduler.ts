@@ -1374,6 +1374,9 @@ export class ProjectQueueScheduler {
       ...(globalInstructions ? { globalInstructions } : {}),
       // Allocated by Supervisor at dispatch; an existing session keeps its pin.
       ...(target.type === "new-session" ? routerSelection(target) : {}),
+      ...(target.type === "new-session" && target.modelProvider
+        ? { modelProvider: target.modelProvider }
+        : {}),
     };
   }
 }

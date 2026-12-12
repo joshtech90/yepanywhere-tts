@@ -41,6 +41,7 @@ import {
   resolveSessionReader,
 } from "./session-provider-resolution.js";
 import { sessionQueueSummaries } from "./session-queue-summaries.js";
+import { codexSessionAccount } from "../sdk/providers/codex-launch-accounts.js";
 
 /**
  * The agent-mapping, agent-content and metadata reads under
@@ -401,6 +402,7 @@ export function registerSessionDetailSubresourceRoutes(
         ...nativeViewerFields(storedIdentityFor(sessionId)?.native),
         wakeTurnsEnabled: metadata?.wakeTurnsEnabled,
         ownModelOnly: metadata?.ownModelOnly,
+        codexAccount: await codexSessionAccount(sessionSummaryResult),
         promptSuggestionMode: metadata?.promptSuggestionMode,
         recapAfterSeconds: metadata?.recapAfterSeconds,
         workingProjectId: metadata?.workingProjectId,

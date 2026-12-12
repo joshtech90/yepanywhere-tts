@@ -885,6 +885,7 @@
   "cockpitSessionInfoTitle": "Session",
   "cockpitSessionInfoTrigger": "Session info, {context}",
   "cockpitSessionInfoContextPercent": "context {percent}",
+  "cockpitAccountLabel": "Account",
   "cockpitSessionInfoHost": "Computer",
   "cockpitSessionInfoContext": "Context",
   "cockpitDictationEndAndSend": "End recording and send",

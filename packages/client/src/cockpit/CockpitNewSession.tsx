@@ -945,6 +945,28 @@ export function CockpitNewSession({
 
           {choices ? (
             <>
+              {choices.accounts.length > 1 && (
+                <div className={styles.field}>
+                  <span className={styles.label}>
+                    {t("cockpitAccountLabel")}
+                  </span>
+                  <SegmentedControl
+                    aria-label={t("cockpitAccountLabel")}
+                    className={runSettingsStyles.segments}
+                    options={choices.accounts.map((account) => ({
+                      value: account.id,
+                      label: account.label,
+                    }))}
+                    value={
+                      choices.effective.modelProvider ??
+                      choices.accounts.find((account) => account.isDefault)
+                        ?.id ??
+                      ""
+                    }
+                    onChange={(modelProvider) => update({ modelProvider })}
+                  />
+                </div>
+              )}
               <CockpitModelField
                 compactLabels
                 models={choices.models}

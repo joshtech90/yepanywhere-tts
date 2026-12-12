@@ -47,6 +47,7 @@ export interface LimitedLaunchBody {
   routerPoolId?: string;
   routerPolicy?: string;
   routerClaudeAiConnectors?: boolean;
+  modelProvider?: string;
 }
 
 /** What a request asked for, as distinct from what the launch will use. */
@@ -88,6 +89,7 @@ function hostEscapeError(options: {
   routerPoolId?: string;
   routerPolicy?: string;
   routerClaudeAiConnectors?: boolean;
+  modelProvider?: string;
 }): string | null {
   if (
     options.routerAccountId !== undefined ||
@@ -96,6 +98,8 @@ function hostEscapeError(options: {
     options.routerClaudeAiConnectors !== undefined
   )
     return "Router account and pool selection requires the server owner";
+  if (options.modelProvider !== undefined)
+    return "Codex account selection requires the server owner";
   if (options.executor) {
     return "This user's sessions run only on this host, not on a remote executor";
   }
