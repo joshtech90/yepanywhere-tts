@@ -1,4 +1,4 @@
-import { basename, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { realpath, unlink } from "node:fs/promises";
 import { isUrlProjectId, type LimitedUserGrants } from "@yep-anywhere/shared";
 import {
@@ -561,12 +561,20 @@ export function createProjectAppRoutes(deps: {
           message: "Artifact source session is unavailable",
         });
       // The retained path is already host-canonical; do not remap private /tmp a second time.
-      const allowed = await createLocalResourcePathPolicy({
+      const policy = createLocalResourcePathPolicy({
         ...scope,
         scanner: deps.scanner,
-      }).resolveAllowedFilePath(association.path);
+      });
+      const allowed = await policy.resolveAllowedFilePath(association.path);
       if (!allowed.ok)
         throw new HTTPException(allowed.status, { message: allowed.error });
+      // The grant serves the entry's whole directory.
+      if (
+        !(await policy.isAllowedDirectory(dirname(allowed.file.resolvedPath)))
+      )
+        throw new HTTPException(403, {
+          message: "Directory holds hidden files",
+        });
       path = allowed.file.resolvedPath;
       id = association.id;
       kind = "artifact";

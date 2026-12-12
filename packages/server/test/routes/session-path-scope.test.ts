@@ -176,6 +176,9 @@ describe("session-scoped local files", () => {
         )
       ).status,
     ).toBe(200);
+    // A broken view refuses instead of dropping its masks.
+    await writeFile(join(root, LIMITED_USER_VIEWS_FILE), "{ broken");
+    expect((await read(join(projectPath, "readme.txt"))).status).toBe(404);
     // A preview serves a whole directory, so one holding a hidden path is out.
     const policy = createLocalResourcePathPolicy({
       allowedPaths: [shared],

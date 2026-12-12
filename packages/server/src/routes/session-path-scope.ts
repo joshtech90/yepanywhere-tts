@@ -110,7 +110,8 @@ export function createSessionPathScopeResolver(deps: {
     try {
       view = loadLimitedUserView(dataDir, principal.username, projectPath);
     } catch {
-      view = undefined; // a broken view file widens nothing
+      // Like the sandbox, a broken view refuses rather than loses its masks.
+      return { status: 404, error: "Session not found" };
     }
     if (view) {
       confined.push(...view.lesen, ...view.schreiben);
