@@ -19,6 +19,7 @@ export type CreationLaunchSnapshot = Pick<
   | "routerPolicy"
   | "routerClaudeAiConnectors"
   | "machineControl"
+  | "modelProvider"
   | "globalInstructions"
   | "permissions"
   | "recapMode"
@@ -75,6 +76,7 @@ export function snapshotCreationLaunch(
     "routerAccountId",
     "routerPoolId",
     "routerPolicy",
+    "modelProvider",
     "helperSideModel",
     "globalInstructions",
     "sandboxStateKey",

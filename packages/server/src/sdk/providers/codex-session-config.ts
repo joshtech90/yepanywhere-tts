@@ -125,9 +125,10 @@ export function createThreadStartParams(
   options: StartSessionOptions,
   policy: CodexThreadPolicy,
 ): ThreadStartParams {
+  const modelProvider = options.routerLaunch ? "aar" : options.modelProvider;
   return {
     model: options.model ?? null,
-    ...(options.routerLaunch ? { modelProvider: "aar" } : {}),
+    ...(modelProvider ? { modelProvider } : {}),
     ...(options.serviceTier ? { serviceTier: options.serviceTier } : {}),
     cwd: options.cwd,
     ...buildThreadPermissionParams(policy),
@@ -174,6 +175,7 @@ export function createThreadForkParams(
     nativeSource?: ProviderForkOptions["nativeSource"];
     cwd: string;
     lastTurnId?: string;
+    modelProvider?: string;
     sessionSandbox?: SessionSandboxRuntime;
     launchSettings?: Omit<
       EffectiveSessionLaunchSettings,
@@ -190,6 +192,7 @@ export function createThreadForkParams(
       : undefined;
   const params: CodexThreadForkParamsForRequest = {
     ...(model ? { model } : {}),
+    ...(options.modelProvider ? { modelProvider: options.modelProvider } : {}),
     ...(settings ? { serviceTier: settings.serviceTier } : {}),
     threadId: options.nativeSessionId,
     ...(options.nativeSource ? { path: options.nativeSource.filePath } : {}),

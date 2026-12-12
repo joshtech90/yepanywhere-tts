@@ -127,11 +127,12 @@ export function createProvidersRoutes(deps: ProviderRouteDeps = {}): Hono {
     forceRefresh: boolean,
     catalogCacheKey: string | undefined,
   ): Promise<ProviderInfoCacheValue> => {
-    const [authStatus, models] = await Promise.all([
+    const [authStatus, models, launchAccounts] = await Promise.all([
       provider.getAuthStatus(),
       forceRefresh
         ? provider.getAvailableModels({ forceRefresh: true })
         : provider.getAvailableModels(),
+      provider.getLaunchAccounts?.(),
     ]);
     return {
       catalogCacheKey,
@@ -165,6 +166,7 @@ export function createProvidersRoutes(deps: ProviderRouteDeps = {}): Hono {
             model.resolvedModel ?? model.id,
           ),
         })),
+        ...(launchAccounts?.length ? { launchAccounts } : {}),
         modelCatalog: provider.getModelCatalogStatus?.(),
         additionalModelOptions: provider.getAdditionalModelOptions?.(),
         imageSizing: getProviderImageSizing(provider.name),

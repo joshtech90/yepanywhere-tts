@@ -30,6 +30,14 @@ export function permissionModeError(mode: unknown): string | undefined {
   return undefined;
 }
 
+/** A Codex `[model_providers.<id>]` key; Codex itself refuses unknown ids. */
+export function modelProviderError(value: unknown): string | undefined {
+  return value === undefined ||
+    (typeof value === "string" && /^[A-Za-z0-9_-]{1,64}$/.test(value))
+    ? undefined
+    : "Invalid model provider";
+}
+
 export interface StartSessionBody {
   intent?: "prepare";
   requestId?: string;
@@ -38,6 +46,8 @@ export interface StartSessionBody {
   routerPoolId?: string;
   routerPolicy?: string;
   routerClaudeAiConnectors?: boolean;
+  /** Codex account route for the new thread (`thread/start` modelProvider). */
+  modelProvider?: string;
   creationProvenance?: SessionCreationProvenance;
   computerControl?: boolean;
   machineControl?: boolean;

@@ -44,6 +44,8 @@ export interface ModelSettings {
   routerClaudeAiConnectors?: boolean;
   /** Explicit installed CLI advertisement for this provider launch. */
   machineControl?: boolean;
+  /** Codex account route for a new thread; Codex keeps it on resume. */
+  modelProvider?: string;
   /** Explicit launch opt-in, never inherited by forks or automatic resumes. */
   computerControl?: boolean;
   /** Model to use (e.g., "sonnet", "opus", "haiku"). undefined = use CLI default */

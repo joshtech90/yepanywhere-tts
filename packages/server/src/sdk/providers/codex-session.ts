@@ -576,7 +576,7 @@ export class CodexSession {
           sandbox: CODEX_POLICY_OVERRIDES.sandbox,
         },
         model: options.model ?? null,
-        ...(options.routerLaunch ? { modelProvider: "aar" } : {}),
+        modelProvider: threadResult.modelProvider,
       },
       "Started Codex app-server session thread",
     );

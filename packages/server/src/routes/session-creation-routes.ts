@@ -18,6 +18,7 @@ import type { createSessionCreationRequests } from "./session-creation-requests.
 import {
   type StartSessionBody,
   hasSessionMessageContent,
+  modelProviderError,
   permissionModeError,
 } from "./session-launch-request.js";
 import { parseSessionSandboxLevel } from "./session-sandbox-settings.js";
@@ -138,7 +139,8 @@ export function registerSessionCreationRoutes(
     if (body.computerControl)
       return c.json({ error: RETIRED_COMPUTER_CONTROL_ERROR }, 400);
 
-    const modeError = permissionModeError(body.mode);
+    const modeError =
+      permissionModeError(body.mode) ?? modelProviderError(body.modelProvider);
     if (modeError) {
       return c.json({ error: modeError }, 400);
     }
@@ -230,6 +232,7 @@ export function registerSessionCreationRoutes(
         routerClaudeAiConnectors: body.routerClaudeAiConnectors,
         computerControl: body.computerControl,
         machineControl: body.machineControl,
+        modelProvider: body.modelProvider,
         executor,
         sandboxLevel: sandboxSelection.sandboxLevel,
         sandboxNetworkFirewall: sandboxSelection.sandboxNetworkFirewall,
@@ -295,7 +298,8 @@ export function registerSessionCreationRoutes(
     if (limitedLaunch.kind === "error")
       return c.json({ error: limitedLaunch.error }, 403);
 
-    const modeError = permissionModeError(body.mode);
+    const modeError =
+      permissionModeError(body.mode) ?? modelProviderError(body.modelProvider);
     if (modeError) {
       return c.json({ error: modeError }, 400);
     }
@@ -372,6 +376,7 @@ export function registerSessionCreationRoutes(
         routerClaudeAiConnectors: body.routerClaudeAiConnectors,
         computerControl: body.computerControl,
         machineControl: body.machineControl,
+        modelProvider: body.modelProvider,
         executor,
         sandboxLevel: sandboxSelection.sandboxLevel,
         sandboxNetworkFirewall: sandboxSelection.sandboxNetworkFirewall,

@@ -308,6 +308,8 @@ export interface StartSessionOptions {
   publicSessionId?: YaSessionId;
   /** Private runtime transport only; never retained or returned to browsers. */
   routerLaunch?: import("../../services/AgentAuthRouter.js").RouterLaunch;
+  /** Codex account route for a new thread; resumes keep the recorded one. */
+  modelProvider?: string;
   instructionRestoration?: import("@yep-anywhere/shared").InstructionRestorationSettings;
   instructionReadHistory?: SDKMessage[];
   /** Hosted launches stream history over the worker socket before live observation. */
@@ -805,6 +807,11 @@ export interface AgentProvider {
    * provider catalog. Absence means the provider has no such settings surface.
    */
   getAdditionalModelOptions?(): ModelInfo[];
+
+  /** Account routes a new session can start on (`modelProvider`). */
+  getLaunchAccounts?(): Promise<
+    import("./codex-launch-accounts.js").ProviderLaunchAccount[]
+  >;
 
   /**
    * Synchronous key for settings-dependent model projection. Provider-route

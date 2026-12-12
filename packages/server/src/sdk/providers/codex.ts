@@ -33,6 +33,11 @@ import {
   type SubagentMaxDepth,
 } from "@yep-anywhere/shared";
 import { log } from "./codex-log.js";
+import {
+  codexForkModelProvider,
+  type ProviderLaunchAccount,
+  readCodexLaunchAccounts,
+} from "./codex-launch-accounts.js";
 import { needsCockpitVisualizationOptOut } from "./codex-launch-instructions.js";
 import { formatExecutableInvocation } from "../../utils/executableInvocation.js";
 import {
@@ -526,6 +531,10 @@ export class CodexProvider implements AgentProvider {
     return this.modelCache?.status;
   }
 
+  getLaunchAccounts(): Promise<ProviderLaunchAccount[]> {
+    return readCodexLaunchAccounts(this.getCodexEnv());
+  }
+
   private async getModelsFromAppServer(): Promise<{
     models: ModelInfo[];
     error?: string;
@@ -889,11 +898,17 @@ export class CodexProvider implements AgentProvider {
       const policy = mapPermissionModeToThreadPolicy(
         options.launchSettings?.permissionMode,
       );
+      const modelProvider = options.sessionSandbox
+        ? undefined
+        : await codexForkModelProvider(
+            forkEnv,
+            options.nativeSource?.filePath,
+          );
       const fork = await appServer.request<ThreadForkResponse>(
         "thread/fork",
         createThreadForkParams(
           this.configSource,
-          { ...options, lastTurnId },
+          { ...options, lastTurnId, modelProvider },
           policy,
           experimentalApiEnabled,
         ),
