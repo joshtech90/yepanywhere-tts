@@ -182,6 +182,8 @@ interface TurnWatch {
   endedAt: number | null;
   /** Answer entry the user played by hand since the turn ended. */
   manualEntryKey: string | null;
+  /** Read-aloud stayed on since the turn ended; switching on later is too late. */
+  readAloud: boolean;
 }
 
 export function useCockpitAutoReadAloud({
@@ -245,6 +247,7 @@ export function useCockpitAutoReadAloud({
         baseline: loaded ? answerKey : undefined,
         endedAt: null,
         manualEntryKey: null,
+        readAloud: false,
       };
       watchRef.current = watch;
       skippedRef.current = false;
@@ -266,9 +269,11 @@ export function useCockpitAutoReadAloud({
     if (watch.working) {
       watch.working = false;
       watch.endedAt = Date.now();
+      watch.readAloud = true;
     }
     const endedAt = watch.endedAt;
     if (endedAt === null) return;
+    if (!enabled) watch.readAloud = false;
     if (
       !loaded ||
       aborted ||
@@ -300,7 +305,7 @@ export function useCockpitAutoReadAloud({
       current.baseline = answerKey;
       tapAnswerDone();
       if (
-        !enabled ||
+        !current.readAloud ||
         getReadAloudToken() === answerEntryKey ||
         current.manualEntryKey === answerEntryKey
       ) {

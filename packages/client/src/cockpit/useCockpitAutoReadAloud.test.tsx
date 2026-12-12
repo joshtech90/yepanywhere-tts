@@ -175,6 +175,19 @@ describe("useCockpitAutoReadAloud", () => {
     }
   });
 
+  it("does not read an answer that ended before the switch went on", () => {
+    const { result, update } = setup();
+    update({ working: true });
+    update({
+      working: false,
+      entries: [user("u1"), answer("a1", "Alt"), answer("a2", "Neu")],
+    });
+    act(() => result.current.toggle());
+    settle();
+
+    expect(mocks.playReadAloud).not.toHaveBeenCalled();
+  });
+
   it("reads the final answer once a turn of the open session ends", () => {
     const { result, update } = setup();
     act(() => result.current.toggle());
