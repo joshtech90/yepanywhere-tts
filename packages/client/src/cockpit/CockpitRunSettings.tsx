@@ -1,3 +1,4 @@
+import type { CockpitLaunchChoices } from "./core/newSession";
 import { Select } from "../components/ui/Field";
 import { SegmentedControl } from "../components/ui/SegmentedControl";
 import type {
@@ -24,6 +25,39 @@ function cockpitModelOptionLabel(model: ModelInfo): string {
     return model.name || model.id;
   }
   return `${model.name} · ${model.id}`;
+}
+
+export function CockpitAccountField({
+  choices,
+  onChange,
+  disabled,
+}: {
+  choices: CockpitLaunchChoices;
+  onChange: (value: string) => void;
+  disabled?: boolean;
+}) {
+  const { t } = useI18n();
+  if (choices.accounts.length < 2) return null;
+  return (
+    <div className={styles.field}>
+      <span className={styles.label}>{t("cockpitAccountLabel")}</span>
+      <SegmentedControl
+        aria-label={t("cockpitAccountLabel")}
+        className={styles.segments}
+        options={choices.accounts.map((account) => ({
+          value: account.id,
+          label: account.label,
+        }))}
+        value={
+          choices.effective.modelProvider ??
+          choices.accounts.find((account) => account.isDefault)?.id ??
+          ""
+        }
+        disabled={disabled}
+        onChange={onChange}
+      />
+    </div>
+  );
 }
 
 export interface CockpitModelFieldProps {

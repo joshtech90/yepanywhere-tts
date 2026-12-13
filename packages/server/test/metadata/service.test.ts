@@ -683,6 +683,35 @@ describe("SessionMetadataService", () => {
       expect(reloaded.getRequestedModel("session-1")).toBe("default");
     });
 
+    it("persists rule-only changes and an explicit clear without exposing patterns in launch settings", async () => {
+      const service = createTestSessionMetadataService(testDir);
+      await service.initialize();
+      const settings = {
+        permissionMode: "default" as const,
+        requestedModel: null,
+        serviceTier: null,
+        thinking: null,
+        effort: null,
+      };
+      await service.recordEffectiveLaunchSettings("s", settings, {
+        deny: ["Fake"],
+      });
+      const reloaded = createTestSessionMetadataService(testDir);
+      await reloaded.initialize();
+      expect(reloaded.getMetadata("s")?.permissionRules).toEqual({
+        deny: ["Fake"],
+      });
+      expect(
+        JSON.stringify(reloaded.getEffectiveLaunchSettings("s")),
+      ).not.toContain("Fake");
+      await reloaded.recordEffectiveLaunchSettings("s", settings, {
+        deny: ["Other"],
+      });
+      await reloaded.recordEffectiveLaunchSettings("s", settings, undefined);
+      expect(reloaded.getMetadata("s")?.permissionRules).toBeNull();
+      expect(reloaded.getEffectiveLaunchSettings("s")?.revision).toBe(3);
+    });
+
     it("advances revisions only when the applied snapshot changes", async () => {
       await service.initialize();
       const value = {

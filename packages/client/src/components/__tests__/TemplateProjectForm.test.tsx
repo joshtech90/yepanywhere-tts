@@ -27,11 +27,16 @@ const templates = [
   { id: "app", sourceId: "local", title: "App canvas", description: "Starter" },
 ];
 const onStarted = vi.fn();
-function form() {
+function form(
+  draftControls?: React.ComponentProps<
+    typeof TemplateProjectForm
+  >["draftControls"],
+) {
   return render(
     <I18nProvider>
       <ToastProvider>
         <TemplateProjectForm
+          draftControls={draftControls}
           templates={templates}
           projects={[]}
           pathBase="/projects"
@@ -81,10 +86,21 @@ it("keeps a single template as a radio and reopens an accepted creation by read 
   fireEvent.click(screen.getByRole("button", { name: "Create & prepare" }));
   await screen.findByText("Connection lost");
   rendered.unmount();
-  form();
+  const confirm = vi.fn(() => true);
+  form({
+    getDraft: () => "Sketch plants",
+    getAttachmentState: () => null,
+    captureSubmission: () => ({
+      text: "Sketch plants",
+      confirm,
+      cancel: vi.fn(),
+    }),
+  });
+
   await waitFor(() =>
     expect(onStarted).toHaveBeenCalledWith("project", "session"),
   );
+  expect(confirm).toHaveBeenCalledOnce();
   // Reopening reads the saved operation; it never sends the creation again.
   expect(requests).toHaveLength(1);
   expect(reads).toHaveLength(1);

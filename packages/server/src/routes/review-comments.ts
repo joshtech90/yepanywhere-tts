@@ -155,7 +155,12 @@ export function createReviewCommentsRoutes(deps: ReviewCommentsDeps): Hono {
     const relocations = await relocateAnchors(
       projectPath,
       pending.map((comment) => comment.anchor),
-    );
+      c.req.raw.signal,
+    ).catch((error) => {
+      if (!c.req.raw.signal.aborted) throw error;
+      return null;
+    });
+    if (!relocations) return c.body(null, 204);
     const items = pending.map((comment, index) => {
       const relocation = relocations[index] as AnchorRelocation;
       return {

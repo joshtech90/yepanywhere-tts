@@ -2801,6 +2801,7 @@ export function createApp(options: AppOptions): AppResult {
           permissions: options.queueRestartHandoff?.permissionRulesForSession(
             sessionId,
             supervisor.getProcessForSession(sessionId),
+            metadata.permissionRules,
           ),
           sandboxLevel: metadata.sandboxLevel,
           sandboxNetworkFirewall: metadata.sandboxNetworkFirewall,
@@ -2823,7 +2824,6 @@ export function createApp(options: AppOptions): AppResult {
       },
     });
   }
-
   options.queueRestartHandoff?.setProjectQueueDrain(() =>
     projectQueueScheduler?.dispose(),
   );

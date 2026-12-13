@@ -57,6 +57,7 @@ export async function runGit(
   args: readonly string[],
   options?: {
     timeout?: number;
+    signal?: AbortSignal;
     disableTerminalPrompt?: boolean;
     maxBuffer?: number;
     input?: string;
@@ -71,6 +72,7 @@ export async function runGit(
       {
         maxBuffer: options?.maxBuffer ?? DEFAULT_MAX_BUFFER,
         timeout,
+        signal: options?.signal,
         env: gitProcessEnv({
           ...options?.env,
           ...(options?.disableTerminalPrompt

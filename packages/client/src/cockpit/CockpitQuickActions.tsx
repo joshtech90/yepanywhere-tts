@@ -18,7 +18,11 @@ import { useI18n } from "../i18n";
 import { writeClipboardText } from "../lib/clipboard";
 import styles from "./CockpitQuickActions.module.css";
 import { PcIcon } from "./pocketclot/PcIcon";
-import { CockpitModelField, CockpitThinkingField } from "./CockpitRunSettings";
+import {
+  CockpitAccountField,
+  CockpitModelField,
+  CockpitThinkingField,
+} from "./CockpitRunSettings";
 import {
   type CockpitLaunchSelection,
   launchableProviders,
@@ -399,6 +403,11 @@ function HandoffDialog({
 
       {choices && (
         <>
+          <CockpitAccountField
+            choices={choices}
+            onChange={(modelProvider) => update({ modelProvider })}
+            disabled={running}
+          />
           <CockpitModelField
             disabled={running}
             models={choices.models}

@@ -18,6 +18,7 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock("./cockpitSend", () => ({ sendCockpitDirectMessage: mocks.send }));
 vi.mock("./core/sessionCreation", () => ({
+  isFinalCreationRefusal: () => false,
   requestCockpitSessionCreation: mocks.startSession,
 }));
 vi.mock("../contexts/SourceRuntimeContext", () => ({
@@ -140,6 +141,15 @@ describe("useCockpitHandoff", () => {
       string,
       { requestId: string },
     ];
+    mocks.fetch.mockRejectedValueOnce(new TypeError("no receipt"));
+    mocks.startSession.mockRejectedValueOnce(new TypeError("offline"));
+    act(() => result.current.reset());
+    await runHandoff();
+    expect(result.current.phase).toBe("error");
+    expect(mocks.startSession.mock.calls[1]).toEqual(
+      mocks.startSession.mock.calls[0],
+    );
+    expect(mocks.send).toHaveBeenCalledTimes(1);
     mocks.fetch.mockResolvedValueOnce({
       requestId: firstRequest.requestId,
       projectId: "project-1",
@@ -157,7 +167,7 @@ describe("useCockpitHandoff", () => {
     expect(mocks.fetch).toHaveBeenCalledWith(
       `/session-creations/${firstRequest.requestId}`,
     );
-    expect(mocks.startSession).toHaveBeenCalledTimes(1);
+    expect(mocks.startSession).toHaveBeenCalledTimes(2);
   });
 
   it("asks the session for a handoff, then starts a new session with it", async () => {

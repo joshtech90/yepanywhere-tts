@@ -659,8 +659,9 @@ that unsent wording is retained instead of acknowledged as submitted.
 The enqueue payload, acceptance boundary and capability checks are unchanged.
 This does not introduce a durable browser enqueue receipt or make a lost reply
 safe to repeat blindly; inspect the server-owned queue before repeating an
-unconfirmed enqueue. Older-server creation fallback and template/handoff draft
-acknowledgement retain their separately tracked boundaries.
+unconfirmed enqueue. Cockpit checks the original timestamp and message
+on retry within the form. A missing item may have already run. Legacy,
+template and handoff starts confirm only the draft they submitted.
 
 ## Attachments
 

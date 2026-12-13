@@ -281,6 +281,7 @@ export function createGitBrowseRoutes(deps: GitBrowseDeps): Hono {
         path,
         rev || undefined,
         deps.storagePolicy,
+        c.req.raw.signal,
       );
       return c.json(result);
     } catch (err) {

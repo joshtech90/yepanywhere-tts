@@ -430,9 +430,17 @@ export async function startNewSession(
   let capturedAttachmentState = JSON.stringify(
     draftControls.getAttachmentState(),
   );
-  let capturedSubmission = durableText
-    ? draftControls.captureSubmission?.()
-    : undefined;
+  let capturedSubmission =
+    draftControls.getDraft().trimEnd() === finalMessage
+      ? draftControls.captureSubmission?.()
+      : undefined;
+  const confirmLaunch = () => {
+    if (!ownsForm() || !unchangedSince(submissionFiles)) {
+      capturedSubmission?.cancel();
+      return false;
+    }
+    return capturedSubmission?.confirm() ?? false;
+  };
   setAcceptingText(durableText);
   setInterimTranscript("");
   consumeSpeechAttribution();
@@ -539,7 +547,7 @@ export async function startNewSession(
         options: sessionOptions,
         clientTimestamp,
       });
-      draftControls.clearDraft();
+      confirmLaunch();
       setIsStarting(false);
       return;
     }
@@ -666,13 +674,12 @@ export async function startNewSession(
       throw new Error("Missing project ID for new session");
     }
 
-    // Clean up preview URLs
-    setComposerAttachments([], {
-      persistDraft: false,
-      revokeRemovedPreviewUrls: true,
-    });
-
-    draftControls.clearDraft();
+    if (confirmLaunch())
+      setComposerAttachments([], {
+        persistDraft: false,
+        revokeRemovedPreviewUrls: true,
+      });
+    if (!ownsForm()) return true;
     // Pass initial status so SessionPage can connect SSE immediately
     // without waiting for getSession to complete
     // Also pass initial message as optimistic title (session name = first message)
@@ -702,7 +709,8 @@ export async function startNewSession(
   } catch (err) {
     console.error("Failed to start session:", err);
     if (capturedSubmission) capturedSubmission.cancel();
-    else draftControls.restoreFromStorage();
+    else if (!draftControls.captureSubmission)
+      draftControls.restoreFromStorage();
     setIsStarting(false);
     setAcceptingText(false);
 

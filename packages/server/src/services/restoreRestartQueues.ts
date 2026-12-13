@@ -74,7 +74,12 @@ export async function restoreRestartQueues(
               : first.serviceTier,
           },
           undefined,
-          { permissions: permissionSnapshot[1] ?? undefined },
+          {
+            permissions:
+              metadata?.permissionRules === undefined
+                ? (permissionSnapshot[1] ?? undefined)
+                : (metadata.permissionRules ?? undefined),
+          },
         );
         if ("error" in ensured) throw new Error(ensured.error);
         process = ensured.process;

@@ -62,6 +62,7 @@ function anchorSha(anchor: ReviewCommentAnchor): string | null {
 export async function relocateAnchor(
   projectPath: string,
   anchor: ReviewCommentAnchor,
+  signal?: AbortSignal,
 ): Promise<AnchorRelocation> {
   const safePath = repositoryRelativePath(anchor.path);
   const citeSha = anchorSha(anchor);
@@ -88,8 +89,9 @@ export async function relocateAnchor(
   }
   let content: string;
   try {
-    content = await readFile(filePath, "utf-8");
+    content = await readFile(filePath, { encoding: "utf-8", signal });
   } catch {
+    signal?.throwIfAborted();
     return {
       status: "gone",
       path: safePath,
@@ -132,7 +134,7 @@ export async function relocateAnchor(
     path: safePath,
     line: best,
     snippet: refreshSnippet(lines, best),
-    currentSha: await blameSha(projectPath, safePath, best),
+    currentSha: await blameSha(projectPath, safePath, best, signal),
     moved: best !== recorded,
   };
 }
@@ -143,15 +145,17 @@ const RELOCATE_CONCURRENCY = 8;
 export async function relocateAnchors(
   projectPath: string,
   anchors: ReviewCommentAnchor[],
+  signal?: AbortSignal,
 ): Promise<AnchorRelocation[]> {
   const results: AnchorRelocation[] = new Array(anchors.length);
   let next = 0;
   const worker = async () => {
     for (;;) {
+      signal?.throwIfAborted();
       const index = next++;
       const anchor = anchors[index];
       if (anchor === undefined) return;
-      results[index] = await relocateAnchor(projectPath, anchor);
+      results[index] = await relocateAnchor(projectPath, anchor, signal);
     }
   };
   await Promise.all(
@@ -184,17 +188,19 @@ async function blameSha(
   projectPath: string,
   path: string,
   line: number,
+  signal?: AbortSignal,
 ): Promise<string | null> {
   try {
     const { stdout } = await runGit(
       projectPath,
       ["blame", "-L", `${line},${line}`, "--porcelain", "--", path],
-      { timeout: 5000 },
+      { timeout: 5000, signal },
     );
     const sha = stdout.split(/\s/u)[0] ?? "";
     if (!/^[0-9a-f]{7,40}$/u.test(sha) || /^0+$/u.test(sha)) return null;
     return sha;
   } catch {
+    signal?.throwIfAborted();
     return null;
   }
 }

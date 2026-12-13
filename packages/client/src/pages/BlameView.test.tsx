@@ -188,7 +188,12 @@ describe("BlameView", () => {
     );
 
     const anchor = await commentOnRow(0, "review the committed line");
-    expect(getGitBlame).toHaveBeenCalledWith("p1", "src/x.ts", COMMITTED_SHA);
+    expect(getGitBlame).toHaveBeenCalledWith(
+      "p1",
+      "src/x.ts",
+      COMMITTED_SHA,
+      expect.any(AbortSignal),
+    );
     expect(getFile).not.toHaveBeenCalled();
     expect(anchor.projection).toEqual({
       kind: "revision",
@@ -311,7 +316,15 @@ describe("BlameView", () => {
     );
 
     expect(await screen.findByText("const fast = 1;")).toBeTruthy();
-    expect(getFile).toHaveBeenCalledWith("p1", "src/x.ts", false);
+    expect(getFile).toHaveBeenCalledWith(
+      "p1",
+      "src/x.ts",
+      false,
+      undefined,
+      undefined,
+      undefined,
+      expect.any(AbortSignal),
+    );
     expect(onContentWidthChange).toHaveBeenCalledWith("src/x.ts", 320);
     expect(
       document.querySelector('[data-blame-gutter="loading"]'),

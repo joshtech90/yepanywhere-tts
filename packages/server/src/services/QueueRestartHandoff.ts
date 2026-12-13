@@ -161,10 +161,13 @@ export class QueueRestartHandoff {
   permissionRulesForSession(
     sessionId: string,
     live: Pick<Process, "permissions"> | undefined,
+    saved?: PermissionRules | null,
   ): PermissionRules | undefined {
     return live
       ? live.permissions
-      : (this.restoredPermissions.get(sessionId) ?? undefined);
+      : saved === undefined
+        ? (this.restoredPermissions.get(sessionId) ?? undefined)
+        : (saved ?? undefined);
   }
 
   async pauseProjectQueue(): Promise<boolean> {

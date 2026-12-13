@@ -507,6 +507,10 @@ export class SessionActivationCoordinator {
           : this.options.defaultPermissionMode),
       modelSettings: {
         ...modelSettings,
+        permissions:
+          modelSettings?.permissions ??
+          metadata?.getMetadata?.(sessionId)?.permissionRules ??
+          undefined,
         providerName,
         gatewayResume: {
           gatewayProviderKey,
@@ -593,6 +597,7 @@ export class SessionActivationCoordinator {
     await this.options.sessionMetadataService?.recordEffectiveLaunchSettings(
       process.sessionId,
       pending.value,
+      process.permissions,
     );
     if (state.pendingLaunchSettings === pending) {
       state.pendingLaunchSettings = null;

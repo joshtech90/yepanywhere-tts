@@ -57,6 +57,7 @@ import {
   useCockpitProjectFavorites,
 } from "./CockpitProjectFavorites";
 import {
+  CockpitAccountField,
   CockpitModelField,
   CockpitPermissionField,
   CockpitThinkingField,
@@ -247,6 +248,7 @@ export function CockpitNewSession({
   const [uploadProgress, setUploadProgress] = useState<Record<string, number>>(
     {},
   );
+  const [savedNotice, setSavedNotice] = useState<string | null>(null);
   const [starting, setStarting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [attachmentQuality] = useAttachmentUploadQuality();
@@ -547,6 +549,7 @@ export function CockpitNewSession({
   };
 
   // Files travel only with a session that starts now.
+  const pendingQueue = useRef<{ key: string; timestamp: number } | null>(null);
   const queueing = whenQuiet && files.length === 0;
 
   const start = async (value: string) => {
@@ -554,7 +557,18 @@ export function CockpitNewSession({
     if (!canConfigureStart || !choices || !text) return false;
     const transport = runtime.transport;
     const sourceKey = runtime.sourceKey;
+    const submittedDraft = messageValueRef.current;
+    const keepNewDraft = () => {
+      if (!mountedRef.current) return true;
+      if (messageValueRef.current === submittedDraft) return false;
+      setFiles([]);
+      setUploadProgress({});
+      setStarting(false);
+      setSavedNotice(t(queueing ? "cockpitNowQueue" : "cockpitSessionCreated"));
+      return true;
+    };
     setStarting(true);
+    setSavedNotice(null);
     setError(null);
     try {
       let targetProjectId = projectChoice;
@@ -572,18 +586,47 @@ export function CockpitNewSession({
       const options = launchOptions(choices);
       const remembered = rememberLaunch(defaults, choices.effective, legacy);
       if (queueing) {
-        const queued = await transport.fetch<{ queue: ProjectQueueResponse }>(
-          `/projects/${targetProjectId}/queue`,
-          {
-            method: "POST",
-            body: JSON.stringify(cockpitQueuedSessionRequest(text, options)),
-          },
-        );
-        runtime.summary.reportProjectQueueCollectionSnapshot(queued.queue);
+        const path = `/projects/${targetProjectId}/queue`;
+        const key = JSON.stringify([sourceKey, targetProjectId, text, options]);
+        const pending = pendingQueue.current;
+        let queue: ProjectQueueResponse;
+        if (pending?.key === key) {
+          // A completed item can already have left the queue. An empty
+          // listing is not proof that the original POST failed.
+          queue = await transport.fetch<ProjectQueueResponse>(path);
+          if (
+            !queue.items.some(
+              (item) =>
+                item.target.type === "new-session" &&
+                item.message.metadata?.clientTimestamp === pending.timestamp &&
+                item.message.text === text,
+            )
+          )
+            throw new Error(t("cockpitQueueUnconfirmed"));
+        } else {
+          const timestamp = Date.now();
+          pendingQueue.current = { key, timestamp };
+          try {
+            const queued = await transport.fetch<{
+              queue: ProjectQueueResponse;
+            }>(path, {
+              method: "POST",
+              body: JSON.stringify(
+                cockpitQueuedSessionRequest(text, options, timestamp),
+              ),
+            });
+            queue = queued.queue;
+          } catch (error) {
+            if (isFinalCreationRefusal(error)) pendingQueue.current = null;
+            throw error;
+          }
+        }
+        pendingQueue.current = null;
+        runtime.summary.reportProjectQueueCollectionSnapshot(queue);
         if (remembered) {
           void updateSetting("newSessionDefaults", remembered).catch(() => {});
         }
-        if (!mountedRef.current) return true;
+        if (keepNewDraft()) return true;
         navigate(navigation.cockpit);
         return true;
       }
@@ -597,7 +640,7 @@ export function CockpitNewSession({
       if (remembered) {
         void updateSetting("newSessionDefaults", remembered).catch(() => {});
       }
-      if (!mountedRef.current) return true;
+      if (keepNewDraft()) return true;
       navigate(navigation.session(result.projectId, result.sessionId), {
         state: createSessionNavigationState({
           initialTitle: text,
@@ -779,6 +822,7 @@ export function CockpitNewSession({
               )}
             </ButtonBase>
           </div>
+          {savedNotice && <p role="status">{savedNotice}</p>}
           {error && (
             <p className={styles.error} role="alert">
               {error}
@@ -945,28 +989,10 @@ export function CockpitNewSession({
 
           {choices ? (
             <>
-              {choices.accounts.length > 1 && (
-                <div className={styles.field}>
-                  <span className={styles.label}>
-                    {t("cockpitAccountLabel")}
-                  </span>
-                  <SegmentedControl
-                    aria-label={t("cockpitAccountLabel")}
-                    className={runSettingsStyles.segments}
-                    options={choices.accounts.map((account) => ({
-                      value: account.id,
-                      label: account.label,
-                    }))}
-                    value={
-                      choices.effective.modelProvider ??
-                      choices.accounts.find((account) => account.isDefault)
-                        ?.id ??
-                      ""
-                    }
-                    onChange={(modelProvider) => update({ modelProvider })}
-                  />
-                </div>
-              )}
+              <CockpitAccountField
+                choices={choices}
+                onChange={(modelProvider) => update({ modelProvider })}
+              />
               <CockpitModelField
                 compactLabels
                 models={choices.models}

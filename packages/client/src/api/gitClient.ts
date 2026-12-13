@@ -230,11 +230,17 @@ export const gitApi = {
       },
     ),
 
-  getGitBlame: (projectId: string, path: string, rev?: string) => {
+  getGitBlame: (
+    projectId: string,
+    path: string,
+    rev?: string,
+    signal?: AbortSignal,
+  ) => {
     const query = new URLSearchParams({ path });
     if (rev) query.set("rev", rev);
     return fetchJSON<GitBlameResult>(
       `/projects/${projectId}/git/blame?${query.toString()}`,
+      { signal },
     );
   },
 

@@ -59,6 +59,7 @@ vi.mock("../lib/sourceRuntime", () => ({
 vi.mock("../contexts/SourceRuntimeContext", () => ({
   useCurrentSourceRuntime: () => ({
     sourceKey: "local",
+    summary: { reportProjectQueueCollectionSnapshot: vi.fn() },
     transport: {
       fetch: state.fetch,
       upload: vi.fn(),
@@ -543,6 +544,59 @@ it("shows readable launch fields after the message and retains edits on provider
   });
   fireEvent.change(path, { target: { value: "/work/another-project" } });
   expect(path.value).toBe("/work/another-project");
+});
+
+it("keeps input edited while the initial request was pending", async () => {
+  state.projects = [{ id: "os", name: "Test", path: "/work/os" }];
+  state.providers = [claudeProvider];
+  let finish!: (result: unknown) => void;
+  state.fetch.mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        finish = resolve;
+      }),
+  );
+  renderPage();
+  const input = screen.getByRole<HTMLTextAreaElement>("textbox", {
+    name: "First message",
+  });
+  fireEvent.change(input, { target: { value: "Sent" } });
+  fireEvent.click(screen.getByRole("button", { name: "Start session" }));
+  await vi.waitFor(() => expect(state.fetch).toHaveBeenCalledOnce());
+  expect(input.readOnly).toBe(false);
+  fireEvent.change(input, { target: { value: "Unsent" } });
+  await act(async () => finish(state.createResponse));
+  expect(input.value).toBe("Unsent");
+  expect(screen.getByRole("status").textContent).toBe("Session created");
+});
+
+it("checks a lost queue reply without posting twice even if the item is gone", async () => {
+  state.projects = [{ id: "os", name: "Test", path: "/work/os" }];
+  state.providers = [claudeProvider];
+  renderPage();
+  fireEvent.change(screen.getByRole("textbox", { name: "First message" }), {
+    target: { value: "Queued test" },
+  });
+  fireEvent.click(screen.getByText("When quiet"));
+  const enqueue = () =>
+    fireEvent.click(screen.getByRole("button", { name: "Queue" }));
+  state.fetch
+    .mockRejectedValueOnce(new TypeError("Failed to fetch"))
+    .mockResolvedValueOnce({ items: [] });
+  enqueue();
+  await vi.waitFor(() => expect(screen.getByRole("alert")).toBeTruthy());
+  enqueue();
+  await vi.waitFor(() =>
+    expect(screen.getByRole("alert").textContent).toMatch(/unconfirmed/),
+  );
+  expect(state.fetch.mock.calls[1]).toEqual(["/projects/os/queue"]);
+  const item = JSON.parse(state.fetch.mock.calls[0]?.[1].body);
+  state.fetch.mockResolvedValueOnce({ items: [item] });
+  enqueue();
+  await vi.waitFor(() =>
+    expect(state.fetch.mock.calls[2]).toEqual(["/projects/os/queue"]),
+  );
+  expect(state.fetch).toHaveBeenCalledTimes(3);
 });
 
 function dropFileAndStart() {

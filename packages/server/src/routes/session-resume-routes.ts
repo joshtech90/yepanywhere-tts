@@ -1,5 +1,4 @@
 import {
-  type PermissionRules,
   type ProviderName,
   isThinkingOption,
   isUrlProjectId,
@@ -15,6 +14,8 @@ import {
   hasSessionMessageContent,
   parseOptionalJsonObjectBody,
   permissionModeError,
+  isPermissionRules,
+  resumeRouterError,
 } from "./session-launch-request.js";
 import { refusedLaunchResponse } from "./session-launch-refusal.js";
 import {
@@ -82,21 +83,6 @@ const REACTIVATE_SHOW_THINKING_OPTIONS: ReadonlySet<unknown> = new Set([
   "on",
   "off",
 ]);
-
-function isPermissionRules(value: unknown): value is PermissionRules {
-  if (!value || typeof value !== "object" || Array.isArray(value)) {
-    return false;
-  }
-  const rules = value as Record<string, unknown>;
-  return ["allow", "deny"].every((field) => {
-    const patterns = rules[field];
-    return (
-      patterns === undefined ||
-      (Array.isArray(patterns) &&
-        patterns.every((pattern) => typeof pattern === "string"))
-    );
-  });
-}
 
 function parseOptionalReactivateSessionBody(
   rawBody: string,
@@ -211,21 +197,11 @@ export function registerSessionResumeRoutes(
       return c.json({ error: "Invalid JSON body" }, 400);
     }
 
-    if (
-      body.routerAccountId !== undefined ||
-      body.routerPoolId !== undefined ||
-      body.routerPolicy !== undefined ||
-      body.routerClaudeAiConnectors !== undefined
-    ) {
-      return c.json(
-        {
-          error:
-            "Router account selection is only supported when creating a session; resumed sessions retain their pin",
-        },
-        400,
-      );
-    }
+    const routerError = resumeRouterError(body);
+    if (routerError) return c.json({ error: routerError }, 400);
 
+    if (body.permissions !== undefined && !isPermissionRules(body.permissions))
+      return c.json({ error: "Invalid permission rules" }, 400);
     const modeError = permissionModeError(body.mode);
     if (modeError) {
       return c.json({ error: modeError }, 400);
@@ -716,9 +692,7 @@ export function registerSessionResumeRoutes(
         ...thinkingOptions,
         providerName,
         executor,
-        ...(hasPermissions
-          ? { permissions: body.permissions ?? undefined }
-          : {}),
+        ...(hasPermissions ? { permissions: body.permissions ?? {} } : {}),
         ...(hasSandbox || sandboxLevel === "project-write"
           ? {
               sandboxLevel,

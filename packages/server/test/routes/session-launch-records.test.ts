@@ -250,6 +250,7 @@ describe("the launch settings a new session keeps for later resumes", () => {
         headers,
         body: JSON.stringify({
           message: "first Cockpit turn",
+          permissions: { deny: ["synthetic-only"] },
           requestId,
           provider: "claude",
           model: "source-model",
@@ -277,6 +278,7 @@ describe("the launch settings a new session keeps for later resumes", () => {
     expect(await laterResume(sessionId)).toMatchObject(applied);
 
     const resumed = app.supervisor.getProcessForSession(sessionId)!;
+    expect(resumed.permissions).toEqual({ deny: ["synthetic-only"] });
     const message = await app.app.request(
       `/api/sessions/${sessionId}/messages`,
       {
@@ -296,6 +298,7 @@ describe("the launch settings a new session keeps for later resumes", () => {
       { headers },
     );
     expect(sessionInfo.status).toBe(200);
+    expect(await sessionInfo.clone().text()).not.toContain("synthetic-only");
     expect(await sessionInfo.json()).toMatchObject({
       session: { effectiveLaunchSettings: applied },
     });

@@ -16,6 +16,7 @@ import {
 } from "./core/handoff";
 import { createCockpitNavigation } from "./core/navigation";
 import {
+  type CockpitSessionCreationRequest,
   isFinalCreationRefusal,
   requestCockpitSessionCreation,
 } from "./core/sessionCreation";
@@ -62,15 +63,11 @@ export function useCockpitHandoff({
   const [error, setError] = useState<string | null>(null);
   const choicesRef = useRef<CockpitLaunchChoices | null>(null);
   const sawTurnRef = useRef(false);
-  /**
-   * A handoff creation the host never answered. A retry writes a new summary,
-   * so it cannot reuse the request; it first asks whether the earlier one was
-   * saved and opens that session instead of starting a second one.
-   */
+  // Keep the entire admitted intent. A retry must reuse both ID and payload.
   const unconfirmedRef = useRef<{
     sourceKey: string;
     projectId: string;
-    requestId: string;
+    request: CockpitSessionCreationRequest;
   } | null>(null);
   // Set before the first await so a second click cannot start a second run.
   const inFlightRef = useRef(false);
@@ -90,6 +87,91 @@ export function useCockpitHandoff({
     setPhase("error");
   }, []);
 
+  const create = useCallback(
+    async (choices: CockpitLaunchChoices, message?: string) => {
+      setPhase("starting");
+      const { sourceKey, transport } = runtime;
+      const options = {
+        ...launchOptions(choices),
+        ...(choices.supportsPermissionMode
+          ? { mode: port.permissionMode }
+          : {}),
+      };
+      let attempt = unconfirmedRef.current;
+      try {
+        let result: SessionCreationReceipt | undefined;
+        if (
+          attempt &&
+          attempt.sourceKey === sourceKey &&
+          attempt.projectId === projectId
+        ) {
+          const { requestId } = attempt.request;
+          const saved = await transport
+            .fetch<SessionCreationReceipt>(
+              `/session-creations/${encodeURIComponent(requestId)}`,
+            )
+            .catch(() => null);
+          if (saved?.requestId === requestId && saved.sessionId) result = saved;
+          else if (
+            JSON.stringify(options) !== JSON.stringify(attempt.request.options)
+          ) {
+            fail(t("cockpitHandoffUnconfirmed"));
+            return;
+          }
+        } else {
+          if (!message) return;
+          attempt = {
+            sourceKey,
+            projectId,
+            request: {
+              requestId: generateUUID(),
+              message,
+              options,
+              clientTimestamp: Date.now(),
+            },
+          };
+          unconfirmedRef.current = attempt;
+        }
+        if (!mountedRef.current) return;
+        result ??= await requestCockpitSessionCreation(
+          transport,
+          projectId,
+          attempt.request,
+        );
+        unconfirmedRef.current = null;
+        if (!mountedRef.current) return;
+        const navigation = createCockpitNavigation(basePath);
+        navigate(navigation.session(result.projectId, result.sessionId), {
+          state: createSessionNavigationState({
+            initialTitle: t("cockpitHandoffNewTitle", { title: sourceTitle }),
+            initialModel: attempt.request.options.model ?? undefined,
+            initialProvider:
+              (result.provider as ProviderName | undefined) ??
+              attempt.request.options.provider ??
+              undefined,
+          }),
+        });
+      } catch (error) {
+        if (isFinalCreationRefusal(error)) unconfirmedRef.current = null;
+        fail(
+          error instanceof Error && error.message
+            ? error.message
+            : t("newSessionStartError"),
+        );
+      }
+    },
+    [
+      basePath,
+      fail,
+      navigate,
+      port.permissionMode,
+      projectId,
+      runtime,
+      sourceTitle,
+      t,
+    ],
+  );
+
   const start = useCallback(
     async (choices: CockpitLaunchChoices) => {
       if (inFlightRef.current) return;
@@ -99,6 +181,14 @@ export function useCockpitHandoff({
         return;
       }
       inFlightRef.current = true;
+      const earlier = unconfirmedRef.current;
+      if (
+        earlier?.sourceKey === runtime.sourceKey &&
+        earlier.projectId === projectId
+      ) {
+        setError(null);
+        return create(choices);
+      }
       choicesRef.current = choices;
       sawTurnRef.current = false;
       setWaitExpired(false);
@@ -134,7 +224,7 @@ export function useCockpitHandoff({
         );
       }
     },
-    [fail, port, projectId, runtime.transport, t],
+    [create, fail, port, projectId, runtime.sourceKey, runtime.transport, t],
   );
 
   // The summary is ready once the turn that answers the prompt has ended.
@@ -155,81 +245,14 @@ export function useCockpitHandoff({
       if (waitExpired) fail(t("cockpitHandoffNoSummary"));
       return;
     }
-    setPhase("starting");
     const message = buildCockpitHandoffMessage({ summary, sourceTitle });
-    const transport = runtime.transport;
-    const sourceKey = runtime.sourceKey;
-    const create = async (): Promise<SessionCreationReceipt> => {
-      const earlier = unconfirmedRef.current;
-      if (earlier?.sourceKey === sourceKey && earlier.projectId === projectId) {
-        const saved = await transport
-          .fetch<SessionCreationReceipt>(
-            `/session-creations/${encodeURIComponent(earlier.requestId)}`,
-          )
-          .catch(() => null);
-        if (saved?.requestId === earlier.requestId && saved.sessionId) {
-          unconfirmedRef.current = null;
-          return saved;
-        }
-      }
-      const requestId = generateUUID();
-      unconfirmedRef.current = { sourceKey, projectId, requestId };
-      try {
-        const receipt = await requestCockpitSessionCreation(
-          transport,
-          projectId,
-          {
-            requestId,
-            message,
-            options: {
-              ...launchOptions(choices),
-              ...(choices.supportsPermissionMode
-                ? { mode: port.permissionMode }
-                : {}),
-            },
-            clientTimestamp: Date.now(),
-          },
-        );
-        unconfirmedRef.current = null;
-        return receipt;
-      } catch (error) {
-        if (isFinalCreationRefusal(error)) unconfirmedRef.current = null;
-        throw error;
-      }
-    };
-    void create()
-      .then((result) => {
-        if (!mountedRef.current) return;
-        const navigation = createCockpitNavigation(basePath);
-        navigate(navigation.session(result.projectId, result.sessionId), {
-          state: createSessionNavigationState({
-            initialTitle: t("cockpitHandoffNewTitle", { title: sourceTitle }),
-            initialModel: choices.effective.model ?? undefined,
-            initialProvider:
-              (result.provider as ProviderName | undefined) ??
-              choices.effective.provider ??
-              undefined,
-          }),
-        });
-      })
-      .catch((startError: unknown) =>
-        fail(
-          startError instanceof Error && startError.message
-            ? startError.message
-            : t("newSessionStartError"),
-        ),
-      );
+    void create(choices, message);
   }, [
-    basePath,
+    create,
     entries,
     fail,
-    navigate,
     phase,
-    port.permissionMode,
     port.processState,
-    projectId,
-    runtime.sourceKey,
-    runtime.transport,
     sourceTitle,
     t,
     waitExpired,

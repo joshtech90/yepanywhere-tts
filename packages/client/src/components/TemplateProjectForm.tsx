@@ -1,3 +1,4 @@
+import type { DraftControls } from "../hooks/useDraftPersistence";
 import { type ReactNode, useEffect, useId, useRef, useState } from "react";
 import {
   projectTemplatesApi,
@@ -118,6 +119,10 @@ interface Props {
   pathBase: string;
   initialName?: string;
   intent?: string;
+  draftControls?: Pick<
+    DraftControls,
+    "getDraft" | "getAttachmentState" | "captureSubmission"
+  >;
   sessionSettings?: Record<string, unknown>;
   onBusyChange?: (busy: boolean) => void;
   disabledReason?: string;
@@ -140,6 +145,7 @@ export function TemplateProjectForm({
   pathBase,
   initialName = "",
   intent,
+  draftControls,
   sessionSettings = {},
   onBusyChange,
   disabledReason,
@@ -185,9 +191,16 @@ export function TemplateProjectForm({
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const request = useRef<TemplateCreationRequest | null>(null);
+  const capture = useRef<
+    ReturnType<NonNullable<DraftControls["captureSubmission"]>> | undefined
+  >(undefined);
   // Mirrors `request` for rendering: releasing it must re-enable the form.
   const [retained, setRetained] = useState(false);
   const retain = (next: TemplateCreationRequest | null) => {
+    if (!next) {
+      capture.current?.cancel();
+      capture.current = undefined;
+    }
     request.current = next;
     setRetained(next !== null);
     if (!next) sessionStorage.removeItem(storageKey);
@@ -249,6 +262,14 @@ export function TemplateProjectForm({
       return;
     }
     request.current = saved;
+    const attachments = draftControls?.getAttachmentState();
+    if (
+      draftControls?.getDraft() === saved.intent &&
+      attachments?.batchId === saved.stagedAttachments?.batchId &&
+      JSON.stringify(attachments?.refs) ===
+        JSON.stringify(saved.stagedAttachments?.refs)
+    )
+      capture.current = draftControls.captureSubmission?.();
     setRetained(true);
     setName(saved.name);
     setNameEdited(true);
@@ -291,7 +312,7 @@ export function TemplateProjectForm({
         );
       })
       .finally(() => setPending(false));
-  }, [storageKey, resolved, onRecovered, ownsAttachments, t]);
+  }, [storageKey, resolved, onRecovered, ownsAttachments, t, draftControls]);
 
   useEffect(() => {
     if (!nameEdited && !request.current) setName(initialName);
@@ -332,6 +353,8 @@ export function TemplateProjectForm({
     ) {
       completed.current = true;
       sessionStorage.removeItem(storageKey);
+      capture.current?.confirm();
+      capture.current = undefined;
       onStarted(operation.projectId, operation.sessionId);
     }
   }, [operation, onStarted, storageKey]);
@@ -365,6 +388,8 @@ export function TemplateProjectForm({
           }
         : {}),
     };
+    if (!request.current && draftControls?.getDraft() === sending.intent)
+      capture.current = draftControls.captureSubmission?.();
     retain(sending);
     setPending(true);
     setError(null);

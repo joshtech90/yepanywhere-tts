@@ -49,6 +49,8 @@ import {
   hasSessionMessageContent,
   parseOptionalRestartSessionBody,
   permissionModeError,
+  isPermissionRules,
+  resumeRouterError,
 } from "./session-launch-request.js";
 import { refusedLaunchResponse } from "./session-launch-refusal.js";
 import {
@@ -4297,25 +4299,17 @@ export function createSessionsRoutes(deps: SessionsDeps): Hono {
       return c.json({ error: "Invalid JSON body" }, 400);
     }
 
-    if (
-      body.routerAccountId !== undefined ||
-      body.routerPoolId !== undefined ||
-      body.routerPolicy !== undefined ||
-      body.routerClaudeAiConnectors !== undefined
-    ) {
-      return c.json(
-        {
-          error:
-            "Router account selection is only supported when creating a session; resumed sessions retain their pin",
-        },
-        400,
-      );
-    }
+    const routerError = resumeRouterError(body);
+    if (routerError) return c.json({ error: routerError }, 400);
 
     const modeError = permissionModeError(body.mode);
-    if (modeError) {
-      return c.json({ error: modeError }, 400);
-    }
+    if (modeError) return c.json({ error: modeError }, 400);
+    if (
+      body.permissions !== undefined &&
+      (!isPermissionRules(body.permissions) ||
+        principalFor(c).kind === "limited")
+    )
+      return c.json({ error: "Invalid permission rules" }, 400);
 
     if (!hasSessionMessageContent(body)) {
       return c.json({ error: "Message is required" }, 400);

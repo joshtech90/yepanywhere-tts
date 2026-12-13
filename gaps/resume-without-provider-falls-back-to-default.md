@@ -1,5 +1,7 @@
 # Resumes that pass no provider fall back to the server's default provider
 
+Resolved 2026-12-13. The coordinator already resolves the stored provider before falling back to defaults. Historical report follows.
+
 `SessionActivationCoordinator.resolveColdLaunchSettings` restores model, tier,
 thinking, effort and permission mode from saved settings but not
 `providerName`, and `Supervisor.resolveProvider` returns the default provider

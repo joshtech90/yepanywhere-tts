@@ -290,6 +290,13 @@ describe("orderly queue restart", () => {
     expect(handoff.permissionRulesForSession("session-a", undefined)).toEqual(
       previous.permissions,
     );
+    expect(
+      handoff.permissionRulesForSession("session-a", undefined, null),
+    ).toBeUndefined();
+    const updated = { deny: ["synthetic-only"] };
+    expect(
+      handoff.permissionRulesForSession("session-a", undefined, updated),
+    ).toEqual(updated);
     await handoff.prepare();
     const repeated = await exitedHandoff();
     expect(repeated?.sessionPermissions).toEqual([

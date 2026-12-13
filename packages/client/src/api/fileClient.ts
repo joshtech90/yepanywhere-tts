@@ -37,6 +37,7 @@ export const fileApi = {
     lineNumber?: number,
     lineEnd?: number,
     viewMode?: "full" | "range",
+    signal?: AbortSignal,
   ) => {
     const params = new URLSearchParams({ path });
     if (highlight) params.set("highlight", "true");
@@ -45,6 +46,7 @@ export const fileApi = {
     if (viewMode === "range") params.set("view", "range");
     return fetchJSON<FileContentResponse>(
       `/projects/${projectId}/files?${params.toString()}`,
+      { signal },
     );
   },
 

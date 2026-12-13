@@ -366,12 +366,14 @@ function createTextReadStream(source: FileReadSource) {
 async function readUtf8Bounded(
   source: FileReadSource,
   maxBytes: number,
+  signal?: AbortSignal,
 ): Promise<string | null> {
+  signal?.throwIfAborted();
   if (typeof source === "string") {
-    const content = await readFile(source);
+    const content = await readFile(source, { signal });
     return content.byteLength <= maxBytes ? content.toString("utf8") : null;
   }
-  const content = await readFileHandleBounded(source, maxBytes);
+  const content = await readFileHandleBounded(source, maxBytes, signal);
   return content?.toString("utf8") ?? null;
 }
 
@@ -1048,7 +1050,11 @@ export function createFilesRoutes(deps: FilesDeps): Hono {
         try {
           const fullInlineContent =
             stats.size <= inlineLimit
-              ? ((await readUtf8Bounded(readSource, inlineLimit)) ?? undefined)
+              ? ((await readUtf8Bounded(
+                  readSource,
+                  inlineLimit,
+                  c.req.raw.signal,
+                )) ?? undefined)
               : undefined;
           const slice =
             viewMode === "range" && requestedRange

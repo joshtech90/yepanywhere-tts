@@ -114,10 +114,12 @@ export async function openProjectRelativeFile(
 export async function readFileHandleBounded(
   handle: FileHandle,
   maxBytes: number,
+  signal?: AbortSignal,
 ): Promise<Buffer | null> {
   const buffer = Buffer.alloc(maxBytes + 1);
   let offset = 0;
   while (offset < buffer.length) {
+    signal?.throwIfAborted();
     const { bytesRead } = await handle.read(
       buffer,
       offset,

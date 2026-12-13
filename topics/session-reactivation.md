@@ -124,7 +124,11 @@ resume:
   before the response. A failed write leaves the live state in place and
   pending for retry; it is not reported as rolled back or successful. Identical
   reattach snapshots do not advance the session-local revision, but do retry a
-  prior failed write.
+  prior failed write. The private sibling field `permissionRules` preserves
+  applied allow/deny patterns on cold starts, including queue and live-owner
+  replacement. An explicit clear supersedes older handoff snapshots. Rules
+  are never part of the public launch snapshot. Old sessions without saved
+  rules cannot recover historical overrides from the original creation.
 - Coverage: `supervisor.test.ts` asserts message-less resume, immediate idle
   liveness, ownership, idempotency, first-message wake, ordinary idle reaping,
   and recovered patient-message promotion.

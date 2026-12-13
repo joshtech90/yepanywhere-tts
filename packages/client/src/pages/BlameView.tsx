@@ -99,7 +99,8 @@ export function BlameView({
   } = useReviewCommentDraft(projectId, path, captureReviewProjections);
 
   useEffect(() => {
-    let cancelled = false;
+    const controller = new AbortController();
+    const { signal } = controller;
     setContentLoading(true);
     setBlameLoading(true);
     setContentError(null);
@@ -114,38 +115,44 @@ export function BlameView({
       setContentLoading(false);
     } else {
       api
-        .getFile(projectId, path, false)
+        .getFile(
+          projectId,
+          path,
+          false,
+          undefined,
+          undefined,
+          undefined,
+          signal,
+        )
         .then((result) => {
-          if (cancelled) return;
+          if (signal.aborted) return;
           setFile(result);
           setContentLoading(false);
         })
         .catch((err) => {
-          if (cancelled) return;
+          if (signal.aborted) return;
           setContentError(
             err instanceof Error ? err.message : t("fileViewerLoadFailed"),
           );
           setContentLoading(false);
         });
     }
-    const blameRequest = rev
-      ? api.getGitBlame(projectId, path, rev)
-      : api.getGitBlame(projectId, path);
+    const blameRequest = api.getGitBlame(projectId, path, rev, signal);
     blameRequest
       .then((result) => {
-        if (cancelled) return;
+        if (signal.aborted) return;
         setBlame(result);
         setBlameLoading(false);
       })
       .catch((err) => {
-        if (cancelled) return;
+        if (signal.aborted) return;
         setBlameError(
           err instanceof Error ? err.message : t("sourceBlameLoadFailed"),
         );
         setBlameLoading(false);
       });
     return () => {
-      cancelled = true;
+      controller.abort();
     };
   }, [projectId, path, rev, t]);
 

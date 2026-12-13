@@ -23,10 +23,23 @@ vi.mock("../hooks/useModelSettings", () => ({
   useModelSettings: () => ({}),
 }));
 vi.mock("../hooks/useProviders", () => ({
-  useProviders: () => ({ providers: [] }),
+  useProviders: () => ({
+    providers: [
+      {
+        installed: true,
+        enabled: true,
+        name: "codex",
+        models: [{ id: "fake", name: "Fake" }],
+        launchAccounts: [
+          { id: "default", label: "Default", isDefault: true },
+          { id: "alternate", label: "Alternate" },
+        ],
+      },
+    ],
+  }),
 }));
 vi.mock("../hooks/useServerSettings", () => ({
-  useServerSettings: () => ({ settings: null }),
+  useServerSettings: () => ({ settings: {} }),
 }));
 vi.mock("./useCockpitHandoff", () => ({
   useCockpitHandoff: () => mocks.handoff,
@@ -155,6 +168,21 @@ describe("Cockpit quick actions", () => {
 
     rerender(actionsTree(true, "in-turn", undefined, "full"));
     expect(screen.queryByRole("button", { name: "Start fresh" })).toBeNull();
+  });
+
+  it("offers a deliberate account choice for handoff", () => {
+    renderActions(false);
+    fireEvent.click(screen.getByRole("button", { name: "More actions" }));
+    fireEvent.click(
+      screen.getByRole("menuitem", { name: /New session with handoff/ }),
+    );
+    fireEvent.click(screen.getByText("Alternate"));
+    fireEvent.click(screen.getByText("Start handoff"));
+    expect(mocks.handoff.start).toHaveBeenCalledWith(
+      expect.objectContaining({
+        effective: expect.objectContaining({ modelProvider: "alternate" }),
+      }),
+    );
   });
 
   it("keeps Cancel reachable when the session asks for an approval mid-handoff", () => {

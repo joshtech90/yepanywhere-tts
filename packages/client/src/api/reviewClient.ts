@@ -95,8 +95,9 @@ export const reviewApi = {
       { method: "DELETE" },
     ),
 
-  previewReview: (projectId: string) =>
+  previewReview: (projectId: string, signal?: AbortSignal) =>
     fetchJSON<ReviewPreviewResult>(`/projects/${projectId}/review/preview`, {
+      signal,
       method: "POST",
     }),
 

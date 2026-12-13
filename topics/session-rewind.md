@@ -462,9 +462,8 @@ send) uses what was last applied mid-session rather than the original launch
 values. An iteration's resume is assembled by the same code as the `/resume`
 route, with those saved launch settings standing in for a client's request:
 the session's saved model, executor, recap mode and timing, prompt-suggestion
-preference, and settled sandbox all apply. Choices only a client request
-carries and the session never saves (a helper side model, permission rules)
-are absent, exactly as in a resume request that omits them.
+preference, saved tool rules and settled sandbox all apply. A helper side
+model supplied only by a client is absent when omitted.
 
 **The loop's own rewind is not a stop.** Rewinding aborts the live process
 to arm the truncating resume, which raises the same abort signal as a kill.

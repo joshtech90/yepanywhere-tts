@@ -825,6 +825,9 @@ export class SessionCreationStore {
         {
           provider: request.provider,
           initialPrompt: request.message,
+          ...(request.launch?.permissions
+            ? { permissionRules: request.launch.permissions }
+            : {}),
           workingProjectId: request.projectId,
           sandboxLevel: request.launch?.sandboxLevel ?? "none",
           sandboxEverConfined: request.launch?.sandboxLevel === "project-write",

@@ -281,6 +281,8 @@ export function applyLimitedResumePolicy(
 ): LimitedLaunchOutcome {
   const principal = principalFor(c);
   if (principal.kind !== "limited") return { kind: "superuser" };
+  if (settings.permissions !== undefined)
+    return { kind: "error", error: "Cannot override session permission rules" };
   const refused = limitExistingSessionLaunch(
     principal.grants,
     settings,

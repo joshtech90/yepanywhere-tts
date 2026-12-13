@@ -1,5 +1,7 @@
 # Per-session tool permission rules are lost when the provider process restarts
 
+Resolved 2026-12-13. Applied tool rules now persist separately from public launch settings. See topics/session-reactivation.md. Historical report follows.
+
 `ModelSettings.permissions` (allow/deny rules) is saved only in the creation
 snapshot (`packages/server/src/sessions/session-creation-launch.ts`), not in
 session metadata, and `buildResumeLaunch` takes it only from the request

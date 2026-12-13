@@ -441,6 +441,20 @@ vi.mock("../../hooks/useDraftPersistence", () => ({
         flushDraft,
         clearInput,
         clearDraft,
+        captureSubmission: () => {
+          const text = getDraft();
+          const attachments = getAttachmentState();
+          return {
+            text,
+            cancel: () => {},
+            confirm: () => {
+              if (getDraft() !== text || getAttachmentState() !== attachments)
+                return false;
+              clearDraft();
+              return true;
+            },
+          };
+        },
         restoreFromStorage,
       }),
       [
@@ -1716,6 +1730,38 @@ describe("NewSessionForm", () => {
     await waitFor(() =>
       expect(composer.value).toBe("Prepared handoff\nand also this"),
     );
+  });
+
+  it("keeps a newer draft when the previous handoff finishes", async () => {
+    let finish!: () => void;
+    const submit = vi.fn(
+      () =>
+        new Promise<void>((resolve) => {
+          finish = resolve;
+        }),
+    );
+    render(
+      <NewSessionForm
+        projectId="project-1"
+        selectedProject={chooserProjects[0]}
+        launch={{
+          draftKey: "draft-handoff:delayed",
+          initialMessage: "Old",
+          fixedProject: true,
+          allowAttachments: false,
+          allowProjectQueue: false,
+          submit,
+        }}
+      />,
+    );
+    const input = await screen.findByDisplayValue("Old");
+    fireEvent.click(
+      screen.getByRole("button", { name: "newSessionStartAction" }),
+    );
+    await waitFor(() => expect(submit).toHaveBeenCalledTimes(1));
+    fireEvent.change(input, { target: { value: "New" } });
+    await act(async () => finish());
+    expect((input as HTMLTextAreaElement).value).toBe("New");
   });
 
   it("reuses new-session selection semantics for a seeded launch", async () => {
@@ -6017,8 +6063,8 @@ describe("NewSessionForm", () => {
         await waitFor(() =>
           expect(mockShowToast).toHaveBeenCalledWith(toast, "error"),
         );
-        // The legacy path captures nothing, so it restores from storage.
-        expect(mockRestoreFromStorage).toHaveBeenCalledTimes(1);
+        // Cancellation must leave the current draft alone.
+        expect(mockRestoreFromStorage).not.toHaveBeenCalled();
         expect(mockNavigate).not.toHaveBeenCalled();
         await waitFor(() => expect(startButton().disabled).toBe(false));
       },
@@ -6260,7 +6306,7 @@ describe("NewSessionForm", () => {
       await waitFor(() =>
         expect(mockCreateProjectQueueItem).toHaveBeenCalledTimes(1),
       );
-      await waitFor(() => expect(startButton().disabled).toBe(false));
+      await waitFor(() => expect(startButton().disabled).toBe(true));
       expect(mockRememberComposerPrompt).not.toHaveBeenCalled();
 
       typeDraft("started work");

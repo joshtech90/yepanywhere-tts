@@ -20,6 +20,33 @@ import {
 import type { PermissionMode } from "../sdk/types.js";
 import type { ResumeMode } from "../supervisor/Supervisor.js";
 
+export function resumeRouterError(body: StartSessionBody) {
+  if (
+    body.routerAccountId !== undefined ||
+    body.routerPoolId !== undefined ||
+    body.routerPolicy !== undefined ||
+    body.routerClaudeAiConnectors !== undefined
+  )
+    return "Router account selection is only supported when creating a session; resumed sessions retain their pin";
+}
+
+export function isPermissionRules(value: unknown): value is PermissionRules {
+  if (!value || typeof value !== "object" || Array.isArray(value)) {
+    return false;
+  }
+  const rules = value as Record<string, unknown>;
+  if (Object.keys(rules).some((key) => key !== "allow" && key !== "deny"))
+    return false;
+  return ["allow", "deny"].every((field) => {
+    const patterns = rules[field];
+    return (
+      patterns === undefined ||
+      (Array.isArray(patterns) &&
+        patterns.every((pattern) => typeof pattern === "string"))
+    );
+  });
+}
+
 export function permissionModeError(mode: unknown): string | undefined {
   if (
     mode !== undefined &&

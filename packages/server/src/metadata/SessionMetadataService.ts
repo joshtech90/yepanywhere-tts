@@ -17,6 +17,7 @@ import {
   type DurableLocalCommandMessage,
   type DurableSyntheticDoneMessage,
   type EffectiveSessionLaunchSettings,
+  type PermissionRules,
   type ProviderName,
   type PromptSuggestionMode,
   type RecapMode,
@@ -155,6 +156,8 @@ export interface SessionMetadata {
   requestedModel?: string;
   /** Last successfully applied per-session process launch settings. */
   effectiveLaunchSettings?: EffectiveSessionLaunchSettings;
+  /** Private, null supersedes older restart snapshots after an explicit clear. */
+  permissionRules?: PermissionRules | null;
   /** Provider used for this session (for backward compatibility with sessions that don't have provider in JSONL) */
   provider?: ProviderName;
   /** SSH host alias for remote execution (undefined = local) */
@@ -964,8 +967,10 @@ export class SessionMetadataService {
   async recordEffectiveLaunchSettings(
     sessionId: string,
     value: EffectiveSessionLaunchSettingsValue,
+    permissions?: PermissionRules,
   ): Promise<EffectiveSessionLaunchSettings> {
-    const existing = this.getEffectiveLaunchSettings(sessionId);
+    const previous = this.getMetadata(sessionId);
+    const existing = previous?.effectiveLaunchSettings;
     if (
       existing &&
       existing.permissionMode === value.permissionMode &&
@@ -974,7 +979,9 @@ export class SessionMetadataService {
       existing.gatewayModelId === value.gatewayModelId &&
       existing.serviceTier === value.serviceTier &&
       JSON.stringify(existing.thinking) === JSON.stringify(value.thinking) &&
-      existing.effort === value.effort
+      existing.effort === value.effort &&
+      JSON.stringify(previous.permissionRules ?? undefined) ===
+        JSON.stringify(permissions)
     ) {
       await this.metadataSaver.flush();
       return existing;
@@ -989,6 +996,9 @@ export class SessionMetadataService {
       ...metadata,
       requestedModel: value.requestedModel || undefined,
       effectiveLaunchSettings: next,
+      permissionRules:
+        permissions ??
+        (metadata.permissionRules === undefined ? undefined : null),
     }));
     await this.metadataSaver.flush();
     return next;
@@ -1322,15 +1332,13 @@ export class SessionMetadataService {
     if (apiClient) cleaned.apiClient = apiClient;
     const boot = existing.bootInstructions ?? updated.bootInstructions;
     if (boot) cleaned.bootInstructions = boot;
-    if (updated.nonHumanUserTurn) {
+    if (updated.nonHumanUserTurn)
       cleaned.nonHumanUserTurn = updated.nonHumanUserTurn;
-    }
     if (updated.customTitle) cleaned.customTitle = updated.customTitle;
     if (updated.isArchived) cleaned.isArchived = updated.isArchived;
     if (updated.isStarred) cleaned.isStarred = updated.isStarred;
-    if (updated.sidebarCategory) {
+    if (updated.sidebarCategory)
       cleaned.sidebarCategory = updated.sidebarCategory;
-    }
     if (updated.parentSessionId)
       cleaned.parentSessionId = updated.parentSessionId;
     if (updated.parentSessionId && updated.parentSessionKind) {
@@ -1339,9 +1347,7 @@ export class SessionMetadataService {
     if (updated.forkedFromSessionId) {
       cleaned.forkedFromSessionId = updated.forkedFromSessionId;
     }
-    if (updated.forksCreated) {
-      cleaned.forksCreated = updated.forksCreated;
-    }
+    if (updated.forksCreated) cleaned.forksCreated = updated.forksCreated;
     if (updated.forkLineageRootId) {
       cleaned.forkLineageRootId = updated.forkLineageRootId;
     }
@@ -1357,15 +1363,9 @@ export class SessionMetadataService {
     if (updated.rewindRecords?.length) {
       cleaned.rewindRecords = updated.rewindRecords;
     }
-    if (updated.pendingRewind) {
-      cleaned.pendingRewind = updated.pendingRewind;
-    }
-    if (updated.clearloop) {
-      cleaned.clearloop = updated.clearloop;
-    }
-    if (updated.goalCommand) {
-      cleaned.goalCommand = updated.goalCommand;
-    }
+    if (updated.pendingRewind) cleaned.pendingRewind = updated.pendingRewind;
+    if (updated.clearloop) cleaned.clearloop = updated.clearloop;
+    if (updated.goalCommand) cleaned.goalCommand = updated.goalCommand;
     if (updated.codexGoalCommand) {
       cleaned.codexGoalCommand = updated.codexGoalCommand;
     }
@@ -1382,6 +1382,8 @@ export class SessionMetadataService {
     if (updated.effectiveLaunchSettings) {
       cleaned.effectiveLaunchSettings = updated.effectiveLaunchSettings;
     }
+    if (updated.permissionRules !== undefined)
+      cleaned.permissionRules = updated.permissionRules;
     if (updated.provider) cleaned.provider = updated.provider;
     if (updated.routerBinding) cleaned.routerBinding = updated.routerBinding;
     if (updated.executor) cleaned.executor = updated.executor;
@@ -1399,9 +1401,7 @@ export class SessionMetadataService {
     if (updated.recapAfterSeconds !== undefined) {
       cleaned.recapAfterSeconds = updated.recapAfterSeconds;
     }
-    if (updated.recapMode) {
-      cleaned.recapMode = updated.recapMode;
-    }
+    if (updated.recapMode) cleaned.recapMode = updated.recapMode;
     if (updated.recapPausedUntilUserTurn) {
       cleaned.recapPausedUntilUserTurn = updated.recapPausedUntilUserTurn;
     }

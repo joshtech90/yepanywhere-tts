@@ -11,7 +11,7 @@ export async function reattachProviderRuntimes(
   supervisor: Pick<Supervisor, "reactivateSession">,
   sessionMetadataService: Pick<
     SessionMetadataService,
-    "getEffectiveLaunchSettings"
+    "getEffectiveLaunchSettings" | "getMetadata"
   >,
   handoff?: QueueRestartHandoff,
 ): Promise<boolean> {
@@ -53,6 +53,8 @@ export async function reattachProviderRuntimes(
           permissions: handoff?.permissionRulesForSession(
             runtime.sessionId,
             undefined,
+            sessionMetadataService.getMetadata(runtime.sessionId)
+              ?.permissionRules,
           ),
           providerName: runtime.providerName,
           model: runtime.reattach.model,

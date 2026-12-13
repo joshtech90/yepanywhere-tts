@@ -8,6 +8,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
   type RelocatedAnchor,
   relocateAnchor,
+  relocateAnchors,
 } from "../../src/review/relocateAnchors.js";
 
 const execFileAsync = promisify(execFile);
@@ -49,6 +50,14 @@ describe("relocateAnchor", () => {
 
   afterEach(async () => {
     await rm(dir, { recursive: true, force: true });
+  });
+
+  it("stops a closed preview before the next batch of file lookups", async () => {
+    const controller = new AbortController();
+    const anchors = Array.from({ length: 16 }, () => answerAnchor());
+    const pending = relocateAnchors(dir, anchors, controller.signal);
+    controller.abort();
+    await expect(pending).rejects.toMatchObject({ name: "AbortError" });
   });
 
   /** Anchor on the `const answer = 42;` line (line 3 of BASE). */
