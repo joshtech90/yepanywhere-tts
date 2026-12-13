@@ -32,10 +32,20 @@ export function createCockpitSearchResults({
   contentMatches,
   discoveryOrder,
 }: CreateCockpitSearchResultsInput): CockpitSearchResult[] {
-  if (!query.trim()) return [];
+  const needle = query.trim();
+  if (!needle) return [];
 
+  const searchTitle = fields.includes("title");
   const results = sessions.flatMap((session) => {
-    const title = fields.includes("title") ? titleMatches(session, query) : [];
+    const title = searchTitle ? titleMatches(session, query) : [];
+    if (searchTitle && session.id === needle && title.length === 0) {
+      title.push({
+        id: "title",
+        role: "title",
+        fullText: session.id,
+        preview: session.id,
+      });
+    }
     const turns = contentMatches.get(session.id) ?? [];
     const matches: SearchMatch[] = [...title, ...turns];
     if (matches.length === 0) return [];

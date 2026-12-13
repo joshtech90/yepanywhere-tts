@@ -13,6 +13,9 @@ are opt-in, independent checkboxes whose matches form a union. Title searches
 the displayed title and the original opening prompt retained in hot metadata.
 A rename does not replace that retained prompt.
 
+In Cockpit only, Title also matches an already loaded session when the trimmed
+query equals its full, case-sensitive session ID, even if the title is empty.
+
 Matching is against the session's whole opening text, never a display-length
 form of it. Truncation is a rendering decision made last, at the width the
 reader actually has, so every row a client matches in the browser must carry

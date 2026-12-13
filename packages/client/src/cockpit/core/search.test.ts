@@ -19,6 +19,30 @@ function session(id: string, title: string): GlobalSessionItem {
 }
 
 describe("Cockpit search projection", () => {
+  it("matches an exact pasted session ID only with Title enabled", () => {
+    const untitled = session("Abc-123", "");
+    const input = {
+      sessions: [untitled, session("Abc-1234", ""), session("abc-123", "")],
+      query: "  Abc-123\n",
+      contentMatches: new Map(),
+    };
+
+    expect(
+      createCockpitSearchResults({
+        ...input,
+        fields: ["title"],
+        discoveryOrder: new Map(),
+      }),
+    ).toMatchObject([{ session: untitled, titleMatched: true }]);
+    expect(
+      createCockpitSearchResults({
+        ...input,
+        fields: ["assistant"],
+        discoveryOrder: new Map(),
+      }),
+    ).toEqual([]);
+  });
+
   it("groups title and turn matches by session", () => {
     const turn: SessionContentMatch = {
       id: "turn-1",
