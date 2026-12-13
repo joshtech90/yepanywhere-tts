@@ -1,10 +1,9 @@
-import { EventEmitter } from "node:events";
 import { mkdtemp, mkdir, writeFile, rm, readdir } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
 import { spawn } from "node:child_process";
-import { type FSWatcher, writeFileSync } from "node:fs";
+import { writeFileSync } from "node:fs";
 import * as directoryWatcher from "../../src/watcher/SharedDirectoryWatcher.js";
 import { EventBus } from "../../src/watcher/EventBus.js";
 import { getProjectPathIndex } from "../../src/projects/projectPathIndex.js";

@@ -17,7 +17,7 @@
   position: relative;
   width: 36px;
   height: 36px;
-  border-radius: 50%;
+  border-radius: var(--radius-full);
   color: #fff;
   background: var(--pc-success);
   isolation: isolate;
@@ -28,7 +28,7 @@
   position: absolute;
   z-index: -1;
   inset: 2px;
-  border-radius: 50%;
+  border-radius: var(--radius-full);
   background: var(--pc-success);
   opacity: 0;
   animation: recording-pulse 1.4s linear infinite;
