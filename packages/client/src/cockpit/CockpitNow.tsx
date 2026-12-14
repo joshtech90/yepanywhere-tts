@@ -26,7 +26,6 @@ import {
 import { CockpitNowUsage } from "./CockpitNowUsage";
 import { PcIcon } from "./pocketclot/PcIcon";
 import type { CockpitOrganizationController } from "./useCockpitOrganization";
-import { useCockpitNowPreviews } from "./useCockpitNowPreviews";
 import { useProjectQueues } from "../hooks/useProjectQueues";
 import { useCockpitRuns } from "./useCockpitRuns";
 import { useCockpitSessionMenu } from "./useCockpitSessionMenu";
@@ -214,7 +213,6 @@ export function CockpitNow({
   const menu = useCockpitSessionMenu(organization);
   const navigation = createCockpitNavigation(basePath);
   const next = nextCockpitSession(view);
-  useCockpitNowPreviews(view.needText);
 
   return (
     <section aria-labelledby={titleId} className={styles.root}>
