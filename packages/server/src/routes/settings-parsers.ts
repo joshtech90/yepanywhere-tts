@@ -45,6 +45,8 @@ import {
   isValidSshHostAlias,
   normalizeSshHostAlias,
 } from "../utils/sshHostAlias.js";
+import { modelProviderError } from "./session-launch-request.js";
+
 const SESSION_TOOLBAR_PRESENCE_CLIENT_DEFAULT_KEYS = [
   "modeSelector",
   "steerNow",
@@ -385,6 +387,11 @@ export function parseNewSessionDefaults(
 
   const input = raw as Record<string, unknown>;
   const parsed: NewSessionDefaults = {};
+
+  if (input.lastCodexModelProvider !== undefined) {
+    if (modelProviderError(input.lastCodexModelProvider)) return null;
+    parsed.lastCodexModelProvider = input.lastCodexModelProvider as string;
+  }
 
   if ("selectionMode" in input) {
     if (input.selectionMode !== "last-used" && input.selectionMode !== "fixed")

@@ -1118,9 +1118,11 @@ den Eintrag.
   Beschriftung, Standard zuerst), sobald `config.toml` mindestens zwei
   Eintraege enthaelt und der oberste `model_provider` einer davon ist; sonst
   fehlt das Feld und das Formular sieht aus wie bisher.
-- Neue Sitzung zeigt dann bei Codex die Zeile „Konto“. Vorgewaehlt ist immer
-  der Standard; die Wahl wird nicht als Voreinstellung gemerkt. Nur ein
-  anderes Konto geht als `modelProvider` an `session-creations` bzw. an das
+- Neue Sitzung zeigt dann bei Codex die Zeile „Konto“. Bei „Zuletzt verwendet“
+  merkt sich das Cockpit nach erfolgreichem Start oder Einreihen das Konto
+  je Server. Der Standard loescht die gespeicherte Wahl. Bei festen Vorgaben
+  oder weggefallenem Konto gilt der Standard. Nur ein anderes Konto geht
+  als `modelProvider` an `session-creations` bzw. an das
   Projekt-Warteschlangenziel („wenn ruhig“) und von dort als `thread/start`
   `modelProvider` an Codex.
 - Codex speichert das Konto im Thread. Fortsetzen und Neustart bleiben ohne

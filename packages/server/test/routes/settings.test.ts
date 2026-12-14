@@ -2242,6 +2242,7 @@ describe("Settings Routes", () => {
         body: JSON.stringify({
           newSessionDefaults: {
             provider: "codex",
+            lastCodexModelProvider: "alternate",
             model: "legacy-codex",
             serviceTier: "legacy-priority",
             sandboxLevel: "project-write",
@@ -2274,6 +2275,7 @@ describe("Settings Routes", () => {
       expect(mockServerSettingsService.updateSettings).toHaveBeenCalledWith({
         newSessionDefaults: {
           provider: "codex",
+          lastCodexModelProvider: "alternate",
           model: "legacy-codex",
           serviceTier: "legacy-priority",
           sandboxLevel: "project-write",
@@ -3070,12 +3072,17 @@ describe("Settings Routes", () => {
         chromeOsHosts: ["chromeroot"],
         claudeGatewayStartCommand: "copilot-api start",
         globalInstructions: "private instructions",
+        newSessionDefaults: {
+          provider: "codex",
+          lastCodexModelProvider: "alternate",
+        },
         clientDefaults: { steerNowDefault: true },
       };
     });
 
     it("serves a limited user only the fields their client uses", async () => {
       const read = await readAs(limited);
+      expect(read.newSessionDefaults).toEqual({ provider: "codex" });
       expect(read).toMatchObject({
         clientDefaults: { steerNowDefault: true },
         serviceWorkerEnabled: true,

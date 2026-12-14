@@ -77,6 +77,10 @@ export function selectionForProvider(
   const scoped = getProviderSessionDefaults(defaults, provider.name, legacy);
   return {
     provider: provider.name,
+    modelProvider:
+      provider.name === "codex" && defaults?.selectionMode !== "fixed"
+        ? defaults?.lastCodexModelProvider
+        : undefined,
     model: getPreferredProviderModelId(
       provider.name,
       provider.models ?? [],
@@ -187,7 +191,7 @@ export function rememberLaunch(
   legacy: CockpitLegacyThinking,
 ): NewSessionDefaults | null {
   if (!selection.provider || defaults?.selectionMode === "fixed") return null;
-  return withProviderSessionDefaults(
+  const remembered = withProviderSessionDefaults(
     {
       ...defaults,
       provider: selection.provider,
@@ -201,6 +205,12 @@ export function rememberLaunch(
     },
     legacy,
   );
+  if (selection.provider === "codex") {
+    if (selection.modelProvider)
+      remembered.lastCodexModelProvider = selection.modelProvider;
+    else delete remembered.lastCodexModelProvider;
+  }
+  return remembered;
 }
 
 /** A typed folder: `~` stays for the server to expand, trailing slashes go. */

@@ -7,6 +7,11 @@ connected to that server. Existing sessions are unaffected.
 **Last used settings** preserves the established behavior: successful Cockpit
 launches remember their choices; the standard form remembers explicit changes.
 An absent `newSessionDefaults.selectionMode` also uses this behavior.
+After Cockpit starts or queues a Codex session, the next Codex form preselects
+the same account if still offered. Choosing the configured default clears the
+saved override. Other providers leave it alone. Fixed mode ignores it.
+Limited users never receive the saved account ID. Servers without account
+choices keep their configured default.
 
 **Fixed defaults** keeps the choices configured in Settings. A different
 provider, model, effort or other option in New Session applies to that session

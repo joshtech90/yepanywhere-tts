@@ -121,13 +121,27 @@ describe("Cockpit new-session selection", () => {
       effortLevel: "high" as const,
       permissionMode: "default" as const,
     };
-    const joti = launchOptions(
-      launchChoices({ ...selection, modelProvider: "codexjoti" }, withAccounts),
+    const chosen = launchChoices(
+      { ...selection, modelProvider: "codexjoti" },
+      withAccounts,
     );
+    const joti = launchOptions(chosen);
     expect(joti.modelProvider).toBe("codexjoti");
     expect(cockpitQueuedSessionRequest("Probe", joti).target).toMatchObject({
       modelProvider: "codexjoti",
     });
+    const saved = rememberLaunch(undefined, chosen.effective, legacy);
+    const next = initialLaunchSelection(saved, [claude, withAccounts], legacy)!;
+    expect(launchChoices(next, withAccounts).effective.modelProvider).toBe(
+      "codexjoti",
+    );
+    expect(launchChoices(next, codex).effective.modelProvider).toBeUndefined();
+    const reset = launchChoices(
+      { ...next, modelProvider: "codexlb" },
+      withAccounts,
+    );
+    const afterReset = rememberLaunch(saved, reset.effective, legacy);
+    expect(afterReset).not.toHaveProperty("lastCodexModelProvider");
     for (const modelProvider of ["codexlb", "gone", undefined]) {
       expect(
         launchOptions(

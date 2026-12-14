@@ -162,7 +162,6 @@ export interface SettingsRoutesDeps {
  */
 const LIMITED_USER_SETTINGS_FIELDS = [
   "clientDefaults",
-  "newSessionDefaults",
   "serviceWorkerEnabled",
   "limitedUsersEnabled",
   "publicSharesEnabled",
@@ -184,6 +183,11 @@ export function projectSettingsForLimitedUser(
   const projected: Record<string, unknown> = {};
   for (const field of LIMITED_USER_SETTINGS_FIELDS) {
     if (settings[field] !== undefined) projected[field] = settings[field];
+  }
+  if (settings.newSessionDefaults) {
+    const { lastCodexModelProvider: _, ...defaults } =
+      settings.newSessionDefaults;
+    projected.newSessionDefaults = defaults;
   }
   return projected as Partial<ServerSettings>;
 }
