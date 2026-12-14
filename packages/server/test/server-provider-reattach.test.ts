@@ -171,7 +171,10 @@ describe("reattachProviderRuntimes", () => {
     const logSpy = vi.spyOn(console, "log").mockImplementation(() => undefined);
     const run = reattachProviderRuntimes(
       { reactivateSession: reactivateSession as never },
-      { getEffectiveLaunchSettings: () => undefined },
+      {
+        getEffectiveLaunchSettings: () => undefined,
+        getMetadata: () => undefined,
+      },
     );
 
     await vi.waitFor(() => expect(pending.length).toBe(6));
@@ -257,7 +260,10 @@ describe("reattachProviderRuntimes", () => {
 
     const complete = await reattachProviderRuntimes(
       { reactivateSession: reactivateSession as never },
-      { getEffectiveLaunchSettings: () => undefined },
+      {
+        getEffectiveLaunchSettings: () => undefined,
+        getMetadata: () => undefined,
+      },
     );
 
     expect(complete).toBe(false);
