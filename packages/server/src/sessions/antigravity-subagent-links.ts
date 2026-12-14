@@ -1,8 +1,12 @@
 import * as fs from "node:fs";
 import type { FileHandle } from "node:fs/promises";
-import { dirname, join, relative, sep } from "node:path";
+import { dirname, isAbsolute, join, relative, sep } from "node:path";
 import type { AntigravityUpdate } from "../sdk/providers/antigravity-runtime.js";
-import { ANTIGRAVITY_SESSION_ID } from "./antigravity-metadata.js";
+import { ANTIGRAVITY_SESSION_ID } from "./antigravity-summaries.js";
+import {
+  hasCompactTruncationMarker,
+  matchesAntigravityUserPrompt,
+} from "./antigravity-user-request.js";
 import {
   readLinesBackwardFromHandle,
   TRANSCRIPT_TAIL_POINT_BYTE_BUDGET,
@@ -27,6 +31,87 @@ export interface AntigravitySubagentLaunch {
   plannerStepIndex?: number;
   /** True when the GENERIC result step directly pairs with a PLANNER_RESPONSE `invoke_subagent` call. */
   pairedWithInvokeSubagent: boolean;
+}
+
+export function extractAntigravityInboxContent(
+  text: string,
+): string | undefined {
+  if (!text.startsWith("[Message] ")) return undefined;
+  const idx = text.indexOf(" content=");
+  if (idx < 0) return undefined;
+  const body = text.slice(idx + " content=".length).trim();
+  return body.length > 0 ? body : undefined;
+}
+
+export function summarizeFirstLine(
+  text: string | undefined,
+  maxChars = 80,
+): string | undefined {
+  if (!text) return undefined;
+  const line = text
+    .split("\n")
+    .map((l) => l.trim())
+    .find((l) => l.length > 0);
+  if (!line) return undefined;
+  return line.length > maxChars ? `${line.slice(0, maxChars - 3)}...` : line;
+}
+
+/**
+ * Read a bounded head slice (4 KiB) of a child's own `transcript.jsonl` to
+ * recover a concise prompt summary when `conversation_summaries.db` has no
+ * title and the parent's launch record has aged past the tail read budget.
+ */
+export async function readAntigravityChildPromptSummary(
+  storageScope: string,
+  childId: string,
+): Promise<string | undefined> {
+  const opened = await openPhysicalBrainTranscript(storageScope, childId);
+  if (opened.status !== "ok") return undefined;
+  try {
+    const buf = Buffer.alloc(4096);
+    const { bytesRead } = await opened.handle.read(buf, 0, buf.length, 0);
+    if (bytesRead <= 0) return undefined;
+    const head = buf.subarray(0, bytesRead).toString("utf8");
+    const nl = head.indexOf("\n");
+    const firstLine = nl >= 0 ? head.slice(0, nl) : head;
+    let content: string | undefined;
+    try {
+      const parsed = JSON.parse(firstLine) as { content?: unknown };
+      if (typeof parsed.content === "string") content = parsed.content;
+    } catch {
+      // Line 0 exceeded 4 KiB; extract the partial "content":"..." prefix.
+      const match = /"content":"((?:[^"\\]|\\.)*)/.exec(firstLine);
+      if (match?.[1]) {
+        try {
+          content = JSON.parse(`"${match[1]}"`) as string;
+        } catch {
+          content = match[1].replace(/\\n/g, "\n").replace(/\\"/g, '"');
+        }
+      }
+    }
+    if (!content) return undefined;
+    const sysOpen = "<SYSTEM_MESSAGE>\n";
+    const sysIdx = content.indexOf(sysOpen);
+    if (sysIdx >= 0) {
+      const inner = content
+        .slice(sysIdx + sysOpen.length)
+        .replace(/\n<\/SYSTEM_MESSAGE>$/, "");
+      const body = extractAntigravityInboxContent(inner) ?? inner;
+      return summarizeFirstLine(body);
+    }
+    const reqOpen = "<USER_REQUEST>\n";
+    const reqIdx = content.indexOf(reqOpen);
+    if (reqIdx >= 0) {
+      const rest = content.slice(reqIdx + reqOpen.length);
+      const endIdx = rest.indexOf("\n</USER_REQUEST>");
+      return summarizeFirstLine(endIdx >= 0 ? rest.slice(0, endIdx) : rest);
+    }
+    return summarizeFirstLine(content);
+  } catch {
+    return undefined;
+  } finally {
+    await opened.handle.close().catch(() => {});
+  }
 }
 
 export function isAntigravityInvokeSubagent(
@@ -158,32 +243,22 @@ function isInsideDir(dir: string, candidate: string): boolean {
     rel !== "" &&
     rel !== ".." &&
     !rel.startsWith(`..${sep}`) &&
-    !rel.startsWith("/")
+    !isAbsolute(rel)
   );
 }
 
-/** Opens a conversation's log read-only, anchored to the physical store. */
-export async function openPhysicalBrainTranscript(
+async function resolvePhysicalBrainTranscriptPath(
   physicalScope: string,
   conversationId: string,
-  filename: "transcript.jsonl" | "transcript_full.jsonl" = "transcript.jsonl",
+  filename: "transcript.jsonl" | "transcript_full.jsonl",
 ): Promise<
-  | {
-      status: "ok";
-      handle: FileHandle;
-      path: string;
-      size: number;
-      dev: number;
-      ino: number;
-    }
+  | { status: "ok"; transcriptPath: string; physicalTranscript: string }
   | { status: "missing" }
   | { status: "invalid" }
-  /** The file at the path was replaced while it was opened. */
-  | { status: "changed" }
 > {
-  if (!ANTIGRAVITY_SESSION_ID.test(conversationId))
+  if (!ANTIGRAVITY_SESSION_ID.test(conversationId)) {
     return { status: "invalid" };
-  let handle: FileHandle | undefined;
+  }
   try {
     // Anchor BOTH the brain directory and transcript file to the physical
     // native store root so a symlink on `brain/` or `brain/<id>` cannot escape.
@@ -225,6 +300,69 @@ export async function openPhysicalBrainTranscript(
     if (!isInsideDir(physicalConversationBrain, physicalTranscript)) {
       return { status: "invalid" };
     }
+    return { status: "ok", transcriptPath, physicalTranscript };
+  } catch (error) {
+    return (error as NodeJS.ErrnoException)?.code === "ENOENT"
+      ? { status: "missing" }
+      : { status: "invalid" };
+  }
+}
+
+/**
+ * Stat a conversation's brain transcript without reading its content, anchored
+ * to the physical store. Never throws: returns `undefined` if missing, empty,
+ * escaping the store, or unreadable so catalog scans of healthy rows stay safe.
+ */
+export async function statPhysicalBrainTranscript(
+  physicalScope: string,
+  conversationId: string,
+  filename:
+    | "transcript.jsonl"
+    | "transcript_full.jsonl" = "transcript_full.jsonl",
+): Promise<fs.Stats | undefined> {
+  try {
+    const resolved = await resolvePhysicalBrainTranscriptPath(
+      physicalScope,
+      conversationId,
+      filename,
+    );
+    if (resolved.status !== "ok") return undefined;
+    const info = await fs.promises.lstat(resolved.physicalTranscript);
+    if (!info.isFile() || info.size === 0) return undefined;
+    return info;
+  } catch {
+    return undefined;
+  }
+}
+
+/** Opens a conversation's log read-only, anchored to the physical store. */
+export async function openPhysicalBrainTranscript(
+  physicalScope: string,
+  conversationId: string,
+  filename: "transcript.jsonl" | "transcript_full.jsonl" = "transcript.jsonl",
+): Promise<
+  | {
+      status: "ok";
+      handle: FileHandle;
+      path: string;
+      size: number;
+      dev: number;
+      ino: number;
+    }
+  | { status: "missing" }
+  | { status: "invalid" }
+  /** The file at the path was replaced while it was opened. */
+  | { status: "changed" }
+> {
+  const resolved = await resolvePhysicalBrainTranscriptPath(
+    physicalScope,
+    conversationId,
+    filename,
+  );
+  if (resolved.status !== "ok") return resolved;
+  const { transcriptPath, physicalTranscript } = resolved;
+  let handle: FileHandle | undefined;
+  try {
     const openFlags = fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW ?? 0);
     handle = await fs.promises.open(physicalTranscript, openFlags);
     const info = await handle.stat();
@@ -329,9 +467,15 @@ export async function readAntigravityTurnBoundary(
   };
 }
 
+interface ParsedUserInput {
+  stepIndex: number;
+  content?: string;
+  contentTruncated?: boolean;
+}
+
 interface ParsedSubagentTail {
   launches: AntigravitySubagentLaunch[];
-  userInputs: Array<{ stepIndex: number; content?: string }>;
+  userInputs: ParsedUserInput[];
   reachedStart: boolean;
   minStepSeen?: number;
   tailStartByte: number;
@@ -339,6 +483,181 @@ interface ParsedSubagentTail {
 
 function normalizePromptText(text: string | undefined): string {
   return (text ?? "").trim();
+}
+
+function hasTruncatedContentField(record: Record<string, unknown>): boolean {
+  return (
+    Array.isArray(record.truncated_fields) &&
+    record.truncated_fields.includes("content")
+  );
+}
+
+const FULL_STEP_PREFIX = /^\{"step_index":(\d+),/;
+const MAX_FULL_PROBE_BYTES = 1024 * 1024;
+
+async function readFullTranscriptStepAtOrAfter(
+  handle: FileHandle,
+  fileSize: number,
+  from: number,
+  before: number,
+): Promise<{ start: number; step: number } | undefined> {
+  let position = Math.max(0, from - 1);
+  let newline: number | undefined;
+  let chunk = 4096;
+  let probedBytes = 0;
+  while (
+    newline === undefined &&
+    position < before - 1 &&
+    probedBytes < MAX_FULL_PROBE_BYTES
+  ) {
+    const length = Math.min(
+      chunk,
+      before - 1 - position,
+      MAX_FULL_PROBE_BYTES - probedBytes,
+    );
+    chunk = Math.min(chunk * 2, 1024 * 1024);
+    const buf = Buffer.allocUnsafe(length);
+    const { bytesRead } = await handle.read(buf, 0, length, position);
+    if (bytesRead <= 0) return undefined;
+    probedBytes += bytesRead;
+    const found = buf.subarray(0, bytesRead).indexOf(0x0a);
+    if (found >= 0) newline = position + found;
+    position += bytesRead;
+  }
+  const start = newline === undefined ? undefined : newline + 1;
+  if (start === undefined || start >= before) return undefined;
+  const prefixLen = Math.min(40, fileSize - start);
+  if (prefixLen <= 0) return undefined;
+  const prefix = Buffer.allocUnsafe(prefixLen);
+  const { bytesRead } = await handle.read(prefix, 0, prefixLen, start);
+  if (bytesRead <= 0) return undefined;
+  const step = FULL_STEP_PREFIX.exec(
+    prefix.subarray(0, bytesRead).toString("latin1"),
+  )?.[1];
+  if (step === undefined) return undefined;
+  return { start, step: Number(step) };
+}
+
+/**
+ * Bounded verification of a compact-truncated `USER_INPUT` step against
+ * `transcript_full.jsonl` under the same physical store root. Uses binary
+ * search on `step_index` when the file exceeds 256 KiB, then a bounded forward
+ * scan for `targetStepIndex`.
+ */
+async function verifyUserInputInFullTranscript(
+  physicalScope: string,
+  conversationId: string,
+  targetStepIndex: number,
+  promptText: string,
+  maxBytes: number,
+): Promise<boolean> {
+  const opened = await openPhysicalBrainTranscript(
+    physicalScope,
+    conversationId,
+    "transcript_full.jsonl",
+  );
+  if (opened.status !== "ok") return false;
+  try {
+    let low = 0;
+    let high = opened.size;
+    while (high - low > 256 * 1024) {
+      const middle = low + Math.floor((high - low) / 2);
+      const probe = await readFullTranscriptStepAtOrAfter(
+        opened.handle,
+        opened.size,
+        middle,
+        high,
+      );
+      if (!probe) {
+        high = middle;
+      } else if (probe.step < targetStepIndex) {
+        low = probe.start;
+      } else {
+        high = probe.start;
+      }
+    }
+    const scanBudget = Math.max(maxBytes, 512 * 1024);
+    let offset = low;
+    let bytesRead = 0;
+    let chunkBytes = 64 * 1024;
+    let carried: Buffer = Buffer.alloc(0);
+    const checkLine = (line: string): "match" | "past" | "continue" => {
+      if (!line.includes("step_index")) return "continue";
+      let step: unknown;
+      try {
+        step = JSON.parse(line);
+      } catch {
+        return "continue";
+      }
+      if (!step || typeof step !== "object" || Array.isArray(step)) {
+        return "continue";
+      }
+      const record = step as Record<string, unknown>;
+      const stepIndex = record.step_index;
+      if (typeof stepIndex !== "number" || !Number.isSafeInteger(stepIndex)) {
+        return "continue";
+      }
+      if (stepIndex > targetStepIndex) return "past";
+      if (stepIndex < targetStepIndex) return "continue";
+      if (
+        record.type !== "USER_INPUT" ||
+        typeof record.content !== "string" ||
+        hasTruncatedContentField(record)
+      ) {
+        return "past";
+      }
+      return matchesAntigravityUserPrompt(record.content, promptText)
+        ? "match"
+        : "past";
+    };
+    while (offset < opened.size && bytesRead < scanBudget) {
+      const length = Math.min(
+        chunkBytes,
+        opened.size - offset,
+        scanBudget - bytesRead,
+      );
+      if (length <= 0) break;
+      chunkBytes = Math.min(chunkBytes * 2, 1024 * 1024);
+      const buf = Buffer.allocUnsafe(length);
+      const { bytesRead: read } = await opened.handle.read(
+        buf,
+        0,
+        length,
+        offset,
+      );
+      if (read <= 0) break;
+      offset += read;
+      bytesRead += read;
+      const chunk = buf.subarray(0, read);
+      const combined =
+        carried.length > 0 ? Buffer.concat([carried, chunk]) : chunk;
+      let lineStart = 0;
+      let newline = combined.indexOf(0x0a, lineStart);
+      while (newline >= 0) {
+        const line = combined.subarray(lineStart, newline).toString("utf8");
+        if (line.trim()) {
+          const outcome = checkLine(line);
+          if (outcome === "match") return true;
+          if (outcome === "past") return false;
+        }
+        lineStart = newline + 1;
+        newline = combined.indexOf(0x0a, lineStart);
+      }
+      carried =
+        lineStart < combined.length
+          ? Buffer.from(combined.subarray(lineStart))
+          : Buffer.alloc(0);
+    }
+    if (carried.length > 0 && offset >= opened.size) {
+      const tailLine = carried.toString("utf8");
+      if (tailLine.trim() && checkLine(tailLine) === "match") return true;
+    }
+    return false;
+  } catch {
+    return false;
+  } finally {
+    await opened.handle.close().catch(() => {});
+  }
 }
 
 async function readAntigravitySubagentTailFromHandle(
@@ -356,7 +675,10 @@ async function readAntigravitySubagentTailFromHandle(
   // Map expected result step_index -> invoke_subagent args from PLANNER_RESPONSE.
   const plannedByResultStep = new Map<number, PlannerCallInfo>();
   const genericResults: Array<{ stepIndex: number; childId: string }> = [];
-  const userInputsByStep = new Map<number, string | undefined>();
+  const userInputsByStep = new Map<
+    number,
+    { content?: string; contentTruncated?: boolean }
+  >();
   let reachedStart = false;
   let minStepSeen: number | undefined;
   let tailStartByte = fileSize;
@@ -391,10 +713,13 @@ async function readAntigravitySubagentTailFromHandle(
           minStepSeen = stepIndex;
         }
         if (record.type === "USER_INPUT") {
-          userInputsByStep.set(
-            stepIndex,
-            typeof record.content === "string" ? record.content : undefined,
-          );
+          const contentTruncated = hasTruncatedContentField(record);
+          userInputsByStep.set(stepIndex, {
+            ...(typeof record.content === "string"
+              ? { content: record.content }
+              : {}),
+            ...(contentTruncated ? { contentTruncated: true } : {}),
+          });
         } else if (
           record.type === "PLANNER_RESPONSE" &&
           Array.isArray(record.tool_calls)
@@ -434,11 +759,11 @@ async function readAntigravitySubagentTailFromHandle(
   }
 
   genericResults.sort((a, b) => a.stepIndex - b.stepIndex);
-  const userInputs = [...userInputsByStep.entries()]
+  const userInputs: ParsedUserInput[] = [...userInputsByStep.entries()]
     .sort((a, b) => a[0] - b[0])
-    .map(([stepIndex, content]) => ({
+    .map(([stepIndex, entry]) => ({
       stepIndex,
-      ...(content !== undefined ? { content } : {}),
+      ...entry,
     }));
   const seen = new Set<string>();
   const launches: AntigravitySubagentLaunch[] = [];
@@ -622,10 +947,13 @@ async function scanForwardUserInputsFromHandle(
   neededCount: number,
   maxBytes: number,
 ): Promise<{
-  inputs: Array<{ stepIndex: number; content?: string }>;
+  inputs: ParsedUserInput[];
   endByte: number;
 }> {
-  const found = new Map<number, string | undefined>();
+  const found = new Map<
+    number,
+    { content?: string; contentTruncated?: boolean }
+  >();
   if (startByte < 0 || startByte >= fileSize || maxBytes <= 0) {
     return { inputs: [], endByte: Math.max(0, startByte) };
   }
@@ -650,10 +978,13 @@ async function scanForwardUserInputsFromHandle(
       Number.isSafeInteger(stepIndex) &&
       stepIndex > afterStepExclusive
     ) {
-      found.set(
-        stepIndex,
-        typeof record.content === "string" ? record.content : undefined,
-      );
+      const contentTruncated = hasTruncatedContentField(record);
+      found.set(stepIndex, {
+        ...(typeof record.content === "string"
+          ? { content: record.content }
+          : {}),
+        ...(contentTruncated ? { contentTruncated: true } : {}),
+      });
     }
   };
   while (
@@ -697,9 +1028,9 @@ async function scanForwardUserInputsFromHandle(
   return {
     inputs: [...found.entries()]
       .sort((a, b) => a[0] - b[0])
-      .map(([stepIndex, content]) => ({
+      .map(([stepIndex, entry]) => ({
         stepIndex,
-        ...(content !== undefined ? { content } : {}),
+        ...entry,
       })),
     endByte: offset,
   };
@@ -716,6 +1047,10 @@ export interface AntigravityTurnScope {
   promptOffset: number;
   /** Exact user prompt text submitted for this prompt. */
   promptText: string;
+  /** YA input UUID for this live prompt, used to upgrade its durable saved ID. */
+  inputId?: string;
+  /** ISO timestamp emitted on the initial live user echo for this prompt. */
+  inputTimestamp?: string;
   /** Transcript byte offset (and inode identity) captured before this prompt was submitted. */
   startByte?: number;
   startDev?: number;
@@ -787,9 +1122,9 @@ export async function readAntigravityTurnSubagentLaunches(
         minStepSeen <= turnScope.afterStepExclusive);
 
     const resolveFromInputs = (
-      inputs: ReadonlyArray<{ stepIndex: number; content?: string }>,
+      inputs: readonly ParsedUserInput[],
     ): {
-      targetInput?: { stepIndex: number; content?: string };
+      targetInput?: ParsedUserInput;
       nextUserStep?: number;
     } => {
       if (turnScope.verifiedUserStep !== undefined) {
@@ -811,7 +1146,7 @@ export async function readAntigravityTurnSubagentLaunches(
       };
     };
 
-    let targetInput: { stepIndex: number; content?: string } | undefined;
+    let targetInput: ParsedUserInput | undefined;
     let nextUserStep: number | undefined;
     let canReturnLaunches = false;
 
@@ -848,19 +1183,16 @@ export async function readAntigravityTurnSubagentLaunches(
         const forwardLocatedNextInput = forward.inputs.length >= 2;
         const noUnscannedGap = forward.endByte >= tailStartByte;
         if (forwardFoundTarget || noUnscannedGap) {
-          const mergedByStep = new Map<number, string | undefined>();
+          const mergedByStep = new Map<number, ParsedUserInput>();
           for (const entry of forward.inputs) {
-            mergedByStep.set(entry.stepIndex, entry.content);
+            mergedByStep.set(entry.stepIndex, entry);
           }
           for (const entry of userInputs) {
-            mergedByStep.set(entry.stepIndex, entry.content);
+            mergedByStep.set(entry.stepIndex, entry);
           }
-          const merged = [...mergedByStep.entries()]
-            .sort((a, b) => a[0] - b[0])
-            .map(([stepIndex, content]) => ({
-              stepIndex,
-              ...(content !== undefined ? { content } : {}),
-            }));
+          const merged = [...mergedByStep.values()].sort(
+            (a, b) => a.stepIndex - b.stepIndex,
+          );
           ({ targetInput, nextUserStep } = resolveFromInputs(merged));
           // Return launches ONLY when reads continuously cover from startByte
           // through the tail OR when the forward read already located the next
@@ -873,7 +1205,21 @@ export async function readAntigravityTurnSubagentLaunches(
       }
     }
     if (!targetInput) return { launches: [] };
-    if (normalizePromptText(targetInput.content) !== expectedText) {
+    const verifiedPrompt =
+      !targetInput.contentTruncated &&
+      matchesAntigravityUserPrompt(targetInput.content, turnScope.promptText)
+        ? true
+        : targetInput.contentTruncated ||
+            hasCompactTruncationMarker(targetInput.content)
+          ? await verifyUserInputInFullTranscript(
+              physicalScope,
+              parentId,
+              targetInput.stepIndex,
+              turnScope.promptText,
+              maxBytes,
+            )
+          : false;
+    if (!verifiedPrompt) {
       return { launches: [] };
     }
     const turnUserStep = targetInput.stepIndex;

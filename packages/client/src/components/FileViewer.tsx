@@ -56,6 +56,8 @@ import { useRemoteBasePath } from "../hooks/useRemoteBasePath";
 import { useSessionFileComments } from "../hooks/useSessionFileComments";
 import { useViewerFind } from "../hooks/useViewerFind";
 import { useI18n } from "../i18n";
+import { DuckDbCatalog } from "./DuckDbCatalog";
+import { useDuckDbPreview } from "../lib/duckDbPreview";
 import { toBrowserAppHref } from "../lib/appHref";
 import {
   writeClipboardRichText,
@@ -64,6 +66,7 @@ import {
 } from "../lib/clipboard";
 import { getEmbeddedFileMediaBlob } from "../lib/embeddedFileMedia";
 import { isMarkdownLikeFile } from "../lib/markdownFiles";
+import { formatFileSize } from "../lib/formatFileSize";
 import { extractMarkdownSnippetsFromSelection } from "../lib/markdownSelectionCopy";
 import { getRenderedFileClipboardPayload } from "../lib/renderedFileClipboard";
 import { toSourceTransportApiPath } from "../lib/sourceTransportPaths";
@@ -86,11 +89,9 @@ import {
 } from "../lib/sessionFileComments";
 import {
   getAbsoluteFilePath,
-  getProjectRelativePath,
+  getProjectRelativeFilePath,
   getPathBasename,
-  isAbsoluteLikePath,
   makeDisplayPath,
-  normalizePathSeparators,
   stripTrailingPathSeparators,
 } from "../lib/text";
 import { GitDiffBody } from "../pages/GitStatusDiffPreview";
@@ -228,15 +229,6 @@ export interface FileViewerScrollMemory {
 }
 
 export type FileViewerMode = "full" | "range";
-
-/**
- * Format file size for display.
- */
-function formatFileSize(bytes: number): string {
-  if (bytes < 1024) return `${bytes}\u202fb`;
-  if (bytes < 1024 * 1024) return `${Math.round(bytes / 1024)}\u202fkb`;
-  return `${Math.round((bytes / (1024 * 1024)) * 10) / 10}\u202fmb`;
-}
 
 /**
  * Get language hint from file extension for potential future syntax highlighting.
@@ -719,12 +711,10 @@ export const FileViewer = memo(function FileViewer({
   );
   const sourceStyle = getSourceViewStyle(sourceDensity);
   const projectPath = useMemo(() => getProjectPath(projectId), [projectId]);
-  const projectRelativeCopyPath = useMemo(() => {
-    if (!isAbsoluteLikePath(filePath)) {
-      return normalizePathSeparators(filePath).replace(/^\.\/+/, "");
-    }
-    return getProjectRelativePath(filePath, projectPath);
-  }, [filePath, projectPath]);
+  const projectRelativeCopyPath = useMemo(
+    () => getProjectRelativeFilePath(filePath, projectPath),
+    [filePath, projectPath],
+  );
   const viewerCommentPath = projectRelativeCopyPath ?? filePath;
   const quoteableSourceContext = useMemo(
     () => ({
@@ -1123,14 +1113,14 @@ export const FileViewer = memo(function FileViewer({
   );
   const renderedClipboardPayload = useMemo(
     () =>
-      fileData
+      contextMenu && fileData
         ? getRenderedFileClipboardPayload(
             filePath,
             fileData,
             renderedMarkdownHtml ?? undefined,
           )
         : null,
-    [fileData, filePath, renderedMarkdownHtml],
+    [contextMenu, fileData, filePath, renderedMarkdownHtml],
   );
   const highlightedHtml = useMemo(
     () =>
@@ -1154,7 +1144,8 @@ export const FileViewer = memo(function FileViewer({
         ? null
         : highlightedHtml;
 
-  const sourceIdentity = `${projectId}\0${filePath}\0${lineNumber ?? ""}\0${lineEnd ?? ""}\0${viewMode}`;
+  const duckDbEnabled = useDuckDbPreview();
+  const sourceIdentity = `${projectId}\0${filePath}\0${lineNumber ?? ""}\0${lineEnd ?? ""}\0${viewMode}\0${duckDbEnabled && /\.(duckdb|ddb)$/i.test(filePath)}`;
   // The viewer deliberately does not watch the file; reloading is a reader's
   // explicit act. A running interactive frame remounts on the same grant so
   // its document is fetched again from disk.
@@ -1416,10 +1407,8 @@ export const FileViewer = memo(function FileViewer({
   }, [filePath, projectId, source]);
   const handleCopyRenderedContentsFromMenu = useCallback(() => {
     if (!renderedClipboardPayload) return;
-    void writeClipboardRichText(
-      renderedClipboardPayload.html,
-      renderedClipboardPayload.text,
-    );
+    const { html, text } = renderedClipboardPayload;
+    void writeClipboardRichText(html, text);
   }, [renderedClipboardPayload]);
 
   const displayPath = useMemo(
@@ -2016,6 +2005,16 @@ export const FileViewer = memo(function FileViewer({
       );
     }
 
+    if (duckDbEnabled && fileData.duckdbTables) {
+      return (
+        <DuckDbCatalog
+          key={viewIdentity}
+          projectId={projectId}
+          file={fileData}
+          tables={fileData.duckdbTables}
+        />
+      );
+    }
     return binaryCard;
   };
 
@@ -2054,7 +2053,6 @@ export const FileViewer = memo(function FileViewer({
     </div>
   );
 
-  // Header with file info and actions
   const header = (
     <div
       ref={setFileHeaderElement}
@@ -2222,6 +2220,7 @@ export const FileViewer = memo(function FileViewer({
         {!diffActive && content !== undefined && (
           <IconButton
             onClick={handleCopy}
+            onContextMenu={handlePathContextMenu}
             label={copied ? t("fileViewerCopied") : t("fileViewerCopyContent")}
           >
             {copied ? <CheckIcon /> : <CopyIcon />}

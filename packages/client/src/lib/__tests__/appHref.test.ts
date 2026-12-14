@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it } from "vitest";
 import {
   isBrowserAppRoutePath,
@@ -13,6 +14,16 @@ describe("browser application URLs", () => {
   ])("formats %s base app paths", (baseUrl, path, expected) => {
     expect(toBrowserAppHref(path, baseUrl)).toBe(expected);
   });
+
+  it.each([
+    ["/demo/", "/projects/p/sessions/s", "/demo/#/projects/p/sessions/s"],
+    ["/demo", "inbox", "/demo/#/inbox"],
+  ])(
+    "keeps %s hash-routed app paths in the hash",
+    (baseUrl, path, expected) => {
+      expect(toBrowserAppHref(path, baseUrl, true)).toBe(expected);
+    },
+  );
 
   it.each([
     ["/", "sw.js", "/sw.js"],

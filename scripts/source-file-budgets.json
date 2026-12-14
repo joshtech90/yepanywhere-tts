@@ -6,10 +6,10 @@
       "maxLines": 1848
     },
     "packages/client/src/components/blocks/ToolCallRow.tsx": {
-      "maxLines": 1693
+      "maxLines": 1684
     },
     "packages/client/src/components/FileViewer.tsx": {
-      "maxLines": 2462
+      "maxLines": 2461
     },
     "packages/client/src/components/LocalMediaModal.tsx": {
       "maxLines": 1899
@@ -21,7 +21,7 @@
       "maxLines": 3771
     },
     "packages/client/src/components/MessageList.tsx": {
-      "maxLines": 5537,
+      "maxLines": 5517,
       "raise": {
         "from": 5702,
         "reason": "Removing the export-star renderSelectors barrel splits its one import into per-module imports from the owning sessionDetail concern modules. Maintainer-approved 2026-11-06."
@@ -43,13 +43,13 @@
       "maxLines": 1735
     },
     "packages/client/src/lib/clientSummaryState.ts": {
-      "maxLines": 2070
+      "maxLines": 2053
     },
     "packages/client/src/lib/connection/RelayProtocol.ts": {
       "maxLines": 1620
     },
     "packages/client/src/lib/connection/SecureConnection.ts": {
-      "maxLines": 2095
+      "maxLines": 2081
     },
     "packages/client/src/lib/draftSyncStorage.ts": {
       "maxLines": 1729
@@ -64,10 +64,10 @@
       "maxLines": 3575
     },
     "packages/client/src/pages/settings/AppearanceSettings.tsx": {
-      "maxLines": 1807
+      "maxLines": 1740
     },
     "packages/server/src/app.ts": {
-      "maxLines": 4312
+      "maxLines": 4340
     },
     "packages/server/src/augments/safe-markdown.ts": {
       "maxLines": 1922
@@ -85,7 +85,7 @@
       "maxLines": 1660
     },
     "packages/server/src/routes/public-shares.ts": {
-      "maxLines": 1891
+      "maxLines": 1886
     },
     "packages/server/src/routes/sessions.ts": {
       "maxLines": 5185
@@ -94,16 +94,19 @@
       "maxLines": 3066
     },
     "packages/server/src/sdk/providers/claude.ts": {
-      "maxLines": 2358
+      "maxLines": 2431
+    },
+    "packages/server/src/sdk/providers/codex-oss.ts": {
+      "maxLines": 1553
     },
     "packages/server/src/sdk/providers/grok-acp.ts": {
       "maxLines": 1853
     },
     "packages/server/src/sdk/providers/opencode.ts": {
-      "maxLines": 1965
+      "maxLines": 1933
     },
     "packages/server/src/sdk/providers/pi.ts": {
-      "maxLines": 1520
+      "maxLines": 1518
     },
     "packages/server/src/sdk/providers/provider-runtime-host.ts": {
       "maxLines": 1922
@@ -121,7 +124,7 @@
       "maxLines": 3682
     },
     "packages/server/src/sessions/normalization.ts": {
-      "maxLines": 2296
+      "maxLines": 2287
     },
     "packages/server/src/sessions/opencode-reader.ts": {
       "maxLines": 1877
@@ -130,7 +133,7 @@
       "maxLines": 6244
     },
     "packages/server/src/supervisor/Supervisor.ts": {
-      "maxLines": 6772
+      "maxLines": 6846
     },
     "packages/shared/src/index.ts": {
       "maxLines": 1905,

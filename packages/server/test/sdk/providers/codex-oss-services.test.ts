@@ -35,7 +35,6 @@ interface CodexOSSInternals {
     options: StartSessionOptions,
     route: TurnRoute,
     sessionId: string,
-    prompt: string,
   ): string[];
   catalog: CodexOssGatewayCatalog;
   launchGatewayRoute(
@@ -84,7 +83,6 @@ class ExposedCodexOSSProvider extends CodexOSSProvider {
       { model, ...turn } as StartSessionOptions,
       this.turnRoute(model, launched),
       sessionId,
-      "go",
     );
   }
 
@@ -439,6 +437,8 @@ if (process.argv.includes("--version")) {
       "model_context_window=252000",
       "-s",
       "workspace-write",
+      "-c",
+      'approval_policy="never"',
     ]);
     expect(args).not.toContain("--oss");
 
@@ -446,9 +446,11 @@ if (process.argv.includes("--version")) {
       "exec",
       "-s",
       "workspace-write",
+      "-c",
+      'approval_policy="never"',
       "resume",
       "thread-1",
-      "go",
+      "-",
       "--json",
       "--skip-git-repo-check",
       "-c",
@@ -466,13 +468,20 @@ if (process.argv.includes("--version")) {
     ]);
     const fullAccess = { permissionMode: "bypassPermissions" } as const;
     expect(
-      provider.firstTurnArgs("deepseek-v4-flash", fullAccess).slice(-2),
-    ).toEqual(["-s", "danger-full-access"]);
+      provider.firstTurnArgs("deepseek-v4-flash", fullAccess).slice(-4),
+    ).toEqual(["-s", "danger-full-access", "-c", 'approval_policy="never"']);
     expect(
       provider
         .resumeTurnArgs("deepseek-v4-flash", "thread-1", fullAccess)
-        .slice(0, 4),
-    ).toEqual(["exec", "-s", "danger-full-access", "resume"]);
+        .slice(0, 6),
+    ).toEqual([
+      "exec",
+      "-s",
+      "danger-full-access",
+      "-c",
+      'approval_policy="never"',
+      "resume",
+    ]);
   });
 
   it("keeps an endpoint's routes when a later catalog read fails", async () => {
@@ -757,6 +766,8 @@ if (process.argv.includes("--version")) {
       "qwen2.5-coder:32b-32k",
       "-s",
       "workspace-write",
+      "-c",
+      'approval_policy="never"',
     ]);
   });
 

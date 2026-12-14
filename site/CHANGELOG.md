@@ -6,6 +6,64 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [site-v1.19.1] - 2026-12-06
+
+### Changed
+- Lead with Claude Code, Codex, Antigravity, and more across the homepage hero,
+  features catalog, provider guide, comparison table, and README, promoting
+  Antigravity to a first-class stable provider.
+- Move the homepage hero phone speaker pill into a top bezel above the mobile
+  screenshots so no top-bar text is occluded.
+- Remove experimental badges and availability footnotes from the homepage
+  "Beyond one host and one account" cards so features are presented cleanly
+  (keeping detailed status and availability notes in `/features` and `/docs`).
+- Replace the awkward provider section heading on `/features` with clearer copy.
+
+### Removed
+- Omit the deprecated `Claude + Ollama (legacy)` entry from the public provider
+  catalog, provider guide, and README.
+
+## [site-v1.19.0] - 2026-12-06
+
+### Added
+- Publish a zero-backend interactive product demo at `/demo/` rendering the
+  real client UI over an in-browser scripted workspace across Claude Code,
+  Codex and Antigravity sessions, with isolated storage, live tool approval,
+  prompt streaming, source-control diff review, and theme switching.
+- Publish five new user guides: Agent Auth Router (`/docs/agent-auth-router`),
+  Multi-Server & Agent API (`/docs/multi-server-and-agent-api`), Machine
+  Control & Device Bridge (`/docs/machine-control`), Artifacts & Sharing
+  (`/docs/artifacts-and-sharing`), and Limited Users (`/docs/limited-users`).
+- Publish a dated `/compare` page comparing Yep Anywhere with Claude Code
+  and Codex Remote Control, T3 Code, Paseo, Warp, Paradev, Happy and
+  CosmoRemote, including where each is ahead, linked from the home page and
+  footer.
+- Publish the Winter 2026 update (`/winter-2026`) covering releases since July.
+
+### Changed
+- Refresh the home page positioning, feature catalog, provider matrix, privacy
+  policy disclosures, download page, and Chrome Web Store / Android Play Open
+  testing status.
+- Upgrade the `/remote/` client with the three-step first-run onboarding wizard
+  (detected coding agents, theme, and free E2E public relay setup), source-pinned
+  provider status probes, base-aware server-rendered file links, and updated
+  settings documentation links pointing to the new public guides.
+- Refresh the product screenshots on the home page, feature catalog and README
+  with current fixture-backed captures of the desktop and phone interface
+  across Claude Code, Codex and Antigravity sessions.
+
+## [site-v1.18.0] - 2026-12-04
+
+### Added
+- Show Antigravity session context usage and account quota windows on
+  supporting servers. Link to mobile companion testing information.
+
+### Fixed
+- Recover the remote client after an app shell stalls or a cached entry can
+  no longer load its assets.
+- Open home-relative file links and authenticated local file URLs consistently.
+- Update the DOMPurify dependency used to render Mermaid diagrams.
+
 ## [site-v1.17.0] - 2026-11-23
 
 ### Added

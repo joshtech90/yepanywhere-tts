@@ -16,6 +16,7 @@ import {
   projectAntigravityLog,
 } from "../../src/sessions/antigravity-log-projection.js";
 import { AntigravitySessionReader } from "../../src/sessions/antigravity-reader.js";
+import { antigravityHeldWakes } from "./runtimes.js";
 import type { Message } from "../../src/supervisor/types.js";
 import { nativeFixture } from "./fixture.js";
 import { providers } from "./selection.js";
@@ -175,17 +176,25 @@ describe.skipIf(!providers.includes("antigravity"))(
             metadata: { deliveryIntent: "steer" },
           }),
         ).toBe(true);
-        request.finish("STEER_FIRST_DONE");
+        // ACP can deliver both replies in one live text block. Delimit
+        // the markers in the scripted text so they survive coalescing.
+        request.finish("STEER_FIRST_DONE ");
         (await f.model.next()).finish("STEER_SECOND_DONE");
         await f.output("STEER_SECOND_DONE");
         await f.idle();
         // Live, the steer splits the first reply where it was sent; once the
         // turn has moved to the log, the steer follows the whole reply.
-        const joined = (rows: string[]) => rows.join(" ").replace(/\s+/g, " ");
-        expect([
-          "STEER_FIRST STEER_PART STEER_SECOND STEER_FIRST_DONE STEER_SECOND_DONE",
-          "STEER_FIRST STEER_PART STEER_FIRST_DONE STEER_SECOND STEER_SECOND_DONE",
-        ]).toContain(joined(prose(await s.whole()).slice(turnOne.length)));
+        const steered = prose(await s.whole())
+          .slice(turnOne.length)
+          .join(" ")
+          .replace(/\s+/g, " ");
+        expect(
+          [
+            "STEER_FIRST STEER_PART STEER_SECOND STEER_FIRST_DONE STEER_SECOND_DONE",
+            "STEER_FIRST STEER_PART STEER_FIRST_DONE STEER_SECOND STEER_SECOND_DONE",
+          ],
+          `Observed steered transcript: ${steered}`,
+        ).toContain(steered);
 
         // A queued compaction verified by its checkpoint, a turn stopped
         // while its reply streams, then two more turns.
@@ -210,9 +219,12 @@ describe.skipIf(!providers.includes("antigravity"))(
           "<analysis>a</analysis><summary>LIVE_MEMORY_SUMMARY</summary>",
         );
         (await f.model.next()).finish("COMPACT_CONTINUE");
-        expect(await f.commandResult).toMatchObject({
-          completion: "completed",
-        });
+        // agy answers the instructions as a turn; its checkpoint settles it.
+        expect(await f.commandResult).toEqual({ handled: false });
+        await f.message(
+          (message) =>
+            message.type === "system" && message.subtype === "compact_boundary",
+        );
         await f.idle();
         // One boundary for the compaction, live or from the log.
         expect(
@@ -294,7 +306,8 @@ describe.skipIf(!providers.includes("antigravity"))(
           });
           (await f.model.next()).finish("WAKE_TURN_DONE");
           await f.output("WAKE_TURN_DONE");
-          await f.idle();
+          // Held (agy 1.5.15+), the wake lands inside the same turn.
+          if (!antigravityHeldWakes()) await f.idle();
           const wake = await f.model.next();
           wake.partial("WAKE_HEAD ");
           await f.output("WAKE_HEAD");
@@ -590,18 +603,25 @@ describe.skipIf(!providers.includes("antigravity"))(
           earlier: "missing",
           context: true,
         });
-        expect(missing.log?.[0]).toMatch(/^[1-9]\d*:USER_INPUT$/);
+        expect(missing.log?.[0]).toMatch(/^\d+:USER_INPUT$/);
         expect(missing.boundary.end).toBeGreaterThan(0);
-        // Stopped, the new log starts after step 0: still said, not hidden.
+        // A rebuilt log can include the original exchange after the owner stops.
         const stopped = await viewer.getSession(prompted, projectId);
-        expect(
-          (stopped!.data.session as { messages: Message[] }).messages[0]?.uuid,
-        ).toBe(notice(prompted));
-        expect(stopped?.transcriptComplete).toBe(false);
+        const stoppedRows = (stopped!.data.session as { messages: Message[] })
+          .messages;
+        if (prose(stoppedRows).includes("FIRST_DONE")) {
+          expect(stoppedRows.map((row) => row.uuid)).not.toContain(
+            notice(prompted),
+          );
+        } else {
+          expect(stoppedRows[0]?.uuid).toBe(notice(prompted));
+          expect(stopped?.transcriptComplete).toBe(false);
+        }
 
-        // A record shape the projection does not know: unreadable.
+        // A step that does not increase (a second writer's shape): unknown.
+        // An unrecognized record shape alone is shown in its place.
         const lines = (await readFile(logOf(prompted), "utf8")).split("\n");
-        lines[0] = JSON.stringify({ ...JSON.parse(lines[0]!), novel: 1 });
+        lines.splice(1, 0, lines[0]!);
         await writeFile(logOf(prompted), lines.join("\n"));
         await resume(prompted, "UNKNOWN", {
           earlier: "unknown",

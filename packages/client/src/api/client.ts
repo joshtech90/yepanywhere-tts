@@ -55,7 +55,6 @@ import type {
   PromptSuggestionMode,
   PromptCacheKeepaliveSettings,
   LongContextEffortWarningSettings,
-  ProviderInfo,
   ProviderLoginFlow,
   ProviderChildSessionSummary,
   ProviderName,
@@ -129,10 +128,9 @@ export interface PaginationInfo {
 
 export type { InboxItem, InboxResponse } from "./inbox";
 
-/**
- * An item in the global sessions list.
- */
-export interface GlobalSessionItem {
+/** An item in the global sessions list. */
+export interface GlobalSessionItem
+  extends Pick<AppSessionSummary, "nativeSessionId" | "nativeSessionFamily"> {
   creationProvenance?: SessionCreationProvenance;
   nonHumanUserTurn?: AppSessionSummary["nonHumanUserTurn"];
   asyncQuestions?: AppSessionSummary["asyncQuestions"];
@@ -442,33 +440,6 @@ export const api = {
   ...serverMetadataApi,
 
   ...networkBindingApi,
-
-  // Provider API
-  getProviders: (options?: { refresh?: boolean }) =>
-    fetchJSON<{ providers: ProviderInfo[] }>(
-      options?.refresh ? "/providers?refresh=1" : "/providers",
-      options?.refresh
-        ? { headers: { "Cache-Control": "no-cache" } }
-        : undefined,
-    ),
-
-  /**
-   * Fetch one provider's status and model catalog.
-   *
-   * The aggregate `/providers` request waits for every exposed provider, so a
-   * slow unselected provider delays the selected one. This route resolves the
-   * selected provider on its own; the server coalesces it with any aggregate
-   * request already probing that provider.
-   */
-  getProvider: (provider: ProviderName, options?: { refresh?: boolean }) =>
-    fetchJSON<{ provider: ProviderInfo }>(
-      `/providers/${encodeURIComponent(provider)}${
-        options?.refresh ? "?refresh=1" : ""
-      }`,
-      options?.refresh
-        ? { headers: { "Cache-Control": "no-cache" } }
-        : undefined,
-    ),
 
   getProviderLogin: (provider: ProviderName) =>
     fetchJSON<{ flow: ProviderLoginFlow | null }>(

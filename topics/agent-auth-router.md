@@ -1,6 +1,6 @@
 # Agent Auth Router
 
-YA supports an optional local or hosted HTTPS Agent Auth Router (AAR) connection for pinned native Claude, Codex and Antigravity sessions on macOS and Linux.
+YA supports an optional local or hosted HTTPS Agent Auth Router (AAR) connection for pinned native Claude, Codex and Antigravity sessions on macOS and Linux, and a hosted connection on Windows.
 Router-owned pools offer every selection policy the connected AAR lists
 (currently Manual, Round robin, Most remaining and Weekly pace) for new sessions.
 A pool's policy is its default; New Session can choose another router policy or
@@ -220,7 +220,8 @@ over general display percentages, which can read 100% while usage is allowed.
 Owner ceilings and observed authentication/rate-limit blocks still apply.
 Manual permits unknown quota with validated catalog membership, but cannot ignore
 known applicable exhaustion or observed authentication/rate-limit blocks. Neither
-mode enables paid overage. Catalog evidence expires after 60 seconds and quota
+mode spends paid credits unless the session consents
+([Codex credits](#codex-credits-2026-12-08)). Catalog evidence expires after 60 seconds and quota
 evidence after 120 seconds. Restart requires fresh evidence for new automatic
 allocations; existing committed pins can resume without rerunning selection.
 
@@ -306,10 +307,15 @@ fallback. Failed fresh provider starts request cancellation; failed cancellation
 is retained privately and retried before the next allocation.
 
 Claude receives per-launch environment and flag-settings auth overrides;
-Codex receives a named Responses provider with WebSockets disabled and its token
-in a dedicated environment variable. Neither adapter rewrites native auth or
-configuration files. Routed Claude spawn diagnostics omit arguments and stderr
-because SDK flag settings can contain the inference token. Control responses,
+Codex receives a named Responses provider and its token in a dedicated
+environment variable. Its binding determines whether Codex can use WebSockets.
+Neither adapter rewrites native auth or configuration files. Routed Claude
+spawn diagnostics omit arguments because
+SDK flag settings can contain the inference token. The exit diagnostic retains
+a bounded stderr tail after redacting the route endpoint and credentials
+supplied in the launch environment, including custom header values. Windows
+starts the native Claude executable directly so the settings JSON reaches it
+as a single argument. Control responses,
 REST payloads and public runtime metadata do not include tokens.
 
 ### Binding transport (2026-11-25)
@@ -320,12 +326,20 @@ not from the provider name. AAR advertises `binding-transport-v1` and puts a
 ([AAR control protocol](https://github.com/kzahel/agent-auth-router/blob/main/docs/control.md#binding-transport)).
 YA resolves the described paths against the validated inference origin and
 hands the native adapter a base URL, the usable auth methods and, when
-described, Codex's model catalog URL. The adapter still authors every
-executable, argument, environment value and header itself.
+described, Codex's model catalog URL and WebSockets support. The adapter still
+authors every executable, argument, environment value and header itself.
 
 - **What decides the launch.** The base URL and the catalog URL come from the
-  description. Codex gets a catalog URL only when one is described. Claude
-  uses the dedicated gateway header only when that binding lists
+  description. Codex gets a catalog URL only when one is described. A Codex
+  `http-gateway-v1` transport can advertise the optional boolean
+  `supportsWebsockets`. AAR sets it to `true` when `GET <basePath>/responses`
+  accepts authenticated Responses WebSocket upgrades on the advertised
+  inference origin alongside HTTP POST. AAR also advertises
+  `codex-websocket-v1` in `/v1/info` for discovery. YA enables Codex
+  WebSockets only when the committed binding describes literal `true`.
+  Codex derives the `ws://` or `wss://` URL from the validated HTTP(S) base
+  URL. Absent, false or unrecognized values keep Codex on HTTP. Claude uses
+  the dedicated gateway header only when that binding lists
   `aar-gateway-header`, the session opted in to connectors and a claude.ai
   login exists. Discovery before a binding exists still reads the
   `gateway-token-header-v1` capability.
@@ -478,8 +492,10 @@ an isolation boundary against that user's own local files.
 - Manual native Claude/Codex creation, streaming, tool approvals, continuation,
   termination and same-account resume. Direct and message-less creation use
   the same pin before provider launch.
-- Local macOS/Linux owner launches only. Windows control transport, remote
-  executors and YA project-write sandboxes are refused.
+- Local owner launches only. Windows connects only to a hosted router: the
+  local control socket refuses there, but YA still advertises the router
+  capability so New Session offers hosted pools. Remote executors and YA
+  project-write sandboxes are refused.
 - Clone and fork copy the parent's account. Menu Clone, turn forks, and
   /btw and question asides make the transcript copy as before, then give the
   copy its own binding: a separate allocation and token for the parent's
@@ -821,6 +837,39 @@ The router remains the owner of account eligibility and credentials; YA never
 borrows speed availability from its direct login. This is an additive optional
 feature, not a change to the existing routing or process-configuration capabilities.
 
+## Codex credits (2026-12-08)
+
+Codex spends an account's prepaid credits once its included usage runs out; a
+live turn on 2026-12-08 confirmed it (the balance fell while
+`ordinaryUsageAllowed` stayed false). AAR's
+[credits contract](https://github.com/kzahel/agent-auth-router/blob/main/docs/pools.md#codex-credits-2026-12-08)
+owns tracking, eligibility, ranking and the owner veto. YA's part:
+
+- v0 `create_session` accepts `routerAllowCredits` for a Codex session with an
+  explicit `routerPoolId`; other combinations, including `routing: "direct"`,
+  are invalid requests. It applies to that creation only and is never
+  inherited from the caller's binding, by copies or by derived launches. The
+  REST create bodies accept the same field and refuse an invalid combination
+  with 400 before the creation is accepted.
+- YA stores the consent on the allocation and sends `allowCredits: true` with
+  pool prepare, so retries and resumes repeat the same identity. Without AAR
+  `credits-v1` the launch is refused before prepare with an update message.
+- When AAR refuses with `credits_required`, the creation fails before any
+  provider starts with `router-credits-required`, and the message names the
+  credit balance and the field to set. A v0 receipt fails with
+  `failure.code: "credits_required"` so callers need not parse the message. A retried creation with consent
+  allocates afresh; the refused allocation was cancelled.
+- v0 selection reports `creditsSelection` and, per Codex account, `credits`
+  (balance, `includedUsageAllowed`, read time) and `creditUse`. Router data
+  is rebuilt field by field: a malformed credit row is omitted and a
+  non-decimal balance becomes null, without failing the response.
+
+Limits: like ceilings, consent affects admission only. A pinned session
+continues past its plan limit without consent, because AAR does not gate
+requests on quota. New Session has no credit control yet
+([gap](../gaps/new-session-codex-credit-consent.md)); project queue targets
+do not carry consent.
+
 ## Hosted HTTPS router (2026-11-15)
 
 Start AAR's opt-in public listener behind a TLS reverse proxy with a valid
@@ -913,17 +962,18 @@ AAR pool discovery, selection and launch routing for Antigravity without
 server-wide `CLOUD_CODE_URL` or `GEMINI_HOME` environment variables
 ([plan 196](../docs/tactical/196-antigravity-agent-auth-router.md)).
 
-- **AAR control plane.** AAR advertises `antigravity-control-v1` when it
-  supports Antigravity grants, pools, catalog reads
-  (`v1internal:fetchAvailableModels`) and quota reads
-  (`v1internal:retrieveUserQuotaSummary`). Older routers without
-  `antigravity-control-v1` return no Antigravity pools on discovery and fail
-  closed on routed Antigravity launches with an upgrade message.
+- **AAR control plane.** AAR advertises `antigravity-control-v1` for
+  Antigravity grants, pools, model catalogs and quota. Current AAR reads the
+  enrolled account's model choices through `agy acp` and quota through
+  `agy usage --json`. The latter requires `agy` 1.5.22 or newer on the
+  router host. Older routers without the capability return no Antigravity
+  pools on discovery and refuse routed launches with an upgrade message.
 - **Session-scoped loopback proxy.** `agy acp` cannot send a custom auth header
   and sends its own bearer token to Cloud Code and Google UserInfo. For each
   routed Antigravity session, YA prepares a private profile under
-  `<dataDir>/agent-auth-router/antigravity-home` (`0700` dir, `0600` placeholder
-  `aar_local_*` marker — refusing any real Google OAuth credential), starts a
+  `<dataDir>/agent-auth-router/antigravity-home` (owner-only permissions on
+  POSIX, inherited data-directory ACLs on Windows, and an `aar_local_*`
+  marker that refuses any real Google OAuth credential), starts a
   session-scoped loopback HTTP proxy on `127.0.0.1:0` holding only that
   session's AAR gateway token in memory, and launches `agy acp` with
   `--cloud_code_endpoint http://127.0.0.1:<port>` and `--gemini-dir <profileDir>`.
@@ -953,9 +1003,12 @@ server-wide `CLOUD_CODE_URL` or `GEMINI_HOME` environment variables
     Antigravity adapter (`antigravity-routed-profile.ts`,
     `antigravity-launch.ts`). The proxy closes when `agy` exits, when its
     startup or a turn fails, and on abort.
-  - *Known limit.* All routed sessions share one profile, so
+  - *Known limits.* All routed sessions share one profile, so
     [one local token opens every running session's proxy](../gaps/routed-antigravity-sessions-share-one-local-token.md)
-    to a process of the same OS user.
+    to a process of the same OS user. Because `--gemini-dir` also moves
+    personal customization discovery away from `~/.gemini`,
+    [routed sessions currently drop `~/.gemini` rules, skills, hooks, plugins, and MCP config](../gaps/routed-antigravity-drops-user-customizations.md)
+    unless linked into `antigravity-home`.
 - **Dual-store native history (Plan 195).** Direct sessions keep `~/.gemini` and
   routed sessions use `<dataDir>/agent-auth-router/antigravity-home`. YA's
   catalog, watcher and merged reader observe both stores independently so direct

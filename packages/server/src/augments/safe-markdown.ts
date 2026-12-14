@@ -25,9 +25,11 @@ import {
   decodeVisualizationHref,
   installVisualizationMarker,
 } from "./markdown-visualizations.js";
+import { decodeMarkdownDestinationPath } from "./markdown-destination-path.js";
 import { escapeHtml } from "./markdown-html-escaping.js";
 export { escapeHtml } from "./markdown-html-escaping.js";
 import type { ProjectPathIndex } from "../projects/projectPathIndex.js";
+import { expandHomePath, isHomeRelativePath } from "../utils/expandHomePath.js";
 import { renderUnicodeScripts } from "./unicode-math.js";
 import {
   findUnicodeMath,
@@ -98,6 +100,7 @@ export interface SafeMarkdownRenderOptions extends CitationRenderOptions {
    * includes, which inline the target's text, stay within it.
    */
   localFileBasePath?: string;
+  localHomePaths?: boolean;
   /**
    * Emit direct <img> tags for local images instead of the interactive YA
    * inline-media placeholder. Used by standalone rendered documents that do
@@ -251,9 +254,6 @@ function isLocalFilePath(href: string): boolean {
   return basename.includes(".");
 }
 
-/**
- * Get the file extension from a path (lowercase, without the dot).
- */
 function getExtension(path: string): string {
   return (
     parseLocalPathReference(path).filePath.split(".").pop() ?? ""
@@ -725,6 +725,7 @@ function resolveProjectFileCodeReference(
   if (
     !filePath ||
     filePath === "." ||
+    isHomeRelativePath(filePath) ||
     filePath.endsWith("/") ||
     filePath.endsWith("\\") ||
     (/^[a-z][a-z0-9+.-]*:/i.test(filePath) &&
@@ -771,7 +772,9 @@ function resolveProjectFileCodeReference(
 
   const target: ProjectFileCodeLink = {
     absolutePath,
-    relativePath,
+    relativePath: isHomeRelativePath(relativePath)
+      ? `./${relativePath}`
+      : relativePath,
     lineNumber: parsed.lineNumber,
     columnNumber: parsed.columnNumber,
   };
@@ -931,60 +934,52 @@ function siteRelativeReference(href: string): string | null {
   return trimmed;
 }
 
-/**
- * The local file a relative reference names. `..` segments are followed only
- * with `parentSegments`, as a link or image is: a reader's endpoint decides
- * what they reach. An include, which inlines the target's text, stays within
- * the base directory.
- */
+/** Links reach an endpoint for authorization. Includes stay in their base. */
 function resolveLocalMarkdownHref(
   href: string,
-  options: { parentSegments?: boolean } = {},
+  options: { parentSegments?: boolean; fileUrls?: boolean } = {},
 ): LocalPathReference | null {
-  const normalizedHref = href.trim();
-  let trimmed = normalizedHref;
-  try {
-    trimmed = decodeURIComponent(normalizedHref);
-  } catch {
-    // Preserve malformed percent sequences as literal path characters.
-  }
-  if (!trimmed) {
-    return null;
-  }
+  const decoded = decodeMarkdownDestinationPath(href, options.fileUrls);
+  if (!decoded) return null;
 
-  if (isLocalFilePath(trimmed)) {
-    return parseLocalPathReference(trimmed);
+  const parsed = parseLocalPathReference(decoded);
+  const { filePath } = parsed;
+  if (filePath === "~") return null;
+  const { localFileBasePath: basePath, projectFileLinks } = activeRenderOptions;
+  if (isHomeRelativePath(filePath)) {
+    if (
+      !options.parentSegments ||
+      projectFileLinks?.publicShare ||
+      !(
+        activeRenderOptions.localHomePaths ||
+        projectFileLinks?.resolveAbsoluteFilePaths
+      ) ||
+      /[\\/]$/.test(filePath)
+    )
+      return null;
+    const expanded = expandHomePath(filePath);
+    return isLocalFilePath(expanded) ? { ...parsed, filePath: expanded } : null;
   }
-
-  const basePath = activeRenderOptions.localFileBasePath;
-  if (!basePath) {
-    return null;
-  }
-
+  if (isLocalFilePath(decoded)) return parsed;
   if (
-    isAbsolute(trimmed) ||
-    trimmed.startsWith("#") ||
-    /^[a-z][a-z0-9+.-]*:/i.test(trimmed)
+    !basePath ||
+    isAbsolute(decoded) ||
+    decoded.startsWith("#") ||
+    /^[a-z][a-z0-9+.-]*:/i.test(decoded)
   ) {
     return null;
   }
 
-  const parsed = parseLocalPathReference(trimmed);
-  const normalized = normalize(parsed.filePath);
-  const segments = normalized.split(/[\\/]+/);
+  const normalized = normalize(filePath);
   if (
     !normalized ||
     normalized === "." ||
-    (!options.parentSegments && segments.some((segment) => segment === ".."))
+    (!options.parentSegments && normalized.split(/[\\/]+/).includes(".."))
   ) {
     return null;
   }
-
-  return {
-    filePath: resolveLocalRelativePath(basePath, normalized),
-    lineNumber: parsed.lineNumber,
-    columnNumber: parsed.columnNumber,
-  };
+  const resolved = resolveLocalRelativePath(basePath, normalized);
+  return { ...parsed, filePath: resolved };
 }
 
 // Presentation MathML, which browsers render natively. Paper extracts keep
@@ -1382,12 +1377,18 @@ function renderLinkOpen(
   const token = tokens[index];
   if (!token) return "";
   const href = String(token.attrGet("href") ?? "");
-  const titleValue = token.attrGet("title");
-  const title = titleValue === null ? undefined : String(titleValue);
+  const title = token.attrGet("title")?.toString();
+  const projectOptions = activeRenderOptions.projectFileLinks;
   const siteHref = documentFragmentHref(href) ?? siteRelativeReference(href);
   const localPath =
     siteHref === null
-      ? resolveLocalMarkdownHref(href, { parentSegments: true })
+      ? resolveLocalMarkdownHref(href, {
+          parentSegments: true,
+          fileUrls:
+            !!projectOptions &&
+            !projectOptions.publicShare &&
+            activeRenderOptions.localFileBasePath === undefined,
+        })
       : null;
   let open = "";
   let close = "";
@@ -1411,7 +1412,6 @@ function renderLinkOpen(
       open = parts.open;
       close = parts.close;
     } else {
-      const projectOptions = activeRenderOptions.projectFileLinks;
       const projectTarget = projectOptions
         ? resolveProjectFileCodeReference(
             formatLocalPathReference(localPath),

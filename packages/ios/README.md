@@ -1,6 +1,7 @@
 # Yep Anywhere iOS
 
 The native shell opens with server name and password. Advanced connection exposes the direct endpoint and custom relay. The host and tab pickers restore each host’s selected page from protected storage. Only the active tab mounts a WebView.
+Native chrome follows the approved Android shell design and the web palette: a toolbar host switcher and Tabs count, a Tabs sheet with New tab on the current or another host, a Switch host sheet showing each host's route, tabs and Resume/Current state, and Hosts with per-host details (connection, address, open tabs, status, notifications and confirmed removal). Revoked and sign-in-required hosts stay marked after their error is dismissed. An inactive tab keeps the last meaningful document title published on its current route, without the composer beacon.
 The foreground application is the existing bundled React UI in WKWebView.
 The shared [Rust core](../mobile-core/README.md) owns authentication, encryption,
 requests, subscriptions, uploads and reconnect. JavaScript receives a
@@ -49,7 +50,7 @@ bindings, archives, fixture data and xcresults remain ignored under build/.
 
 A document retains its source across a foreground outage. Rust handles the bounded quick retries. After exhaustion the bundled web client schedules further probes, while native reports network availability and rechecks saved installation continuity before returning to connected. Simulator tests drive this path against real direct and mux servers, checking passive catch-up, route and draft retention through disconnect, refusal, silent sockets, relay restart, wake and offline relaunch.
 
-For an internal phone build see [TestFlight delivery](../../docs/distribution/mobile/README.md#ios-ci-internal-delivery).
+For CI signing and upload see [iOS CI build delivery](../../docs/distribution/mobile/README.md#ios-ci-build-delivery).
 
 The [iOS CI workflow](../../.github/workflows/ios-app-ci.yml) runs Rust checks,
 direct/mux/legacy live probes, simulator acceptance and unsigned device linking.

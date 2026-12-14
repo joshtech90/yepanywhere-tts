@@ -1,5 +1,13 @@
 # Roadmap
 
+[Plan 202](../tactical/202-marketing-onboarding-and-demo-refresh.md) completed
+on 2026-12-06: contribution policy and factual fixes, refreshed README and
+public guides, three-step onboarding wizard, dated `/compare` page and Winter
+2026 update, repeatable fixture-backed screenshots, the zero-backend `/demo/`
+interactive product demo, in-app settings doc links, and the `site-v1.19.0`
+website release. Publishing the desktop and mobile apps with continuous
+delivery remains the roadmap's highest priority.
+
 The 2026-11-27 [HTTP v0 attachments](../../topics/http-api-v0.md#project-scoped-attachments)
 slice adds target-owned project uploads and reusable IDs for creation and
 follow-up prompts over local and protected peer routes.
@@ -224,6 +232,31 @@ Signed installers and Stable updater feeds are available for both Mac
 architectures and Windows. The [Desktop QA record](../testing/desktop-release-qa-log.md#2026-11-23--signed-stable-0140-publication)
 records the hosted runner retries and verification scope.
 
+The December 4 [full release](../testing/full-release-2026-12-04.md) shipped
+[npm 0.15.1](https://github.com/kzahel/yepanywhere/releases/tag/v0.15.1)
+and [website and remote client 1.18.0](https://github.com/kzahel/yepanywhere/actions/runs/47349603726).
+The release includes the recent Antigravity improvements. The public npm
+archive matches the installed-package acceptance artifact, and Hosted Latest
+served the newer qualified source. [Device Bridge 0.2.3](https://github.com/kzahel/yepanywhere/releases/tag/bridge-v0.2.3)
+published its checked binaries and device-server APK. Signed
+[Desktop Stable 0.16.0](https://github.com/kzahel/yepanywhere/releases/tag/desktop-v0.16.0)
+is public on both Mac architectures and Windows. The
+[Desktop QA log](../testing/desktop-release-qa-log.md#2026-12-04--stable-0160)
+records the native Intel recovery, public updater checks, and installed-upgrade limit.
+
+The [Chrome 0.1.7 update](https://github.com/kzahel/yepanywhere/releases/tag/extension-v0.1.7)
+was submitted to Google. [Android build 73501](https://github.com/kzahel/yepanywhere/actions/runs/47348530899)
+is published to Internal and [submitted to Open testing](https://github.com/kzahel/yepanywhere/actions/runs/47357110970).
+[iOS 0.1.0 (179.1)](https://github.com/kzahel/yepanywhere/actions/runs/47348536775)
+is in Internal TestFlight. Physical-device qualification for these mobile
+builds remains open.
+
+On December 7 Google Play became production-only. Internal testing is paused,
+and an `android-v*` tag now submits the verified bundle to production with
+listing and graphics synced from the repository. [Android 0.1.5 (74301)](https://github.com/kzahel/yepanywhere/actions/runs/47816338300)
+is in Google review on production in 177 countries and regions. Open testing
+stays active until it is live, then pauses.
+
 ## 1. Publish the desktop and mobile apps with continuous delivery
 
 The npm release workflow now requires clean installed-package acceptance before
@@ -241,10 +274,11 @@ work.
 
 **Highest priority.** Make Yep Anywhere available as supported public releases
 on desktop, iOS, and Android, with CI covering every distribution and a
-**Latest** channel for bleeding-edge builds. Android internal releases are
-explicitly requested; desktop Latest publication remains automatic. Desktop
-should graduate from its current beta positioning; mobile should reach the
-App Store and Google Play, not stop at internal testing.
+**Latest** channel for bleeding-edge builds. Mobile store releases are cut
+by `ios-v*` and `android-v*` tags; desktop Latest publication remains
+automatic. Desktop should graduate from its current beta positioning; mobile
+ships only through App Store and Google Play production, with no internal or
+beta testing tracks.
 
 **Status:** in progress. Mobile release direction selected 2026-09-30:
 bundled web UI as the primary foreground, with native login, host selection,
@@ -289,6 +323,10 @@ Typing peaks at 33 ms over 37 keys, with zero drops and 226 concurrent transcrip
 mutations. Foreground, relaunch and Switch Host pass. CI now signs and delivers
 internal TestFlight builds. Tablet acceptance and the broader device/network
 matrix remain release work.
+Native chrome now matches the Android shell design (host switcher, Tabs and
+Switch host sheets, Hosts and host details with persistent recovery state);
+physical-phone acceptance passes. Hosts still recreates the selected document
+([gap](../../gaps/ios-hosts-screen-retires-document.md)).
 [CI delivered iOS 0.1.0 (167.1) to Internal](https://github.com/kzahel/yepanywhere/actions/runs/45877362715).
 The simulator verifies isolated multi-file HTML previews over a live artifact
 grant and Blob exports through WKDownload.
@@ -399,17 +437,16 @@ and public store publication.
   application artifacts, including a bundled Release AAB. Public Firebase client
   configuration is tracked, so fresh checkouts and PR builds support push without
   CI secret injection; an explicit Firebase-disabled build remains available.
-  A dependent internal publishing job requires a manual main dispatch with
-  `publish_internal=true`, then handles versioning, exact-artifact signing and
-  stale-run protection.
-  Push/nightly verification does not publish and cancels superseded checks;
-  explicit releases finish independently of later pushes. Dedicated Google
-  OIDC federation and app-scoped Play testing permissions are verified end to end.
+  Google Play is production-only: an `android-vX.Y.Z` tag on main releases
+  the exact verified bundle to production at 100% and syncs the listing and
+  graphics when they changed
+  ([Android release](../distribution/mobile/README.md#android-production-release)).
+  Push/nightly verification does not publish. Before December 2026 a manual
+  dispatch published to internal testing:
   [Hosted run 37202914083](https://github.com/kzahel/yepanywhere/actions/runs/37202914083)
   passed both Android gates and published `0.1.2-ci.464.1` (56401), confirmed
   **Available to internal testers**. The signed bundle matches the tested
-  candidate and retained receipt; main browser CI also passed. Neither native
-  mobile app is publicly published.
+  candidate and retained receipt; main browser CI also passed.
 - Both mobile store records have saved initial metadata. Local uploads now
   use platform-managed final signing: Android's upload-signed AAB passes Play
   internal-release validation, and Xcode uploaded the first iOS archive to
@@ -466,6 +503,12 @@ and public store publication.
   Native shell/full bundled web UI selected; tactical 083 records the gates.
 - [ ] Complete and publish Android on Google Play and iOS on the App Store.
   Automated internal testing is an intermediate milestone, not completion.
+  iOS now [releases from an `ios-v*` tag](../distribution/mobile/README.md#ios-app-store-release)
+  with automatic release after approval; the App Store listing, screenshots
+  and store settings are saved. The December 6 rebuild restored the
+  synthetic reviewer VM under a new relay name. Both stores' review logins
+  point at it, and Google Play's sign-in update is in review. The first
+  iOS submission still needs its App Privacy answers published.
 - [ ] Give every distribution CI verification and automated release delivery:
   website/web client, npm server, desktop, Android, and iOS. Extend existing
   workflows rather than creating a parallel release system.
@@ -718,6 +761,12 @@ wake chunk joins the next turn, a passive wake snapshot is unmarked, the
 summaries read creates SQLite sidecars, an unknown log hides its readable
 prefix; Linux and hosted CI have not run the plan's native cases
 ([after the plan](../tactical/195-antigravity-native-history.md#after-the-plan)).
+
+**Antigravity on Windows, 2026-12-06:** discovery and live session teardown
+are enabled. The hosted router smoke completed and reopened a persisted
+conversation on `agy` 1.5.25. An authenticated Direct turn and the
+[scripted cold-history cases](../../gaps/antigravity-windows-scripted-cold-history.md)
+remain open in Windows qualification.
 
 **Legacy Gemini execution retired, 2026-11-21:** `gemini` and `gemini-acp`
 leave provider discovery and execution. Both IDs remain in readable history.
@@ -1489,7 +1538,7 @@ displace release delivery.
 | Regional relay nodes | [Relay fleet](../../topics/relay-fleet.md) is a 2026-11-27 proposal: several nodes behave as one relay so that latency follows the user's region and one node's loss is a reconnect. Not implemented or scheduled. The maintainer still decides where servers wait, how username ownership stays unique, and the default; implementation then needs the client/server compatibility review. |
 | Agent API and access across installed machines | Updated direction, 2026-10-30: [unstable server-addressed HTTP v0](../../topics/http-api-v0.md), discoverable caller identity/access and session creation provenance on both ends. Agents manage their workflows; custom delegation/task lifecycles are not prerequisites. [Plan 165](../tactical/165-http-api-v0.md) starts with isolated core/HTTP tests and local/direct profiles before peer-grant UI and production enrollment. Persistent target-owned sessions and directional grants remain the remote direction, with the public encrypted relay as the usual route. The local read-only API/core, launch-bound bootstrap, served help/schema and opt-in documentation evals are implemented ([plan 166](../tactical/166-agent-api-bootstrap-and-documentation.md)); the [launch-selection slice](../../topics/http-api-v0.md#launch-selection-and-effective-configuration--2026-11-12) adds effective configuration/routing readback, scoped AAR/direct catalogs, explicit router creation, a local `self` alias and measured discovery improvements (2026-11-12). [Plan 167](../tactical/167-agent-session-commands-and-following.md) delivers compact reads/following, opt-in native creation/queued messaging, retry receipts and trusted provenance; receipts last for the server process since 2026-11-16, while creator relationships stay durable. [Plan 168](../tactical/168-peer-access-and-enrollment.md) implements directional peer routing and an optional enrollment/authentication sequence, with independent Sol and Daybreak Blue design reviews. The first isolated two-peer adapter is implemented and independently reviewed, including create/message/follow, scoped receipts, outbound provenance and revocation; production enrollment now adds owner-only management, distinct expiring SRP credentials, direct/encrypted-relay routing and separately granted native peer leases ([contract](../../topics/peer-access.md)). No managed delegation lifecycle is introduced. Node/Bun protected workflows, a light relay model trial and an owned native Windows enrollment/transport probe pass; packaged-provider/UI and the broader network matrix remain pending. The independently reviewed optional basic Identity Service and target consumer now provide key-bound enrollment/session refresh, bounded directory/mailbox, signed/encrypted invitations, explicit manual/identity-service credential selection and issuer-bound protected native workflows; a light identity-service relay agent trial passes. External OIDC login is implemented and independently reviewed through an owned standards-protocol issuer: PKCE/JWKS validation, browser-only confirmation, live owner/revocation fences and the same protected native workflow ([identity-service contract](../../topics/identity-service.md)). [Peer UI direction](../../topics/peer-access.md#owner-ui-direction-relay-pairing-and-audit) now specifies owner-login pairing without a second approval, audit views on both ends, durable pairs across human relay-login changes and optional/changeable bidirectional access. Discovery sharing and full mesh remain future opt-in design work. [Plan 169](../tactical/169-server-connections-ui.md) now implements independently reviewed Server Connections settings, server-side direct/relay enrollment, independent directional renewal/revocation, identity icons/hostname/OS and audit/recent-session views. Isolated real SRP/relay and native create/message/follow workflows pass; browser typing and phone/desktop captures are reviewed. Windows qualification remains deferred. Agent-facing server descriptions now include optional saved names/host details, with no peer probes on listings and current details on individual requests ([contract](../../topics/http-api-v0.md#server-names-and-host-details)). [Plan 170](../tactical/170-peer-authentication-refresh.md) now delivers independently reviewed automatic direct/relay sign-in: short-lived access, a sliding 90-day inactivity deadline, durable lost-reply recovery, bounded quiet-profile scheduling and clear Settings recovery. Explicit fixed grants and each direction's authentication policy remain independent; typing and phone/desktop captures pass. Agent use of paired servers now defaults on without a separate Settings switch; the underlying opt-out remains, and browser-saved host logins stay independent. The Settings page now presents two compact device lists with independent confirmed removal; names open details/audit and connection settings are collapsed. Server Connections is now available by default without a UI enable switch; pairing remains explicit and the optional environment kill switch remains. [Plan 172](../tactical/172-identity-service-naming.md) delivers the reviewed terminology rename to Identity Service, preserving protocol/storage compatibility names. Read-only UI, mesh behavior and live external-provider qualification remain follow-ups. [Plan 192](../tactical/192-v0-session-control-and-peer-contracts.md) implements the reduced scope agreed 2026-11-13: target-owned help/schema and opaque operations over the existing protected peer transport, prompt/header cleanup, and native pending requests/approval responses/cancel/stop. Eight candidate agent-eval tasks and the macOS-to-native-Windows Codex workflow pass. Target discovery increases fetched documentation bytes. The initial wrapper update is coordinated across alpha servers with recreated connections and no migration machinery. Grant categories, mode/effort controls, completion tracking and richer updates are deferred; ACP is naming inspiration only. The motivating peer approval block is recoverable; provider questions remain a separate launch-policy gap. This does not displace release delivery. A 2026-11-13 follow-up fixes the independent review's five findings and adds a [scripted mesh of paired standalone servers](../development/local-development.md#local-mesh-testbed) with real routed Claude and Codex sessions. Running it found and fixed defects the fixtures could not: an empty catalog that never completed, creation receipts a peer could not read while launching, after refusal or after an uncertain launch, a finished Codex session listed under its native id, and a launch into a deleted project directory reported as uncertain. Three macOS profiles pass every read, creation, prompt, approval, cancel and stop check, and a real agent given only the bootstrap completes a cross-server task; the same mesh passes its read checks on native Windows x64, where `ya:instance` now verifies process identity, and on an Ubuntu 24.04 ARM64 VM under Node 22. Trusted-control pairings now cover every current operation at request time, so later releases need no re-pairing (2026-11-14). The 2026-11-14 [peer channel reuse](../../topics/peer-access.md#demand-driven-channel-reuse) amortizes SRP and relay pairing across bounded concurrent requests, with per-request authorization, independent cancellation, 20-second idle eviction and legacy single-request fallback. Isolated direct/relay and identity-service checks pass; public-relay reuse and native Linux/Windows qualification remain pending. Real sessions on Windows remain qualified only through one macOS-to-Windows Codex creation. The 2026-11-14 conversation basics add configurable bounded windows, requested/applied limits with partial-result coverage, and native backing-store descriptors; holistic reader/index efficiency remains in the [acquisition cost gap](../../gaps/conversation-window-acquisition-cost.md). |
 | Authentication and delegated access | [Limited users](../../topics/limited-users.md) delivers local accounts and project grants. [Principals and grants](../../topics/principals-and-grants.md) coordinates the broader proposed invitation/account and issuer boundaries; it does not approve a universal grant protocol. The [2026-10-31 authentication sketch](../../topics/principals-and-grants.md#replaceable-authentication-and-a-basic-local-configuration) supports a basic local username/password configuration, optional OIDC and managed providers around common YA identity/enrollment/grant services; no central service is required. [Session notes and discussion](../../topics/session-notes-and-discussion.md) and [participatory Live Share](../../topics/relay-origin-and-share-gating.sketches.md#participatory-live-share) propose human-only notes/chat, owner-reviewed suggestions, and later explicit session-input grants. These remain later directions, not a newly ranked implementation queue. |
-| Related work across repositories | [Issues & PRs](../../topics/issue-session-associations.md) now has experimental, default-off automatic ticket/URL discovery from viewed sessions and a configurable recent-session window, durable evidence, search and correction controls. Conservative URL/known-prefix matching, durable Jira project learning, and session-grouped browsing are implemented and locally validated. SQLite migrations and compatibility gating are implemented. Multi-server issue grouping enters the simple-client demo above. GitHub items show their last-read open/draft/merged/closed state, with independent read-only checks, configurable gh/account use, durable merge facts and an expandable extension Merged PRs section ([plan 153](../tactical/153-durable-github-status-and-extension-groups.md)). Refresh remains demand-driven. Workstream/branch inference, Jira status and tracker synchronization remain deferred. |
+| Related work across repositories | [Issues & PRs](../../topics/issue-session-associations.md) now has experimental, default-off automatic ticket/URL and Slack thread discovery from viewed sessions and a configurable recent-session window, durable evidence, search and correction controls. Conservative URL/known-prefix matching, durable Jira project learning, and session-grouped browsing are implemented and locally validated. SQLite migrations and compatibility gating are implemented. Multi-server issue grouping enters the simple-client demo above. GitHub items show their last-read open/draft/merged/closed state, with independent read-only checks, configurable gh/account use, durable merge facts and an expandable extension Merged PRs section ([plan 153](../tactical/153-durable-github-status-and-extension-groups.md)). Refresh remains demand-driven. Workstream/branch inference, Jira status and tracker synchronization remain deferred. |
 | Parallel work within one repository | YA-managed workstreams/lane checkout creation is removed under [core house cleaning](../../topics/core-house-cleaning.md). Do not continue its unfinished scheduler, sync or landing plan. Ordinary user-created Git worktrees and Source Control are distinct retained concerns. |
 | Scheduling | [Yacron](../../topics/yacron.md) and its [open gap](../../gaps/sketches/yacron-scheduler.md) remain deferred proposals, not prerequisites for house cleaning or the local core. Synthetic heartbeat and related graehl-led automatic-input policies are explicitly deferred for this pass in the [cleanup table](../../topics/core-house-cleaning.md); preserve their current behavior. |
 | Agent command runtime | Opt-in [`ya-agent self`](../../topics/agent-self.md) implements ownership and model/effort evidence reporting. Use operator-managed global instructions initially; defer automatic advertisement, private input, broader session access, and scheduling integration. |

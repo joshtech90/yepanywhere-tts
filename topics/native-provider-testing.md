@@ -174,12 +174,12 @@ The executable sources are deterministic test dependencies:
   stays off YA's ordinary development PATH. This pin does not upgrade or select
   the user's installed Codex runtime.
 
-- Pi 1.6.0 and OpenCode 1.18.9: exact nested npm
+- Pi 1.8.0 and OpenCode 1.19.6: exact nested npm
   test dependencies, including platform-native optional binaries where needed.
   The executable package is an explicit workspace so the full pnpm audit
   includes its dependency graph. Gemini CLI is no longer installed or tested;
   Antigravity owns the maintained Google CLI path.
-- Antigravity CLI 1.5.13 (`agy acp`) and Grok 1.0.92: official immutable artifacts in
+- Antigravity CLI 1.5.30 (`agy acp`) and Grok 1.0.106: official immutable artifacts in
   `test/native-provider/executables/artifacts.json`. The explicit installer
   verifies the published checksum before extracting into `node_modules/.cache/ya-native-provider-tests`.
   Runtime tests still check the executable version. No primary install is changed.
@@ -187,7 +187,12 @@ The executable sources are deterministic test dependencies:
 The complete artifact set is currently pinned for macOS arm64 and Linux x64.
 Antigravity additionally has verified artifact entries for macOS x64/Linux arm64;
 Grok's other platforms remain unqualified. Unsupported selected platforms fail
-installation explicitly. Antigravity's production Windows exclusion remains.
+installation explicitly. On Windows, the server suite exercises actual
+process-tree teardown with an ACP peer and detached grandchild. The hosted
+router smoke on Windows x64 used the installed `agy` 1.5.25 and verified an
+exact reply and explicit Stop without surviving descendants. This does not
+qualify an authenticated Direct turn. The Windows scripted lifecycle cases
+have [intermittent cold-history failures](../gaps/antigravity-windows-scripted-cold-history.md).
 An owned executable may be selected with `YEP_NATIVE_TEST_ANTIGRAVITY_PATH` or
 `YEP_NATIVE_TEST_GROK_PATH`; the same version checks still apply.
 
@@ -488,6 +493,10 @@ through its actual native tool; those bytes must reach the next model request.
 A held streamed reply must reach the session WebSocket before model completion.
 After restarting the server with the same private profile, the original public
 session URL must return the input, reply and tool result without new inference.
+The port may appear before orderly queue recovery reopens request admission.
+The startup probe waits within its existing deadline for `/api/version` to
+return the validated response when it sees the `Server is restarting` 503.
+Any other HTTP error fails this check.
 
 The harness scrubs inherited authority, owns home/config/history/data/project
 roots and process groups, and joins identity-checked process-tree shutdown
@@ -816,12 +825,12 @@ production adapters and readers in private standalone profiles.
 | Claude | Bundled 2.1.330 / SDK 0.3.330; Messages override. | Gentle and immediate steering; durable input UUIDs. |
 | Claude Gateway | Same bundled CLI; real Gateway service/catalog/effort probe. | Gentle and immediate steering; actual launch/routing path, not a real upstream Gateway service. |
 | Claude Ollama | Same bundled CLI; adapter URL setter routes Messages locally. | Gentle and immediate steering; qualifies Claude launch, not an actual Ollama server. |
-| Codex | Pinned 0.171.0 app-server; custom Responses endpoint. | Gentle and immediate steering; durable input UUIDs. |
+| Codex | Pinned 0.173.0 app-server; custom Responses endpoint. | Gentle and immediate steering; durable input UUIDs. |
 | Codex OSS | Same CLI, distinct new/resumed exec JSONL path; owned service catalog. | Separate first-exec tool coverage. |
 | Pi | Pinned 1.6.0 RPC; private models.json, Chat Completions. | Real RPC lifecycle and native JSONL reader. |
 | OpenCode | Pinned 1.18.9 server; private custom provider, Chat Completions. | Actual server tool execution and production SQLite/export reader. |
 | Grok ACP | Official 1.0.92; private TOML Responses endpoint. | Gentle interject; title, title refresh and dashboard requests explicitly recorded/scripted. Compatibility imports of other apps' rules/config are disabled in the owned fixture. |
-| Antigravity ACP | Official `agy` 1.5.13 as `agy acp`; private API-key settings, GenAI override. | Native view_file and actual ACP history load via production reader. |
+| Antigravity ACP | Official `agy` 1.5.21 as `agy acp`; private API-key settings, GenAI override. | Native view_file and actual ACP history load via production reader. |
 
 These scenarios do not qualify provider discovery/subscription authentication,
 OS sandbox policy or all native controls. No real account is supplied. Native
@@ -945,6 +954,15 @@ version. Record the baseline and candidate results separately.
   wake through a reload or with no backend at all, single-writer control
   after it, idle teardown and a resume afterwards. A changed outcome is
   evidence to investigate during an upgrade.
+
+On 2026-12-02 on Linux x64, after YA adopted the held-wake turn of `agy`
+1.5.15+ ([supported runtime](antigravity.md#supported-runtime)), the
+selection with the app and gap-repro scenarios ran 77 passing cases, 3
+skipped and 1 failure with both the 1.5.21 pin and the 1.5.13 floor as a
+candidate. The failure is the
+[log projection gap](../gaps/antigravity-linux-log-projection-tool-rows-differ.md),
+which predates the change. Before the change, 1.5.21 failed ten further
+wake, queue and reload cases.
 
 On 2026-11-22, the 29 selected cases passed on macOS arm64 with the 1.5.13 pin
 and the 1.5.14 candidate. The focused rerun with an independent ACP load also

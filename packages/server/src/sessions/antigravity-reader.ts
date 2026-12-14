@@ -35,6 +35,7 @@ import {
   type AntigravityLogWindowRequest,
   readAntigravityLogWindow,
 } from "./antigravity-log-window.js";
+import { spliceAntigravityDbErrors } from "./antigravity-db-errors.js";
 import { antigravityHistoryNotice } from "./antigravity-history-notice.js";
 import {
   type AntigravitySessionRead,
@@ -48,6 +49,7 @@ import {
 import { scanAgentExcerpt, toolExcerpt } from "./agent-excerpt.js";
 import {
   ANTIGRAVITY_SESSION_ID,
+  isAntigravityModelProbeCwd,
   readAntigravityMetadata,
 } from "./antigravity-metadata.js";
 import {
@@ -151,6 +153,7 @@ export class AntigravitySessionReader implements ISessionReader {
     try {
       const metadata = await readAntigravityMetadata(this.directory, id);
       return metadata &&
+        !isAntigravityModelProbeCwd(metadata.cwd) &&
         (await realpath(metadata.cwd)) === (await realpath(this.projectPath))
         ? metadata
         : null;
@@ -285,6 +288,7 @@ export class AntigravitySessionReader implements ISessionReader {
     request: AntigravityLogWindowRequest,
     ownerLive: boolean,
     boundary?: AntigravityLogBoundary,
+    summaryStepCount?: number,
   ): Promise<AntigravityLogWindow> {
     let window: AntigravityLogWindow;
     try {
@@ -308,6 +312,32 @@ export class AntigravitySessionReader implements ISessionReader {
         { conversationId: id, reason: window.reason, error: window.error },
         "Antigravity log unknown; its history is not shown",
       );
+    else if (window.status === "known" && window.unreadable)
+      getLogger().info(
+        { conversationId: id, steps: window.unreadable },
+        "Antigravity log has unreadable records; shown in place",
+      );
+    if (!ownerLive && window.status === "known") {
+      window = await spliceAntigravityDbErrors({
+        scope,
+        conversationId: id,
+        request,
+        window,
+        ...(boundary ? { boundary } : {}),
+        summaryStepCount,
+        readLatestWindow: () =>
+          readAntigravityLogWindow({
+            scope,
+            conversationId: id,
+            ownerLive: false,
+            request: {
+              kind: "latest",
+              compactions: request.kind === "before" ? request.compactions : 2,
+            },
+            ...(boundary ? { boundary } : {}),
+          }),
+      });
+    }
     if (
       window.status === "known" &&
       antigravityLogSpawnCalls(window.messages)
@@ -460,6 +490,7 @@ export class AntigravitySessionReader implements ISessionReader {
     scope: string,
     id: string,
     request: AntigravityLogWindowRequest,
+    summaryStepCount?: number,
   ): Promise<AntigravitySessionRead | null> {
     const anchor = request.kind === "after" ? request.messageId : undefined;
     for (let attempt = 1; !this.closed; attempt++) {
@@ -478,6 +509,7 @@ export class AntigravitySessionReader implements ISessionReader {
         through.request,
         taken === "unavailable",
         through.boundary,
+        summaryStepCount,
       );
       const rows =
         last || plan.kind === "join"
@@ -528,7 +560,12 @@ export class AntigravitySessionReader implements ISessionReader {
       (this.nativeStorageScope && metadata.scope !== this.nativeStorageScope)
     )
       return null;
-    const read = await this.readConversation(metadata.scope, id, request);
+    const read = await this.readConversation(
+      metadata.scope,
+      id,
+      request,
+      metadata.stepCount,
+    );
     if (!read) return null;
     // Publish only what the store bound now holds, from a reader still
     // open: a rebind during the read leaves the old store's messages unused.
@@ -558,11 +595,17 @@ export class AntigravitySessionReader implements ISessionReader {
     scope: string,
     id: string,
     compactions: number,
+    summaryStepCount?: number,
   ): Promise<{ messages: Message[]; omittedPrefix: boolean } | undefined> {
-    const read = await this.readConversation(scope, id, {
-      kind: "latest",
-      compactions,
-    });
+    const read = await this.readConversation(
+      scope,
+      id,
+      {
+        kind: "latest",
+        compactions,
+      },
+      summaryStepCount,
+    );
     if (!read) return undefined;
     const { window, live } = read;
     if (window.status === "known")
@@ -582,7 +625,12 @@ export class AntigravitySessionReader implements ISessionReader {
       excerpt: true,
     });
     if (owner && owner !== "unavailable" && owner.excerpt) return owner.excerpt;
-    const latest = await this.latestMessages(metadata.scope, id, 1);
+    const latest = await this.latestMessages(
+      metadata.scope,
+      id,
+      1,
+      metadata.stepCount,
+    );
     if (!latest) return undefined;
     const { prose, trailingTool } = scanAgentExcerpt(latest.messages);
     // A tool label answers only once nothing older can hold prose.
@@ -670,7 +718,12 @@ export class AntigravitySessionReader implements ISessionReader {
 
     // The latest page as an owner divides it.
     const entries = (
-      await this.latestMessages(metadata.scope, parentSessionId, 2)
+      await this.latestMessages(
+        metadata.scope,
+        parentSessionId,
+        2,
+        metadata.stepCount,
+      )
     )?.messages;
     if (!entries || entries.length === 0) return [];
 
@@ -798,7 +851,13 @@ export class AntigravitySessionReader implements ISessionReader {
   async getAgentSession(
     agentId: string,
     parentSessionId?: string,
-  ): Promise<{ messages: Message[]; status: string } | null> {
+  ): Promise<{
+    messages: Message[];
+    status: string;
+    agentType?: string;
+    description?: string;
+    spawnDepth?: number;
+  } | null> {
     if (
       this.closed ||
       !parentSessionId ||
@@ -821,7 +880,13 @@ export class AntigravitySessionReader implements ISessionReader {
   private async readAgentSession(
     agentId: string,
     parentSessionId: string,
-  ): Promise<{ messages: Message[]; status: string } | null> {
+  ): Promise<{
+    messages: Message[];
+    status: string;
+    agentType?: string;
+    description?: string;
+    spawnDepth?: number;
+  } | null> {
     const scope = await realpath(this.directory).catch(() => null);
     if (
       !scope ||
@@ -856,17 +921,73 @@ export class AntigravitySessionReader implements ISessionReader {
       agentId,
       { kind: "latest", compactions: 2 },
       live,
+      undefined,
+      childRow.stepCount,
     );
+    const launchParentId = childRow.parentConversationId ?? parentSessionId;
+    let launchMeta:
+      | { role?: string; typeName?: string; prompt?: string }
+      | undefined;
+    if (!childRow.title || !childRow.agentName) {
+      const launches = await readAntigravitySubagentLaunches(
+        scope,
+        launchParentId,
+      ).catch(() => []);
+      launchMeta = launches.find((l) => l.childId === agentId);
+    }
     // Final synchronous lineage verification immediately before returning
     // (zero awaits before return).
     const finalRow = authorize();
     if (!finalRow) return null;
+    const summarizeFirstLine = (
+      text: string | undefined,
+    ): string | undefined => {
+      if (!text) return undefined;
+      const line = text
+        .split("\n")
+        .map((l) => l.trim())
+        .find((l) => l.length > 0);
+      if (!line) return undefined;
+      return line.length > 80 ? `${line.slice(0, 77)}...` : line;
+    };
+    const firstPromptText = (() => {
+      if (window.status !== "known") return undefined;
+      for (const m of window.messages) {
+        if (m.type === "user" && typeof m.message?.content === "string") {
+          return m.message.content;
+        }
+        if (
+          m.type === "system" &&
+          m.subtype === "informational" &&
+          typeof m.content === "string" &&
+          m.content !== "System message"
+        ) {
+          return m.content;
+        }
+      }
+      return undefined;
+    })();
+    const description =
+      launchMeta?.role ||
+      finalRow.title?.trim() ||
+      summarizeFirstLine(launchMeta?.prompt) ||
+      summarizeFirstLine(firstPromptText);
+    const agentType = finalRow.agentName || launchMeta?.typeName;
+    const spawnDepth =
+      finalRow.nestingDepth !== undefined && finalRow.nestingDepth > 0
+        ? finalRow.nestingDepth
+        : undefined;
+    const meta = {
+      ...(agentType ? { agentType } : {}),
+      ...(description ? { description } : {}),
+      ...(spawnDepth !== undefined ? { spawnDepth } : {}),
+    };
     if (window.status === "known")
-      return { messages: window.messages, status: status(finalRow) };
+      return { messages: window.messages, status: status(finalRow), ...meta };
     // A running child's log may not be written yet; a settled one with no
     // log that `agy` counts no steps for was never prompted.
     if (window.status === "missing" && (live || finalRow.stepCount === 0))
-      return { messages: [], status: status(finalRow) };
+      return { messages: [], status: status(finalRow), ...meta };
     return {
       messages: [
         antigravityHistoryNotice(
@@ -876,6 +997,7 @@ export class AntigravitySessionReader implements ISessionReader {
         ),
       ],
       status: status(finalRow),
+      ...meta,
     };
   }
 

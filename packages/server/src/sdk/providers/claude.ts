@@ -10,9 +10,12 @@ import {
 } from "./claude-delivery.js";
 import { fromUrlProjectId, parseNativeSessionId } from "@yep-anywhere/shared";
 import { assertClaudeCopyRoot } from "../../sessions/fork.js";
+import { assertSoleClaudeTranscript } from "../../sessions/claude-relocation.js";
 import { resolveNativeSessionRef } from "../../sessions/SessionIdentityStore.js";
 import { routerModelSupportsThinking } from "@yep-anywhere/shared";
 import { claudeRouterEnvironment } from "./router-transport.js";
+import { claudeChildDiagnostics } from "./claude-child-diagnostics.js";
+import { spawnCliProcess } from "../../utils/cliProcessLaunch.js";
 import {
   type ClaudeBootLaunch,
   claudeRouterSettings,
@@ -1198,13 +1201,11 @@ export class ClaudeProvider implements AgentProvider {
       ) {
         env.CLAUDE_CODE_PROJECT_DIR_NAME = name;
       } else {
-        // Clearing an unusable selector is safe only when cwd addresses the
-        // same captured native directory. Never try a competing same-id file.
+        // Selector-free, Claude searches cwd's folder before others (where a
+        // worktree move leaves it): only a sole copy cannot resolve elsewhere.
         env.CLAUDE_CODE_PROJECT_DIR_NAME = undefined;
         if (claudeCwdProjectDirectory(nativeCwd) !== name)
-          throw new Error(
-            "Claude native source cannot be addressed by the native project selector or cwd",
-          );
+          await assertSoleClaudeTranscript(scope, source.native.id);
       }
     }
     return nativeCwd;
@@ -1698,7 +1699,10 @@ export class ClaudeProvider implements AgentProvider {
       // Local spawn wrapper: delegates to child_process.spawn but captures the
       // SpawnedProcess reference so we can check liveness (exitCode) later.
       spawnClaudeCodeProcess = (spawnOpts) => {
-        const stderrTail: string[] = [];
+        const diagnostics = claudeChildDiagnostics(
+          options.routerLaunch,
+          spawnOpts.env,
+        );
         const sandboxed = sessionSandbox?.wrapSpawn(
           spawnOpts.command,
           spawnOpts.args,
@@ -1706,14 +1710,13 @@ export class ClaudeProvider implements AgentProvider {
         );
         const proc = (() => {
           try {
-            return spawn(
+            return (sandboxed ? spawn : spawnCliProcess)(
               sandboxed?.command ?? spawnOpts.command,
               sandboxed?.args ?? spawnOpts.args,
               {
                 cwd: sandboxed?.cwd ?? spawnOpts.cwd,
                 env: sandboxed?.env ?? (spawnOpts.env as NodeJS.ProcessEnv),
                 stdio: sandboxed?.stdio ?? ["pipe", "pipe", "pipe"],
-                shell: sandboxed ? false : process.platform === "win32",
               },
             ) as ChildProcessWithoutNullStreams;
           } finally {
@@ -1728,7 +1731,6 @@ export class ClaudeProvider implements AgentProvider {
             args:
               sandboxed || options.routerLaunch ? undefined : spawnOpts.args,
             cwd: spawnOpts.cwd,
-            shell: process.platform === "win32",
             resolvedExecutable: pathToClaudeCodeExecutable,
             sandboxed: Boolean(sandboxed),
           },
@@ -1752,7 +1754,7 @@ export class ClaudeProvider implements AgentProvider {
           log.error(
             {
               event: "claude_child_spawn_error",
-              error: error instanceof Error ? error.message : String(error),
+              error: diagnostics.redact(error.message),
               command: spawnOpts.command,
               cwd: spawnOpts.cwd,
               resolvedExecutable: pathToClaudeCodeExecutable,
@@ -1766,7 +1768,7 @@ export class ClaudeProvider implements AgentProvider {
             {
               event: "claude_child_stdin_error",
               pid: proc.pid,
-              error: error instanceof Error ? error.message : String(error),
+              error: diagnostics.redact(error.message),
               code:
                 error && typeof error === "object" && "code" in error
                   ? (error as { code?: unknown }).code
@@ -1776,29 +1778,22 @@ export class ClaudeProvider implements AgentProvider {
           );
         });
 
-        proc.stderr?.on("data", (chunk: Buffer) => {
-          const stderr = chunk.toString("utf-8");
-          stderrTail.push(stderr);
-          while (stderrTail.join("").length > 8000) {
-            stderrTail.shift();
-          }
+        proc.stderr?.setEncoding("utf8").on("data", (stderr: string) => {
+          diagnostics.append(stderr);
           const trimmed = stderr.trim();
-          if (trimmed) {
+          if (trimmed && !options.routerLaunch) {
             log.debug(
               {
                 event: "claude_child_stderr",
                 pid: proc.pid,
-                stderr: options.routerLaunch
-                  ? "[routed provider stderr omitted]"
-                  : trimmed.slice(0, 2000),
+                stderr: trimmed.slice(0, 2000),
               },
               "Claude child stderr",
             );
           }
         });
 
-        proc.once("exit", (code, signal) => {
-          const stderr = stderrTail.join("").trim();
+        proc.once("close", (code, signal) => {
           log.info(
             {
               event: "claude_child_exit",
@@ -1808,11 +1803,7 @@ export class ClaudeProvider implements AgentProvider {
               command: spawnOpts.command,
               cwd: spawnOpts.cwd,
               resolvedExecutable: pathToClaudeCodeExecutable,
-              stderrTail: options.routerLaunch
-                ? undefined
-                : stderr
-                  ? stderr.slice(-4000)
-                  : undefined,
+              stderrTail: diagnostics.tail(),
             },
             "Claude child process exited",
           );

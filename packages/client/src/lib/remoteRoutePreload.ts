@@ -16,6 +16,8 @@ export type RemoteRouteModuleKey =
   | "layouts"
   | "legacyRelayRouteRedirect"
   | "localSourcePage"
+  | "multiHostInboxGate"
+  | "multiHostInboxPage"
   | "multiHostMonitorPage"
   | "newSessionPage"
   | "projectSessionsRedirect"
@@ -92,6 +94,9 @@ export function getInitialRemoteRouteModuleKeys(
     return ["publicSharePage"];
   }
   if (pathname === "/-/monitor") return ["multiHostMonitorPage"];
+  if (pathname === "/-/inbox") {
+    return ["remoteApp", "multiHostInboxGate", "layouts", "multiHostInboxPage"];
+  }
 
   if (pathname === "/login" || pathname === "/login/") {
     return ["remoteApp", "hostPickerPage"];

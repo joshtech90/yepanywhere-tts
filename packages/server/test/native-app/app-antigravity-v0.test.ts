@@ -3,7 +3,11 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, it, type TestContext } from "vitest";
 import { apiCommand } from "../support/api-command-request.js";
+import { antigravityHeldWakes } from "../native-provider/runtimes.js";
 import { nativeAppTestFixture } from "./fixture.js";
+
+/** The session state once a reply leaves detached work running. */
+const afterReply = antigravityHeldWakes() ? "in-turn" : "background";
 
 async function exerciseAntigravityV0(context: TestContext) {
   const app = await nativeAppTestFixture("antigravity", context, {
@@ -102,9 +106,27 @@ async function exerciseAntigravityV0(context: TestContext) {
     delivery: "steer",
   });
   expect((await get(`/receipts/${steered.id}`)).delivery).not.toBe("consumed");
+  // agy acts on compaction instructions after compacting, so the default
+  // afterCompaction:"stop" is refused before any receipt exists.
+  const refusal = apiCommand({
+    type: "compact",
+    instructions: "V0_AGY_FOCUS",
+    requestId: crypto.randomUUID(),
+  });
+  const refused = await fetch(`${base}${session}/inputs`, {
+    ...refusal,
+    method: "POST",
+    headers: { ...refusal.headers, "X-Yep-Anywhere": "true" },
+    signal: AbortSignal.timeout(5000),
+  });
+  expect(refused.status).toBe(409);
+  expect(await refused.json()).toMatchObject({
+    error: { code: "compaction_continuation_unsupported" },
+  });
   const compact = await send(`${session}/inputs`, {
     type: "compact",
     instructions: "V0_AGY_FOCUS",
+    afterCompaction: "continue",
   });
   const followup = await send(`${session}/inputs`, {
     type: "prompt",
@@ -120,16 +142,30 @@ async function exerciseAntigravityV0(context: TestContext) {
   expect(JSON.stringify(summary.body)).not.toContain("V0_AGY_AFTER_COMPACT");
   expect((await get(session)).state).toBe("compacting");
   summary.finish("<summary>V0_AGY_SUMMARY</summary>");
+  // The post-checkpoint turn works on the instructions. Compaction is
+  // complete once checkpointed; the work is an ordinary turn the queued
+  // follow-up waits behind (2026-12-04: 46 minutes held as compacting).
   const continuation = await app.model.next();
   expect(JSON.stringify(continuation.body)).toContain("V0_AGY_SUMMARY");
-  expect((await get(`/receipts/${compact.id}`)).completion).not.toBe(
-    "compacted",
-  );
-  continuation.finish("V0_AGY_COMPACT_DONE");
+  expect(JSON.stringify(continuation.body)).toContain("V0_AGY_FOCUS");
+  continuation.tool("run_command", {
+    CommandLine: "echo V0_AGY_CONTINUED",
+    WaitMsBeforeAsync: 5000,
+    toolSummary: "Continue on the instructions",
+  });
+  const working = await app.model.next();
+  expect(JSON.stringify(working.body)).toContain("V0_AGY_CONTINUED");
+  expect(
+    await receipt(compact.id, (result) => result.completion === "compacted"),
+  ).toMatchObject({
+    input: { afterCompaction: "continue", compaction: "compacted" },
+  });
+  expect((await get(session)).state).toBe("in-turn");
+  expect((await get(`/receipts/${followup.id}`)).input.status).toBe("queued");
+  working.finish("V0_AGY_COMPACT_DONE");
   const after = await app.model.next();
   expect(JSON.stringify(after.body)).toContain("V0_AGY_SUMMARY");
   expect(JSON.stringify(after.body)).toContain("V0_AGY_AFTER_COMPACT");
-  await receipt(compact.id, (result) => result.completion === "compacted");
   after.finish("V0_AGY_FOLLOWUP_DONE");
   await receipt(followup.id, (result) => result.delivery === "consumed");
   await expect
@@ -146,7 +182,12 @@ async function exerciseAntigravityV0(context: TestContext) {
   const waiting = await app.model.next();
   expect((await get(session)).state).toBe("in-turn");
   waiting.finish("V0_AGY_WAITING");
-  await expect.poll(async () => (await get(session)).state).toBe("background");
+  await expect
+    .poll(async () => JSON.stringify(await get(`${session}/conversation`)), {
+      timeout: 6000,
+    })
+    .toContain("V0_AGY_WAITING");
+  await expect.poll(async () => (await get(session)).state).toBe(afterReply);
   expect((await get(`${session}/conversation`)).activity).toBe("working");
   const wake = await app.model.next();
   expect(JSON.stringify(wake.body)).toContain("V0_AGY_WAKE");
@@ -268,8 +309,13 @@ async function exerciseAntigravitySubagent(context: TestContext) {
   // Parent finishes its foreground turn while the child is still running.
   parentAfterSpawn.finish("V0_AGY_PARENT_WAITING_FOR_CHILD");
   await expect
+    .poll(async () => JSON.stringify(await get(`${session}/conversation`)), {
+      timeout: 6000,
+    })
+    .toContain("V0_AGY_PARENT_WAITING_FOR_CHILD");
+  await expect
     .poll(async () => (await get(session)).state, { timeout: 6000 })
-    .toBe("background");
+    .toBe(afterReply);
   expect((await get(`${session}/conversation`)).activity).toBe("working");
 
   // Complete the child and let the parent process its passive wake.

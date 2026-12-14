@@ -161,6 +161,12 @@ const onLine = line => {
    update({sessionUpdate:'agent_message_chunk',content:{type:'text',text:'Waiting'}});
    return;
   }
+  // agy 1.5.15+: a schedule holds the prompt open, silent until its wake.
+  if(m.params.prompt[0].text === 'schedule-held') {
+   update({sessionUpdate:'tool_call',toolCallId:'schedule-1',name:'schedule',title:'Run schedule',status:'in_progress',rawInput:{DurationSeconds:600}});
+   update({sessionUpdate:'agent_message_chunk',content:{type:'text',text:'Held reply'}});
+   return;
+  }
   if(m.params.prompt[0].text === 'wake') { wake = 'armed'; watchWake(); }
   // AGY_TEST_RECORD_ORDER: the reply's record before its last chunk, or
   // after the prompt's result, instead of between them.
@@ -666,6 +672,33 @@ describe("Antigravity native process boundary", () => {
   );
 
   it.skipIf(process.platform === "win32")(
+    "commits a reply that a held prompt leaves open while its schedule waits",
+    async () => {
+      const session = await new AntigravityProvider().startSession({
+        cwd: directory,
+        initialMessage: { text: "schedule-held" },
+      });
+      try {
+        const started = Date.now();
+        for await (const message of session.iterator) {
+          expect(message.type).not.toBe("result");
+          if (
+            message.type === "assistant" &&
+            message.message?.content === "Held reply" &&
+            !message._isStreaming
+          )
+            break;
+        }
+        // Committed by quiet, inside the turn: no result was sent.
+        expect(Date.now() - started).toBeGreaterThanOrEqual(1_900);
+      } finally {
+        await session.abort();
+      }
+    },
+    8_000,
+  );
+
+  it.skipIf(process.platform === "win32")(
     "interrupts an active native prompt through session/cancel",
     async () => {
       const session = await new AntigravityProvider().startSession({
@@ -773,10 +806,20 @@ describe("Antigravity native process boundary", () => {
           "logs",
         );
         await mkdir(logs, { recursive: true });
-        // A field no observed agy writes makes the log unknown.
+        // A step that does not increase (a second agy writing the same
+        // conversation) makes the log unknown.
+        const record = (content: string) =>
+          JSON.stringify({
+            step_index: 1,
+            source: "MODEL",
+            type: "PLANNER_RESPONSE",
+            status: "DONE",
+            created_at: "2026-11-22T08:00:00Z",
+            content,
+          });
         await writeFile(
           join(logs, "transcript_full.jsonl"),
-          `${JSON.stringify({ step_index: 1, source: "MODEL", type: "PLANNER_RESPONSE", status: "DONE", created_at: "2026-11-22T08:00:00Z", content: "Saved answer", novel: 1 })}\n`,
+          `${record("Saved answer")}\n${record("Other answer")}\n`,
         );
       }
       const scope = await realpath(conversations);
@@ -1140,6 +1183,12 @@ describe("Antigravity native process boundary", () => {
         )?.message?.content as string;
         expect(fromLive.session?.title).toBe(firstPrompt.slice(0, 120));
         expect((await get()).session?.title).toBe(firstPrompt.slice(0, 120));
+        // Once agy names the conversation, its title replaces the prompt
+        // in the detail as it does in the list.
+        await writeAntigravitySummaries(store, [
+          { id: nativeId, cwd: directory, title: "Native agy title" },
+        ]);
+        expect((await get()).session?.title).toBe("Native agy title");
         // An older page from a live row ends at the boundary.
         const older = await get(
           `?beforeMessageId=${encodeURIComponent(live[0]!)}`,

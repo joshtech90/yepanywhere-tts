@@ -1,6 +1,6 @@
 ---
 title: Providers
-description: Understand the primary Claude Code and Codex integrations and the narrower experimental provider options.
+description: "Supported coding agent providers in Yep Anywhere: Claude Code, Codex, and Antigravity, plus experimental Grok Build, pi, and OpenCode integrations, advanced routes, and read-only history viewers."
 ---
 
 Yep Anywhere detects installed agent providers and presents them through one
@@ -13,9 +13,16 @@ different control, history, approval, and model primitives.
 | --- | --- | --- |
 | Claude Code | Stable | Sessions, streaming, approvals, diffs, steering, recaps, model and permission controls |
 | Codex | Stable | Sessions, streaming, approvals, apply-patch diffs, steering, recaps, model and effort controls |
+| Antigravity | Stable | ACP sessions via `agy acp` (1.5.13+), paged native history with `session/resume`, reload survival via Provider Host, model and thinking controls, approvals, subagents, detached work, `/compact`, quota (`agy usage` 1.5.22+), and Agent Auth Router routing |
 
 Authenticate with each provider's official CLI. Yep Anywhere uses the official
 provider harness or protocol and does not intercept OAuth tokens.
+
+For Antigravity, `agy` 1.5.13 or later is listed automatically (run `agy update`
+on older versions), and permission modes follow what `agy` advertises (Auto
+since 1.5.18). macOS is live-qualified, Linux is supported, and Windows is not
+yet available; fork, rewind, and inline images or documents are not yet
+supported.
 
 ## Use your subscription plan
 
@@ -34,32 +41,47 @@ See the providers' current guidance for
 [Claude Code subscription access](https://support.claude.com/en/articles/11145838-use-claude-code-with-your-pro-or-max-plan)
 and [Codex access through a ChatGPT plan](https://help.openai.com/en/articles/11369540-using-codex-with-your-chatgpt-plan).
 
+To use several accounts, see [Agent Auth Router](/docs/agent-auth-router). It
+can pool Claude, Codex, and Antigravity accounts and pin each new session to
+one of them.
+
 ## Experimental providers
 
 | Provider | Current shape |
 | --- | --- |
-| OpenCode | Start/resume, history, permissions/questions, tools, thinking, and images; capability parity varies |
-| Grok Build | ACP-based sessions with approvals, suggestions, effort, and steering where upstream supports them |
-| Antigravity | Experimental ACP integration through `agy acp`, available by default when the `agy` CLI 1.5.13 or later is installed (run `agy update` on older versions), with text, file references, approvals, streaming, and native history; macOS is live-qualified, Linux remains unqualified, and Windows is unavailable |
+| Grok Build | ACP-based sessions through the Grok Build CLI with approvals, prompt suggestions, effort, and steering where upstream supports them |
 | pi | Headless RPC sessions with streaming, tool rendering, model/thinking controls, compaction, forks, and durable history; tools currently run without a Yep Anywhere approval bridge |
-
-Existing Gemini CLI sessions remain available as read-only history. Use
-Antigravity for new sessions. If your server sets `ENABLED_PROVIDERS`, update
-any `gemini` or `gemini-acp` entries to `antigravity` and restart the server
-and its provider host.
+| OpenCode | Start/resume, history, permissions/questions, tools, thinking, and images through OpenCode's native server; capability parity varies |
 
 Experimental means the integration ships and can be used, but it may require
 extra setup, expose fewer controls, or change as its upstream protocol evolves.
 
-## Advanced and legacy Claude routes
+## Advanced routes
 
-**Claude Gateway** is an advanced opt-in route for an operator-configured,
-Anthropic-compatible endpoint. Gateway sessions remain separate from regular
-Claude sessions and use only the models advertised by that endpoint.
+**Claude Gateway** is an advanced, default-off route for an operator-configured,
+Anthropic-compatible endpoint. It runs the Claude Code harness against that
+endpoint without rerouting regular Claude sessions or editing your Claude
+settings. Gateway sessions stay separate from regular Claude sessions and use
+only the models the endpoint advertises.
 
-**Claude + Ollama** is retained only for previously configured installations
-and existing sessions during its deprecation period. Use Claude Gateway for new
-compatible endpoints.
+**CodexOSS** runs the Codex CLI against local models served by Ollama or
+LM Studio, or a configured compatible endpoint. It has no steering or
+permission-mode controls.
+
+## Read-only history
+
+These sessions appear in Yep Anywhere's lists, but Yep Anywhere does not start
+or drive them:
+
+- **GitHub Copilot CLI.** Unless external session discovery is turned off,
+  Yep Anywhere lists native Copilot CLI sessions from the server's
+  `~/.copilot/session-state/` (or `COPILOT_SESSIONS_DIR`), shows their user and
+  assistant text, and follows new transcript writes. The Copilot CLI keeps
+  owning the session; Yep Anywhere cannot send messages to it.
+- **Gemini CLI (retired).** Earlier Gemini sessions remain readable history.
+  Use Antigravity for new sessions. If your server sets `ENABLED_PROVIDERS`,
+  replace any `gemini` or `gemini-acp` entries with `antigravity` and restart
+  the server and its provider host.
 
 ## Session interoperability
 

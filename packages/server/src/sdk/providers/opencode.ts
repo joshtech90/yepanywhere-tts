@@ -12,7 +12,8 @@ import { nativeStorageScope } from "./native-storage-scope.js";
  * - Server is killed when session is aborted or times out
  */
 
-import { type ChildProcess, exec, execFile, spawn } from "node:child_process";
+import { type ChildProcess, exec } from "node:child_process";
+import { spawnCliProcess } from "../../utils/cliProcessLaunch.js";
 import { existsSync } from "node:fs";
 import { randomBytes } from "node:crypto";
 import { createServer } from "node:net";
@@ -42,8 +43,15 @@ import {
 import { getLogger } from "../../logging/logger.js";
 import { whichCommand } from "../which-command.js";
 import { MessageQueue } from "../messageQueue.js";
+import {
+  isOpenCodeProcessAlive,
+  stopOpenCodeProcess,
+} from "./opencode-process.js";
 import { stripYaControlPlaneCredentials } from "./env-filter.js";
-import { selectOpenCodeBinary } from "./opencode-binary-selection.js";
+import {
+  execOpenCodeModels,
+  selectOpenCodeBinary,
+} from "./opencode-binary-selection.js";
 import {
   fallbackModelCatalog,
   liveModelCatalog,
@@ -81,22 +89,6 @@ import {
 } from "./types.js";
 const execAsync = promisify(exec);
 const PROVIDER_MANAGED_SESSION_TITLE = "Yep Anywhere Session";
-
-function execFileUtf8(
-  file: string,
-  args: string[],
-  options: { encoding: BufferEncoding; timeout: number },
-): Promise<{ stdout: string; stderr: string }> {
-  return new Promise((resolve, reject) => {
-    execFile(file, args, options, (error, stdout, stderr) => {
-      if (error) {
-        reject(error);
-        return;
-      }
-      resolve({ stdout: String(stdout), stderr: String(stderr) });
-    });
-  });
-}
 
 /**
  * Configuration for OpenCode provider.
@@ -216,14 +208,6 @@ async function availableLoopbackPort(): Promise<number> {
 
 function authorizationHeaders(authorization?: string): Record<string, string> {
   return authorization ? { Authorization: authorization } : {};
-}
-
-function isProcessStillAlive(process: ChildProcess): boolean {
-  return (
-    typeof process.pid === "number" &&
-    process.exitCode === null &&
-    process.signalCode === null
-  );
 }
 
 function updateOpenCodeRuntimeEvent(
@@ -408,10 +392,7 @@ export class OpenCodeProvider implements AgentProvider {
 
   /** Plain `opencode models` ids, for a CLI whose verbose output we cannot use. */
   private async listModelIds(opencodePath: string): Promise<string[]> {
-    const { stdout } = await execFileUtf8(opencodePath, ["models"], {
-      encoding: "utf-8",
-      timeout: 10000,
-    });
+    const stdout = await execOpenCodeModels(opencodePath, false);
     return stdout
       .split("\n")
       .map((line) => line.trim())
@@ -427,11 +408,7 @@ export class OpenCodeProvider implements AgentProvider {
     opencodePath: string,
   ): Promise<{ ids: string[]; variants: Map<string, EffortLevel[]> } | null> {
     try {
-      const { stdout } = await execFileUtf8(
-        opencodePath,
-        ["models", "--verbose"],
-        { encoding: "utf-8", timeout: 15000 },
-      );
+      const stdout = await execOpenCodeModels(opencodePath, true);
       return parseOpenCodeVerboseModels(stdout);
     } catch {
       return null;
@@ -517,7 +494,7 @@ export class OpenCodeProvider implements AgentProvider {
 
     let serverProcess: ChildProcess;
     try {
-      serverProcess = spawn(
+      serverProcess = spawnCliProcess(
         opencodePath,
         [
           "serve",
@@ -538,7 +515,6 @@ export class OpenCodeProvider implements AgentProvider {
                 }
               : {}),
           }),
-          shell: process.platform === "win32",
         },
       );
 
@@ -571,7 +547,7 @@ export class OpenCodeProvider implements AgentProvider {
       serverProcess,
     );
     if (!serverReady) {
-      serverProcess.kill("SIGTERM");
+      stopOpenCodeProcess(serverProcess);
       return this.errorSession(
         "OpenCode server failed to start",
         serverProcess,
@@ -586,7 +562,7 @@ export class OpenCodeProvider implements AgentProvider {
         !existsSync(join(namespace.storageScope, "opencode.db")) &&
         !existsSync(join(namespace.storageScope, "storage", "session"))
       ) {
-        serverProcess.kill("SIGTERM");
+        stopOpenCodeProcess(serverProcess);
         return this.errorSession(
           "Durable OpenCode creation requires an observable DB or JSON store",
           serverProcess,
@@ -627,7 +603,7 @@ export class OpenCodeProvider implements AgentProvider {
           throw new Error("OpenCode returned an invalid native session handle");
         log.info({ opencodeSessionId, port }, "OpenCode session created");
       } catch (error) {
-        serverProcess.kill("SIGTERM");
+        stopOpenCodeProcess(serverProcess);
         return this.errorSession(
           `Failed to create OpenCode session: ${error instanceof Error ? error.message : String(error)}`,
         );
@@ -665,14 +641,17 @@ export class OpenCodeProvider implements AgentProvider {
     return {
       iterator,
       queue,
-      abort: () => abortController.abort(),
+      abort: () => {
+        abortController.abort();
+        stopOpenCodeProcess(serverProcess);
+      },
       // Graceful turn interrupt: stop the in-flight turn via the server's own
       // abort endpoint and keep the per-session `opencode serve` alive so the
       // session can continue. (abort(), by contrast, ends the session by
       // killing the server.) The SSE loop already treats the resulting
       // session.idle as turn-complete.
       interrupt: () => this.interruptTurn(runtime),
-      isProcessAlive: () => isProcessStillAlive(serverProcess),
+      isProcessAlive: () => isOpenCodeProcessAlive(serverProcess),
       probeLiveness: () => this.probeLiveness(runtime),
       getProviderActivity: () => this.getProviderActivity(runtime),
       setSessionOptions: async (requested) => {
@@ -747,12 +726,12 @@ export class OpenCodeProvider implements AgentProvider {
       })(),
       queue,
       abort: () => {
-        process?.kill("SIGTERM");
+        if (process) stopOpenCodeProcess(process);
       },
       ...(process
         ? {
             pid: process.pid,
-            isProcessAlive: () => isProcessStillAlive(process),
+            isProcessAlive: () => isOpenCodeProcessAlive(process),
           }
         : {}),
     };
@@ -773,7 +752,7 @@ export class OpenCodeProvider implements AgentProvider {
     const checkedAt = new Date();
     const source = "opencode:session/status";
 
-    if (!isProcessStillAlive(runtime.serverProcess)) {
+    if (!isOpenCodeProcessAlive(runtime.serverProcess)) {
       return {
         status: "unavailable",
         source: "opencode:process",
@@ -921,13 +900,6 @@ export class OpenCodeProvider implements AgentProvider {
     // Native HTTP address; Process keeps the separately allocated public YA id.
     const sessionId = runtime.opencodeSessionId;
 
-    // Handle abort
-    const abortHandler = () => {
-      log.info({ port }, "Aborting OpenCode server");
-      runtime.serverProcess.kill("SIGTERM");
-    };
-    signal.addEventListener("abort", abortHandler);
-
     // Emit the native identity before processing a turn.
     yield {
       type: "system",
@@ -976,11 +948,7 @@ export class OpenCodeProvider implements AgentProvider {
       }
     } finally {
       log.info({ port, sessionId }, "Shutting down OpenCode server");
-      signal.removeEventListener("abort", abortHandler);
-
-      if (!runtime.serverProcess.killed) {
-        runtime.serverProcess.kill("SIGTERM");
-      }
+      stopOpenCodeProcess(runtime.serverProcess);
     }
   }
 
@@ -1836,7 +1804,7 @@ export class OpenCodeProvider implements AgentProvider {
     const startTime = Date.now();
 
     while (Date.now() - startTime < timeoutMs) {
-      if (process && !isProcessStillAlive(process)) return false;
+      if (process && !isOpenCodeProcessAlive(process)) return false;
       try {
         if (authorization) {
           const refusal = await fetch(`${baseUrl}/session`, {
@@ -1856,7 +1824,7 @@ export class OpenCodeProvider implements AgentProvider {
           signal: AbortSignal.timeout(1000),
         });
         if (response.ok) {
-          return !process || isProcessStillAlive(process);
+          return !process || isOpenCodeProcessAlive(process);
         }
       } catch {
         // Server not ready yet
@@ -1878,11 +1846,11 @@ export class OpenCodeProvider implements AgentProvider {
     if (Array.isArray(content)) {
       // Extract text from content blocks
       return content
-        .filter(
-          (block): block is { type: "text"; text: string } =>
-            typeof block === "object" && block.type === "text",
+        .flatMap((block) =>
+          typeof block === "object" && block.type === "text"
+            ? [block.text]
+            : [],
         )
-        .map((block) => block.text)
         .join("\n");
     }
     return "";

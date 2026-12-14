@@ -214,6 +214,8 @@ export interface SidebarNavItemProps {
   hasActivityIndicator?: boolean;
   /** Base path prefix for relay mode (e.g., "/remote/my-server") */
   basePath?: string;
+  /** Router navigation state, such as the saved host a relay route names. */
+  state?: unknown;
 }
 
 /**
@@ -233,6 +235,7 @@ export function SidebarNavItem({
   hasDraft,
   hasActivityIndicator,
   basePath = "",
+  state,
 }: SidebarNavItemProps) {
   const location = useLocation();
   const fullPath = `${basePath}${to}`;
@@ -245,6 +248,7 @@ export function SidebarNavItem({
   const link = (
     <Link
       to={fullPath}
+      state={state}
       data-sidebar-active={isActive || undefined}
       className={`${styles.sidebarNavItem} ${isActive ? styles.active : ""}`}
       data-sidebar-nav-item
@@ -301,6 +305,8 @@ export interface SidebarNavButtonProps {
   className?: string;
   /** Secondary action on right-click or a held press, given the button's rect */
   onLongPress?: (anchor: HTMLElement) => void;
+  /** Summary after the label; like the label, it leaves the collapsed rail. */
+  trailing?: ReactNode;
 }
 
 /**
@@ -316,6 +322,7 @@ export function SidebarNavButton({
   title,
   className = "",
   onLongPress,
+  trailing,
   ...buttonProps
 }: SidebarNavButtonProps) {
   const buttonRef = useRef<HTMLButtonElement>(null);
@@ -338,6 +345,7 @@ export function SidebarNavButton({
       <span className={styles.sidebarNavText} data-sidebar-nav-text>
         {label}
       </span>
+      {trailing ? <span className={styles.trailing}>{trailing}</span> : null}
     </ButtonBase>
   );
 }

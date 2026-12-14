@@ -1099,8 +1099,12 @@ export function NewSessionOptionsPanel({
                   ? routerSelection
                   : null
               }
-              onChange={(selection) => {
-                customizeOptions({ type: "chooseRouter", selection });
+              onChange={(selection, options) => {
+                customizeOptions({
+                  type: "chooseRouter",
+                  selection,
+                  model: options?.model,
+                });
               }}
               disabled={isStarting}
               showCaption={showOptionCaptions}

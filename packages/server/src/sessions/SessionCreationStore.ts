@@ -1101,7 +1101,11 @@ export class SessionCreationStore {
    */
   failBeforeProvider(
     fence: CreationAttemptFence,
-    failure: "router-login-required" | "router-refused" | "launch-refused",
+    failure:
+      | "router-login-required"
+      | "router-refused"
+      | "router-credits-required"
+      | "launch-refused",
     failureDetail?: string,
   ): CreationAttempt {
     return this.transaction(() => {

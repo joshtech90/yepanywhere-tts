@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it } from "vitest";
 import { getInitialRemoteRouteModuleKeys } from "../remoteRoutePreload";
 
@@ -24,6 +25,15 @@ describe("initial remote route preloading", () => {
         "/remote/",
       ),
     ).toContain("sessionCore");
+  });
+
+  it("loads the merged Inbox shell rather than the legacy relay redirect", () => {
+    expect(getInitialRemoteRouteModuleKeys("/-/inbox", "/")).toEqual([
+      "remoteApp",
+      "multiHostInboxGate",
+      "layouts",
+      "multiHostInboxPage",
+    ]);
   });
 
   it("keeps login and public share away from the session graph", () => {

@@ -1,7 +1,10 @@
 import { parseProviderSteeringState } from "@yep-anywhere/shared";
-import { observeProviderInputIds } from "../sdk/providers/creation-runtime-identity.js";
-import { randomUUID } from "node:crypto";
 import {
+  buildNonHumanUserTurn,
+  observeProviderUserTurn,
+} from "./non-human-user-turn.js";
+import {
+  buildAntigravityTerminalStatus,
   buildClaudeApiRetryStatus,
   buildClaudeApiTerminalStatus,
   buildClaudeGatewayCompactionQuotaStatus,
@@ -10,8 +13,11 @@ import {
   extractMessageText,
   isClaudeSdkApiErrorMessage,
   isClaudeSdkApiRetryMessage,
+  isProviderRuntimeProgressMessage,
   providerRuntimeStatusesEqual,
-} from "./providerRuntimeStatusHelpers.js";
+} from "./provider-runtime-status.js";
+import { observeProviderInputIds } from "../sdk/providers/creation-runtime-identity.js";
+import { randomUUID } from "node:crypto";
 import { applyStandingPermissionMode } from "./standingPermissionMode.js";
 import type {
   ContextBreakdown,
@@ -130,6 +136,7 @@ import {
   isAskUserQuestionTool,
 } from "./modeToolApproval.js";
 import { providerInput } from "./provider-input.js";
+import { observeQueuedCompactionMessage } from "./queued-compaction-evidence.js";
 import { isResumeDropsTurnRefusalText } from "./resume-truncation.js";
 import { PROCESS_REPLAY_BUCKET_MS } from "./replay-window.js";
 import type {
@@ -377,14 +384,6 @@ export function shouldEmitMessage(_message: SDKMessage): boolean {
  */
 export function isHiddenInjectedMessage(message: UserMessage): boolean {
   return message.metadata?.hidden === true;
-}
-
-function isProviderRuntimeProgressMessage(message: SDKMessage): boolean {
-  return (
-    message.type === "assistant" ||
-    message.type === "stream_event" ||
-    message.type === "result"
-  );
 }
 
 /** Control-plane updates are observable, but do not make a transcript unread. */
@@ -909,6 +908,7 @@ export class Process {
     boundary: boolean;
     ready: boolean;
     failed?: string;
+    uncertain?: boolean;
     timer: ReturnType<typeof setTimeout>;
   } | null = null;
 
@@ -1709,6 +1709,16 @@ export class Process {
     );
     if (terminalStatus) {
       this.setProviderRuntimeStatus(terminalStatus);
+      return;
+    }
+
+    const antigravityTerminalStatus = buildAntigravityTerminalStatus(
+      this.provider,
+      message,
+      receivedAt,
+    );
+    if (antigravityTerminalStatus) {
+      this.setProviderRuntimeStatus(antigravityTerminalStatus);
       return;
     }
 
@@ -3357,21 +3367,13 @@ export class Process {
   }
 
   private emitNonHumanUserTurn(message: UserMessage, uuid: string): void {
-    const sourceSessionId = message.metadata?.sourceSessionId;
-    if (
-      !sourceSessionId ||
-      sourceSessionId === this._sessionId ||
-      isHiddenInjectedMessage(message)
-    )
-      return;
-    this.emit({
-      type: "non-human-user-turn",
-      turn: {
-        messageId: uuid,
-        sourceSessionId,
-        timestamp: new Date().toISOString(),
-      },
-    });
+    const turn = buildNonHumanUserTurn(
+      this._sessionId,
+      message,
+      uuid,
+      isHiddenInjectedMessage(message),
+    );
+    if (turn) this.emit({ type: "non-human-user-turn", turn });
   }
 
   /**
@@ -5089,30 +5091,33 @@ export class Process {
             message.slash_command_inventory as SlashCommand[];
         }
 
-        // Store message in history for replay to late-joining clients.
-        // Exclude stream_event messages - they're transient streaming deltas that
-        // are redundant once the final assistant message arrives. Replaying them
-        // causes flickering as the last message appears to stream in again.
-        // Same-uuid user rows are the provider re-yielding a turn Process
-        // already echoed at queue time.
-        const isDuplicateUserEcho =
-          message.type === "user" &&
-          !isProviderToolResult(message) &&
-          Boolean(message.uuid) &&
-          (this.currentBucket.some((m) => m.uuid === message.uuid) ||
-            this.previousBucket.some((m) => m.uuid === message.uuid));
-        if (shouldEmitMessage(message) && message.type !== "stream_event") {
-          if (!isDuplicateUserEcho) {
-            this.bufferForReplay(message);
-          }
+        // Buffer non-stream_event messages for replay; retire steer echoes once emitted.
+        const isProviderUserTurn =
+          message.type === "user" && !isProviderToolResult(message);
+        const userTurnObservation = isProviderUserTurn
+          ? observeProviderUserTurn(
+              message,
+              [this.currentBucket, this.previousBucket],
+              this.activeSteerEchoes,
+            )
+          : undefined;
+        if (userTurnObservation?.resolvedTurnId) {
+          this.emit({
+            type: "non-human-user-turn-id-resolved",
+            ...userTurnObservation.resolvedTurnId,
+          });
         }
+        const isDuplicateUserEcho =
+          userTurnObservation?.isDuplicateUserEcho ?? false;
+        if (
+          shouldEmitMessage(message) &&
+          message.type !== "stream_event" &&
+          !isDuplicateUserEcho
+        )
+          this.bufferForReplay(message);
 
-        // Capture assistant text for the recap buffer (topics/recaps.md).
-        // Stream_event partials are skipped — we only want completed assistant
-        // turns so the recap input is coherent. A slash command's own output
-        // arrives in the same assistant shape but is neither agent prose nor
-        // agent activity, so it belongs in neither the recap buffer nor the
-        // activity counter.
+        // Capture completed assistant text for recaps (topics/recaps.md),
+        // excluding local slash-command output from recaps and activity counts.
         if (message.type === "assistant" && !isLocalCommandEchoTurn(message)) {
           this._assistantActivityVersion += 1;
           const text = extractMessageText(message);
@@ -5745,7 +5750,8 @@ export class Process {
         return;
       if (result.handled && result.error) {
         operation.dispatched = true;
-        if (!result.uncertain) operation.ready = true;
+        operation.ready = !result.uncertain;
+        operation.uncertain = result.uncertain;
         this.failQueuedCompaction(result.error);
         this.completeQueuedCompactionIfReady();
         if (!result.uncertain && !this.inputRejectionError())
@@ -5786,7 +5792,8 @@ export class Process {
     } catch (error) {
       if (this.queuedCompaction === operation) {
         operation.dispatched = true;
-        if (!operation.started) operation.ready = true;
+        operation.ready = !operation.started;
+        operation.uncertain = operation.started;
         this.failQueuedCompaction(
           error instanceof Error ? error.message : String(error),
         );
@@ -5815,29 +5822,19 @@ export class Process {
     const operation = this.queuedCompaction;
     if (!operation?.started || (operation.fallback && !operation.inputYielded))
       return;
-    if (
-      message.type === "system" &&
-      (message.subtype === "compact_boundary" ||
-        message.compact_result === "success")
-    )
-      operation.boundary = true;
-    if (
-      (message.type === "error" && message.codexWillRetry !== true) ||
-      message.is_error ||
-      message.compact_result === "failed"
-    ) {
-      this.failQueuedCompaction(
-        typeof message.compact_error === "string"
-          ? message.compact_error
-          : typeof message.error === "string"
-            ? message.error
-            : "Provider compaction failed",
-      );
+    const seen = observeQueuedCompactionMessage(operation, message);
+    if (seen.withdrawn) {
+      operation.entry.compact = { state: "compacting" };
+      this.emitDeferredQueueChange("queued", operation.entry.message.tempId);
     }
-    if (message.type === "result") {
-      operation.ready = true;
-      this.completeQueuedCompactionIfReady();
-    }
+    if (seen.failure) this.failQueuedCompaction(seen.failure);
+    if (!operation.ready) return;
+    this.completeQueuedCompactionIfReady();
+    // A settled command has no turn result to end the turn; a turn that
+    // compacted and then continues (agy with instructions) ends with its own.
+    if (seen.settled && !this.queuedCompaction && !operation.fallback)
+      if (!operation.failed && !this.inputRejectionError())
+        void this.transitionToIdle();
   }
 
   private completeQueuedCompactionIfReady(): void {

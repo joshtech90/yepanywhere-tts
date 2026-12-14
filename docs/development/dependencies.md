@@ -67,6 +67,47 @@ re-resolved unrelated CSS and Babel packages, while the scoped override moves
 only the parser and its own dependencies. Drop it once storage resolves 5.12+
 on its own.
 
+The 2026-12-01 CI audit repair resolves the workspace's 7.x `cross-spawn`
+edges to 7.1.0 for the
+[Windows batch-file advisory](https://github.com/advisories/GHSA-ghv9-86vm-4v8m).
+ESLint, the MCP SDK, and `foreground-child` already accept 7.1.0. The two
+Pi test packages pin 7.0.6. Remove the override once those pins are patched
+and the workspace audit passes with the resolved versions.
+The 2026-12-06 repair moves the same override to 7.1.2, above the 7.1.1
+patch floor for the
+[follow-up Windows command injection](https://github.com/advisories/GHSA-w3gc-668g-rf8f).
+7.1.2 keeps 7.1.0's dependencies and stays within every parent's 7.x range.
+
+The 2026-12-03 CI audit repair resolves `ws` to 8.23.1 in the workspace
+and in the sharing worker's Miniflare. Remove Miniflare's scoped `ws`
+override when its exact pin reaches 8.23.0 or newer. The push broker's
+`faye-websocket -> websocket-driver` and Storage's `fast-xml-parser` edges
+resolve to 0.8.3 and 5.12.1 within their parents' ranges.
+
+The 2026-12-04 CI audit repair resolves Mermaid's DOMPurify dependency to
+3.5.1 within Mermaid's declared range. This fixes
+[GHSA-hrxw-jjj6-2g2j](https://github.com/advisories/GHSA-hrxw-jjj6-2g2j)
+and [GHSA-qm7q-q8h9-jg8q](https://github.com/advisories/GHSA-qm7q-q8h9-jg8q).
+
+The 2026-12-10 CI audit repair resolves `protobufjs` to 7.6.6 within its
+consumers' declared 7.x ranges (`@google-cloud/firestore`, `google-gax`,
+`@grpc/proto-loader`, `proto3-json-serializer`, and `@google/genai`), fixing
+[GHSA-vr58-973w-rrxh](https://github.com/advisories/GHSA-vr58-973w-rrxh) and
+[GHSA-85hq-9rm8-3w8q](https://github.com/advisories/GHSA-85hq-9rm8-3w8q)
+without adding an override or audit exclusion. The website's three `css-what`
+advisories (`astro -> svgo@4.1.0 -> css-select@6.0.0 -> css-what@7.0.0`,
+patched only in `css-what >=8.1.0`) are triaged as build-time-only under
+**Known-unreachable advisories** below.
+
+ESLint 10.16.0 and its config array accept the patched minimatch 11.0.10.
+Pi pins 11.0.3 and Firestore's unused GAX cleanup chain carries glob 10
+with minimatch 9. Both edges use scoped overrides to 11.0.10. Remove the
+Pi override when its pin is patched and the glob override when GAX drops
+the cleanup dependency or that chain accepts a patched minimatch.
+On 2026-12-06 a second advisory against that glob 10 copy was triaged as
+unreachable under **Known-unreachable advisories** below, rather than
+forcing a glob major under rimraf 5.
+
 The 2026-09-29 audit refresh moves `fast-uri` to 3.1.7 and the MCP SDK's
 `express-rate-limit -> ip-address` edge to 10.7.2 (within its `^10.2.0`
 range). This resolves GHSA-qw65-cvwx-89v3, GHSA-58mr-gqgx-xq4g,
@@ -212,6 +253,11 @@ lock and Windows soft-lock advisories. Linux/Python 3.12 resolution for the
 snapshot and its NeMo constraint consumer preserves the pinned Torch and
 Transformers builds. This secures subsequent installs; live speech environments
 need a separate update and inference qualification.
+The 2026-12-06 CI repair moves that pin to 4.3.3, above the 4.3.0 patch floor
+for about 30 further filelock advisories. filelock has no dependencies, and
+Torch, `huggingface_hub` and the pinned Transformers commit accept any 3.10+
+release. A Linux/Python 3.12 resolve of the snapshot keeps the pinned Torch,
+setuptools and Transformers builds. Live environments were not updated.
 
 The 2026-10-27 CI repair raises the snapshot's `msgpack` pin to 1.2.3 for
 [strict-map-key parser memory leaks and stale parser-stack references](https://github.com/msgpack/msgpack-python/security/advisories/GHSA-j586-36cw-2gc2)
@@ -257,7 +303,10 @@ no performance fallback: `esbuild` (native binary ships via
 there is no silent WASM fallback), `@firebase/util` (bakes
 `FIREBASE_WEBAPP_CONFIG` into web-SDK defaults; unset here), `protobufjs`
 (prints a version-scheme warning), and `@google/genai` (Pi 1.6.0's test
-dependency reaches 2.32.0, whose preinstall only prints a no-op message).
+dependency reached 2.32.0, whose preinstall only printed a no-op message).
+The native OpenCode tests execute the optional platform package directly.
+YA skips `opencode-ai`'s postinstall, which copies that executable into
+the CLI wrapper or attempts a separate platform-package install.
 
 ### Known-unreachable advisories
 
@@ -268,18 +317,13 @@ row means removing the ignore. Re-check when the listed trigger fires.
 
 | Advisory | Why unreachable | Revisit when |
 |---|---|---|
-| `minimatch` globparts amplification ([GHSA-g3hv-75wg-m249](https://github.com/advisories/GHSA-g3hv-75wg-m249)) | Production audit reaches only push broker `firebase-admin -> firestore -> google-gax@5.0.8 -> rimraf@5 -> glob@10 -> minimatch@9`. The affected preprocessing requires attacker patterns and optimization level 2. The installed Google GAX published `build/` imports neither rimraf nor glob; rimraf is unused cleanup tooling carried as a production dependency. Push broker never invokes it or the glob CLI | GAX begins invoking that dependency at runtime, YA adds a glob/minimatch consumer, or the parent declares a compatible patched range (currently patch requires minimatch 11) |
-| `glob` traversal continuing after cancellation ([GHSA-3g3m-2fjr-6pw4](https://github.com/advisories/GHSA-3g3m-2fjr-6pw4)) | Same unused GAX/rimraf chain. No production push-broker path starts this traversal, with an attacker pattern or otherwise. Patched glob 14 is outside rimraf 5's declared glob 10 range; a forced major replacement is unnecessary for build-only code | GAX/YA starts using glob traversal at runtime, or the dependency chain accepts the patched major |
+| `glob` traversal continuing after cancellation ([GHSA-3g3m-2fjr-6pw4](https://github.com/advisories/GHSA-3g3m-2fjr-6pw4)) | The push broker reaches `firebase-admin -> firestore -> google-gax -> rimraf@5 -> glob@10`. GAX's published build imports neither rimraf nor glob, and the push broker never invokes their CLIs. Patched glob 14 is outside rimraf 5's declared range | GAX or YA starts using glob traversal at runtime, or the dependency chain accepts the patched major |
+| `glob` absolute `ignore` bypass with braces in `root`/`cwd` ([GHSA-c6wh-w8c3-cv3g](https://github.com/advisories/GHSA-c6wh-w8c3-cv3g)) | Same `google-gax@5 -> rimraf@5 -> glob@10` chain, which nothing executes: neither GAX's build nor Firestore's imports rimraf or glob. Only glob 14.0.6+ is patched, outside rimraf 5's range. `firebase-admin` 14.4+ (inside the push broker's `^14.2.0`) moves to Firestore 9 and GAX 6, which drop rimraf. That upgrade also moves `google-auth-library` 10 to 11 on the FCM send path, so it needs push delivery qualification beyond an audit repair | Same as the row above; on the `firebase-admin` 14.4+ upgrade, remove both glob ignores and the `glob@10>minimatch` override |
 | `uuid` buffer bounds (GHSA-w5hq-g745-h8pq) | Only path is `firebase-admin -> @google-cloud/storage -> gaxios@6`, which calls `uuid.v4()` with no arguments; the defect needs v3/v5/v6 with a caller-supplied `buf`. Patched only in `>=11.1.1`, outside gaxios 6's `^9` range | `firebase-admin`/`gaxios` declare uuid `>=11`, or a 9.x patch release appears |
 | `picomatch` denial of service ([GHSA-fc5q-39xc-vjpf](https://github.com/advisories/GHSA-fc5q-39xc-vjpf)) | Workspace Vite tooling and website Astro/Vite tooling use repository-controlled patterns. The production workspace graph contains no `picomatch`, and deployed clients and Pages serve static assets. The website audit uses `scripts/audit-site-dependencies.mjs` to allow this advisory and its npm parent findings. | Update both lockfiles and remove both exceptions when a compatible patched release ships. Reassess if request-controlled patterns reach the tooling or the deployment uses a Node site runtime. |
+| `css-what` selector delimiter injection and deeply nested selector stack overflow ([GHSA-4x64-245j-54h4](https://github.com/advisories/GHSA-4x64-245j-54h4), [GHSA-2xp8-p559-r942](https://github.com/advisories/GHSA-2xp8-p559-r942), [GHSA-9j36-46c5-8qff](https://github.com/advisories/GHSA-9j36-46c5-8qff)) | Website build-only chain `astro -> svgo@4.1.0 -> css-select@6.0.0 -> css-what@7.0.0`. Only repository-controlled SVG/CSS assets are built into static GitHub Pages files; no untrusted selectors reach `svgo` or `css-what`, and the workspace graph does not include `css-what`. Patched `css-what >=8.1.0` is outside `svgo@4.1.0` and `css-select@6.0.0`'s `^7.0.0` range. Allowed in `scripts/audit-site-dependencies.mjs` alongside its npm parent findings. | Update `site/package-lock.json` and remove the three `css-what` exceptions once `astro`/`svgo` accepts `css-what >=8.1.0`, or reassess if untrusted inputs reach the website build. |
 
 Anything not on this list is untriaged — treat a new advisory as actionable.
-
-The development graph also includes minimatch 10 through Pi. Its package
-manager calls minimatch with default options, without the affected optimization
-level 2. Revisit that assessment when upgrading Pi or changing its matching
-options. The first three exceptions currently account for four moderate
-findings because the audit metadata counts affected package versions.
 
 `ignoreGhsas` only quiets `pnpm audit`. GitHub's Dependabot alerts for the
 same advisories are dismissed per alert, as "vulnerable code not used", with

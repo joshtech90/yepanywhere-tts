@@ -50,8 +50,28 @@ Related:
   not published as customer documentation.
 - News posts remain dated history. Current calls to action should point at the
   canonical catalog or docs when a dated article's product state has moved on.
+- `/compare` is the public competitive comparison. It renders from
+  `site/src/data/comparison.ts`, carries a visible checked-on date, and links
+  every column to the dated review in `docs/competitive/` (or vendor
+  documentation) behind it, with that review's date. A cell the review did not
+  confirm reads "Not established" rather than a guessed absence. The page
+  states where other tools are ahead and what Yep Anywhere does not do as
+  prominently as its own distinctions, and keeps first-party remote options
+  described positively. The data file and `docs/competitive/feature-matrix.md`
+  are updated together. The home page Why section, the shared footer and the
+  README link to it; it is not in the primary header navigation.
 - The README stays concise and links to the public catalog/docs rather than
-  maintaining another exhaustive inventory.
+  maintaining another exhaustive inventory. Its opening leads with the
+  supported providers (stable Claude Code, Codex, and Antigravity, plus the
+  experimental integrations by name), access from any modern web browser and
+  server-owned sessions. Native apps follow with their platform and
+  distribution limits:
+  desktop beta for macOS and Windows, Android Open testing in supported
+  regions, iOS internal TestFlight. Do not claim every coding agent or every
+  device. "No provider proxy" is scoped to ordinary direct provider sessions,
+  because the optional Agent Auth Router forwards inference for routed
+  sessions. The provider table labels each integration Stable, Experimental or
+  Read-only.
 
 Green uppercase eyebrow labels use the platform system sans at real 700 weight
 with one shared restrained-tracking rule. Individual pages may own their local
@@ -106,21 +126,33 @@ it is an editorial completeness check, not runtime capability negotiation.
 
 Claude Gateway is an advanced opt-in route within the public Claude integration
 and must be distinguished from ordinary first-party Claude routing. The legacy
-Claude + Ollama provider remains visible publicly only as deprecation guidance
-for previously configured installations and existing sessions; do not promote
-it as a current experimental choice for new setups.
+Claude + Ollama compatibility runtime is deprecated and omitted from public
+provider lists and documentation.
 
 Pi is a shipped experimental provider. Public copy names its headless RPC
 sessions, durable history, tools, models, thinking, compaction, and fork support
 while stating that its tools currently run without a Yep Anywhere approval
 bridge.
 
-Antigravity is a shipped, explicitly opt-in experimental ACP provider. The
-catalog and provider guide state its text, file-reference, approval, streaming
-and native-history support, with macOS live qualification, unqualified Linux
-and unavailable Windows. Both Gemini runtime aliases use the retained ACP
-adapter; public copy and source references must not imply a separate direct
-stream-JSON execution path.
+Antigravity is a first-class (`stable`) ACP provider, listed by default when
+`agy` 1.5.13 or later is installed. The catalog and provider guide state its
+paged native history with `session/resume`, model and thinking controls,
+subagents, detached work, `/compact` and optional Agent Auth Router routing,
+with their runtime limits: reload survival where the Provider Host is
+available, permission modes as advertised by `agy` (Auto since 1.5.18), and
+direct `agy usage` quota from 1.5.22. Fork, rewind and inline images or
+documents are noted as not yet supported, alongside macOS live qualification,
+Linux support, and unavailable Windows. It replaces retired legacy Gemini
+execution, whose history stays readable. The retired Gemini runtimes are
+history viewers only and need no public provider entry; public copy must not
+offer them as a way to start sessions.
+
+The provider guide also documents two non-runtime or advanced paths. GitHub
+Copilot CLI sessions are a read-only viewer: YA lists and follows existing
+Copilot CLI transcripts and never starts or drives them. CodexOSS is an
+advanced route for local Ollama/LM Studio models or a configured compatible
+endpoint, grouped under the public Codex integration, without steering or
+permission-mode controls.
 
 Subscription-plan access is a stable Claude Code and Codex capability. The
 feature registry and provider guide state that the official provider process
@@ -133,15 +165,89 @@ distribution may appear in an explicit platform-availability comparison so a
 visitor is not misled, but it receives no download action or installation
 instructions.
 
+## Optional capability statements
+
+The homepage's **Beyond one host and one account** section renders a fixed,
+registry-selected list of optional capabilities from the feature registry with
+clean title, summary, and guide link cards (without experimental badges or
+footnote walls on the homepage); `/features` and each linked `/docs/*` guide
+own the detailed status badges and availability caveats. Do not describe these
+capabilities as uniformly default-off: name the specific opt-ins (pairing,
+agent discovery, agent session commands, Machine Control, Device Bridge,
+router connection, public sharing, limited users) and state that managed
+artifact previews can run automatically on eligible clients. Each capability
+has a canonical guide, and public copy keeps these boundaries:
+
+- **Agent Auth Router** (`/docs/agent-auth-router`) is an optional,
+  separately installed open-source companion
+  (<https://github.com/kzahel/agent-auth-router>). Copy names native Claude,
+  Codex and Antigravity routing, local socket or hosted HTTPS pairing,
+  router-listed pool policies, cached quota with explicit refresh, and
+  mid-session switching for Claude and Codex only. It states macOS/Linux
+  servers, local unsandboxed launches, no Windows router controls, the
+  router-host `agy` 1.5.22 floor for Antigravity quota collection, and that
+  the browser never receives credentials. Never name real accounts or pools.
+- **Server Connections and the Agent API**
+  (`/docs/multi-server-and-agent-api`) describe owner-initiated, directional
+  pairing whose trusted-control grant permits OS-account execution on the
+  target, over direct SRP with encrypted messages or the end-to-end encrypted
+  relay. Server Connections and ordinary operator `/v0` reads are available by
+  default, but no server gains access until paired; private agent discovery
+  and agent session commands are separate default-off settings. The HTTP v0
+  API is alpha and unstable. Idempotent retry is promised only with the same
+  key and identical body while the target retains the receipt. Agent Auth
+  Router inheritance applies only to same-provider creation by a local caller
+  on the same server without an explicit routing override, and a pool policy
+  may select a different account; peer launches use the target's routing.
+  Do not imply automatic result delivery, onward routing or a sandbox.
+- **Machine Control** (`/docs/machine-control`) is a default-off
+  advertisement of a separately installed, signature-verified app that owns
+  its own approvals and grants. YA does not install it, and offering it grants
+  no access. Linux acceptance is limited to the tested x64 GNOME Wayland
+  installed CLI and core desktop scope. Device Bridge streaming is a distinct,
+  experimental review surface for Android devices/emulators, iOS Simulators
+  and ChromeOS host aliases; it is not a native mobile companion app. Setup
+  copy requires ADB on the server, including for simulator-only use, names the
+  bridge runtime download action, and says WebRTC signaling follows the
+  client's existing direct or relay connection.
+- **Artifacts and sharing** (`/docs/artifacts-and-sharing`) state source-first
+  handling, managed per-viewer artifact origins qualified in Chrome that run
+  automatically when a preview is opened on an eligible hosted client, the
+  source/scriptless fallback when neither a managed viewer nor a usable
+  configured artifact origin is available, the folder-readable risk of
+  running a page's scripts, and the public-share boundary above. Frozen
+  session links keep linked project files live when copy-on-write capture is
+  unsupported on the filesystems in use.
+- **Limited users** (`/docs/limited-users`) are a preview for trusted sharing,
+  not hardened multi-tenant isolation. Copy states that view access includes
+  other people's sessions in granted projects, that sessions a user started
+  stay readable after a grant is removed, that the freshness cutoff applies to
+  provider-work actions including on their own sessions, and that join access
+  needs a session running in the project-write sandbox with its network
+  firewall. Starting or joining sessions requires the Linux project-write
+  sandbox. Copy lists the personal
+  workspace directory, write-scope modes and default template grants as not
+  yet available, separate from the implemented None/Selected/Any template
+  permission.
+
 ## Current distribution statements
 
 - The npm/server install and browser client are available.
-- The free Chrome extension is public and experimental. Its canonical guide at
+- The free Chrome extension is published on the Chrome Web Store, and its
+  distribution entry is `available`. Its side-panel feature entry is `stable`
+  with a relay-only availability note; the guide, homepage and download page
+  describe it as published rather than experimental and call it a narrower
+  client than the browser app. Its canonical guide at
   `/docs/chrome-extension` explains related-session lookup for GitHub issues,
-  pull requests and Jira tickets, new sessions from a ticket, optional per-site
-  automatic lookup and badges, saved hosts and relay-only access. It links to
-  the existing Chrome Web Store item and states the unsupported notification,
-  download, HTML-preview and direct-host features. The homepage, download page,
+  pull requests and Jira tickets, Slack channel-thread lookup and pasted
+  GitHub, Jira or Slack links (extension 0.1.7 or later), new sessions from a
+  ticket, optional per-site automatic lookup and badges, saved hosts and
+  relay-only access. It links to the existing Chrome Web Store item and states
+  the unsupported push notification, streamed download and direct-host
+  features. Interactive HTML previews are documented as conditional: they need
+  an extension build with managed-viewer support (0.1.5 or later), the
+  matching viewer content-host policy and a server advertising managed relay
+  previews, with the static source/scriptless fallback otherwise. The homepage, download page,
   feature and distribution catalogs, docs navigation and shared footer make
   this guide discoverable without JavaScript.
 - Signed macOS and Windows desktop installers are published through GitHub
@@ -153,10 +259,14 @@ instructions.
   nightly Latest builds. A visitor's platform chooses the prominent installer,
   while every supported installer and the GitHub Releases fallback remain
   reachable. With JavaScript disabled, all installer links remain visible.
-- The Android app is in development and iOS is planned afterward. Neither is
-  published. The normal phone experience is the browser client. The website
-  must not expose an Android or iOS download, store badge, or installation
-  procedure.
+- The Android companion is publicly available through
+  [Google Play Open testing](https://play.google.com/apps/testing/com.yepanywhere.mobile)
+  in 177 countries and regions, excluding France; its distribution entry stays
+  `beta` and may link that page, as do the README and homepage. Copy states
+  availability in supported Google Play regions (177 countries and regions,
+  France excluded) and never says "anyone can join". The iOS companion is in
+  internal TestFlight and has no public installation path. The normal phone experience remains the
+  browser client.
 - Remote Android device control is a separate capability and must not be
   described as either native mobile client app.
 
@@ -166,6 +276,9 @@ instructions.
   `%USERPROFILE%\.yep-anywhere\` on Windows.
 - Desktop installs use the separate `~/.yep-anywhere-desktop/` directory on
   macOS and `%USERPROFILE%\.yep-anywhere-desktop\` on Windows.
+- Session transcripts stay in each provider's native directory, managed by
+  that provider's CLI (for example `~/.claude/projects/` and
+  `~/.codex/sessions/`); Yep Anywhere server state does not own them.
 - `YEP_DATA_DIR` overrides the npm/source location. A named `YEP_PROFILE`
   creates a suffixed directory under the user's home directory.
 
@@ -198,7 +311,7 @@ instructions.
 - The native Android and iOS apps should be described as companions that must
   add dependable native value—background notifications, deep links, trusted
   packaging, and multi-server triage—not as prerequisites for mobile use.
-  Android is in development first; iOS is planned later.
+  Android is in Google Play Open testing; iOS is in internal TestFlight.
 
 ## Navigation and fallback behavior
 
@@ -216,8 +329,8 @@ Cloudflare Web Analytics runs on the Astro marketing, news, and docs pages via
 the shared base layout. It collects aggregate page/performance measurements.
 The privacy page discloses that behavior.
 
-The hosted `/remote/` application does not include the marketing analytics
-beacon. Product sessions, prompts, files, approvals, and application actions
+The hosted `/remote/` application and the `/demo/` interactive demo do not
+include the marketing analytics beacon. Product sessions, prompts, files, approvals, and application actions
 are not marketing events. Changing that boundary requires a separate explicit
 privacy and product decision.
 
@@ -257,6 +370,93 @@ whose application messages are end-to-end encrypted. Do not use blanket
 statements such as “all relay traffic is private” or “the relay cannot read your
 data.” Tell users to review content before enabling a share and revoke the share
 when it is no longer needed.
+
+## Product screenshots
+
+- `pnpm tsx scripts/capture-marketing-screenshots.ts` regenerates the product
+  screenshots in `site/public/screenshots/` (`--only <names>` for a subset).
+  Hardware and browser-extension captures (`device-*.png`,
+  `chrome-extension-side-panel.png`) are taken by hand and are not regenerated.
+- Captures show the real client: a disposable, fixture-backed server with its
+  own data directory, HOME and provider stores, fictional Git repositories and
+  Claude Code, Codex and Antigravity transcripts. Browser overlays supply only
+  live state the fixture cannot produce (pending approvals, a running session,
+  provider sign-in, a connected relay) and show paths under a fictional home.
+  Never capture marketing images from a real server or real transcripts.
+- Desktop shots are 1280 x 800 and phone shots 390 x 844, both at device scale
+  2 in the dark theme, with onboarding and CLI-update overlays disabled.
+- A capture fails, and writes nothing, when the fixture's real temporary path
+  reaches the page in an API response or WebSocket frame, or when a stale
+  server or update banner is visible.
+
+## Interactive demo
+
+`/demo/` lets a visitor try the real interface without installing a server.
+The home page hero offers **Try interactive demo** beside **Get started**; the
+shared footer, the README and the Winter 2026 post link to it. It is not in the
+primary header navigation.
+
+- **Real client, scripted source.** The demo mounts the client's own routes,
+  pages and components (Inbox, sessions, New Session, Source Control,
+  Settings) over an in-browser transport that implements the client's
+  `Connection` and source-transport interfaces. Production components carry no
+  demo branches; the demo supplies its connection the way the native shell
+  does, through the connection context's supplied source. Its banner is the
+  only demo-owned UI and is mounted through the navigation layout's banner
+  slot.
+- **Fictional, server-rendered fixture.** `pnpm --filter @yep-anywhere/client
+  demo:fixtures` regenerates `packages/client/src/demo/fixtures/workspace.json`
+  from the disposable fixture server and fictional workspace used for
+  [product screenshots](#product-screenshots). Transcripts, Markdown, diffs and
+  highlighting are therefore what the server renders; scripted continuations
+  are read back through the same server. Paths read as `/Users/alex-dev/...`;
+  the generator refuses to write when the temporary path, the OS user name,
+  the host name or a host installation path reaches the output.
+- **Zero backend.** The demo makes no request to another origin and no API or
+  relay request at all; its content security policy limits connections and
+  frames to its own origin. Every interaction is answered in the page, and it
+  never shows the first-run wizard or CLI update prompt.
+- **Behaviour.** It opens on the Inbox with sessions needing approval, a
+  running Codex session and recent Claude Code, Codex and Antigravity work.
+  Approving or denying the pending call finishes it and streams a follow-up;
+  a typed prompt, in any session or a new one for any project and provider,
+  appends at once and streams a scripted reply marked as a demo reply;
+  opening the running session streams its remaining turn, and a new session's
+  reply starts as soon as it is created; a prompt sent while a call awaits
+  approval is delivered after the answer. Source Control shows the fixture's
+  diffs, keeps review comments in memory and submits a review as a prompt to a
+  session of the same project (or a new one), which answers. Transcript and
+  Source Control file links open the fixture's files in the file viewer.
+  Settings switches themes live and shows the providers signed in and a
+  connected `alex-dev` relay; Notifications and Devices register no push
+  service worker, because the demo's source declares that it cannot deliver
+  Web Push. Leaving for a real host (Switch Host, Logout) opens
+  `/remote/login`.
+- **Isolation.** The demo shares an origin with `/remote/` on yepanywhere.com,
+  so it keeps its storage in tab-scoped, demo-prefixed keys and never reads or
+  changes the hosted client's saved hosts or preferences; `storage` events
+  from other tabs never reach it. It creates no IndexedDB database: composer
+  history stays in memory and other opens fail as they do without browser
+  storage. If the browser will not let it install that isolation, it shows a
+  notice instead of running. **Reset demo** clears only its own keys and
+  reloads into the initial workspace.
+- **Routing.** Routes live in the URL hash, so in-demo navigation and refresh
+  always load `/demo/index.html`; the site's root 404 page belongs to
+  `/remote/`. Raw links the client builds for new tabs (middle-click, file
+  links, including server-rendered ones) keep the route after `/demo/#/`.
+- **Viewport.** Pinch zoom stays available, and the page stays inside the
+  safe area so the banner clears a phone's notch.
+- **Deployment and size.** The demo is a separate Vite build
+  (`vite.config.demo.ts`, `--base /demo/`, output `packages/client/dist-demo`)
+  copied to `deploy/demo` by the Pages workflow; it adds nothing to the Astro
+  site or the `/remote/` bundle. The fixture is loaded lazily.
+- **Verification.** `pnpm --filter @yep-anywhere/client test:e2e:demo` builds
+  the demo, serves it statically and checks zero failed, outbound or unhandled
+  requests and zero console errors or warnings across the flows above
+  (including every acme-api diff on a 375 × 812 phone), the storage, push and
+  new-tab boundaries, and
+  that sequential typing in a streaming session's composer retains every key
+  within the [typing target](ui-testing.md#sequential-typing-latency).
 
 ## Verification contract
 

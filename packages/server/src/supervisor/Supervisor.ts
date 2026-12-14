@@ -5,6 +5,7 @@ import {
   shouldYaOrchestrateCompactThreshold,
 } from "./compactThreshold.js";
 import { resolveProviderLaunchModel } from "./providerLaunchModel.js";
+import { handleNonHumanUserTurnEvent } from "./non-human-user-turn.js";
 import { instructionLaunchOptions } from "./instruction-launch-options.js";
 import { assertRouterSelectionShape } from "./router-selection-shape.js";
 import { assertProviderExecutable } from "../sdk/providers/retired-provider.js";
@@ -1805,7 +1806,7 @@ export class Supervisor {
       modelSettings,
       requestedOverrides,
       prepareColdActivation: async () => {
-        if (!this.isAtCapacity()) return;
+        if (options?.retainedRuntimeOnly || !this.isAtCapacity()) return;
         const preemptable =
           options?.preempt === false ? undefined : this.findPreemptableWorker();
         if (preemptable) {
@@ -1820,32 +1821,20 @@ export class Supervisor {
       },
       launchCold: async (resolved) => {
         const provider = this.resolveProvider(resolved.modelSettings);
-        if (provider) {
-          const managed = await this.hostedSavedLaunch(resumeSessionId);
-          if (managed)
-            return this.startProviderSession(
-              projectPath,
-              projectId,
-              undefined,
-              resumeSessionId,
-              resolved.permissionMode,
-              resolved.modelSettings,
-              provider,
-              false,
-              false,
-              managed,
-            );
-          return this.createProviderSession(
-            projectPath,
-            projectId,
-            resolved.permissionMode,
-            resolved.modelSettings,
-            provider,
-            resumeSessionId,
-          );
-        }
-
-        throw new Error("Requested provider is not available");
+        if (!provider) throw new Error("Requested provider is not available");
+        return this.startProviderSession(
+          projectPath,
+          projectId,
+          undefined,
+          resumeSessionId,
+          resolved.permissionMode,
+          resolved.modelSettings,
+          provider,
+          false,
+          false,
+          await this.hostedSavedLaunch(resumeSessionId),
+          options?.retainedRuntimeOnly,
+        );
       },
     });
   }
@@ -2672,6 +2661,7 @@ export class Supervisor {
     retryProviderStartupFailure = false,
     requireProviderSessionId = false,
     managedLaunch?: ManagedProviderLaunch,
+    retainedRuntimeOnly = false,
   ): Promise<Process> {
     if (
       !resumeSessionId &&
@@ -2680,9 +2670,11 @@ export class Supervisor {
     )
       throw new Error("New native sessions require an admitted execution");
     const activeProvider = provider ?? this.provider;
-    if (!activeProvider) {
-      throw new Error("provider is not available");
-    }
+    if (!activeProvider) throw new Error("provider is not available");
+    if (retainedRuntimeOnly && activeProvider.runtimeOwner !== "host")
+      throw new Error(
+        "Retained provider owner is unavailable; provider is not hosted",
+      );
     if (managedLaunch?.runtime && activeProvider.runtimeOwner !== "host")
       throw new Error(
         "Saved creation cannot replace its hosted owner with a local provider",
@@ -2790,6 +2782,7 @@ export class Supervisor {
       releaseMemory = await reserveLocalMemory(this.processes, activeProvider);
       const agentApiEpoch = this.agentApiEpoch;
       const peerApiEpoch = this.peerApiEpoch;
+      const retainedOnly = retainedRuntimeOnly || !!resume?.retainedRuntimeOnly;
       const instructions = await instructionLaunchOptions(
         this.instructionOptions,
         activeProvider.name,
@@ -2798,6 +2791,7 @@ export class Supervisor {
         Boolean(sessionSandbox) || Boolean(modelSettings?.executor),
         modelSettings,
         managedIdentity?.sessionId,
+        retainedOnly,
       );
       await managedLaunch?.authorize();
       resume?.identity?.assertInputAdmission();
@@ -2817,7 +2811,7 @@ export class Supervisor {
         assertResumeAdmission: resume?.identity
           ? () => resume.identity!.assertInputAdmission()
           : undefined,
-        retainedRuntimeOnly: resume?.retainedRuntimeOnly,
+        retainedRuntimeOnly: retainedOnly || undefined,
         routerLaunch,
         machineControl: modelSettings?.machineControl,
         modelProvider: modelSettings?.modelProvider,
@@ -4770,6 +4764,12 @@ export class Supervisor {
     await this.activationCoordinator.prepareForServerReload(process);
   }
 
+  hasMatchingPersistedLaunchSettings(process: Process): boolean {
+    return this.activationCoordinator.hasMatchingPersistedLaunchSettings(
+      process,
+    );
+  }
+
   getAllProcesses(): Process[] {
     return Array.from(this.processes.values());
   }
@@ -5566,27 +5566,18 @@ export class Supervisor {
       ) {
         void this.refreshInstructionRestoration(process);
       }
-      if (event.type === "non-human-user-turn") {
-        void this.sessionMetadataService
-          ?.recordNonHumanUserTurn(process.sessionId, event.turn)
-          .then(() => {
-            this.eventBus?.emit({
-              type: "session-metadata-changed",
-              sessionId: process.sessionId,
-              projectId: process.projectId,
-              nonHumanUserTurn:
-                this.sessionMetadataService?.getPendingNonHumanUserTurn(
-                  process.sessionId,
-                ) ?? null,
-              timestamp: new Date().toISOString(),
-            });
-          })
-          .catch((error) => {
-            getLogger().error(
-              { err: error, sessionId: process.sessionId },
-              "Failed to persist non-human user turn",
-            );
-          });
+      if (
+        event.type === "non-human-user-turn" ||
+        event.type === "non-human-user-turn-id-resolved"
+      ) {
+        handleNonHumanUserTurnEvent(
+          {
+            sessionMetadataService: this.sessionMetadataService,
+            eventBus: this.eventBus,
+          },
+          process,
+          event,
+        );
       } else if (event.type === "provider-turn-started") {
         // A provider that never emits a `result` frame would otherwise let one
         // turn's charge run into the next; the new turn's start closes it.

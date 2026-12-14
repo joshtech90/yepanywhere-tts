@@ -1,10 +1,13 @@
 # Chrome Web Store publication
 
-Version **0.1.4** is **Published — public**, verified on **2026-10-24** by
-[the read-only API check](https://github.com/kzahel/yepanywhere/actions/runs/40112516468).
-The [release workflow](https://github.com/kzahel/yepanywhere/actions/runs/40109396544)
-submitted the accepted ZIP, and Google subsequently published the update.
-There is no pending submitted candidate. Distribution remains all regions. The item is
+Version **0.1.7** is the public Chrome Web Store release (submitted by the
+[0.1.7 release workflow](https://github.com/kzahel/yepanywhere/actions/runs/47352579777)
+on December 4 and confirmed live via the Chrome Web Store update service on
+December 6, 2026; earlier December 4 checks
+[47327100705](https://github.com/kzahel/yepanywhere/actions/runs/47327100705)
+and [47370718512](https://github.com/kzahel/yepanywhere/actions/runs/47370718512)
+saw 0.1.6 public while 0.1.7 was `PENDING_REVIEW`).
+Distribution is available in all regions. The item is
 `dgeameddpnggdeenoekpiaacfghdodch`; [identity.json](identity.json) holds its
 public key. Account links and reviewer credentials belong in the private
 `dotfiles/runbooks/yepanywhere-chrome-extension.md` inventory.
@@ -20,7 +23,7 @@ pnpm --filter @yep-anywhere/browser-extension acceptance
 
 The build includes the complete client, worker and panel. Assembly uses the
 extension package's own version, independent of server release tags. It creates
-`packages/browser-extension/release/yep-anywhere-chrome-0.1.4.zip`, a checksum
+`packages/browser-extension/release/yep-anywhere-chrome-<version>.zip`, a checksum
 and `build.json` containing the source revision, dirty-state flag, extension id
 and file count. The manifest is at the ZIP root. Source maps, inline/remote
 HTML scripts, missing entries, wrong icon sizes, an incorrect store key and

@@ -563,7 +563,6 @@ export {
   type DecodeCodeModeOutputOptions,
 } from "./code-mode-output.js";
 
-// ANSI escape rendering (shared between server and client)
 export { hasAnsiEscapes, renderAnsiToHtml } from "./ansi-renderer.js";
 export {
   looksLikeToon,
@@ -1683,6 +1682,8 @@ export {
   type RelayClientResponse,
   type RelayRoutingMessage,
   DEFAULT_RELAY_CHANNEL,
+  DEFAULT_RELAY_WAITING_POOL_SIZE,
+  RELAY_WAITING_POOL_CAPABILITY,
   SPEECH_RELAY_CHANNEL,
   isRelayServerRegister,
   isRelayServerChannelRegister,
@@ -1740,6 +1741,7 @@ export {
   type GlossaryDependencyIdentity,
   type GlossaryLimits,
   type GlossaryMatch,
+  type GlossaryMatchOptions,
   type GlossaryPathChangedEvent,
   type GlossaryPathChangeType,
   type GlossaryPathsSnapshotEvent,
@@ -1802,6 +1804,7 @@ export {
   DEFAULT_JIRA_KEY_BLOCKLIST,
   issueLookupUrl,
   issueUrl,
+  slackChannelPage,
   type IssueSettings,
   type IssueConfirmationSettings,
   type IssueCredentialProvider,
@@ -1819,6 +1822,7 @@ export {
   type IssueSessionsResult,
   type KnownJiraProject,
   type IssueUrlReference,
+  type SlackChannelPage,
 } from "./issues.js";
 
 export {
@@ -1848,16 +1852,20 @@ export {
   EMPTY_DRAFT,
   mergeDrafts,
 } from "./drafts.js";
+export type {
+  AgentAuthRouterStatus,
+  AgentAuthRouterIssueCode,
+  AgentAuthRouterAccount,
+  AgentAuthRouterRecovery,
+  AgentAuthRouterPoolPolicy,
+  AgentAuthRouterSessionSize,
+  AgentAuthRouterPool,
+  AgentAuthRouterPoolInput,
+  AgentAuthRouterOverview,
+  AgentAuthRouterCliModel,
+} from "./agent-auth-router.js";
+
 export {
-  type AgentAuthRouterStatus,
-  type AgentAuthRouterIssueCode,
-  type AgentAuthRouterAccount,
-  type AgentAuthRouterRecovery,
-  type AgentAuthRouterPoolPolicy,
-  type AgentAuthRouterPool,
-  type AgentAuthRouterPoolInput,
-  type AgentAuthRouterOverview,
-  type AgentAuthRouterCliModel,
   routerModelSupportsThinking,
   routerModelSupportsServiceTier,
   resolveRouterModel,

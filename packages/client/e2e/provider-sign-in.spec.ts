@@ -237,6 +237,10 @@ test("Codex hardware-key notice preserves the draft and opens a fresh sign-in", 
   page,
   baseURL,
 }) => {
+  // CI 46606940659 took over 6 seconds to mount the sign-in route
+  // after the click. Budget for the route and the subsequent sign-in flow.
+  test.setTimeout(30_000);
+  const phoneViewport = { width: 375, height: 812 };
   const projectId = Buffer.from(join(e2ePaths.tempDir, "mockproject")).toString(
     "base64url",
   );
@@ -256,11 +260,16 @@ test("Codex hardware-key notice preserves the draft and opens a fresh sign-in", 
     async (route) => {
       const response = await route.fetch();
       const data = await response.json();
+      const afterMessageId = new URL(route.request().url()).searchParams.get(
+        "afterMessageId",
+      );
+      const incrementalUpToDate = afterMessageId === messages.at(-1)?.uuid;
       await route.fulfill({
         response,
         json: {
           ...data,
-          messages,
+          messages: incrementalUpToDate ? [] : messages,
+          ...(incrementalUpToDate ? { pagination: undefined } : {}),
           session: { ...data.session, provider: "codex" },
           providerRuntimeStatus: null,
         },
@@ -326,14 +335,18 @@ test("Codex hardware-key notice preserves the draft and opens a fresh sign-in", 
     },
   );
 
-  await page.setViewportSize({ width: 1000, height: 600 });
+  await page.setViewportSize(phoneViewport);
   await page.goto(`${baseURL}/projects/${projectId}/sessions/${sessionId}`);
   await dismissOnboardingIfVisible(page);
   const composer = page.locator("[data-composer-input]");
   await expect(composer).toBeVisible();
+  // Progressive hydration can keep mounted transcript rows hidden. Typing
+  // should work with the populated transcript even before it is revealed.
   await expect(
-    page.getByText("Conversation turn 159", { exact: true }),
-  ).toBeVisible();
+    page
+      .locator("[data-message-list]")
+      .getByText("Conversation turn 159", { exact: true }),
+  ).toBeAttached();
   await expect.poll(() => reportFailure !== undefined).toBe(true);
   await composer.focus();
   await composer.pressSequentially("re");
@@ -352,11 +365,19 @@ test("Codex hardware-key notice preserves the draft and opens a fresh sign-in", 
   await expect(page.getByRole("alert")).toContainText(
     "Use a browser that can access your registered physical key",
   );
-  await recordUiCapture(page, "codex-hardware-key-action-desktop");
-  await page.setViewportSize({ width: 375, height: 812 });
-  await expect(signIn).toBeVisible();
   await recordUiCapture(page, "codex-hardware-key-action-phone");
-  await signIn.click();
+  if (process.env.YEP_E2E_UI_CAPTURE_DIR) {
+    await page.setViewportSize({ width: 1000, height: 600 });
+    await recordUiCapture(page, "codex-hardware-key-action-desktop");
+    await page.setViewportSize(phoneViewport);
+  }
+  await expect(signIn).toBeInViewport({ ratio: 1 });
+  // CI runs 47067340185 and 47072113951 exhausted 5 seconds during
+  // actionability and pointer dispatch. Allow three times that lower bound.
+  await signIn.click({ timeout: 15_000 });
+  await expect(
+    page.getByRole("heading", { name: "Sign in to Codex" }),
+  ).toBeVisible({ timeout: 15_000 });
   const signInAgain = page.getByRole("button", {
     name: "Start device sign-in",
   });
@@ -377,6 +398,8 @@ test("Codex hardware-key notice preserves the draft and opens a fresh sign-in", 
     page.getByRole("link", { name: "Browser sign-in for remote servers" }),
   ).toBeVisible();
   await recordUiCapture(page, "codex-hardware-key-sign-in-phone");
-  await page.setViewportSize({ width: 1000, height: 600 });
-  await recordUiCapture(page, "codex-hardware-key-sign-in-desktop");
+  if (process.env.YEP_E2E_UI_CAPTURE_DIR) {
+    await page.setViewportSize({ width: 1000, height: 600 });
+    await recordUiCapture(page, "codex-hardware-key-sign-in-desktop");
+  }
 });

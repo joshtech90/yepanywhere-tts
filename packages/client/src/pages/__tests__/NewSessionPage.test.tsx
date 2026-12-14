@@ -15,6 +15,13 @@ import { NewSessionPage } from "../NewSessionPage";
 import { NewSessionForm } from "../../components/NewSessionForm";
 import type { ActingPrincipal } from "@yep-anywhere/shared";
 import { writeNewSessionProjectSnapshot } from "../../lib/newSessionProjectSnapshot";
+import { sourceRecentProjectKey } from "../../hooks/useRecentProject";
+import { LOCAL_CLIENT_SUMMARY_SOURCE_KEY } from "../../lib/clientSourceIdentity";
+
+// This page records the recent project for its own host (the local one here).
+const localRecentProjectKey = sourceRecentProjectKey(
+  LOCAL_CLIENT_SUMMARY_SOURCE_KEY,
+);
 
 const identity = vi.hoisted(() => ({
   principal: { username: null } as ActingPrincipal,
@@ -244,18 +251,17 @@ describe("NewSessionPage", () => {
     expect(NewSessionForm).not.toHaveBeenCalled();
   });
 
-  it("hides app composing by default even on a capable server", () => {
+  it("hides app composing when turned off even on a capable server", () => {
     versionState.capabilities = ["project-service"];
-    localStorage.setItem(UI_KEYS.sessionRightPane, "true");
+    localStorage.setItem(UI_KEYS.projectAppComposing, "false");
     renderPage("/new-session?projectId=project-1");
     expect(
       screen.queryByRole("button", { name: "projectAppLabel" }),
     ).toBeNull();
   });
 
-  it("offers App immediately without waiting for app discovery", () => {
+  it("offers App by default without waiting for app discovery", () => {
     versionState.capabilities = ["project-service"];
-    localStorage.setItem(UI_KEYS.projectAppComposing, "true");
     renderPage("/new-session?projectId=project-1");
     expect(
       screen.getByRole("button", { name: "projectAppLabel" }),
@@ -295,9 +301,9 @@ describe("NewSessionPage", () => {
     renderPage("/new-session?projectId=project-1");
 
     await waitFor(() => {
-      expect(
-        window.localStorage.getItem(BROWSER_LOCAL_KEYS.recentProject),
-      ).toBe("project-1");
+      expect(window.localStorage.getItem(localRecentProjectKey)).toBe(
+        "project-1",
+      );
     });
   });
 
@@ -353,7 +359,7 @@ describe("NewSessionPage", () => {
     expect(screen.getByTestId("location").textContent).toBe(
       "/new-session?projectId=project-2",
     );
-    expect(window.localStorage.getItem(BROWSER_LOCAL_KEYS.recentProject)).toBe(
+    expect(window.localStorage.getItem(localRecentProjectKey)).toBe(
       "project-2",
     );
   });

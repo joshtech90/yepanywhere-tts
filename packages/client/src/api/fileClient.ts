@@ -4,6 +4,7 @@ import type {
   FolderListingResponse,
 } from "@yep-anywhere/shared";
 import { fetchJSON } from "./sourceApiFetch";
+import { duckDbPreview } from "../lib/duckDbPreview";
 
 /**
  * Project raw-file API path: the original bytes of a project file, as an
@@ -40,6 +41,7 @@ export const fileApi = {
     signal?: AbortSignal,
   ) => {
     const params = new URLSearchParams({ path });
+    if (!duckDbPreview.read()) params.set("duckdbPreview", "off");
     if (highlight) params.set("highlight", "true");
     if (lineNumber !== undefined) params.set("line", String(lineNumber));
     if (lineEnd !== undefined) params.set("lineEnd", String(lineEnd));

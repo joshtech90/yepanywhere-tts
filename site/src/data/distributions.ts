@@ -70,9 +70,9 @@ export const distributions = [
     id: "chrome-extension",
     name: "Chrome extension",
     platform: "Chrome · connects to your server through the relay",
-    status: "beta",
+    status: "available",
     summary:
-      "An experimental packaged client with a side panel for sessions related to GitHub issues, pull requests, and Jira tickets.",
+      "Published on the Chrome Web Store: a packaged client with a side panel for sessions related to GitHub issues, pull requests, and Jira tickets.",
     docsPath: "/docs/chrome-extension",
     downloadUrl:
       "https://chromewebstore.google.com/detail/yep-anywhere/dgeameddpnggdeenoekpiaacfghdodch",
@@ -85,12 +85,18 @@ export const distributions = [
   {
     id: "native-mobile",
     name: "Android and iOS apps",
-    platform: "Android first; iOS later",
-    status: "development",
+    platform: "Android and iOS",
+    status: "beta",
     summary:
-      "Android is in development and iOS is planned afterward. Neither is published; use the mobile browser client today.",
-    docsPath: "/docs/getting-started",
-    sourceRefs: ["packages/android/package.json", "topics/android-fcm-push.md"],
+      "Android is publicly available through Google Play Open testing in 177 countries and regions (excluding France). iOS is in internal TestFlight.",
+    docsPath: "/docs/remote-access",
+    downloadUrl: "https://play.google.com/apps/testing/com.yepanywhere.mobile",
+    actionLabel: "Join Android testing",
+    sourceRefs: [
+      "packages/android/package.json",
+      "topics/android-fcm-push.md",
+      "docs/distribution/mobile/README.md",
+    ],
   },
 ] as const satisfies readonly PublicDistribution[];
 

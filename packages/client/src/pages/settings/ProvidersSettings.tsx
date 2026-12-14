@@ -17,7 +17,6 @@ import {
   SERVER_CAPABILITIES,
   CLAUDE_GATEWAY_SERVICES_CAPABILITY,
   CODEX_CYBER_ACCESS_PROGRAM_SETTING_CAPABILITY,
-  CODEX_PLAN_TOOL_SETTING_CAPABILITY,
   CODEX_REASONING_SUMMARIES,
   DEFAULT_CODEX_REASONING_SUMMARY,
   DEFAULT_IDLE_REAP_HOURS,
@@ -70,6 +69,7 @@ import {
 } from "./compactSettingsControls";
 import { SettingsDocLink } from "./SettingsDocLink";
 import { SettingsItem } from "./SettingsItem";
+import { SettingsSearchText } from "./SettingsSearchContext";
 import { InstructionRestorationControl } from "./InstructionRestorationControl";
 import { OllamaSettings } from "./OllamaProviderSettings";
 import { ProviderSteerNowDefault } from "./SteerNowProviderDefaults";
@@ -827,10 +827,6 @@ export function ProvidersSettings() {
   const { settings, updateSetting } = useServerSettings();
   const { version } = useVersion();
 
-  const supportsCodexPlanToolSetting = serverHasCapability(
-    version,
-    CODEX_PLAN_TOOL_SETTING_CAPABILITY,
-  );
   const supportsCodexCyberAccessProgram = serverHasCapability(
     version,
     CODEX_CYBER_ACCESS_PROGRAM_SETTING_CAPABILITY,
@@ -917,15 +913,27 @@ export function ProvidersSettings() {
               (provider.name === "claude" || provider.name === "codex") &&
               provider.supportsInAppLogin,
           )
-          .map((provider) => (
-            <Link
-              key={provider.name}
-              className={buttonClassName()}
-              to={`${signInBasePath}/provider-sign-in/${provider.name}`}
-            >
-              {t("providersSignIn", { provider: provider.displayName })}
-            </Link>
-          ))}
+          .map((provider) => {
+            const label = t("providersSignIn", {
+              provider: provider.displayName,
+            });
+            return (
+              <SettingsItem
+                key={provider.name}
+                id={`sign-in-${provider.name}`}
+                label={label}
+                layout="custom"
+                baseClassName=""
+              >
+                <Link
+                  className={buttonClassName()}
+                  to={`${signInBasePath}/provider-sign-in/${provider.name}`}
+                >
+                  <SettingsSearchText text={label} />
+                </Link>
+              </SettingsItem>
+            );
+          })}
       </nav>
       {serverHasCapability(
         version,
@@ -1260,7 +1268,7 @@ export function ProvidersSettings() {
                 updateSetting={updateSetting}
               />
             )}
-            {provider.id === "codex" && supportsCodexPlanToolSetting && (
+            {provider.id === "codex" && (
               <CodexPlanToolSetting
                 value={settings?.codexPlanToolMode ?? undefined}
                 updateSetting={updateSetting}

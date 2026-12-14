@@ -32,7 +32,16 @@ its bounded discovery rechecks update already displayed mentions without reload,
 including on phones where the header control is in the session menu. The same
 latest-reference page (up to 100 items) supplies both surfaces.
 
-Unknown destinations and ambiguous keys remain plain text. GitHub shorthand
+Slack message links are also references. Each names its thread, so the
+thread's root link, any reply's link (which carries `thread_ts`) and a pasted
+`<seconds>.<micros>` thread timestamp all find the same item and the sessions
+that mentioned it. A thread has no tracker: YA never asks Slack about it,
+fetches no content and checks no status, and its title comes only from a
+descriptive Markdown label or a manual override. Threads carry a Slack badge
+and appear in the session header's **Issues** section.
+
+Keys without a destination and keys with conflicting destinations remain plain
+text. An unresolved entry does not override a known destination. GitHub shorthand
 (`repo#42` or `#42`) links only when it has one destination in that page.
 Existing links, project-file links, and rendered Markdown code/math remain
 intact. Links open a separate tab and change presentation only: original prompt,
@@ -160,6 +169,10 @@ is shown as chosen. Discovery
 itself makes no tracker request and changes no external issue; the only
 outbound requests come from the opt-in confirmation step below.
 
+Extraction rules apply forward. A background job does not re-read text it
+already indexed when the rules change, so a Slack link in a session indexed
+before Slack recognition is found only once that window is viewed again.
+
 Coverage distinguishes viewed windows, queued/indexing, indexed, partial,
 unsupported, failed and outside-scope jobs. Counts describe acquired sources,
 not the whole transcript corpus. Empty search results explicitly refer to indexed
@@ -202,8 +215,13 @@ association can go unnoticed until the session is reopened or extended.
 A supported absolute Jira browse URL in persisted user/assistant message text
 teaches its ticket prefix and canonical site/context path automatically, without
 an external request. For example, `https://tomfit.atlassian.net/browse/TF-3996`
-teaches `TF → https://tomfit.atlassian.net`. Query strings, fragments and URL
-credentials never enter a mapping. Tool-call commands/arguments, tool output,
+teaches `TF → https://tomfit.atlassian.net`. For HTTPS Jira Cloud hosts directly
+under `atlassian.net`, `/jira/browse/<key>` and `/browse/<key>` teach the same
+site and resolve inline mentions to `/browse/<key>`. Upgrading repairs previously
+learned aliases and reconciles bare-key evidence without rescanning transcripts
+or changing explicit associations. Self-hosted Jira context paths remain
+distinct. Query strings, fragments and URL credentials never enter a mapping.
+Tool-call commands/arguments, tool output,
 reasoning, and setup remain excluded. Command-only tool evidence is deferred.
 
 Mappings persist in `jira_project_sites`, independently of the originating
@@ -430,7 +448,8 @@ path, and the issue index consumes both. Nothing under `sessions/` imports
 `services/issues`, so a change to this feature cannot alter a session read.
 
 `services/issues/extract.ts` recognizes Jira browse URLs and uppercase Jira keys,
-GitHub issue/PR URLs, and repository-qualified `owner/repo#123` references.
+GitHub issue/PR URLs, Slack message links, and repository-qualified
+`owner/repo#123` references.
 A bare `#123` needs explicit issue/PR wording and exactly one GitHub repository
 URL in the same bounded text window. Arbitrary bare numbers are ignored.
 Nothing inside a fenced code block (``` or ~~~, to its closing line or the end
@@ -440,6 +459,18 @@ are found over the whole message, so a chunk read from inside a long block
 knows it is in one. Inline code and indented blocks are still read. Generic
 Jira deployments may have context paths. GitHub Enterprise issue paths are
 recognized on `github.*` hosts; `/pull/N` URLs also identify PRs on other hosts.
+
+A Slack link is `https://<workspace>.slack.com/archives/<channel>/p<ts>`
+(Enterprise Grid: `<workspace>.enterprise.slack.com`), optionally with a
+valid `thread_ts`; other Slack URL shapes, including `app.slack.com` client
+paths, are not references. A client path names a channel, and searching it
+lists that channel's threads (keys starting `<channel>/`); the browser
+extension uses this for Slack tabs. Its item is the thread: `thread_ts` when present,
+otherwise the linked message itself. Identity is
+`slack:<host>:<channel>:<thread ts>`, key `<channel>/<thread ts>`, provider
+`slack`, kind `thread`, and the URL is the root message's link. A mention of
+a reply keeps that reply's link (with `thread_ts`, without other query
+parameters) as its observed value.
 
 Canonical identities include the host and Jira context path or GitHub repository.
 GitHub issue and PR URLs for the same repository/number share identity; discovering

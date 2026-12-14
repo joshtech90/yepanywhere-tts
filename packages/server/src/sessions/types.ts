@@ -368,7 +368,13 @@ export interface ISessionReader {
   getAgentSession(
     agentId: string,
     parentSessionId?: string,
-  ): Promise<{ messages: Message[]; status: string } | null>;
+  ): Promise<{
+    messages: Message[];
+    status: string;
+    agentType?: string;
+    description?: string;
+    spawnDepth?: number;
+  } | null>;
 
   /** Profile-index input; acquisition is scheduled outside transcript requests. */
   getProviderChildSource?(

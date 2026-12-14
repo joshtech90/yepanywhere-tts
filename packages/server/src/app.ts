@@ -1566,10 +1566,7 @@ export function createApp(options: AppOptions): AppResult {
         source: (scope) => authorizedRelationships.scoped(() => scope),
         identities: options.sessionMetadataService.identities,
         metadata: options.sessionMetadataService,
-        isDeleted: (id) =>
-          isYaSessionId(id) &&
-          options.sessionMetadataService!.creations.statusForSession(id)
-            ?.state === "deleted",
+        peers: options.peerAccess,
         signal: sessionReadLifetime.signal,
       })
     : undefined;
@@ -2546,6 +2543,8 @@ export function createApp(options: AppOptions): AppResult {
         requestProjectId: toUrlProjectId(projectPath),
         preferredProvider: provider,
         metadata: options.sessionMetadataService?.getMetadata(sessionId),
+        // Reads history only; launches refuse a missing working folder first.
+        folderOptional: true,
         scanner,
         providerDeps: deps,
       });
@@ -2917,8 +2916,8 @@ export function createApp(options: AppOptions): AppResult {
       agentApiAvailable: ["darwin", "linux", "win32"].includes(
         process.platform,
       ),
-      agentAuthRouterAvailable:
-        process.platform !== "win32" && Boolean(options.sessionMetadataService),
+      // Windows pairs only with a hosted router; local connect refuses there.
+      agentAuthRouterAvailable: Boolean(options.sessionMetadataService),
       getExperimentalConversationAvailable: () =>
         Boolean(conversationSubscriptions),
       getSqliteStatus: () => discoverySqlite.getStatus(),
@@ -3405,11 +3404,14 @@ export function createApp(options: AppOptions): AppResult {
           );
           const row = candidates.length === 1 ? candidates[0] : undefined;
           const originalPath = decodeProjectId(identity.projectId);
+          // A bound Claude transcript is the saved session whatever folder
+          // Claude ran in (a link, a worktree), as the catalogue projects it.
           if (
             !row ||
-            row.projectId !== identity.projectId ||
-            getProjectIdentityKey(row.projectPath) !==
-              getProjectIdentityKey(originalPath)
+            (row.catalogFamily !== "claude" &&
+              (row.projectId !== identity.projectId ||
+                getProjectIdentityKey(row.projectPath) !==
+                  getProjectIdentityKey(originalPath)))
           )
             return undefined;
           return {
@@ -3696,6 +3698,7 @@ export function createApp(options: AppOptions): AppResult {
     commands: apiCommands,
     ...productionApiSources({
       supervisor,
+      eventBus: options.eventBus,
       agentAuthRouter,
       scanner,
       sessions: retainedCollections,

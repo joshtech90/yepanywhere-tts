@@ -1,5 +1,6 @@
-import { useLayoutEffect, useMemo } from "react";
+import { type ReactNode, useLayoutEffect, useMemo } from "react";
 import { useLocation } from "react-router-dom";
+import { ClientSummarySourceKeyContext } from "../lib/clientSummarySourceKey";
 import {
   getCurrentClientSummarySourceKey,
   LOCAL_CLIENT_SUMMARY_SOURCE_KEY,
@@ -19,6 +20,7 @@ import {
 import {
   getRelayUsernameFromRoute,
   isDirectAppRouteSegment,
+  isMultiHostInboxPath,
 } from "../lib/remoteRoutePaths";
 import { useOptionalRemoteConnection } from "./RemoteConnectionContext";
 
@@ -56,11 +58,30 @@ export function resolveClientSummarySourceKey(options: {
     return LOCAL_CLIENT_SUMMARY_SOURCE_KEY;
   }
 
+  const currentHost = remote.currentHostId
+    ? getHostById(remote.currentHostId)
+    : undefined;
+
+  // The merged Inbox renders the shell over the workspace host it borrowed;
+  // bind to that host's source once the borrow has landed on its saved host.
+  if (isMultiHostInboxPath(pathname)) {
+    return currentHost?.mode === "relay" &&
+      remote.activeSourceKey &&
+      remote.activeSourceKey === resolveSourceKeyForSavedHost(currentHost)
+      ? remote.activeSourceKey
+      : REMOTE_NONE_CLIENT_SUMMARY_SOURCE_KEY;
+  }
+
   const relayUsername = getRelayUsernameFromRoute(pathname);
   if (relayUsername) {
     if (remote.activeSourceKey && remote.currentRelayUsername === relayUsername)
       return remote.activeSourceKey;
-    const host = getHostByRelayUsername(relayUsername);
+    // Saved hosts may share a relay username; the tab's selected host wins.
+    const host =
+      currentHost?.mode === "relay" &&
+      currentHost.relayUsername === relayUsername
+        ? currentHost
+        : getHostByRelayUsername(relayUsername);
     return host
       ? resolveSourceKeyForSavedHost(host)
       : REMOTE_NONE_CLIENT_SUMMARY_SOURCE_KEY;
@@ -76,9 +97,6 @@ export function resolveClientSummarySourceKey(options: {
 
   if (remote.activeSourceKey && remote.currentDirectUrl)
     return remote.activeSourceKey;
-  const currentHost = remote.currentHostId
-    ? getHostById(remote.currentHostId)
-    : undefined;
   if (currentHost?.mode === "direct") {
     return resolveSourceKeyForSavedHost(currentHost);
   }
@@ -90,7 +108,31 @@ export function resolveClientSummarySourceKey(options: {
   return REMOTE_NONE_CLIENT_SUMMARY_SOURCE_KEY;
 }
 
-export function ClientSummarySourceBinding(): null {
+function ClientSummarySourceSync({
+  sourceKey,
+  transportRegistration,
+}: {
+  sourceKey: ClientSummarySourceKey;
+  transportRegistration: SourceTransportRegistration;
+}): null {
+  useLayoutEffect(() => {
+    getSourceRuntimeRegistry().registerSourceTransport(
+      sourceKey,
+      transportRegistration,
+    );
+    if (getCurrentClientSummarySourceKey() !== sourceKey) {
+      setCurrentClientSummarySourceKey(sourceKey);
+    }
+  }, [sourceKey, transportRegistration]);
+
+  return null;
+}
+
+export function ClientSummarySourceBinding({
+  children,
+}: {
+  children?: ReactNode;
+} = {}): ReactNode {
   const remote = useOptionalRemoteConnection();
   const location = useLocation();
   const hasRemote = remote !== null;
@@ -126,21 +168,22 @@ export function ClientSummarySourceBinding(): null {
   const transportRegistration =
     remote?.nativeSource?.registration ??
     (hasRemote ? SECURE_TRANSPORT_REGISTRATION : LOCAL_TRANSPORT_REGISTRATION);
-  getSourceRuntimeRegistry().registerSourceTransport(
-    sourceKey,
-    transportRegistration,
+
+  const sync = (
+    <ClientSummarySourceSync
+      sourceKey={sourceKey}
+      transportRegistration={transportRegistration}
+    />
   );
-  if (getCurrentClientSummarySourceKey() !== sourceKey) {
-    setCurrentClientSummarySourceKey(sourceKey);
+
+  if (children === undefined) {
+    return sync;
   }
 
-  useLayoutEffect(() => {
-    getSourceRuntimeRegistry().registerSourceTransport(
-      sourceKey,
-      transportRegistration,
-    );
-    setCurrentClientSummarySourceKey(sourceKey);
-  }, [sourceKey, transportRegistration]);
-
-  return null;
+  return (
+    <ClientSummarySourceKeyContext.Provider value={sourceKey}>
+      {sync}
+      {children}
+    </ClientSummarySourceKeyContext.Provider>
+  );
 }

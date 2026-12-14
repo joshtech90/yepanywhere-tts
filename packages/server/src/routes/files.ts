@@ -50,6 +50,7 @@ import {
   openMutableFileSnapshot,
 } from "./mutable-file-cache.js";
 import { createUntrustedFileResponseHeaders } from "./untrusted-file-response.js";
+import { readDuckDbCatalog, readDuckDbRows } from "./duckdb-catalog.js";
 
 export interface FilesDeps {
   scanner: ProjectScanner;
@@ -69,6 +70,8 @@ export interface FilesDeps {
 }
 
 type LocalResourcePathPolicy = ReturnType<typeof createLocalResourcePathPolicy>;
+const OUTSIDE_ALLOWED_FOLDERS = Symbol("outside allowed folders");
+const OUTSIDE_ALLOWED_FOLDERS_MESSAGE = "Path is outside allowed folders";
 
 /** Maximum text file size to include content inline (100MB) */
 const MAX_INLINE_SIZE = 100 * 1024 * 1024;
@@ -791,7 +794,7 @@ async function resolveFilePath(
   projectRoot: string,
   relativePath: string,
   pathPolicy?: LocalResourcePathPolicy,
-): Promise<string | null> {
+): Promise<string | null | typeof OUTSIDE_ALLOWED_FOLDERS> {
   // Normalize the path to handle . and ..
   const normalized = normalize(expandHomePath(relativePath));
 
@@ -808,7 +811,7 @@ async function resolveFilePath(
         isPathInsideDirectory(resolved, prefix),
       );
       if (!ok) {
-        return null;
+        return OUTSIDE_ALLOWED_FOLDERS;
       }
     }
     return resolved;
@@ -995,8 +998,12 @@ export function createFilesRoutes(deps: FilesDeps): Hono {
         relativePath,
         pathPolicy,
       );
-      if (!resolved) {
-        return c.json({ error: "Invalid file path" }, 400);
+      if (typeof resolved !== "string") {
+        const error =
+          resolved === OUTSIDE_ALLOWED_FOLDERS
+            ? OUTSIDE_ALLOWED_FOLDERS_MESSAGE
+            : "Invalid file path";
+        return c.json({ error }, 400);
       }
       filePath = resolved;
       try {
@@ -1041,6 +1048,26 @@ export function createFilesRoutes(deps: FilesDeps): Hono {
         rawUrl,
       };
       if (metadataOnly) return c.json(response);
+      if (
+        !deps.strictProjectFileAccess &&
+        !isText &&
+        c.req.query("duckdbPreview") !== "off"
+      ) {
+        const table = c.req.query("duckdbTable");
+        if (table !== undefined) {
+          response.duckdbRows = await readDuckDbRows(
+            filePath,
+            c.req.query("schema") ?? "",
+            table,
+            c.req.query("column") ?? "",
+            c.req.query("text") ?? "",
+          );
+          if (!response.duckdbRows)
+            return c.json({ error: "DuckDB sample unavailable" }, 422);
+        } else {
+          response.duckdbTables = await readDuckDbCatalog(filePath);
+        }
+      }
       let deferredPathDiscoveryHtml: string | undefined;
 
       // For text files under size limit, include the whole file unless the link
@@ -1252,8 +1279,12 @@ export function createFilesRoutes(deps: FilesDeps): Hono {
         relativePath,
         pathPolicy,
       );
-      if (!resolved) {
-        return c.json({ error: "Invalid file path" }, 400);
+      if (typeof resolved !== "string") {
+        const error =
+          resolved === OUTSIDE_ALLOWED_FOLDERS
+            ? OUTSIDE_ALLOWED_FOLDERS_MESSAGE
+            : "Invalid file path";
+        return c.json({ error }, 400);
       }
       filePath = resolved;
       try {
@@ -1328,8 +1359,12 @@ export function createFilesRoutes(deps: FilesDeps): Hono {
       return c.json({ error: "Project not found" }, 404);
     }
     const folder = await resolveFilePath(project.path, folderPath, pathPolicy);
-    if (!folder) {
-      return c.json({ error: "Invalid folder path" }, 400);
+    if (typeof folder !== "string") {
+      const error =
+        folder === OUTSIDE_ALLOWED_FOLDERS
+          ? OUTSIDE_ALLOWED_FOLDERS_MESSAGE
+          : "Invalid folder path";
+      return c.json({ error }, 400);
     }
     let dirents: Dirent[];
     try {

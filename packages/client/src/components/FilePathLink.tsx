@@ -36,7 +36,7 @@ import {
   writeClipboardText,
   writeClipboardTextLater,
 } from "../lib/clipboard";
-import { QUOTE_SELECTION_ROOT_ATTRIBUTES } from "../lib/markdownSelectionCopy";
+import { QUOTE_SELECTION_ROOT_ATTRIBUTES } from "../lib/quoteSelectionRootAttribute";
 import { requireRenderedFileClipboardPayload } from "../lib/renderedFileClipboard";
 import { toSourceTransportApiPath } from "../lib/sourceTransportPaths";
 import { useOptionalSessionMetadata } from "../contexts/SessionMetadataContext";
@@ -56,8 +56,9 @@ import {
 import {
   getAbsoluteFilePath,
   getPathBasename,
+  getProjectRelativeFilePath,
   getProjectRelativePath,
-  isAbsoluteLikePath,
+  isHomeRelativePath,
   normalizePathSeparators,
   stripTrailingPathSeparators,
 } from "../lib/text";
@@ -214,6 +215,7 @@ export function getProjectViewerFilePath(
   projectId: string,
   filePath: string,
 ): string {
+  if (isHomeRelativePath(filePath)) return filePath;
   const projectPath = getProjectPath(projectId);
   const projectRelativePath = getProjectRelativePath(filePath, projectPath);
   if (projectRelativePath !== null) {
@@ -349,18 +351,12 @@ export const FilePathLink = memo(function FilePathLink({
   const startNewSession = useStartNewSessionFromFile(projectId, viewerFilePath);
   const projectPath = useMemo(() => getProjectPath(projectId), [projectId]);
   const projectRelativeCopyPath = useMemo(
-    () =>
-      isAbsoluteLikePath(viewerFilePath)
-        ? getProjectRelativePath(viewerFilePath, projectPath)
-        : normalizePathSeparators(viewerFilePath).replace(/^\.\/+/, ""),
+    () => getProjectRelativeFilePath(viewerFilePath, projectPath),
     [projectPath, viewerFilePath],
   );
   const absoluteCopyPath = useMemo(() => {
-    return getAbsoluteFilePath(
-      isAbsoluteLikePath(filePath) ? filePath : viewerFilePath,
-      projectPath,
-    );
-  }, [filePath, projectPath, viewerFilePath]);
+    return getAbsoluteFilePath(filePath, projectPath);
+  }, [filePath, projectPath]);
   const localSource = localSourceTarget(
     projectId,
     absoluteCopyPath,

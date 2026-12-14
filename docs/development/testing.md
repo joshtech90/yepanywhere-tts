@@ -56,7 +56,13 @@ count as accelerating a test.
 
 After editing TypeScript or other source files, verify your changes compile
 and pass `pnpm lint`, `pnpm format:check`, `pnpm typecheck` (no emit), and
-`pnpm test`. For UI changes, run the relevant focused browser checks. The full
+`pnpm test`. For a fast targeted check before committing or pushing, run
+`pnpm verify` (`scripts/verify-touched.mjs`), which runs Biome on touched
+files, full workspace `pnpm typecheck`, and unit tests for each touched
+package (`.husky/pre-push` runs the same guard on outgoing commits when the
+working tree has no uncommitted code edits; set `YEP_PRE_PUSH_VERIFY=typecheck`
+or `YEP_PRE_PUSH_VERIFY=0` to narrow or skip without bypassing commit
+attribution checks). For UI changes, run the relevant focused browser checks. The full
 client E2E suite remains a CI gate; run it locally when the affected browser
 scope cannot be bounded reliably. [E2E testing](../../topics/e2e-testing.md)
 owns the decision to add a browser case, choose a cheaper test level, and
@@ -225,12 +231,12 @@ native application builds by themselves. Android runs the full build and
 WebView instrumentation workflow daily at 04:17 UTC; iOS runs its full Rust,
 simulator and unsigned-device workflow at 04:47 UTC. Both scheduled runs check
 the current default-branch source, including bundled web changes. Push and
-scheduled Android runs verify without publishing. An explicit manual main
-run with `publish_internal=true` can publish its verified bundled AAB after
-[delivery setup](../distribution/mobile/README.md#android-ci-internal-delivery).
-Superseded Android verification runs on the same ref are cancelled; explicit
-release runs use a separate group and finish even if new pushes arrive.
-iOS still does not publish store releases. GitHub may delay scheduled starts.
+scheduled Android runs verify without publishing. Only an `android-vX.Y.Z`
+tag on main submits its verified bundled AAB to Google Play production
+([Android release](../distribution/mobile/README.md#android-production-release)),
+and only an `ios-vX.Y.Z` tag submits to the App Store. Superseded verification
+runs on the same ref are cancelled; release tag runs are never cancelled.
+GitHub may delay scheduled starts.
 
 Desktop retains its existing 02:37 UTC Nightly Desktop release, which selects
 verified main source and skips unchanged packaged inputs. Its per-change

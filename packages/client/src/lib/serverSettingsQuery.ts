@@ -61,6 +61,24 @@ export function getServerSettingsSnapshot(
   return snapshot;
 }
 
+export function acceptServerSettingsSnapshot(
+  sourceKey: ClientSummarySourceKey,
+  settings: ServerSettings,
+  observedAt: number,
+): void {
+  const current = serverSettingsSnapshotsBySource.get(sourceKey);
+  if (current?.observedAt !== undefined && current.observedAt > observedAt) {
+    return;
+  }
+
+  serverSettingsSnapshotsBySource.set(sourceKey, {
+    settings,
+    observedAt,
+  });
+  writeNewSessionDisplayDefaults(sourceKey, settings.newSessionDefaults);
+  emitServerSettingsSnapshotChange();
+}
+
 export function invalidateServerVisualizationSettings(
   sourceKey: ClientSummarySourceKey,
 ): void {

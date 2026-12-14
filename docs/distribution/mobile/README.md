@@ -29,8 +29,10 @@ browser screenshots or expose real projects, credentials or notification tokens.
 Use the console's current accepted device sizes, including iPad for the
 universal iOS app. The October 5 Android captures in
 [`android-screenshots/`](android-screenshots/) show the actual native app on an
-owned phone connected to the isolated synthetic reviewer server. iOS screenshots
-remain open.
+owned phone connected to the isolated synthetic reviewer server. The iOS
+captures in [`ios-screenshots/`](ios-screenshots/) show the actual app on owned
+simulators signed into the fictional marketing workspace; see
+[iOS App Store release](#ios-app-store-release).
 See [Google's preview asset requirements](https://support.google.com/googleplay/android-developer/answer/9866151)
 and [Apple's screenshot specifications](https://developer.apple.com/help/app-store-connect/reference/screenshot-specifications/).
 
@@ -140,6 +142,16 @@ On November 24 at 12:50 CET, Play Console accepted `71601` for review as a
 full Open testing rollout across the existing 177 countries and regions.
 Managed publishing is off. `57901` remains available while `71601` is in review.
 
+On December 4, [Android CI](https://github.com/kzahel/yepanywhere/actions/runs/47348530899)
+published `0.1.4-ci.635.1` / `73501` from `ab26692bf` to Internal testing.
+All 1,792 entries in the tested bundle match the signed upload. The hosted
+emulator passed direct and 100 MiB relay acceptance, with maximum typing
+acknowledgements of 173.9 ms and 135.5 ms under its separate budget. The
+[Open testing workflow](https://github.com/kzahel/yepanywhere/actions/runs/47357110970)
+submitted the same signed build to Play for review. Check Play for rollout
+availability. Physical-device input timing and installed upgrades still need
+verification for this build.
+
 An under-13 audience would require separate child-data and sharing readiness
 under [Play Families requirements](https://support.google.com/googleplay/android-developer/answer/9893335?hl=en).
 That expansion is not part of the selected 13+ beta.
@@ -182,25 +194,29 @@ jarsigner -verify app/build/outputs/bundle/bundledRelease/yepanywhere-upload.aab
 Provide the SDK/JDK environment and upload passwords privately; never place
 passwords in command-line arguments, tracked Gradle properties or build logs.
 Verify the AAB's signer against the upload certificate and retain its source
-commit, version code and SHA-256 alongside the artifact. Upload the signed AAB
-to the internal track; subsequent uploads need increasing version codes.
+commit, version code and SHA-256 alongside the artifact. Upload by hand only when
+CI cannot; a manual upload needs a version code above every Play release.
 See [Google's signing guide](https://developer.android.com/studio/publish/app-signing).
 
-### iOS CI internal delivery
+### iOS CI build delivery
 
-Run the iOS workflow on main with the TestFlight input enabled:
+The `ios-v*` tag and `app_store_version` paths in
+[iOS App Store release](#ios-app-store-release) are the only iOS deliveries;
+there is no internal-only TestFlight dispatch. They test the Rust core, live routes, exhaustive web recovery model and bundled app on an owned iPhone simulator. A passing run archives the device Release with the same revision, bundled Firebase configuration and a unique build number. The protected `ios-testflight` job downloads that archive and uses Xcode automatic distribution signing with App Store Connect API authentication. It verifies the signed IPA’s production APNs entitlement, application identifier, build number and disabled debugging entitlement before upload. Pushes, pull requests and scheduled checks run verification only.
 
-```sh
-gh workflow run ios-app-ci.yml --ref main -f testflight=true
-```
+The `ios-testflight` environment admits main and `ios-v*` tags. Configure `IOS_ASC_APP_ID` and `IOS_TEAM_ID` as environment variables, the matching `ASC_API_KEY_ID`, `ASC_API_ISSUER_ID`, and `ASC_API_KEY_P8_BASE64` as secrets, and `IOS_GOOGLE_SERVICE_INFO_PLIST_BASE64` for the verified archive. Keep automatic distribution enabled on the existing Internal group; CI uses it to confirm Apple processed the build.
 
-The workflow tests the Rust core, live routes, exhaustive web recovery model and bundled app on an owned iPhone simulator. A passing run archives the device Release with the same revision, bundled Firebase configuration and a unique build number. The protected `ios-testflight` job downloads that archive and uses Xcode automatic distribution signing with App Store Connect API authentication. It verifies the signed IPA’s production APNs entitlement, application identifier, build number and disabled debugging entitlement before upload. Pushes, pull requests and scheduled checks run verification only.
+CI waits for Apple processing and verifies the exact build's membership in Internal. Its receipt identifies the source commit, IPA SHA-256, Apple build ID, version and group. Once the upload job succeeds, retrying the processing check reuses that upload. If Apple requests the encryption questionnaire, CI verifies that France is still unavailable and that Apple recorded the reviewed answer on build 1, then applies it to the uploaded build. Revisit this logic when changing cryptography or territories. The [encryption declaration](#apple-encryption-declaration) records the algorithms and distribution decision. Check the uploaded build before starting another release. Production push also requires production APNs configuration in Firebase and a notification tap on a TestFlight device.
+
+Earlier internal-only TestFlight deliveries:
 
 On November 26, [CI run 45877362715](https://github.com/kzahel/yepanywhere/actions/runs/45877362715) delivered iOS **0.1.0 (167.1)** from `222763b88`. Apple processed the build and listed it in the Internal group with the existing account holder enrolled. The hosted simulator passed all 28 native tests and both UI tests. Its typing probe retained all 37 characters, peaked at 71 ms and observed 436 concurrent transcript updates. Installation and production notification delivery on a TestFlight phone remain open.
 
-The GitHub environment is restricted to main. Configure `IOS_ASC_APP_ID` and `IOS_TEAM_ID` as environment variables, the matching `ASC_API_KEY_ID`, `ASC_API_ISSUER_ID`, and `ASC_API_KEY_P8_BASE64` as secrets, and `IOS_GOOGLE_SERVICE_INFO_PLIST_BASE64` for the verified archive. Enable automatic distribution on the existing Internal group and add internal testers through App Store Connect.
-
-CI waits for Apple processing and verifies the exact build's membership in Internal. Its receipt identifies the source commit, IPA SHA-256, Apple build ID, version and group. Once the upload job succeeds, retrying the processing check reuses that upload. If Apple requests the encryption questionnaire, CI verifies that France is still unavailable and that Apple recorded the reviewed answer on build 1, then applies it to the uploaded build. Revisit this logic when changing cryptography or territories. The [encryption declaration](#apple-encryption-declaration) records the algorithms and distribution decision. Check the uploaded build before starting another release. Production push also requires production APNs configuration in Firebase and a notification tap on a TestFlight device.
+On December 4, [CI run 47348536775](https://github.com/kzahel/yepanywhere/actions/runs/47348536775)
+delivered iOS **0.1.0 (179.1)** from `ab26692bf`. The signed IPA passed the
+production-entitlement checks. Apple processed the build and reported
+`IN_BETA_TESTING` in the Internal group. A physical TestFlight install and
+production push check remain open for this build.
 
 Before broader distribution, finish real screenshots, privacy/data-safety
 disclosures (including optional native Firebase/broker push), age/content
@@ -209,17 +225,142 @@ Do not mark encryption absent merely because transport uses standard crypto:
 the shared Rust core uses SRP and libsodium outside OS-only TLS. Resolve the
 applicable declaration/documentation before distributing a build.
 
-### Android CI internal delivery
+### iOS App Store release
 
-The existing [Android workflow](../../../.github/workflows/android-app-ci.yml)
-now produces a bundled Release AAB and has a publication job depending on both
-build/lint/unit checks and WebView instrumentation. Publication requires both
-`ANDROID_PLAY_PUBLISH_ENABLED=true` and a manual main dispatch with
-`publish_internal=true` (default: false). The dedicated, keyless Google identity,
-main/workflow/environment-restricted federation, app-only testing grant and
-GitHub configuration are provisioned, the Android Publisher API is enabled,
-and manually requested publishing is available. Pushes and nightly runs verify
-without publishing.
+The [packaging contract](../../../topics/trusted-client-packaging.md#ios-app-store-delivery)
+owns the release behavior. Push a tag on a main commit to build, upload, attach,
+sync and submit that version for review; Apple releases it automatically after
+approval:
+
+```sh
+git tag ios-v0.1.1 && git push origin ios-v0.1.1
+```
+
+Update [`packages/ios/RELEASE_NOTES.txt`](../../../packages/ios/RELEASE_NOTES.txt)
+before tagging. To prepare a version for review in App Store Connect without
+submitting it, dispatch the iOS workflow on main instead:
+
+```sh
+gh workflow run ios-app-ci.yml --ref main -f app_store_version=0.1.1
+```
+
+The `app-store` job's `ios-app-store-receipt-<attempt>` artifact identifies the
+version, build and any review submission. The `ios-testflight` environment
+admits main and `ios-v*` tags; the job reuses its App Store Connect API secrets.
+
+Listing text lives in [`listing.en-US.txt`](listing.en-US.txt) and
+[`app-review-notes.txt`](app-review-notes.txt). Recapture screenshots locally
+and commit them, then sync the editable version:
+
+```sh
+node packages/ios/scripts/run.mjs screenshots
+IOS_ASC_APP_ID=... ASC_API_KEY_ID=... ASC_API_ISSUER_ID=... \
+  ASC_API_KEY_PATH=/path/to/AuthKey.p8 node packages/ios/scripts/app-store.mjs sync
+```
+
+The capture boots the fictional marketing workspace with a throwaway direct
+login, signs the Debug app in on new iPhone 6.9-inch and iPad 13-inch
+simulators with a fixed status bar, and writes `ios-screenshots/iphone-6.9/`
+and `ios-screenshots/ipad-13/`. Its project paths live in a temporary
+directory, so the captured screens avoid the projects list. The
+[iOS App Store Listing workflow](../../../.github/workflows/ios-app-store-listing.yml)
+runs the same capture in CI as an artifact and syncs committed listings.
+
+One-time store settings were saved on December 6, 2026: free pricing,
+173 countries or regions (France and China mainland excluded; China requires
+ICP filing, security assessment and generative-AI declarations the app does
+not have), no third-party content, an all-ages questionnaire (4+, matching the
+Play rating), and App Privacy disclosing only device identifiers used for app
+functionality, not linked to identity or used for tracking. The App Review
+contact and demo login are entered in App Store Connect; each release copies
+them forward. The reviewer server must be online during review.
+
+### Android production release
+
+Google Play distribution is production-only. The
+[packaging contract](../../../topics/trusted-client-packaging.md#android-production-delivery)
+owns the release behavior. Push a tag on a main commit to build, test, sign and
+submit that version to the production track at a 100% rollout; Google publishes
+it automatically once review approves it (managed publishing is off):
+
+```sh
+git tag android-v0.1.6 origin/main && git push origin android-v0.1.6
+```
+
+Before tagging, update [`packages/android/RELEASE_NOTES.txt`](../../../packages/android/RELEASE_NOTES.txt)
+(at most 500 characters) and, when needed, the shared
+[`listing.en-US.txt`](listing.en-US.txt), [`feature-graphic.png`](feature-graphic.png),
+[`android-screenshots/`](android-screenshots/) and the Play icon. The release
+edit writes only listing fields and image types that differ from Play, so an
+unchanged listing is never re-uploaded. Use a new version for each tag; a tag
+whose version production already has is refused.
+
+The `publish-production` job's `android-play-release-<attempt>` artifact holds
+the signed AAB and `receipt.json`: source SHA, version name and code, bundle
+SHA-256, and the listing result (`text` is `unchanged` or the changed fields;
+each image type is `unchanged` or `replaced` with its hashes). Check Play
+Console's Publishing overview for review and availability. If the job fails
+after a possible commit, rerun only that job: it reuses the verified candidate
+and code and reports `already_committed` if Play holds that exact bundle. A
+failure before upload needs a full rerun or a new tag.
+
+Production targets 177 countries and regions with France excluded, the same
+set Open testing used; see the [encryption declaration](#apple-encryption-declaration).
+Countries, testers and other tracks are changed only in Play Console. The
+internal track is paused. Open testing stays active only until the first
+production release is live, then it is paused and testers leave the beta so
+they receive production updates.
+
+The first production release, **0.1.5** / code `74301` from `3bb14e49f`,
+was submitted on December 7, 2026 by
+[run 47816338300](https://github.com/kzahel/yepanywhere/actions/runs/47816338300).
+Its first instrumentation attempt hit the intermittent
+[wake-during-outage failure](../../../gaps/android-wake-outage-recoverable-flake.md);
+the rerun passed every gate and published the attempt-1 candidate. All 1,827
+tested bundle entries match the signed upload, which only adds the three
+upload-signature entries; its SHA-256 is
+`248d17044e62d95f50514dc15a778d9a3ed6d492d584c9fae2268079293a4853`. The
+receipt reports listing text, icon and feature graphic unchanged and the two
+phone screenshots replaced to follow file-name order (`conversation.png`
+first). Play Console shows production **Active, Release 0.1.5 in review**
+across 177 countries and regions. The parallel main run on the same commit
+passed both gates without publishing. Open testing (`73501`) remains active
+until production is live.
+
+One-time setup, already provisioned:
+
+1. A dedicated Google service account with no project roles and no JSON key.
+   Android Publisher and IAM Credentials APIs are enabled in its project.
+2. GitHub OIDC Workload Identity Federation whose condition requires the
+   immutable repository and owner IDs, an `refs/tags/android-v*` ref, this
+   workflow at that same ref, and the `android-internal` environment subject.
+   Only `roles/iam.workloadIdentityUser` on the service account is granted to
+   that subject.
+3. Play Users and permissions grants that account, for `com.yepanywhere.mobile`
+   only: view app information, release to production (which includes testing
+   tracks), and manage store presence (which implies policy declarations and
+   deep links). Financial data, orders, tester lists and account administration
+   stay off.
+4. The GitHub environment `android-internal` admits only `android-v*` tags. It
+   holds the existing upload key as `ANDROID_UPLOAD_KEYSTORE_BASE64`,
+   `ANDROID_UPLOAD_STORE_PASSWORD` and `ANDROID_UPLOAD_KEY_PASSWORD`, plus the
+   variables `ANDROID_PLAY_WIF_PROVIDER` and `ANDROID_PLAY_SERVICE_ACCOUNT`. The
+   repository variable `ANDROID_PLAY_PUBLISH_ENABLED=true` enables publishing.
+   The signing step checks the upload certificate's fingerprint before signing.
+
+All builds use the public Firebase client config tracked at
+`packages/android/app/google-services.json`, including PR builds. See
+[Android build configuration](../../../topics/android-fcm-push.md#android-build-configuration)
+for the Firebase-disabled option and alternate distributions. No app-signing
+key is exported from Google. See [Google's Play API setup](https://developers.google.com/android-publisher/getting_started)
+and [Google's GitHub authentication action](https://github.com/google-github-actions/auth#workload-identity-federation-through-a-service-account).
+Account IDs and concrete provisioning state belong in private dotfiles.
+
+#### Retired internal and Open testing releases
+
+Until December 2026, a manual main dispatch published to Play internal testing
+and a second dispatch promoted the same receipt to Open testing. Both paths are
+removed. Their records:
 
 [Hosted CI run 37202914083](https://github.com/kzahel/yepanywhere/actions/runs/37202914083)
 passed build verification and WebView instrumentation, authenticated through
@@ -279,58 +420,6 @@ are unchanged, with only three signing entries added. Public-beta promotion
 and the existing physical update/network/overnight/keyboard follow-ups remain
 separate.
 
-The main-only GitHub `android-internal` environment holds the existing upload
-key as `ANDROID_UPLOAD_KEYSTORE_BASE64`, `ANDROID_UPLOAD_STORE_PASSWORD` and
-`ANDROID_UPLOAD_KEY_PASSWORD`. The signing step checks its public certificate
-fingerprint before signing. All builds use the public Firebase client config
-tracked at `packages/android/app/google-services.json`, including PR builds;
-the `ANDROID_GOOGLE_SERVICES_JSON` secret is no longer required. See
-[Android build configuration](../../../topics/android-fcm-push.md#android-build-configuration)
-for the Firebase-disabled option and alternate distributions. No app-signing key
-is exported from Google.
-
-To release a new internal test version, open **Actions → Android App CI → Run
-workflow**, select **main**, and enable **Publish to Play internal testing after
-verification**. The equivalent command is:
-
-```sh
-gh workflow run android-app-ci.yml --ref main -f publish_internal=true
-```
-
-This runs the build and tests, then publishes their exact AAB. A plain manual
-run only verifies. Ordinary verification still runs on its existing push and
-nightly cadence; newer runs on the same ref cancel obsolete verification work.
-Explicit releases run separately and are not cancelled by subsequent pushes.
-No release tag or trusted-publishing permission change is required.
-
-One-time setup and acceptance procedure:
-
-1. Create a dedicated Google service account with no general project roles.
-   Enable the Android Publisher and IAM Credentials APIs in its project.
-2. Configure GitHub OIDC Workload Identity Federation, restricting admission to
-   the immutable repository/owner IDs, `refs/heads/main`, the Android workflow
-   path on main, and the `android-internal` environment subject. Grant only
-   `roles/iam.workloadIdentityUser` on this service account to that identity.
-   Do not create a long-lived service-account JSON key.
-3. In Play Users and permissions, give that account access only to
-   `com.yepanywhere.mobile`: view app information and release to testing tracks.
-   Do not grant production releases, account administration, financial data,
-   subscriptions, or tester-list management.
-4. Set GitHub environment variables `ANDROID_PLAY_WIF_PROVIDER` and
-   `ANDROID_PLAY_SERVICE_ACCOUNT` to the provisioned identities. Set the repository
-   variable `ANDROID_PLAY_PUBLISH_ENABLED=true` only after these are ready.
-5. Dispatch Android App CI on main with `publish_internal=true` and verify
-   a `published` receipt plus
-   **Available to internal testers** in Play. An upload or draft alone is not
-   successful delivery. A draft-app/API restriction must be resolved explicitly;
-   the script never silently downgrades to a draft or chooses another track.
-
-See [Google's Play API setup](https://developers.google.com/android-publisher/getting_started)
-and [Google's GitHub authentication action](https://github.com/google-github-actions/auth#workload-identity-federation-through-a-service-account).
-Account IDs and concrete provisioning commands belong in private dotfiles.
-The [packaging contract](../../../topics/trusted-client-packaging.md#android-internal-ci-delivery)
-owns versioning, stale-run protection and audience boundaries.
-
 ### Apple encryption declaration
 
 The October 3 questionnaire uses the standard-encryption-outside-Apple-OS option:
@@ -357,5 +446,5 @@ in private dotfiles; it is not an approval form and has not been filed or
 uploaded. Private filing details and console inventory belong in that runbook.
 Keep France excluded when configuring broader Android distribution as well.
 
-Keep initial releases internal. App Store review submission and public Play
-rollout are separate actions from preparing draft records and internal tracks.
+Store releases come only from `ios-v*` and `android-v*` tags on main; preparing
+listings or console records does not release anything by itself.

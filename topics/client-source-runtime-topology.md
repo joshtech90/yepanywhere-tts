@@ -285,6 +285,148 @@ fallback.
   five selected hosts. A missing or failed capability probe preserves one
   ordinary `/ws` socket per host, with the same visible behavior.
 
+### Experimental multi-host workspace contract
+
+[Plan 203](../docs/tactical/203-experimental-multi-host-workspace.md) adds a
+default-off remote web workspace. Slice 1 provides the opt-in and the
+persistent pool; Slice 2 adds the merged Inbox, the Active Hosts dialog and
+the sidebar wiring; Slice 3 adds host selectors. Slice 4's
+`multi-host-workspace.spec.ts` checks the contract against three real servers
+behind the real relay.
+
+- Settings → Development shows the opt-in only in the remote web app. Local
+  mode and the native WebView shell do not offer it.
+- While off, the workspace observes only the opt-in itself. It opens no
+  socket, creates no source runtime, and subscribes to no host selection,
+  saved-host record or activity stream. Local and native modes observe
+  nothing. Single-host routes behave as before.
+- While on, the checked saved relay hosts stay connected in the tab across
+  route and host switches. Without an explicit choice, the checked set is the
+  first five saved relay hosts with a stored session. Checked hosts share the
+  relay mux rules above. When this client's own mux socket has no free slot,
+  the overflow host uses `/ws`. A relay `circuit_limit` refusal is a relay-wide
+  limit and is reported, never bypassed through `/ws`. A relay's mux socket
+  closes once no checked host uses that relay and its last circuit has left.
+- Each checked host independently reports idle, connecting, connected,
+  offline, sign-in-required or error. A failure or expired session for one
+  host does not sign out, redirect or disconnect another. An expired session
+  keeps its host checked as sign-in-required, and a waiting route receives the
+  server's authentication rejection, not a generic failure. A connected host
+  whose transport is still reconnecting after 10 seconds reads offline, since
+  its transport retries a transient loss (a stopped server) without ever
+  reporting it disconnected; the reconnect continues underneath and returns
+  the host to connected, and Retry replaces it with a fresh connection.
+  Releasing a route's lease does not end that reconnect: the host stays
+  pooled while it is checked and its transport is still retrying.
+- A connected host keeps its activity stream current. While it is not the
+  route's host, its Inbox tiers follow its own activity through the
+  source-scoped Inbox query: live collection updates where the server streams
+  them, otherwise a debounced `/inbox` refetch. It shows the
+  `hostIdentity.icon` from that connection's `/settings`, loaded independently
+  of `/inbox`. An offline host shows no icon; the client never invents or
+  persists one.
+- Opening a checked host's route reuses its pooled connection instead of
+  dialing again. Leaving the route or switching host does not close it. A
+  route waiting for a slow host stops waiting when it navigates to another
+  host or unmounts, so it never blocks a healthy peer.
+- Unchecking a host closes it immediately unless a route is using it. In that
+  case the workspace stops its own activity, Inbox and identity work at once,
+  and the connection closes when the route is left. Turning the opt-in off
+  does the same for every host. Logout closes the host's pooled connection
+  and leaves it idle; nothing redials it until a retry, a route opens it, it
+  is re-checked, or it gets a new saved credential.
+- The pool lends only a connection on the host's current saved credential.
+  After a fresh sign-in the old pooled session is replaced, never adopted over
+  the new one, and a late rejection from the old attempt is ignored.
+- A pooled connection that is closed stays closed: a relay reconnect or mux
+  circuit still opening at that moment is closed when it arrives.
+- Saved-host changes reconcile without reconnecting unaffected healthy hosts:
+  a newly signed-in or re-checked host connects, a removed or unchecked host
+  is released, and an unchanged offline host waits for an explicit retry.
+  That applies to a terminal failure (a dial that failed or a transport that
+  gave up), where nothing redials. A transient loss instead reads offline
+  after the 10 second grace while its background reconnect continues, and
+  recovers without a retry.
+- `/-/inbox` merges the Inbox tiers of every checked host that holds a live
+  runtime. Each row carries its host and source key, so equal project or
+  session ids on two hosts stay separate rows that open on their own host.
+  Rows show the host's live marker, or its display name when it has none;
+  the page header shows no single host's marker. Sections and rows are the
+  single-host Inbox's own (tier headers and help, model, phase, runtime
+  status, star, Draft, unread announcement, delivered-turn flag and link,
+  async questions, r/u), with the host marker as the row's only addition.
+  Per-session row data never falls back to the shell's current source,
+  whose sessions may share the row's ids: the Draft badge follows that
+  host's drafts (kept current while the page is shown); the flag and
+  questions come from that host's summary, and their presence implies its
+  support, with no current-host version check. Links open on that host;
+  one opened in a new tab carries the saved host id as `?host=`, which the
+  relay gate and cold resume honor when it matches the route's relay
+  username. r/u write read state to that host in invocation order per
+  session. Question replies and dismissals are stored under that host's
+  saved account even before it is current; as for any host, only the
+  current host's drafts sync live. Inbox cards show no session menu or
+  hover preview.
+  Unchecking a host, or the host going offline, removes its rows at once.
+  The route never dials: it borrows only a warm checked lease (the route's
+  host, the last active host, or the first connected host) and binds the
+  shell's current source to it, so the sidebar and host-scoped links use
+  that host. Generic auto-resume waits while the route is shown. Unchecking
+  the borrowed host moves the route to another warm checked host, or to the
+  standalone view (host status, Retry and Sign in without a sidebar) when
+  none is ready; leaving for a route that does not reuse the connection
+  (login, share) releases the borrow. With the opt-in off it redirects to
+  the single-host Inbox.
+- Saved hosts may share a relay username across relays or accounts, so
+  multi-host links carry the saved host id: the `?host=` filter holds it
+  (an unambiguous relay username still matches), and relay links put it in
+  route state, which the relay gate uses to pick, and stick to, that host.
+  A filter naming no checked host is removed from the URL. Sign in opens
+  the host's relay login form with its saved account, and the login
+  returns to `/-/inbox` while the workspace is on.
+- While on, the sidebar replaces Switch Host with an Active Hosts control,
+  points Inbox at `/-/inbox` with the attention count of all live hosts, and
+  offers an `All active hosts` / `Current host` Recent scope. Until the user
+  chooses, the scope is all hosts on `/-/inbox` and the current host
+  elsewhere. `All active hosts` keeps one 30-row Recent page live for each
+  other live host, read once and then on that host's session activity
+  (debounced, reference counted, released when the scope or host goes), so
+  recently updated read sessions appear without polling. Any surface opens
+  the one Active Hosts dialog through
+  `openActiveHostsDialog()`; `Add / Manage Hosts` leaves the route's borrow
+  without signing out any pooled host. Sidebar New Session opens on the
+  merged Inbox's filtered host, else the current host, by saved host id.
+- While on, All Sessions, Projects, Settings and New Session show a host
+  selector: the current host's marker (its display name when it has none),
+  and every checked host with its live status. In a page header the selector
+  carries the host marker, which the header then does not repeat. A route's
+  host that is not checked is still shown as current. Saved hosts sharing a
+  relay username are told apart by relay, relay path, account, then a stable
+  part of the saved host id. Choosing a host opens the same page at its
+  canonical relay URL with the saved host id in route state; a signed-out
+  host opens its sign-in, returning to that page; the page's state (filters,
+  unsent text) waits in this tab's session storage, never in the URL, and is
+  taken once when that host's page opens. Query and category changes within a
+  page keep that id, and a switch first names the current saved host in an
+  entry opened from a bare relay URL, so Back and Forward reopen the same
+  saved host.
+- The page keeps only what means the same on every host: the Settings
+  category; the All Sessions search, generic filters, age range, time basis,
+  search fields, match mode and result limit, but not its project or machine
+  filter or selected sessions; nothing of Projects' or New Session's query,
+  so New Session loads the host's own projects, provider and model. Each host
+  remembers its own recent project; the browser-wide recent project from
+  before seeds a host only while the workspace is off.
+- New Session's unsent text moves with the switch in that navigation's route
+  state. The destination takes it once, when its form mounts, beside its own
+  unsent draft (text already there as equal whole paragraphs is not added
+  twice), and the origin's draft lets the text go only after the
+  destination's draft has saved it. A handoff whose
+  origin text changed since (edited, sent or moved) applies nowhere, and the
+  history entry drops it, so Back, Forward or an abandoned switch never
+  brings back older text. While off, the selector is absent and observes only
+  the opt-in.
+
 ## Concurrent Runtime Cost
 
 This is a mobile-first client. Every live remote runtime is a WebSocket, a

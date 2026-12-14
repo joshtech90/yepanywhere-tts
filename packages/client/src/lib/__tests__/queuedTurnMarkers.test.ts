@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { OWN_MODEL_ONLY_NOTE } from "@yep-anywhere/shared/own-model-only";
 import { describe, expect, it } from "vitest";
 import { parseUserPrompt } from "../parseUserPrompt";

@@ -7,8 +7,11 @@
 .sessionListItemCard .sessionListItemLink {
   display: block;
   flex: 1;
+  /* Shrink with the row; the title wraps and the metadata line truncates. */
+  min-width: 0;
   padding: 1rem;
   background: var(--bg-secondary);
+  border: 1px solid transparent;
   border-radius: var(--radius-lg);
   text-decoration: none;
   color: inherit;
@@ -18,12 +21,66 @@
   background: var(--bg-hover);
 }
 
+/*
+ * The title text may shrink below its longest word and wraps anywhere, so a
+ * long unbroken title stays inside a narrow card beside its badges.
+ */
+.cardTitleText {
+  font-family: var(--font-title);
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+}
+
+/* Announces the bold-title unread state to screen readers. */
+.unreadLabel {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+/* A card with a leading slot (SessionCardLeadingLayout) lays out as a row. */
+.sessionListItemCard .cardWithLeading {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+}
+
 .sessionListItemCard .sessionListItemTitle {
   display: flex;
   align-items: center;
   gap: var(--space-2);
   font-weight: 600;
   font-size: var(--font-size-base);
+}
+
+/* Reserve top-right space on the title line only so the bottom metadata row keeps full width. */
+.cardTitleWithAction {
+  padding-right: 34px;
+}
+
+.cardTitleWithTwoActions {
+  padding-right: 68px;
+}
+
+.cardTitleWithHoverAction {
+  padding-right: 34px;
+}
+
+.cardTitleWithHoverTwoActions {
+  padding-right: 68px;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .cardTitleWithHoverAction {
+    padding-right: 68px;
+  }
+
+  .cardTitleWithHoverTwoActions {
+    padding-right: 100px;
+  }
 }
 
 .sessionListItemCard .sessionListItemMeta {
@@ -53,6 +110,7 @@
 }
 
 .sessionListItemProviderChildTitle {
+  font-family: var(--font-title);
   color: var(--text-secondary);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -107,6 +165,7 @@
 }
 
 .sessionListItemCompact .sessionListItemTitleText {
+  font-family: var(--font-title);
   flex: 1;
   white-space: nowrap;
   overflow: hidden;
@@ -133,6 +192,17 @@
 .searchRow .sessionListItemLink {
   padding: 0;
   min-width: 0;
+  border: 0;
+  background: transparent;
+}
+
+.sessionListItemCard[data-selected="true"] .sessionListItemLink {
+  background: var(--bg-selected);
+  border-color: var(--app-yep-green);
+}
+
+.searchRow[data-selected="true"] .sessionListItemLink {
+  border: 0;
   background: transparent;
 }
 
@@ -206,9 +276,6 @@
     -webkit-touch-callout: none;
     user-select: none;
   }
-}
-.sessionListItemCard:hover .sessionListItemMenu {
-  background: linear-gradient(to right, transparent, var(--bg-hover) 1rem);
 }
 /* The fade must end in the row's own wash, or a hovered row shows a pale
    block behind the trigger. */
@@ -515,6 +582,7 @@
 }
 
 .providerChildrenOutlineTitle {
+  font-family: var(--font-title);
   overflow: hidden;
   min-width: 0;
   flex: 1;

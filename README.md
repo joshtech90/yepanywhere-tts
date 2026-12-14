@@ -11,16 +11,32 @@
 </p>
 
 <p align="center">
-  <a href="https://yepanywhere.com">yepanywhere.com</a>
+  <a href="https://yepanywhere.com">yepanywhere.com</a> ·
+  <a href="https://yepanywhere.com/demo/">Try the interactive demo</a>
 </p>
 
-A complete browser interface for Claude Code and Codex. Start and supervise
-agents from another computer, a tablet, or a phone while they run on the
-machines you control.
+A complete browser workspace for coding agents. Yep Anywhere runs Claude Code,
+Codex, Antigravity, and more (including experimental Grok Build, pi, and
+OpenCode integrations) on the machines you control. Start and supervise
+them—sessions, approvals, diffs, files—from any modern web browser on another
+computer, a tablet, or a phone. The server owns each agent process, so work
+keeps running when you close the tab or switch devices.
 
-Use an eligible Claude or ChatGPT plan through the account already signed in to
-the official provider tool. Yep Anywhere can also show current subscription
-limits when the provider exposes them.
+Signed desktop apps for macOS and Windows are in beta. The Android companion is
+in Google Play Open testing in supported regions, and the iOS companion is in
+internal TestFlight.
+
+- **Private by architecture.** No hosted product account. Ordinary sessions run
+  the official provider CLIs directly with their own login, with no provider
+  proxy; only the optional Agent Auth Router forwards inference, for sessions
+  you route through it. Connect directly over your LAN or Tailscale, or through
+  the free public relay, where SRP-6a authentication and NaCl end-to-end
+  encryption keep session contents unreadable to the relay.
+- **Your existing subscriptions.** Use an eligible Claude or ChatGPT plan
+  through the account already signed in to the official provider tool, and see
+  its usage limits when the provider exposes them.
+- **Open source.** MIT licensed, with a deliberately narrow runtime dependency
+  surface.
 
 New server releases require Node.js `^22.16 || ^23.11 || >=24.10`. Existing
 servers remain usable with the hosted client. See [runtime upgrade guidance](topics/server-runtime.md).
@@ -33,52 +49,71 @@ servers remain usable with the hosted client. See [runtime upgrade guidance](top
 - **See the whole session** — Follow the complete conversation, tool calls, and
   available thinking, or use a condensed view when you only need the result.
 - **Work comfortably from a phone** — Approve tools, answer questions, upload
-  files and photos, use voice input, and receive attention notifications.
-- **Keep many agents organized** — See every project in one inbox, watch
-  activity across sessions, steer active work, queue follow-ups, search older
-  sessions, catch up with recaps, and fork or clone conversations.
-- **Review and ship** — Browse files, diffs, and blame; send line comments to an
-  agent; check remotes, fast-forward pull, push, or share a session read-only.
-- **Control test devices remotely** — Stream Android devices and Apple
-  Simulators with touch controls and adaptive quality.
-- **Connect your way** — Use a direct connection or the end-to-end encrypted
-  public relay, with no device pairing, VPN, or port forwarding required for
-  the relay path.
+  files and photos, dictate with browser, hosted, or local speech models, and
+  receive attention notifications.
+- **Keep many agents organized** — See every project in one inbox, steer active
+  work, queue follow-ups or schedule them with Project Queue, ask `/btw`
+  side questions, rewind Claude sessions in place, search older sessions,
+  catch up with recaps, and fork or clone conversations.
+- **Review and ship** — Browse files, diffs, and blame; send line-comment
+  reviews to an agent; check remotes, fast-forward pull, or push.
+- **Preview and share safely** — Run agent-built HTML in an isolated,
+  credential-free viewer, and publish deliberate read-only live or frozen
+  session links or file links you can revoke.
+- **Connect machines and agents** — Pair your servers with Server Connections,
+  and let agents start, message, approve, and follow sessions across providers
+  and machines through the alpha [HTTP v0 Agent API](https://yepanywhere.com/docs/multi-server-and-agent-api).
+- **Pool provider accounts** — Connect the optional, open-source
+  [Agent Auth Router](https://github.com/kzahel/agent-auth-router) to pool
+  Claude, Codex, and Antigravity accounts, compare quota, and switch a Claude
+  or Codex session to another account.
+- **Let agents and you see a screen** — Offer the separately installed,
+  signature-verified Machine Control app to agents, and stream Android devices,
+  emulators, and iOS Simulators to your browser with touch control.
+- **Share with people you trust** — Limited users (preview) get their own
+  login and selected projects, with sandboxed sessions on Linux hosts.
 
-See the [complete feature catalog](https://yepanywhere.com/features) and
+Server Connections is available to the owner but grants nothing until you pair
+a server. Agent API discovery and session commands, Machine Control, Device
+Bridge, the Agent Auth Router, public sharing, and limited users each need an
+explicit opt-in. Managed HTML previews run automatically when you open a
+preview on an eligible hosted client. See the
+[complete feature catalog](https://yepanywhere.com/features) and
 [public documentation](https://yepanywhere.com/docs) for availability and setup.
 
 ## Supported Providers
 
-| Provider | Diffs | Approvals | Streaming | Notes |
-|----------|-------|-----------|-----------|-------|
-| Claude Code | Full | Yes | Yes | Primary provider, full feature support |
-| Codex | Full | Yes | Yes | Full support including diffs and approvals |
+| Provider | Status | Notes |
+|----------|--------|-------|
+| Claude Code | Stable | Primary provider: streaming, approvals, diffs, steering, model controls |
+| Codex | Stable | Streaming, approvals, apply-patch diffs, steering, effort controls |
+| Antigravity | Stable | Through `agy acp` 1.5.13+ on macOS and Linux (macOS qualified); paged native history, quota, subagents; no fork, rewind, or inline images |
+| Grok Build, pi, OpenCode | Experimental | Capabilities vary by upstream; pi tools run without a YA approval bridge |
+| GitHub Copilot CLI | Read-only | Lists and follows existing Copilot CLI sessions; does not start or drive them |
 
-OpenCode, Grok Build, Gemini, and pi integrations are experimental. Claude
-Gateway is an advanced opt-in route, while Claude + Ollama remains available
-only for legacy compatibility. Capabilities vary. See the
-[provider guide](https://yepanywhere.com/docs/providers).
+Claude Gateway (an Anthropic-compatible endpoint) and CodexOSS (local models)
+are advanced opt-in routes, and retired Gemini CLI history stays readable. See
+the [provider guide](https://yepanywhere.com/docs/providers).
 
 ## Screenshots
 
 <p align="center">
-  <img src="site/public/screenshots/session-view.png" width="250" alt="Session view">
-  <img src="site/public/screenshots/conversation.png" width="250" alt="Conversation">
-  <img src="site/public/screenshots/approval.png" width="250" alt="Approval flow">
+  <img src="site/public/screenshots/session-view.png" width="250" alt="Session view with tool calls and the agent's summary">
+  <img src="site/public/screenshots/conversation.png" width="250" alt="Multi-turn conversation with a code block">
+  <img src="site/public/screenshots/approval.png" width="250" alt="Command approval on a phone">
 </p>
 <p align="center">
-  <img src="site/public/screenshots/navigation.png" width="250" alt="Navigation">
-  <img src="site/public/screenshots/new-session.png" width="250" alt="New session">
-  <img src="site/public/screenshots/mobile-diff.png" width="250" alt="Mobile diff view">
+  <img src="site/public/screenshots/navigation.png" width="250" alt="Inbox across Claude Code, Codex and Antigravity sessions">
+  <img src="site/public/screenshots/new-session.png" width="250" alt="New session provider picker">
+  <img src="site/public/screenshots/mobile-diff.png" width="250" alt="Git diff on a phone">
   <img src="site/public/screenshots/device-stream.png" width="250" alt="Remote device control">
 </p>
 
 **Works great on desktop too!**
 
 <p align="center">
-  <img src="site/public/screenshots/desktop.png" width="400" alt="Desktop view">
-  <img src="site/public/screenshots/desktop-diff.png" width="400" alt="Desktop diff view">
+  <img src="site/public/screenshots/desktop.png" width="400" alt="Desktop session view with the session sidebar">
+  <img src="site/public/screenshots/desktop-diff.png" width="400" alt="Desktop source control diff">
 </p>
 
 ## Getting Started
@@ -120,11 +155,14 @@ you issue associations and learned speech vocabulary until you move it. Point
 YEP_DATA_DIR=/scratch/$USER/.yep-anywhere yepanywhere
 ```
 
-The complete phone and tablet experience is the responsive browser client. A
-native app should add more than an app-store wrapper, so Android is in
-development around reliable background notifications, deep links, trusted
-packaging, and a multi-server inbox, with iOS planned afterward. Neither is
-published. Follow the
+The responsive browser client supports the full phone and tablet workflow.
+The Android companion is available through
+[Google Play Open testing](https://play.google.com/apps/testing/com.yepanywhere.mobile)
+in 177 countries and regions (France excluded); iOS is in internal TestFlight
+testing. The free
+[Chrome extension](https://yepanywhere.com/docs/chrome-extension) on the Chrome
+Web Store finds sessions related to the GitHub issue, pull request, or Jira
+ticket you are viewing. See the
 [getting-started guide](https://yepanywhere.com/docs/getting-started) for the
 current platform choices.
 
@@ -184,12 +222,18 @@ You *can* use the terminal on your phone — but monospace text is painful on a 
 
 ## Comparison to Other Tools
 
-There are a lot of projects in this space. We track them all: **[docs/competitive/all-projects.md](docs/competitive/all-projects.md)**
+There are a lot of projects in this space. **[yepanywhere.com/compare](https://yepanywhere.com/compare)**
+compares Yep Anywhere with Claude Code and Codex Remote Control, T3 Code,
+Paseo, Warp, Paradev, Happy and CosmoRemote, including where each of them is ahead, with a
+dated source for every column. We track the wider landscape in
+**[docs/competitive/all-projects.md](docs/competitive/all-projects.md)**.
 
 ## Development
 
-See [DEVELOPMENT.md](DEVELOPMENT.md) for build instructions, configuration
-options, and contributor guidance. For deeper technical context, see the
+Focused pull requests are welcome; see [CONTRIBUTING.md](CONTRIBUTING.md) for
+scope, checks, and commit attribution. See [DEVELOPMENT.md](DEVELOPMENT.md)
+for build instructions, configuration options, and contributor guidance. For
+deeper technical context, see the
 [project architecture](ARCHITECTURE.md) and
 [client rendering and performance guide](packages/client/RENDERING_PERFORMANCE.md).
 

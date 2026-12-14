@@ -9,6 +9,7 @@ import {
 import {
   ANTIGRAVITY_METADATA_LIMIT,
   ANTIGRAVITY_SESSION_ID,
+  isAntigravityModelProbeCwd,
   readAntigravityMetadata,
 } from "../antigravity-metadata.js";
 import {
@@ -88,9 +89,12 @@ export class AntigravitySessionCatalogAdapter
           if (
             !metadata ||
             metadata.isChild ||
+            isAntigravityModelProbeCwd(metadata.cwd) ||
             !isWithinScanMode(context.mode, metadata.updatedAtMs)
           )
             return;
+          // Without a creation or human-turn time the sidebar has no
+          // chronology for the row and files it after all older work.
           return {
             ...buildCatalogRow({
               catalogFamily: this.catalogFamily,
@@ -98,6 +102,7 @@ export class AntigravitySessionCatalogAdapter
               sessionId: id,
               projectPath: metadata.cwd,
               updatedAtMs: metadata.updatedAtMs,
+              createdAtMs: metadata.createdAtMs,
               // agy keeps a native title in its summaries index.
               ...(metadata.title
                 ? {
@@ -111,6 +116,13 @@ export class AntigravitySessionCatalogAdapter
               sourceVersion: metadata.sourceVersion,
               location: { kind: "file", path: metadata.path },
             }),
+            ...(metadata.lastUserInputMs !== undefined
+              ? {
+                  lastHumanTurnAt: new Date(
+                    metadata.lastUserInputMs,
+                  ).toISOString(),
+                }
+              : {}),
             nativeStorageScope: metadata.scope,
           };
         }),

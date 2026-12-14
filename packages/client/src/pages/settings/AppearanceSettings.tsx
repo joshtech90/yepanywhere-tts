@@ -1,12 +1,6 @@
 import { undoEntry } from "./appearanceUndo";
-import thinkingStyles from "../../components/blocks/ThinkingBlock.module.css";
-import listStyles from "../../components/MessageList.module.css";
-import promptStyles from "../../components/blocks/UserPromptBlock.module.css";
-import textStyles from "../../components/blocks/TextBlock.module.css";
-import {
-  OUTPUT_FONT_CLASSES,
-  FIXED_FONT_CLASSES,
-} from "./appearanceFontClasses";
+import { AppearanceFontPicker } from "./AppearanceFontPicker";
+import { TypographySpecimen } from "./TypographySpecimen";
 import {
   getSettingsIconStyleLabel,
   getQuoteReplyButtonModeLabel,
@@ -15,13 +9,10 @@ import { settingsIconStyleClasses } from "./SettingsCategoryIcons";
 import rowsStyles from "./SettingsRows.module.css";
 import iconsStyles from "./SettingsCategoryIcons.module.css";
 import { SERVER_CAPABILITIES, serverHasCapability } from "@yep-anywhere/shared";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { ThinkingText } from "../../components/ThinkingText";
 import { Button, IconButton } from "../../components/ui/Button";
 import { Select, TextInput } from "../../components/ui/Field";
-import tooltipStyles from "../../components/ui/TooltipLayer.module.css";
-import { renderFixedFontMath } from "../../components/ui/FixedFontMathToggle";
 import {
   DEFAULT_CONTENT_MAX_WIDTH_PX,
   MAX_CONTENT_MAX_WIDTH_PX,
@@ -68,7 +59,6 @@ import {
   OUTPUT_FIXED_FONT_SIZE_OFFSET_MAX_PX,
   OUTPUT_FIXED_FONT_SIZE_OFFSET_MIN_PX,
   OUTPUT_FIXED_FONT_SIZE_OFFSET_STEP_PX,
-  OUTPUT_FIXED_FONTS,
   OUTPUT_FONT_SIZE_MAX_PX,
   OUTPUT_FONT_SIZE_MIN_PX,
   OUTPUT_FONT_SIZE_PRESETS,
@@ -79,7 +69,6 @@ import {
   OUTPUT_MATH_FONT_SIZE_OFFSET_MAX_PX,
   OUTPUT_MATH_FONT_SIZE_OFFSET_MIN_PX,
   OUTPUT_MATH_FONT_SIZE_OFFSET_STEP_PX,
-  OUTPUT_PROSE_FONTS,
   OUTPUT_THINKING_FONT_SIZE_OFFSET_MAX_PX,
   OUTPUT_THINKING_FONT_SIZE_OFFSET_MIN_PX,
   OUTPUT_THINKING_FONT_SIZE_OFFSET_STEP_PX,
@@ -122,8 +111,6 @@ import { THEMES, useTheme } from "../../hooks/useTheme";
 import { SUPPORTED_LOCALES, useI18n } from "../../i18n";
 import {
   getLocaleLabel,
-  getOutputFixedFontLabel,
-  getOutputProseFontLabel,
   getSidebarSpacingLabel,
   getTabSizeLabel,
   getThemeLabel,
@@ -134,7 +121,6 @@ import {
 } from "./SettingsCategoryIcons";
 import styles from "./AppearanceSettings.module.css";
 import { CommittedRangeInput } from "../../components/ui/CommittedRangeInput";
-import { InnerHtml } from "../../components/ui/InnerHtml";
 import { CommittedRangeNumberInput } from "../../components/ui/CommittedRangeNumberInput";
 import { SegmentedControl } from "../../components/ui/SegmentedControl";
 import { SelectionActionButton } from "../../components/ui/SelectionActionCluster";
@@ -148,7 +134,9 @@ import {
 } from "../../hooks/useTooltipAppearance";
 import { useWiderConversationActivityPreviews } from "../../hooks/useWiderConversationActivityPreviews";
 import { useWorkflowTags } from "../../hooks/useWorkflowTags";
-import { usePdfjsRendererSetting } from "../../hooks/usePdfjsRendererSetting";
+import { TypographySettingsHeading } from "./TypographySettingsHeading";
+import { FilePreviewSettings } from "./FilePreviewSettings";
+import { duckDbPreview, useDuckDbPreview } from "../../lib/duckDbPreview";
 import { useUnicodeProseMathSetting } from "../../hooks/useUnicodeProseMathSetting";
 import { useTranscriptMarginNavigation } from "../../hooks/useTranscriptMarginNavigation";
 import { useComposerPromptRail } from "../../hooks/useComposerPromptRail";
@@ -163,7 +151,6 @@ import {
   useGlobalProjectPathLinkSettings,
 } from "../../lib/projectPathLinkPreferences";
 import { useVersion } from "../../hooks/useVersion";
-const OUTPUT_INLINE_MATH_SAMPLE = "$E=mc^2$";
 
 function formatNumberSetting(value: number): string {
   return Number.isInteger(value) ? String(value) : String(value);
@@ -177,12 +164,18 @@ export function AppearanceSettings() {
   const { fontSizePercent, setFontSizePercent } = useFontSize();
   const { sidebarSpacing, setSidebarSpacing } = useSidebarSpacing();
   const {
+    outputAppearanceSnapshot,
     outputFont,
+    outputWebFont,
     outputUiFont,
+    outputUiWebFont,
+    titleFont,
+    titleWebFont,
     userTurnFontSizeOffsetPx,
     tooltipFontSizeOffsetPx,
     outputFontSizePx,
     outputFixedFont,
+    outputFixedWebFont,
     outputFixedFontSizeOffsetPx,
     outputThinkingFontSizeOffsetPx,
     outputMathFontSizeOffsetPx,
@@ -190,19 +183,34 @@ export function AppearanceSettings() {
     outputVerticalSpacingPercent,
     outputToolPreviewLineCount,
     setOutputFont,
+    setOutputWebFont,
     setOutputUiFont,
+    setOutputUiWebFont,
+    setTitleFont,
+    setTitleWebFont,
     setUserTurnFontSizeOffsetPx,
     setTooltipFontSizeOffsetPx,
     setOutputFontSizePx,
     setOutputFixedFont,
+    setOutputFixedWebFont,
     setOutputFixedFontSizeOffsetPx,
     setOutputThinkingFontSizeOffsetPx,
     setOutputMathFontSizeOffsetPx,
     setOutputLineSpacingPercent,
     setOutputVerticalSpacingPercent,
     setOutputToolPreviewLineCount,
+    restoreOutputAppearance,
     resetOutputAppearance,
   } = useOutputAppearance();
+
+  const [typographyCheckpoint, setTypographyCheckpoint] = useState(() => ({
+    fontSizePercent,
+    output: outputAppearanceSnapshot,
+  }));
+  const typographyMatchesCheckpoint =
+    fontSizePercent === typographyCheckpoint.fontSizePercent &&
+    JSON.stringify(outputAppearanceSnapshot) ===
+      JSON.stringify(typographyCheckpoint.output);
   const { tabSize, setTabSize } = useTabSize();
   const { contentMaxWidth, setContentMaxWidth } = useContentMaxWidth();
   const {
@@ -215,8 +223,7 @@ export function AppearanceSettings() {
     useProjectAppComposing();
   const { sessionRightPaneEnabled, setSessionRightPaneEnabled } =
     useSessionRightPaneSetting();
-  const { pdfjsRendererEnabled, setPdfjsRendererEnabled } =
-    usePdfjsRendererSetting();
+  const duckDbEnabled = useDuckDbPreview();
   const {
     transcriptMarginNavigationEnabled,
     setTranscriptMarginNavigationEnabled,
@@ -320,10 +327,6 @@ export function AppearanceSettings() {
   const { composerBeaconEnabled, setComposerBeaconEnabled } =
     useComposerBeaconPreference();
   const { showConnectionBars, setShowConnectionBars } = useDeveloperMode();
-  const outputInlineMathHtml = useMemo(
-    () => renderFixedFontMath(OUTPUT_INLINE_MATH_SAMPLE).html,
-    [],
-  );
   // Header undo: snapshot every appearance value at pane open; restore sets
   // each preference and re-syncs its draft field where one exists. Each row
   // pairs a value with its setter so the snapshot, change detection, and
@@ -333,13 +336,18 @@ export function AppearanceSettings() {
     undoEntry(fontSizePercent, setFontSizePercent),
     undoEntry(sidebarSpacing, setSidebarSpacing),
     undoEntry(outputFont, setOutputFont),
+    undoEntry(outputWebFont, setOutputWebFont),
     undoEntry(outputUiFont, setOutputUiFont),
+    undoEntry(outputUiWebFont, setOutputUiWebFont),
+    undoEntry(titleFont, setTitleFont),
+    undoEntry(titleWebFont, setTitleWebFont),
     undoEntry(userTurnFontSizeOffsetPx, setUserTurnFontSizeOffsetPx),
     undoEntry(tooltipFontSizeOffsetPx, setTooltipFontSizeOffsetPx),
     undoEntry(outputFontSizePx, setOutputFontSizePx, (value) =>
       setOutputFontSizeDraft(formatNumberSetting(value)),
     ),
     undoEntry(outputFixedFont, setOutputFixedFont),
+    undoEntry(outputFixedWebFont, setOutputFixedWebFont),
     undoEntry(
       outputFixedFontSizeOffsetPx,
       setOutputFixedFontSizeOffsetPx,
@@ -380,6 +388,7 @@ export function AppearanceSettings() {
     undoEntry(glossaryHintsEnabled, setGlossaryHintsEnabled),
     undoEntry(workflowTagsEnabled, setWorkflowTagsEnabled),
     undoEntry(sessionRightPaneEnabled, setSessionRightPaneEnabled),
+    undoEntry(duckDbEnabled, duckDbPreview.set),
     undoEntry(projectAppComposingEnabled, setProjectAppComposingEnabled),
     undoEntry(
       transcriptMarginNavigationEnabled,
@@ -805,17 +814,7 @@ export function AppearanceSettings() {
             aria-label={t("projectAppWhileComposing")}
           />
         </SettingsItem>
-        <SettingsItem
-          label={t("appearancePdfjsRendererTitle")}
-          description={t("appearancePdfjsRendererDescription")}
-          keywords={["pdf", "pdf.js", "document", "viewer", "blocked"]}
-        >
-          <Switch
-            checked={pdfjsRendererEnabled}
-            onCheckedChange={setPdfjsRendererEnabled}
-            aria-label={t("appearancePdfjsRendererTitle")}
-          />
-        </SettingsItem>
+        <FilePreviewSettings />
         <SettingsItem
           label={t("appearancePanelSlideAnimationsTitle")}
           description={t("appearancePanelSlideAnimationsDescription")}
@@ -1308,6 +1307,7 @@ export function AppearanceSettings() {
           label={t("appearanceOutputTypographyTitle")}
           keywords={[
             t("appearanceOutputUiFontLabel"),
+            t("appearanceTitleFontLabel"),
             t("appearanceFontSizeTitle"),
             t("appearanceUserTurnSizeOffsetLabel"),
             t("appearanceTooltipSizeOffsetLabel"),
@@ -1326,25 +1326,22 @@ export function AppearanceSettings() {
         >
           <div className={styles.panel}>
             <div className={styles.controls}>
-              <div className={rowsStyles.itemInfo} data-settings-info>
-                <strong>{t("appearanceOutputTypographyTitle")}</strong>
-              </div>
-              <div className={styles.control}>
-                <span className={styles.label}>
-                  {t("appearanceOutputUiFontLabel")}
-                </span>
-                <SegmentedControl
-                  className={styles.outputFontSelector}
-                  aria-label={t("appearanceOutputUiFontLabel")}
-                  options={OUTPUT_PROSE_FONTS.map((font) => ({
-                    value: font,
-                    label: getOutputProseFontLabel(font, translate),
-                    className: OUTPUT_FONT_CLASSES[font],
-                  }))}
-                  value={outputUiFont}
-                  onChange={setOutputUiFont}
-                />
-              </div>
+              <TypographySettingsHeading />
+              <AppearanceFontPicker
+                label={t("appearanceOutputUiFontLabel")}
+                value={outputUiFont}
+                onChange={setOutputUiFont}
+                webFont={outputUiWebFont}
+                onWebFontChange={setOutputUiWebFont}
+              />
+              <AppearanceFontPicker
+                label={t("appearanceTitleFontLabel")}
+                value={titleFont}
+                onChange={setTitleFont}
+                onClear={() => setTitleFont(null)}
+                webFont={titleWebFont}
+                onWebFontChange={setTitleWebFont}
+              />
 
               <label className={styles.control} htmlFor="ui-font-scale">
                 <span className={styles.label}>
@@ -1406,22 +1403,13 @@ export function AppearanceSettings() {
                   onCommit={setTooltipFontSizeOffsetPx}
                 />
               </label>
-              <div className={styles.control}>
-                <span className={styles.label}>
-                  {t("appearanceOutputFontLabel")}
-                </span>
-                <SegmentedControl
-                  className={styles.outputFontSelector}
-                  aria-label={t("appearanceOutputFontLabel")}
-                  options={OUTPUT_PROSE_FONTS.map((font) => ({
-                    value: font,
-                    label: getOutputProseFontLabel(font, translate),
-                    className: OUTPUT_FONT_CLASSES[font],
-                  }))}
-                  value={outputFont}
-                  onChange={setOutputFont}
-                />
-              </div>
+              <AppearanceFontPicker
+                label={t("appearanceOutputFontLabel")}
+                value={outputFont}
+                onChange={setOutputFont}
+                webFont={outputWebFont}
+                onWebFontChange={setOutputWebFont}
+              />
 
               <label className={styles.control} htmlFor="output-font-size">
                 <span className={styles.label}>
@@ -1518,22 +1506,14 @@ export function AppearanceSettings() {
                 </span>
               </label>
 
-              <div className={styles.control}>
-                <span className={styles.label}>
-                  {t("appearanceOutputFixedFontLabel")}
-                </span>
-                <SegmentedControl
-                  className={styles.outputFontSelector}
-                  aria-label={t("appearanceOutputFixedFontLabel")}
-                  options={OUTPUT_FIXED_FONTS.map((font) => ({
-                    value: font,
-                    label: getOutputFixedFontLabel(font, translate),
-                    className: FIXED_FONT_CLASSES[font],
-                  }))}
-                  value={outputFixedFont}
-                  onChange={setOutputFixedFont}
-                />
-              </div>
+              <AppearanceFontPicker
+                kind="fixed"
+                label={t("appearanceOutputFixedFontLabel")}
+                value={outputFixedFont}
+                onChange={setOutputFixedFont}
+                webFont={outputFixedWebFont}
+                onWebFontChange={setOutputFixedWebFont}
+              />
 
               <label
                 className={styles.control}
@@ -1716,88 +1696,41 @@ export function AppearanceSettings() {
                 <span className={styles.specimenLabel}>
                   {t("appearanceOutputSpecimenLabel")}
                 </span>
-                <Button onClick={resetOutputAppearance}>
-                  {t("appearanceOutputTypographyReset")}
-                </Button>
-              </div>
-              <div
-                className={styles.preview}
-                role="region"
-                aria-label={t("appearanceOutputPreviewLabel")}
-              >
-                <div className={tooltipStyles.specimen} data-tooltip-specimen>
-                  {t("appearanceTooltipPreview")}
-                </div>
-                <div className={styles.outputPreviewSystem}>
-                  <span className={styles.outputPreviewSystemIcon}>ok</span>
-                  <span>System note: applied after reconnect.</span>
-                </div>
-                <div className={styles.outputPreviewProse}>
-                  <p>
-                    Inline code like <code>codex update</code> stays fixed
-                    width; prose wraps at phone width.
-                  </p>
-                  <pre className={styles.outputPreviewFixed}>
-                    <code>
-                      {
-                        "f0 = (x: 0) => ({ ok: x + 1 });\nfn S(v) -> { return v[0] ?? false }"
-                      }
-                    </code>
-                  </pre>
-                  <p>
-                    Inline math:{" "}
-                    {/* KaTeX output from a static settings preview sample. */}
-                    <InnerHtml
-                      as="span"
-                      className={styles.outputPreviewMath}
-                      data-output-preview-math
-                      trustedHtml={outputInlineMathHtml}
-                    />
-                  </p>
-                  <ul>
-                    <li>
-                      Tokens: <code>fixed width</code>
-                    </li>
-                    <li>Math uses a TeX-like face.</li>
-                  </ul>
-                </div>
-                <div
-                  className={thinkingStyles.thinkingContent}
-                  data-thinking-content
-                >
-                  <ThinkingText text="**Spacing** — thinking text stays quieter and smaller." />
-                </div>
-                <div className={styles.outputPreviewDiff} aria-hidden="true">
-                  <div>
-                    <span className={styles.outputPreviewDiffGutter}>+</span>
-                    <span>Diff prose follows the prose font.</span>
-                  </div>
-                  <div>
-                    <span className={styles.outputPreviewDiffGutter}>-</span>
-                    <span>Paragraph space can be dialed down.</span>
-                  </div>
-                </div>
-                <div className={styles.outputPreviewUi} aria-hidden="true">
-                  <div className={styles.outputPreviewUiTitle}>
-                    Session title — uses the UI font and size
-                  </div>
-                  <div className={styles.outputPreviewUiComposer}>
-                    Composer: type a message to the agent…
-                  </div>
-                  <div
-                    className={`${listStyles.message} ${promptStyles.messageUserPrompt}`}
-                    data-message
-                    data-message-user-prompt
+                <div className={styles.specimenActions}>
+                  <Button
+                    size="small"
+                    variant="secondary"
+                    disabled={typographyMatchesCheckpoint}
+                    onClick={() =>
+                      setTypographyCheckpoint({
+                        fontSizePercent,
+                        output: outputAppearanceSnapshot,
+                      })
+                    }
                   >
-                    <div className={textStyles.textBlock} data-text-block>
-                      {t("appearanceUserTurnPreview")}
-                    </div>
-                  </div>
-                  <div className={styles.outputPreviewUiCaption}>
-                    Caption · updated 2m ago · 3 files
-                  </div>
+                    {t("appearanceOutputTypographyCheckpoint")}
+                  </Button>
+                  <Button
+                    size="small"
+                    variant="secondary"
+                    disabled={typographyMatchesCheckpoint}
+                    onClick={() => {
+                      setFontSizePercent(typographyCheckpoint.fontSizePercent);
+                      restoreOutputAppearance(typographyCheckpoint.output);
+                    }}
+                  >
+                    {t("appearanceOutputTypographyRevert")}
+                  </Button>
+                  <Button
+                    size="small"
+                    variant="ghost"
+                    onClick={resetOutputAppearance}
+                  >
+                    {t("appearanceOutputTypographyReset")}
+                  </Button>
                 </div>
               </div>
+              <TypographySpecimen />
             </div>
           </div>
         </SettingsItem>

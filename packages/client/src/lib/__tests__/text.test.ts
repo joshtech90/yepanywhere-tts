@@ -1,7 +1,9 @@
+// @vitest-environment node
 import { describe, expect, it } from "vitest";
 import {
   getAbsoluteFilePath,
   getPathBasename,
+  getProjectRelativeFilePath,
   getProjectRelativePath,
   makeDisplayPath,
   shortenPath,
@@ -77,5 +79,18 @@ describe("path display helpers", () => {
       dir: "C:\\repo\\src\\",
       name: "App.tsx",
     });
+  });
+
+  it("keeps unresolved home aliases distinct from a literal tilde directory", () => {
+    const project = "/workspace/project";
+    expect(getProjectRelativeFilePath("~/note.md", project)).toBeNull();
+    expect(getAbsoluteFilePath("~/note.md", project)).toBeNull();
+    expect(getAbsoluteFilePath("~\\note.md", project)).toBeNull();
+    expect(getProjectRelativeFilePath("./~/note.md", project)).toBe(
+      "./~/note.md",
+    );
+    expect(getProjectRelativeFilePath(`${project}/~/note.md`, project)).toBe(
+      "./~/note.md",
+    );
   });
 });

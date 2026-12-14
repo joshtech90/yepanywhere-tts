@@ -129,21 +129,6 @@ describe("SessionMenu CSS module contracts", () => {
     ).toBe("true");
   });
 
-  it("keeps incompatible Clone visible with update guidance", () => {
-    renderMenu({
-      cloneUnavailableMessage: "Update the server to use Codex Clone.",
-    });
-    fireEvent.click(screen.getByRole("button", { name: "Session options" }));
-
-    const clone = screen.getByRole("menuitem", {
-      name: "Clone (server update required)",
-    });
-    expect(clone.getAttribute("aria-disabled")).toBe("true");
-    expect(clone.getAttribute("data-tooltip")).toBe(
-      "Update the server to use Codex Clone.",
-    );
-  });
-
   it("opens project settings from the session menu", () => {
     const onConfigureProjectSettings = vi.fn();
     renderMenu({ onConfigureProjectSettings });
@@ -189,6 +174,28 @@ describe("SessionMenu CSS module contracts", () => {
     expect(
       screen.getByRole("menuitem", { name: "Copied session id" }),
     ).toBeTruthy();
+  });
+
+  it("copies family/nativeSessionId when both native fields are present", async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, "clipboard", {
+      value: { writeText },
+      configurable: true,
+    });
+    renderMenu({
+      sessionId: "ya-123",
+      nativeSessionFamily: "antigravity",
+      nativeSessionId: "agy-456",
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Session options" }));
+
+    await act(async () => {
+      fireEvent.click(
+        screen.getByRole("menuitem", { name: "Copy session id" }),
+      );
+    });
+
+    expect(writeText).toHaveBeenCalledWith("antigravity/agy-456");
   });
 
   describe("closing after a copied session id", () => {

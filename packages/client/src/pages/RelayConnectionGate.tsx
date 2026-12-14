@@ -13,6 +13,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Navigate, Outlet, useLocation, useParams } from "react-router-dom";
 import { HostOfflineModal } from "../components/HostOfflineModal";
+import { HostScopeReturnState } from "../components/HostScopeReturnState";
 import { StartupShell } from "../components/StartupShell";
 import {
   type AutoResumeError,
@@ -23,6 +24,8 @@ import {
   getHostByRelayUsername,
   hostForScope,
 } from "../lib/hostStorage";
+import { useOptionalMultiHostWorkspaceController } from "../contexts/MultiHostWorkspaceControllerContext";
+import { readRelayRouteHostFromLocation } from "../lib/relayRouteHost";
 import { ConnectedAppContent } from "../RemoteApp";
 import { useI18n } from "../i18n";
 
@@ -65,14 +68,56 @@ function createAutoResumeError(
 
 /**
  * Layout route that manages relay connection and renders child routes when connected.
+ *
+ * A relay URL names its host by relay username, which saved hosts on
+ * different relays or accounts may share. Links from multi-host surfaces
+ * carry the saved host id in route state, or a new tab's `?host=` parameter
+ * (lib/relayRouteHost). It selects
+ * the host and sticks for later same-username navigation without state;
+ * moving to another saved host behind the same username remounts the gate,
+ * so the previous host's page never stays mounted over the new connection.
  */
 export function RelayConnectionGate() {
+  const { relayUsername } = useParams<{ relayUsername: string }>();
+  const location = useLocation();
+  const { currentHostId } = useRemoteConnection();
+  const selectionRef = useRef<{
+    relayUsername: string | undefined;
+    hostId: string | null;
+    generation: number;
+  } | null>(null);
+  const previous = selectionRef.current;
+  const sameUsername = previous?.relayUsername === relayUsername;
+  const routeHostId =
+    readRelayRouteHostFromLocation(location, relayUsername)?.id ??
+    (sameUsername ? (previous?.hostId ?? null) : null);
+  let generation = previous?.generation ?? 0;
+  if (
+    sameUsername &&
+    routeHostId &&
+    routeHostId !== (previous?.hostId ?? currentHostId)
+  ) {
+    generation += 1;
+  }
+  selectionRef.current = { relayUsername, hostId: routeHostId, generation };
+  return (
+    <RelayConnectionGateForHost key={generation} routeHostId={routeHostId} />
+  );
+}
+
+function RelayConnectionGateForHost({
+  routeHostId,
+}: {
+  /** The saved host route state selected, when relay usernames collide. */
+  routeHostId: string | null;
+}) {
   const { t } = useI18n();
   const { relayUsername } = useParams<{ relayUsername: string }>();
   const location = useLocation();
   const {
     connection,
     connectViaRelay,
+    connectViaWorkspaceHost,
     isAutoResuming,
     autoResumeError,
     setCurrentHostId,
@@ -83,6 +128,7 @@ export function RelayConnectionGate() {
     disconnect,
   } = useRemoteConnection();
 
+  const workspace = useOptionalMultiHostWorkspaceController();
   const [state, setState] = useState<ConnectionState>("checking");
   const [error, setError] = useState<AutoResumeError | null>(null);
   const [lastConnectedRelayUsername, setLastConnectedRelayUsername] = useState<
@@ -97,31 +143,44 @@ export function RelayConnectionGate() {
   );
   const getRouteHost = useCallback(
     (username: string) => {
+      const routeHost = routeHostId ? getHostById(routeHostId) : undefined;
+      if (routeHost?.relayUsername === username) return routeHost;
       return activeAuthenticationScope?.mode === "relay" &&
         activeAuthenticationScope.relayUsername === username
         ? hostForScope(activeAuthenticationScope)
         : getHostByRelayUsername(username);
     },
-    [activeAuthenticationScope],
+    [activeAuthenticationScope, routeHostId],
   );
   const relayLoginTarget = useMemo(() => {
     const params = new URLSearchParams();
     if (relayUsername) {
       params.set("u", relayUsername);
     }
+    // An explicitly selected saved host names its own relay and account;
+    // otherwise the active scope (then the saved host) does.
+    const selectedHost = routeHostId ? getHostById(routeHostId) : undefined;
     const scope =
+      !selectedHost &&
       activeAuthenticationScope?.mode === "relay" &&
       activeAuthenticationScope.relayUsername === relayUsername
         ? activeAuthenticationScope
         : undefined;
-    const host = relayUsername ? getRouteHost(relayUsername) : null;
+    const host =
+      selectedHost ?? (relayUsername ? getRouteHost(relayUsername) : null);
     const relayUrl = scope?.endpoint ?? host?.relayUrl;
     if (relayUrl) params.set("r", relayUrl);
-    if (scope && scope.identity !== relayUsername)
-      params.set("as", scope.identity);
+    const identity = scope?.identity ?? selectedHost?.srpUsername;
+    if (identity && identity !== relayUsername) params.set("as", identity);
     params.set("returnTo", returnTo);
     return `/login/relay?${params.toString()}`;
-  }, [relayUsername, returnTo, activeAuthenticationScope, getRouteHost]);
+  }, [
+    relayUsername,
+    returnTo,
+    activeAuthenticationScope,
+    getRouteHost,
+    routeHostId,
+  ]);
   const routeRelayUsernameRef = useRef(relayUsername);
   routeRelayUsernameRef.current = relayUsername;
   const connectionAttemptRef = useRef(0);
@@ -156,15 +215,20 @@ export function RelayConnectionGate() {
       setDismissedError(null);
       setCurrentHostId(host.id);
 
-      void connectViaRelay({
-        relayUrl: host.relayUrl,
-        relayUsername: host.relayUsername ?? targetRelayUsername,
-        srpUsername: host.srpUsername,
-        srpPassword: "",
-        rememberMe: true,
-        onStatusChange: () => {},
-        session: host.session,
-      })
+      // A host the multi-host workspace keeps warm is borrowed, not dialed.
+      const connecting =
+        connectViaWorkspaceHost && workspace?.servesHost(host.id)
+          ? connectViaWorkspaceHost(host.id)
+          : connectViaRelay({
+              relayUrl: host.relayUrl,
+              relayUsername: host.relayUsername ?? targetRelayUsername,
+              srpUsername: host.srpUsername,
+              srpPassword: "",
+              rememberMe: true,
+              onStatusChange: () => {},
+              session: host.session,
+            });
+      void connecting
         .then(() => {
           if (
             connectionAttemptRef.current !== attempt ||
@@ -194,7 +258,7 @@ export function RelayConnectionGate() {
           setState("error");
         });
     },
-    [connectViaRelay, setCurrentHostId],
+    [connectViaRelay, connectViaWorkspaceHost, setCurrentHostId, workspace],
   );
 
   useEffect(() => {
@@ -219,7 +283,10 @@ export function RelayConnectionGate() {
       const connectedRelayUsername =
         currentRelayUsername ?? currentHost?.relayUsername;
 
-      if (connectedRelayUsername === relayUsername) {
+      // Another saved host behind the same relay username is a host switch.
+      const otherSavedHost =
+        !!routeHostId && !!currentHostId && currentHostId !== routeHostId;
+      if (connectedRelayUsername === relayUsername && !otherSavedHost) {
         setLastConnectedRelayUsername(relayUsername);
         setDismissedError(null);
         setState("connected");
@@ -266,8 +333,24 @@ export function RelayConnectionGate() {
       return;
     }
 
-    // If auto-resume is in progress, wait for it
-    if (isAutoResuming) {
+    // If auto-resume is in progress, wait for it — unless it is borrowing a
+    // different workspace host, which this route then supersedes rather than
+    // waiting on a slow peer.
+    const autoResumeBorrowsOtherHost =
+      !!workspace &&
+      !!currentHostId &&
+      workspace.servesHost(currentHostId) &&
+      !!currentRelayUsername &&
+      currentRelayUsername !== relayUsername;
+    // A resume of another saved host behind this relay username does not
+    // hold the host the route selected.
+    const autoResumeResumesOtherSavedHost =
+      !!routeHostId && !!currentHostId && currentHostId !== routeHostId;
+    if (
+      isAutoResuming &&
+      !autoResumeBorrowsOtherHost &&
+      !autoResumeResumesOtherSavedHost
+    ) {
       console.log(
         `[RelayConnectionGate] Auto-resume in progress, waiting... (relayUsername="${relayUsername}")`,
       );
@@ -278,7 +361,11 @@ export function RelayConnectionGate() {
     if (
       autoResumeError &&
       autoResumeError.mode === "relay" &&
-      autoResumeError.relayUsername === relayUsername
+      autoResumeError.relayUsername === relayUsername &&
+      // Another saved host's failure under the same relay username.
+      (!routeHostId ||
+        !autoResumeError.hostId ||
+        autoResumeError.hostId === routeHostId)
     ) {
       setError(autoResumeError);
       setState("error");
@@ -328,6 +415,8 @@ export function RelayConnectionGate() {
     startRelayConnection,
     setCurrentHostId,
     getRouteHost,
+    routeHostId,
+    workspace,
   ]);
 
   const retryConnection = () => {
@@ -369,7 +458,9 @@ export function RelayConnectionGate() {
     return (
       <>
         <ConnectedAppContent>
-          <Outlet />
+          <HostScopeReturnState hostId={currentHostId}>
+            <Outlet />
+          </HostScopeReturnState>
         </ConnectedAppContent>
         {visibleError && (
           <HostOfflineModal

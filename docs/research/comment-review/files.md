@@ -25,7 +25,6 @@ Check a file after reviewing all its comments in context. Append the review date
 - [ ] [.github/workflows/performance.yml](../../../.github/workflows/performance.yml)
 - [ ] [.github/workflows/publish.yml](../../../.github/workflows/publish.yml)
 - [ ] [.github/workflows/sqlite.yml](../../../.github/workflows/sqlite.yml)
-- [ ] [.github/workflows/triage-prs.yml](../../../.github/workflows/triage-prs.yml)
 
 ## Root
 
@@ -170,7 +169,8 @@ Check a file after reviewing all its comments in context. Append the review date
 - [ ] [packages/android/scripts/isolated-test-app.init.gradle](../../../packages/android/scripts/isolated-test-app.init.gradle)
 - [ ] [packages/android/scripts/live-transport.ts](../../../packages/android/scripts/live-transport.ts)
 - [ ] [packages/android/scripts/prepare-web-assets.mjs](../../../packages/android/scripts/prepare-web-assets.mjs)
-- [ ] [packages/android/scripts/publish-internal.mjs](../../../packages/android/scripts/publish-internal.mjs)
+- [ ] [packages/android/scripts/play-listing.mjs](../../../packages/android/scripts/play-listing.mjs)
+- [ ] [packages/android/scripts/publish-production.mjs](../../../packages/android/scripts/publish-production.mjs)
 
 ## packages/browser-extension
 
@@ -1067,7 +1067,6 @@ Check a file after reviewing all its comments in context. Append the review date
 - [ ] [packages/client/src/extension/sidepanel/useCurrentTab.ts](../../../packages/client/src/extension/sidepanel/useCurrentTab.ts)
 - [ ] [packages/client/src/hooks/__tests__/useActivityBusState.test.tsx](../../../packages/client/src/hooks/__tests__/useActivityBusState.test.tsx)
 - [ ] [packages/client/src/hooks/__tests__/useBackgroundRevalidation.test.ts](../../../packages/client/src/hooks/__tests__/useBackgroundRevalidation.test.ts)
-- [ ] [packages/client/src/hooks/__tests__/useBottomOverscrollReload.test.ts](../../../packages/client/src/hooks/__tests__/useBottomOverscrollReload.test.ts)
 - [ ] [packages/client/src/hooks/__tests__/useCodeFenceRenderers.test.tsx](../../../packages/client/src/hooks/__tests__/useCodeFenceRenderers.test.tsx)
 - [ ] [packages/client/src/hooks/__tests__/useCollectionUpdates.test.tsx](../../../packages/client/src/hooks/__tests__/useCollectionUpdates.test.tsx)
 - [ ] [packages/client/src/hooks/__tests__/useComposerDraftAttachments.test.tsx](../../../packages/client/src/hooks/__tests__/useComposerDraftAttachments.test.tsx)

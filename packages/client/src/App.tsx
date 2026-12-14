@@ -3,7 +3,6 @@ import { useVersion } from "./hooks/useVersion";
 import { useI18n } from "./i18n";
 import { lazy, type ReactNode, Suspense, useEffect } from "react";
 import { useLocation } from "react-router-dom";
-import { BottomOverscrollReload } from "./components/BottomOverscrollReload";
 import { CacheMissBillingToasts } from "./components/CacheMissBillingToasts";
 import { ClientLogRecordingBadge } from "./components/ClientLogRecordingBadge";
 import { ConnectionBar } from "./components/ConnectionBar";
@@ -164,10 +163,6 @@ function AppContent({ children, showCodexUpdatePrompt }: AppContentProps) {
           />
         )}
       </ReloadBannerStack>
-      <BottomOverscrollReload
-        disabled={isSessionDetailRoute}
-        onReload={reloadFrontend}
-      />
       {children}
       <Suspense fallback={null}>
         {showCodexUpdatePrompt && (
@@ -193,23 +188,24 @@ export function App({ children }: Props) {
   return (
     <ToastProvider>
       <AuthProvider>
-        <ClientSummarySourceBinding />
-        <CurrentSourceRuntimeProvider>
-          <HostIdentityProvider>
-            <InboxProvider>
-              <SchemaValidationProvider>
-                <AppContent showCodexUpdatePrompt={showCodexUpdatePrompt}>
-                  {children}
-                </AppContent>
-                <Suspense fallback={null}>
-                  {!disableOnboarding && !isLoading && showWizard && (
-                    <HostOnboardingWizard onComplete={completeOnboarding} />
-                  )}
-                </Suspense>
-              </SchemaValidationProvider>
-            </InboxProvider>
-          </HostIdentityProvider>
-        </CurrentSourceRuntimeProvider>
+        <ClientSummarySourceBinding>
+          <CurrentSourceRuntimeProvider>
+            <HostIdentityProvider>
+              <InboxProvider>
+                <SchemaValidationProvider>
+                  <AppContent showCodexUpdatePrompt={showCodexUpdatePrompt}>
+                    {children}
+                  </AppContent>
+                  <Suspense fallback={null}>
+                    {!disableOnboarding && !isLoading && showWizard && (
+                      <HostOnboardingWizard onComplete={completeOnboarding} />
+                    )}
+                  </Suspense>
+                </SchemaValidationProvider>
+              </InboxProvider>
+            </HostIdentityProvider>
+          </CurrentSourceRuntimeProvider>
+        </ClientSummarySourceBinding>
       </AuthProvider>
     </ToastProvider>
   );

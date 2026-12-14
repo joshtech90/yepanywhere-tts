@@ -18,9 +18,9 @@
 
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { Navigate, Outlet, useLocation } from "react-router-dom";
-import { BottomOverscrollReload } from "./components/BottomOverscrollReload";
 import { NativePullToRefresh } from "./components/NativePullToRefresh";
 import { ClientLogRecordingBadge } from "./components/ClientLogRecordingBadge";
+import { MultiHostWorkspaceUiHost } from "./components/ActiveHostsDialog";
 import { ConnectionBar } from "./components/ConnectionBar";
 import { HostOfflineModal } from "./components/HostOfflineModal";
 import { ReloadBanner, ReloadBannerStack } from "./components/ReloadBanner";
@@ -35,6 +35,10 @@ import {
 } from "./contexts/HostIdentityContext";
 import { InboxProvider } from "./contexts/InboxContext";
 import {
+  MultiHostWorkspaceProvider,
+  useMultiHostWorkspace,
+} from "./contexts/MultiHostWorkspaceContext";
+import {
   RemoteConnectionProvider,
   useRemoteConnection,
 } from "./contexts/RemoteConnectionContext";
@@ -43,6 +47,7 @@ import { CurrentSourceRuntimeProvider } from "./contexts/SourceRuntimeContext";
 import { ToastProvider } from "./contexts/ToastContext";
 import { useI18n } from "./i18n";
 import { useCanAdministerHost } from "./hooks/useActingPrincipal";
+import { useMultiHostWorkspaceEnabled } from "./hooks/useMultiHostWorkspacePreference";
 import { useNeedsAttentionBadge } from "./hooks/useNeedsAttentionBadge";
 import { signInRequiredState } from "./hooks/useSignInRequiredNotice";
 import { requiresResumeLogin } from "./lib/connection/remoteErrors";
@@ -147,10 +152,6 @@ function ConnectedAppContentInner({ children }: { children: ReactNode }) {
           />
         )}
       </ReloadBannerStack>
-      <BottomOverscrollReload
-        disabled={isSessionDetailRoute}
-        onReload={reloadFrontend}
-      />
       {nativeSource && <NativePullToRefresh onReload={reloadFrontend} />}
       {children}
     </>
@@ -174,17 +175,22 @@ export function UnauthenticatedGate() {
     connection,
     currentRelayUsername,
     currentRelayUrl,
+    activeAuthenticationScope,
     isIntentionalDisconnect,
     nativeSource,
   } = useRemoteConnection();
   const basePath = useRemoteBasePath();
   const location = useLocation();
+  const multiHostInbox = useMultiHostWorkspaceEnabled(
+    useMultiHostWorkspace().available,
+  );
 
   const loginParams = new URLSearchParams(location.search);
   const returnTo = loginParams.get("returnTo");
   const safeReturnTo = getSafeRemoteReturnTarget(
     returnTo,
     currentRelayUsername,
+    { multiHostInbox },
   );
 
   // If connected and user didn't intentionally disconnect, redirect to app
@@ -192,7 +198,14 @@ export function UnauthenticatedGate() {
     connection &&
     !isIntentionalDisconnect &&
     (nativeSource ||
-      matchesRelayLoginTarget(location, currentRelayUsername, currentRelayUrl))
+      matchesRelayLoginTarget(
+        location,
+        currentRelayUsername,
+        currentRelayUrl,
+        activeAuthenticationScope?.mode === "relay"
+          ? activeAuthenticationScope.identity
+          : null,
+      ))
   ) {
     return <Navigate to={safeReturnTo ?? `${basePath}/projects`} replace />;
   }
@@ -375,7 +388,13 @@ function ApplicationConnectionProvider({ children }: Props) {
       {children}
     </NativeConnectionProvider>
   ) : (
-    <RemoteConnectionProvider>{children}</RemoteConnectionProvider>
+    // Above every route so pooled host connections survive host switches.
+    <MultiHostWorkspaceProvider>
+      <RemoteConnectionProvider>
+        {children}
+        <MultiHostWorkspaceUiHost />
+      </RemoteConnectionProvider>
+    </MultiHostWorkspaceProvider>
   );
 }
 
@@ -387,14 +406,15 @@ export function RemoteApp({ children }: Props) {
   return (
     <ToastProvider>
       <ApplicationConnectionProvider>
-        <ClientSummarySourceBinding />
-        <CurrentSourceRuntimeProvider>
-          <InboxProvider>
-            <SchemaValidationProvider>
-              <RemoteAppInner>{children}</RemoteAppInner>
-            </SchemaValidationProvider>
-          </InboxProvider>
-        </CurrentSourceRuntimeProvider>
+        <ClientSummarySourceBinding>
+          <CurrentSourceRuntimeProvider>
+            <InboxProvider>
+              <SchemaValidationProvider>
+                <RemoteAppInner>{children}</RemoteAppInner>
+              </SchemaValidationProvider>
+            </InboxProvider>
+          </CurrentSourceRuntimeProvider>
+        </ClientSummarySourceBinding>
       </ApplicationConnectionProvider>
     </ToastProvider>
   );

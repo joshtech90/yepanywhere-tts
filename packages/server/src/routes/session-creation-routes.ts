@@ -20,6 +20,8 @@ import {
   hasSessionMessageContent,
   modelProviderError,
   permissionModeError,
+  routerCreditsError,
+  routerSessionSizeError,
 } from "./session-launch-request.js";
 import { parseSessionSandboxLevel } from "./session-sandbox-settings.js";
 import type { UserMessage } from "../sdk/types.js";
@@ -140,7 +142,10 @@ export function registerSessionCreationRoutes(
       return c.json({ error: RETIRED_COMPUTER_CONTROL_ERROR }, 400);
 
     const modeError =
-      permissionModeError(body.mode) ?? modelProviderError(body.modelProvider);
+      permissionModeError(body.mode) ??
+      modelProviderError(body.modelProvider) ??
+      routerCreditsError(body) ??
+      routerSessionSizeError(body);
     if (modeError) {
       return c.json({ error: modeError }, 400);
     }
@@ -230,6 +235,8 @@ export function registerSessionCreationRoutes(
         routerPoolId: body.routerPoolId,
         routerPolicy: body.routerPolicy,
         routerClaudeAiConnectors: body.routerClaudeAiConnectors,
+        routerAllowCredits: body.routerAllowCredits,
+        routerSessionSize: body.routerSessionSize,
         computerControl: body.computerControl,
         machineControl: body.machineControl,
         modelProvider: body.modelProvider,
@@ -299,7 +306,10 @@ export function registerSessionCreationRoutes(
       return c.json({ error: limitedLaunch.error }, 403);
 
     const modeError =
-      permissionModeError(body.mode) ?? modelProviderError(body.modelProvider);
+      permissionModeError(body.mode) ??
+      modelProviderError(body.modelProvider) ??
+      routerCreditsError(body) ??
+      routerSessionSizeError(body);
     if (modeError) {
       return c.json({ error: modeError }, 400);
     }
@@ -374,6 +384,8 @@ export function registerSessionCreationRoutes(
         routerPoolId: body.routerPoolId,
         routerPolicy: body.routerPolicy,
         routerClaudeAiConnectors: body.routerClaudeAiConnectors,
+        routerAllowCredits: body.routerAllowCredits,
+        routerSessionSize: body.routerSessionSize,
         computerControl: body.computerControl,
         machineControl: body.machineControl,
         modelProvider: body.modelProvider,

@@ -4,7 +4,6 @@ import { mkdtemp, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import {
-  fromUrlProjectId,
   parseNativeSessionId,
   type EffortLevel,
   type ModelInfo,
@@ -70,19 +69,31 @@ import {
   type AntigravityLiveProjection,
   EMPTY_ANTIGRAVITY_LOG,
 } from "./antigravity-live-projection.js";
-import { AntigravityTranscript } from "./antigravity-transcript.js";
+import {
+  AntigravityTranscript,
+  antigravityCommandsChanged,
+} from "./antigravity-transcript.js";
 import { AntigravityVersionError } from "./antigravity-version.js";
-import { resumeAntigravitySession } from "./antigravity-resume.js";
+import {
+  resumeAntigravitySession,
+  validateAntigravityResumeSource,
+} from "./antigravity-resume.js";
 import { AntigravityBackground } from "./antigravity-background.js";
 import {
   canProbeAntigravityUsage,
   normalizeAntigravityUsage,
   probeAntigravityUsage,
 } from "./antigravity-usage.js";
-import { compactAntigravity } from "./antigravity-compaction.js";
+import * as compaction from "./antigravity-compaction.js";
 import { AntigravityContextMeter } from "./antigravity-context-usage.js";
+import {
+  handleAntigravityElicitation,
+  handleAntigravityPermission,
+} from "./antigravity-elicitation.js";
 import { AntigravityModeControl } from "./antigravity-permission-mode.js";
 import { AntigravitySubagentTracker } from "./antigravity-subagent-tracker.js";
+import type { AntigravityAskQuestionOutcome } from "../../sessions/antigravity-ask-question.js";
+import { publishUnloggedAntigravityTurnErrors } from "../../sessions/antigravity-db-errors.js";
 import { readAntigravityMetadata } from "../../sessions/antigravity-metadata.js";
 import type {
   AntigravityTranscriptPosition,
@@ -120,6 +131,16 @@ const PASSIVE_STATE_UPDATES = new Set([
   "config_option_update",
   "session_info_update",
 ]);
+
+/**
+ * How long a reply may stay open while detached work runs before it is
+ * settled. From 1.5.15 `agy` holds the prompt open through its wakes and
+ * sends nothing between a reply and the next wake, which can be minutes
+ * away. Settling commits the row without closing it, so a slower model
+ * pausing mid-reply resumes and updates the same live row in place instead
+ * of splitting markdown across multiple rows.
+ */
+const HELD_REPLY_QUIET_MS = 2_000;
 
 export class AntigravityProvider implements AgentProvider {
   readonly name = "antigravity" as const;
@@ -330,36 +351,13 @@ export class AntigravityProvider implements AgentProvider {
     return this.startSessionInternal(options);
   }
 
-  private async validateResumeSource(
-    options: StartSessionOptions,
-    namespace: { family: "antigravity"; storageScope: string },
-  ): Promise<void> {
-    const source = options.nativeResumeSource;
-    if (!source) return;
-    if (
-      !options.resumeSessionId ||
-      source.native.family !== namespace.family ||
-      source.native.id !== parseNativeSessionId(options.resumeSessionId) ||
-      source.native.storageScope !== namespace.storageScope ||
-      !source.filePath ||
-      (await realpath(source.filePath)) !==
-        join(namespace.storageScope, `${source.native.id}.db`) ||
-      (await realpath(fromUrlProjectId(source.projectId))) !==
-        (await realpath(options.cwd))
-    ) {
-      throw new Error(
-        "Antigravity continuation requires its original native store and project",
-      );
-    }
-  }
-
   private async startSessionInternal(
     options: StartSessionOptions,
   ): Promise<AgentSession> {
     if (options.executor || options.sessionSandbox)
       throw new Error("Antigravity supports ordinary local sessions only");
     if (options.nativeResumeSource) {
-      await this.validateResumeSource(
+      await validateAntigravityResumeSource(
         options,
         await this.resolveLaunchNamespace(options),
       );
@@ -465,99 +463,8 @@ export class AntigravityProvider implements AgentProvider {
       get pid() {
         return runtime.pid;
       },
-      isProcessAlive: () => runtime.alive,
+      isProcessAlive: () => runtime.ownsProcessTree,
     };
-  }
-
-  /**
-   * Asks while both the session and the request are live. The listeners on
-   * the long-lived session signal are removed when the answer settles, so a
-   * completed approval is not retained for the session's lifetime (as an
-   * `AbortSignal.any` composite with a live source would be).
-   */
-  private async permissionUntil(
-    params: Record<string, unknown>,
-    options: StartSessionOptions,
-    session: AbortSignal,
-    request: AbortSignal,
-  ): Promise<unknown> {
-    const controller = new AbortController();
-    const abort = () => controller.abort();
-    if (session.aborted || request.aborted) abort();
-    session.addEventListener("abort", abort, { once: true });
-    request.addEventListener("abort", abort, { once: true });
-    try {
-      return await this.permission(params, options, controller.signal);
-    } finally {
-      session.removeEventListener("abort", abort);
-      request.removeEventListener("abort", abort);
-    }
-  }
-
-  private async permission(
-    params: Record<string, unknown>,
-    options: StartSessionOptions,
-    signal: AbortSignal,
-  ): Promise<unknown> {
-    const cancelled = { outcome: { outcome: "cancelled" } };
-    if (signal.aborted || !options.onToolApproval) return cancelled;
-    const tool = params.toolCall as {
-      toolCallId: string;
-      title?: string;
-      rawInput?: unknown;
-    };
-    const choices = params.options as Array<{
-      optionId: string;
-      name: string;
-      kind: string;
-    }>;
-    if (!tool || !Array.isArray(choices)) return cancelled;
-    const question = tool.toolCallId.startsWith("interaction_");
-    const prompt = tool.title || "Choose an option";
-    const result = await options.onToolApproval(
-      question ? "AskUserQuestion" : tool.title || "Antigravity tool",
-      question
-        ? {
-            questions: [
-              {
-                question: prompt,
-                header: "Question",
-                multiSelect: false,
-                allowCustomAnswer: false,
-                options: choices.map((choice) => ({
-                  label: choice.name,
-                  description: choice.name,
-                })),
-              },
-            ],
-          }
-        : { ...tool, input: tool.rawInput },
-      { signal },
-    );
-    if (signal.aborted) return cancelled;
-    let choice: (typeof choices)[number] | undefined;
-    if (question && result.behavior === "allow") {
-      const answers = (
-        result.updatedInput as
-          | { answers?: Record<string, string | string[]> }
-          | undefined
-      )?.answers;
-      const answer = answers?.[prompt];
-      const label = Array.isArray(answer) ? answer[0] : answer;
-      choice = choices.find(
-        (entry) => entry.name === label || entry.optionId === label,
-      );
-    } else if (!question) {
-      // Never invent option IDs or expand Allow once to Allow always.
-      choice = choices.find(
-        (entry) =>
-          entry.kind ===
-          (result.behavior === "allow" ? "allow_once" : "reject_once"),
-      );
-    }
-    return choice
-      ? { outcome: { outcome: "selected", optionId: choice.optionId } }
-      : cancelled;
   }
 
   private async *run(
@@ -632,7 +539,7 @@ export class AntigravityProvider implements AgentProvider {
             resolve(prepared.profileDir, "antigravity-cli", "conversations"),
           ),
         };
-        await this.validateResumeSource(options, namespace);
+        await validateAntigravityResumeSource(options, namespace);
         if (options.resumeSessionId)
           owner = ownAntigravitySession(
             namespace.storageScope,
@@ -663,7 +570,7 @@ export class AntigravityProvider implements AgentProvider {
             antigravityRuntimeStoreDir(command),
           ),
         };
-        await this.validateResumeSource(options, namespace);
+        await validateAntigravityResumeSource(options, namespace);
         // Held before `agy` starts, so every write it makes is YA's own.
         if (options.resumeSessionId)
           owner = ownAntigravitySession(
@@ -680,8 +587,27 @@ export class AntigravityProvider implements AgentProvider {
           launchEnvironment,
         );
       }
+      const askQuestionOutcomes = new Map<
+        string,
+        AntigravityAskQuestionOutcome
+      >();
       runtime.onPermission = (params, requestSignal) =>
-        this.permissionUntil(params, options, signal, requestSignal);
+        handleAntigravityPermission(params, options, signal, requestSignal);
+      runtime.onElicitation = (params, requestSignal) =>
+        handleAntigravityElicitation(
+          params,
+          options,
+          signal,
+          requestSignal,
+          (toolCallId, outcome) => {
+            askQuestionOutcomes.set(toolCallId, outcome);
+            while (askQuestionOutcomes.size > 64) {
+              askQuestionOutcomes.delete(
+                askQuestionOutcomes.keys().next().value!,
+              );
+            }
+          },
+        );
       // agy offers no bypass mode; that session's server skips permissions.
       const skipPermissions = options.permissionMode === "bypassPermissions";
       if (!pinned) {
@@ -1041,19 +967,25 @@ export class AntigravityProvider implements AgentProvider {
             handled: true,
             error: "This Antigravity session does not advertise compaction",
           };
+        // agy answers instructions after its checkpoint: run it as a turn.
+        if (argument) return { handled: false };
         compacting = true;
         sampler.unsettle();
+        // agy's reply after its checkpoint streams as passive output.
+        passiveTranscript = undefined;
         try {
-          const result = await compactAntigravity(
+          const result = await compaction.compactAntigravity(
             runtime,
             namespace.storageScope,
             id,
             argument,
           );
           if (result.completion === "completed") {
+            // Settled: the command itself completes, no turn result follows.
             publish({
               type: "system",
               subtype: "compact_boundary",
+              compact_settled: true,
               uuid: randomUUID(),
               session_id: id,
             });
@@ -1105,25 +1037,21 @@ export class AntigravityProvider implements AgentProvider {
           changed();
         }
         if (observeCommands(update))
-          publish({
-            type: "system",
-            subtype: "command_inventory",
-            uuid: randomUUID(),
-            session_id: id,
-            slash_command_inventory: controls.commands,
-          });
+          publish(antigravityCommandsChanged(id, controls.commands));
         background.observe(update, !!foregroundUpdate || compacting);
         if (foregroundUpdate) {
           foregroundUpdate(update);
-        } else if (!compacting) {
-          // A detached wake has no prompt result in ACP. Publish each received
-          // snapshot without inventing a foreground turn or completion.
+        } else {
+          // A detached wake, or agy's reply after a compaction checkpoint, has
+          // no prompt result in ACP. Publish each received snapshot without
+          // inventing a foreground turn or completion.
           // Detached work (a wake) writes the log: not another writer.
           if (!PASSIVE_STATE_UPDATES.has(update.sessionUpdate))
             sampler.unsettle();
           passiveTranscript ??= new AntigravityTranscript(
             id,
             `${id}:${randomUUID()}`,
+            askQuestionOutcomes,
           );
           const passiveOut = passiveTranscript.accept(update);
           for (const { _isStreaming: _partial, ...converted } of passiveOut)
@@ -1213,7 +1141,12 @@ export class AntigravityProvider implements AgentProvider {
           yield { type: "result", session_id: id };
           continue;
         }
-        const transcript = new AntigravityTranscript(id, `${id}:${uuid}`);
+        const transcript = new AntigravityTranscript(
+          id,
+          `${id}:${uuid}`,
+          askQuestionOutcomes,
+        );
+        const checkpoint = compaction.watchCheckpoint(text, namespace, id);
         let activePromptScope: AntigravityTurnScope | undefined;
         let activePromptCallIds = new Set<string>();
         const turnPromptScopes: AntigravityTurnScope[] = [];
@@ -1259,6 +1192,7 @@ export class AntigravityProvider implements AgentProvider {
           }
           const emitted = transcript.accept(update);
           for (const converted of emitted) publish(converted, activeTurnModel);
+          checkpoint?.observe(publish);
           if (
             update.toolCallId &&
             transcript.getSubagentCall(update.toolCallId) &&
@@ -1301,10 +1235,13 @@ export class AntigravityProvider implements AgentProvider {
             const previous = transcript.close();
             if (previous) publish(previous, activeTurnModel);
             activeTurnModel = resolvedModel;
+            transcript.resetTrailingAssistantText();
           }
+          const inputTimestamp = new Date().toISOString();
           activePromptScope = subagents?.beginPrompt(
             promptText,
             promptStartPosition,
+            { inputId, timestamp: inputTimestamp },
           );
           if (activePromptScope) turnPromptScopes.push(activePromptScope);
           activePromptCallIds = new Set<string>();
@@ -1313,7 +1250,7 @@ export class AntigravityProvider implements AgentProvider {
             type: "user",
             uuid: inputId,
             session_id: id,
-            timestamp: new Date().toISOString(),
+            timestamp: inputTimestamp,
             message: { role: "user", content: promptText },
           });
           // A turn's first prompt is sent only while idle: a split candidate.
@@ -1390,40 +1327,31 @@ export class AntigravityProvider implements AgentProvider {
             yield updates.shift()!;
             continue;
           }
+          let quiet = false;
+          const quietTimer =
+            transcript.streaming && background.working
+              ? setTimeout(() => {
+                  quiet = true;
+                  changed();
+                }, HELD_REPLY_QUIET_MS)
+              : undefined;
           await waitForChange();
+          clearTimeout(quietTimer);
+          if (quiet && !updates.length) {
+            const reply = transcript.settle();
+            if (reply) publish(reply, activeTurnModel);
+          }
         }
         foregroundUpdate = undefined;
-        await subagents.drainPending();
-        // Retry any completed (non-failed) invoke_subagent call whose
-        // transcript.jsonl entry had not flushed yet when tool_call_update arrived.
-        for (const call of transcript.listSubagentCalls()) {
-          if (
-            call.completed &&
-            !call.failed &&
-            !subagents.isCallResolved(call.toolUseId)
-          ) {
-            const binding = callScopes.get(call.toolUseId);
-            subagents.resolveCall(
-              transcript,
-              call.toolUseId,
-              activeTurnModel,
-              true,
-              [],
-              binding?.scope ?? activePromptScope,
-              binding?.callIds,
-            );
-          }
-        }
-        await subagents.drainPending();
-        // Verify and advance the anchor for every prompt submitted in this turn
-        // (including ordinary prompts with zero subagent calls) before cleanup.
-        for (const promptScope of turnPromptScopes) {
-          if (promptScope.verifiedUserStep === undefined) {
-            subagents.schedulePromptAnchorVerification(promptScope);
-          }
-        }
-        await subagents.drainPending();
-        subagents.releasePromptScopes(turnPromptScopes);
+        await subagents.settleTurn(
+          transcript,
+          activeTurnModel,
+          activePromptScope,
+          callScopes,
+          turnPromptScopes,
+        );
+        const endedWithAssistantText = transcript.endedWithAssistantText;
+        await checkpoint?.settle(publish);
         while (updates.length) yield updates.shift()!;
         background.foregroundSettled(failure ? undefined : promptStartedAt);
         subagents.reconcile({ inTurn: false });
@@ -1432,6 +1360,17 @@ export class AntigravityProvider implements AgentProvider {
         if (last) {
           publish(last, activeTurnModel);
           yield updates.shift()!;
+        }
+        if (!failure && !signal.aborted && controls.interrupts === interrupts) {
+          await publishUnloggedAntigravityTurnErrors(
+            namespace.storageScope,
+            id,
+            turnPromptScopes,
+            live,
+            publish,
+            { requireTerminalStep: endedWithAssistantText },
+          );
+          while (updates.length) yield updates.shift()!;
         }
         if (failure) throw failure;
         runtime.endingTurn();

@@ -44,8 +44,8 @@ contract are owned by that topic's
 The first-class Android application has two explicit asset channels. Local
 debug and ordinary production builds bundle the current checkout's client
 assets through Android's HTTPS app-assets origin; a separate hosted-`latest`
-release channel loads a fixed YA HTTPS origin for Play internal or closed
-testing. Neither channel accepts an arbitrary runtime UI URL. Its native host
+release channel loads a fixed YA HTTPS origin; it is built and verified but
+not published to Play. Neither channel accepts an arbitrary runtime UI URL. Its native host
 is exact-origin and main-frame bound and exposes only declared high-level
 methods. The small control-plane methods are `host.describe`,
 `notifications.status`, and the explicitly user-triggered
@@ -94,48 +94,72 @@ normal explicit SRP and its own browser-scoped resume session. The baseline
 does not mint or hand off a child credential. Native installation and
 push-management secrets remain app-private and are not web credentials.
 
-## Android Internal CI Delivery
+## Android Production Delivery
 
-Android CI builds a bundled Release AAB in its verification job. Publication
-requires an explicit manual dispatch on main with `publish_internal=true`,
-the repository publishing switch enabled, and both build and instrumentation
-gates passing. It signs that run's exact artifact with the existing upload key
-and publishes to the existing Play internal testing track. Pushes, nightly
-runs, tags, pull requests, forks and manual runs without the publish option
-cannot publish. The hosted-latest flavor is verified separately and is not
-the uploaded package.
+Google Play distribution is production-only. Internal and Open testing are
+not release channels: the internal track is paused, Open testing is paused
+once production is live, and CI never publishes to a testing track.
 
-CI codes are `10000 + run_number * 100 + run_attempt`; attempts must remain
-below 100. These monotonically advance for new workflow runs without a source
-version bump. The human version is `0.1.4-ci.<run>.<attempt>`. Local fixed-version
-builds retain their checked-in version. After CI delivery starts, local manual
-uploads must explicitly choose a code above the current Play release.
+An `android-vX.Y.Z` tag on a commit already on main releases version `X.Y.Z`.
+The tag run passes the same build, lint, package-inspection and WebView
+instrumentation gates as every Android run, builds the bundled Release AAB with
+version name `X.Y.Z`, signs that run's exact artifact with the existing upload
+key, and commits one Play edit to the `production` track: a `completed` release
+(a 100% rollout) sent for review with `changesNotSentForReview=false`. Managed
+publishing is off, so Google publishes it as soon as review approves it.
+Pushes, nightly runs, pull requests, forks, manual dispatches and a tag on a
+commit outside main or not of the form `X.Y.Z` cannot publish; the repository
+switch `ANDROID_PLAY_PUBLISH_ENABLED` must also be on. The hosted-latest flavor
+is verified separately and is not the uploaded package.
+
+Version codes are `10000 + run_number * 100 + run_attempt`, computed once by
+the verification job, so they advance for every run without a source bump
+(attempts must remain below 100). Rerunning only the publish job reuses that
+attempt's verified candidate and code. Non-release runs are named
+`0.0.0-ci.<run>.<attempt>` and are never uploaded. Local fixed-version builds
+retain their checked-in version; a local manual upload must choose a code above
+every Play release.
+
+The same edit carries the store presence from the repository:
+
+- `en-US` title, short description and full description from
+  `docs/distribution/mobile/listing.en-US.txt`, written only for fields that
+  differ from Play;
+- the icon (`packages/android/artwork/play-store-icon.png`), feature graphic
+  (`docs/distribution/mobile/feature-graphic.png`) and phone screenshots
+  (`docs/distribution/mobile/android-screenshots/*.png`, in file-name order).
+  Play reports the SHA-256 of the stored bytes; an image type is replaced only
+  when its ordered hashes differ, and each upload must come back with the local
+  hash. Files are checked as PNGs of Play's accepted size and count before the
+  edit is opened;
+- release notes from `packages/android/RELEASE_NOTES.txt` (at most 500
+  characters).
+
+Countries are not part of the edit. Production targets 177 countries and
+regions with France excluded, matching the former Open testing track, and is
+changed only in Play Console.
+
+Publication refuses rather than guesses: a newer version code on any track, a
+production release already named `X.Y.Z`, a bundle or image whose Play hash
+differs from the signed candidate, an invalid listing or graphic, or a rejected
+validation or commit abandons the edit with nothing committed. There is no
+fallback to a draft or another track. A retried publish job that finds its own
+code on production with identical bytes reports `already_committed` without a
+new edit. Google controls review and availability; the receipt confirms only
+that Play accepted the submission.
 
 Publishing uses short-lived GitHub OIDC credentials for a dedicated Play
 publisher; this is a deployment principal, separate from YA owner/user/device
-principals and application transport credentials. The Google grant is limited
-to this app's testing releases. Production and tester membership are not
-modified. The workflow retains a signed AAB and receipt with source SHA,
-version, bundle SHA-256, internal track and publication result.
-The internal track's tester notes come from `packages/android/RELEASE_NOTES.txt`;
-the release identity remains bound to the selected source commit.
-
-A requested release of the already published source is skipped. An older version
-cannot replace a newer internal release. A mismatching uploaded bundle, unknown
-track, failed test, rejected API validation or failed commit stops publication;
-there is no fallback to a different track or an uninstallable draft.
-Verification runs cancel superseded runs on the same ref. Explicit release
-runs use a separate concurrency group and finish without automatic cancellation;
-a new push cannot interrupt the selected release or its Play edit. Only the
-latest pending release is retained. Failed builds leave the preceding available
-internal release in place.
-
-Setup and activation state are in [mobile store preparation](../docs/distribution/mobile/README.md#android-ci-internal-delivery).
-The trusted delivery path is enabled and verified: its first successful hosted
-publication produced code 56401, with its signed bundle and receipt retained
-and Play availability confirmed. Both Android verification gates and the
-main browser CI suite passed for that source. The maintainer subsequently
-selected explicit release requests instead of publication after every CI run.
+principals and application transport credentials. Federation admits only
+`android-v*` tag refs of this workflow in the `android-internal` environment
+(a historical name kept to avoid credential churn), and the environment admits
+only those tags. The Google grant is limited to this app: view, release to
+production and testing tracks, and manage store presence. Tester lists,
+countries, financial data and account administration are not granted. The
+workflow retains the signed AAB and a receipt with source SHA, version name and
+code, bundle SHA-256, track, the listing and per-image-type sync result, and
+the submission status. Setup and current store state are in
+[mobile store preparation](../docs/distribution/mobile/README.md#android-production-release).
 
 ## Selected iOS Packaging Direction
 
@@ -172,6 +196,39 @@ and relaunch, and native Switch Host. The Apple device target links separately;
 physical-device, signing and notification delivery remain release acceptance.
 Reproducible commands and packaging limits live in
 [the iOS README](../packages/ios/README.md).
+
+## iOS App Store Delivery
+
+An `ios-vX.Y.Z` tag on a commit already on main releases version `X.Y.Z`.
+The tag run passes every iOS verification gate, archives that source with
+`X.Y.Z` as its marketing version, cloud-signs it and exports it without the
+TestFlight internal-only restriction, and waits for Apple's processing and the
+Internal group exactly as a TestFlight delivery does. It then moves the single
+editable App Store version to `X.Y.Z` (or creates it after a released version),
+attaches that exact build, applies the repository listing and screenshots, and
+submits it for review. An approved version releases automatically. A manual
+main dispatch with `app_store_version` performs the same preparation without
+submitting it, for maintainer review in App Store Connect. A tag on a commit
+outside main, a malformed version, an already submitted or released version, an
+unprocessed build or a failed gate stops the release before submission.
+There is no internal-only TestFlight delivery: every upload is an App Store
+candidate, and the Internal group check only confirms Apple finished
+processing it.
+
+The listing comes from `docs/distribution/mobile/`: the shared English listing,
+App Review notes and the screenshots committed under `ios-screenshots/`, one
+directory per App Store display class with exact pixel dimensions checked
+before upload. Re-syncing identical screenshots changes nothing. What's New
+comes from `packages/ios/RELEASE_NOTES.txt` and is omitted for the app's first
+version, which Apple does not accept it for. App Review contact and demo-login
+details are entered once in App Store Connect and carried to each new version;
+they never enter the repository or CI configuration.
+
+Store screenshots are captured on owned simulators from the actual app signed
+into the fictional marketing workspace, never real hosts. `run.mjs screenshots`
+captures each display class and refuses captures of the wrong size; the iOS
+App Store Listing workflow can capture them in CI as an artifact for review
+and upload committed listing changes between releases.
 
 ## Chrome Extension Client
 
@@ -238,7 +295,14 @@ cannot inject into or debug its pages, and its storage belongs to it alone.
   and the live state of an issue's sessions. The panel reloads when its
   inputs change, on Refresh, when it becomes visible, and every 30 seconds
   while visible; a new page clears only the page context, so the groups
-  stay on screen while they reload. Each group collapses
+  stay on screen while they reload. A "Look up a link" field takes a pasted
+  issue, PR, Jira or Slack link and looks it up at once (typed text on
+  Enter), in place of the tab until "Back to this tab"; that explicit lookup
+  ignores the allowlist. On a Slack web client page
+  (`app.slack.com/client/<team>/<channel>`), whose address never names the
+  open thread, the panel lists that channel's threads that sessions mention,
+  matched by channel ID, and a selected thread shows its sessions. Each
+  group collapses
   from its heading, and collapsed groups stay collapsed across panel opens
   (extension-origin `localStorage`). The top of the panel always has a
   "+ New session" button, which opens the default host's new-session page
@@ -253,9 +317,12 @@ cannot inject into or debug its pages, and its storage belongs to it alone.
   shows no sidebar, and Ctrl/⌘-click opens an ordinary app page instead.
   A session page is looked up whenever its address is readable, regardless
   of the issue allowlist. A toolbar click makes the clicked page readable
-  once (`activeTab`);
+  once (`activeTab`) and authorizes looking up that address only, ending
+  when the tab moves to another address even without a page load;
   automatic lookup and the per-tab badge count need granted site access and
-  respect the optional repository/project allowlist. Opening a session
+  respect the optional allowlist of repositories, Jira projects and Slack
+  channels (`slack:<channel>`, `slack:*`), and wait for the saved settings
+  before sending anything. Opening a session
   navigates the existing YA tab in place, or opens one.
 - **Opening the app.** The side panel header has an "Open Yep Anywhere"
   button, and the toolbar button's right-click menu has "Open Yep

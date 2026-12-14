@@ -1,6 +1,8 @@
 import { realpathSync } from "node:fs";
 import { createRequire } from "node:module";
 import { COCKPIT_VISUALIZATION_HINT } from "@yep-anywhere/shared/agent-context";
+import { homedir } from "node:os";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import {
   isLocalFilePath,
@@ -641,6 +643,75 @@ describe("renderSafeMarkdown — visualize artifacts", () => {
 });
 
 describe("renderSafeMarkdown — local file links", () => {
+  const sessionMarkdown = {
+    projectFileLinks: { projectId: "project", projectPath: "/workspace" },
+  };
+
+  it("opens hostless POSIX file URLs as local paths with one decode", () => {
+    const html = renderSafeMarkdown(
+      "**[Worldgen Gallery (`index.html`)](file:///tmp/blockfun-m08-gallery/index.html)**",
+      sessionMarkdown,
+    );
+    expect(html).toBe(
+      renderSafeMarkdown(
+        "**[Worldgen Gallery (`index.html`)](/tmp/blockfun-m08-gallery/index.html)**",
+        sessionMarkdown,
+      ),
+    );
+    expect(html).toContain(
+      'data-ya-path="/tmp/blockfun-m08-gallery/index.html"',
+    );
+    expect(
+      renderSafeMarkdown(
+        "[report](file:///tmp/80%25%20%2520.html)",
+        sessionMarkdown,
+      ),
+    ).toContain('data-ya-path="/tmp/80% %20.html"');
+  });
+
+  it("leaves file URLs with ambiguous or foreign paths as text", () => {
+    for (const destination of [
+      "file://other-host/tmp/report.html",
+      "file://localhost/tmp/report.html",
+      "file:////other-host/share/report.html",
+      "file:///C:/tmp/report.html",
+      "file:///%43%3A/tmp/report.html",
+      "file:///C|/tmp/report.html",
+      "file:///tmp%2Freport.html",
+      "file:///tmp/report.html%3Fother",
+      "file:///tmp/report.html%23other",
+      "file:///tmp/report.html%3A12",
+      "file:///tmp/report.html:12",
+      "file:///tmp/report.html%20",
+      "file:///tmp/%00report.html",
+      "file:///tmp/%5Creport.html",
+    ]) {
+      expect(
+        renderSafeMarkdown(`[report](${destination})`, sessionMarkdown).trim(),
+      ).toBe("<p>report</p>");
+    }
+  });
+
+  it("keeps file URLs inert in public shares", () => {
+    const markdown = "[report](file:///tmp/report.html)";
+    for (const options of [
+      undefined,
+      {
+        projectFileLinks: {
+          projectId: "project",
+          projectPath: "/tmp",
+          publicShare: true,
+          fileExists: () => true,
+        },
+      },
+      { ...sessionMarkdown, localFileBasePath: "/tmp" },
+    ]) {
+      expect(renderSafeMarkdown(markdown, options).trim()).toBe(
+        "<p>report</p>",
+      );
+    }
+  });
+
   it("routes local Quarto Markdown links through rendered file viewing", () => {
     const html = renderSafeMarkdown("[report](/tmp/report.qmd)");
 
@@ -761,6 +832,52 @@ describe("renderSafeMarkdown — local file links", () => {
     );
     expect(html).toContain('title="/workspace/project/docs/peer.md"');
     expect(html).toContain('data-ya-path="/workspace/project/docs/peer.md"');
+  });
+
+  it("uses the server home for explicit chat links and keeps share links inert", () => {
+    const markdown = "[Report][report]\n\n[report]: %7E/notes/my%20report.md:7";
+    const projectFileLinks = {
+      projectId: "fixture",
+      projectPath: join(homedir(), "unrelated-project"),
+      resolveAbsoluteFilePaths: async () => new Set<string>(),
+    };
+    const rendered = renderSafeMarkdown(markdown, { projectFileLinks });
+    const file = encodeURIComponent(join(homedir(), "notes", "my report.md"));
+    expect(rendered).toContain(
+      `href="/api/local-file?path=${file}&amp;render=1&amp;line=7"`,
+    );
+    expect(
+      renderSafeMarkdown(markdown, {
+        projectFileLinks: { ...projectFileLinks, publicShare: true },
+      }),
+    ).toBe("<p>Report</p>");
+  });
+
+  it("uses project viewer URLs for both spellings of a home-relative project file", () => {
+    const projectPath = join(homedir(), "example");
+    const absolute = join(projectPath, "report.md").replaceAll("\\", "/");
+    const html = renderSafeMarkdown(
+      `[Home](~/example/report.md:7)\n\n[Absolute](<${absolute}:7>)\n\n[Literal](./~/report.md)\n\n[Directory](~/docs.v1/)\n\n[Extensionless](~/notes)`,
+      {
+        localFileBasePath: projectPath,
+        projectFileLinks: {
+          projectId: "fixture",
+          projectPath,
+          fileExists: () => true,
+          resolveAbsoluteFilePaths: async () => new Set<string>(),
+        },
+      },
+    );
+    expect(
+      html.match(
+        /href="\/projects\/fixture\/file\?path=report\.md&amp;line=7"/g,
+      ),
+    ).toHaveLength(2);
+    expect(html).toContain(
+      'href="/projects/fixture/file?path=.%2F%7E%2Freport.md"',
+    );
+    expect(html).toContain("<p>Directory</p>");
+    expect(html).toContain("<p>Extensionless</p>");
   });
 
   it("preserves line hints on relative local file links", () => {

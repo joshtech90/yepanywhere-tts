@@ -11,8 +11,8 @@ history retains its original provider and identity.
 Evidence below is from YA `eb520d058`. The
 [scripted native test target](native-provider-testing.md) is `agy` 1.5.13.
 Live Gemini 3.8 Flash Low probes used `agy` 1.5.14 on macOS arm64. Linux has
-scripted native coverage. Windows execution remains unavailable pending native
-child-tree teardown qualification. YA runs `agy` 1.5.13 or later only; see
+scripted native coverage. Windows support was added separately on 2026-12-06.
+YA runs `agy` 1.5.13 or later only; see
 [supported runtime](#supported-runtime).
 
 | Surface | Current support and limits |
@@ -22,7 +22,7 @@ child-tree teardown qualification. YA runs `agy` 1.5.13 or later only; see
 | Detached work | Known shell tasks, schedules and native subagents appear in live work state. An unsettled root wake retains its owner across the last task ending and the root generating a reply. Metadata and the session stream report its activity. [Provider settlement evidence](provider-wait-and-background-work.md#recorded-work) |
 | Cold history and resume | Cold history comes from `agy`'s brain log a page at a time, starting no `agy` and writing nothing but [SQLite's sidecars for the summaries index](../gaps/antigravity-summaries-read-creates-sqlite-sidecars.md); see [cold history from the log](#cold-history-from-the-log). Resume uses ACP `session/resume`, which replays nothing: the resumed session's view is the log through its resume point plus the owner's own rows ([resume](#resume-and-the-live-view)). A live session keeps a bounded recent window in memory and the log serves the rest, so it runs however long it lasts ([live memory](#live-memory)). YA never replays history through ACP `session/load` (removed in plan 195 step 8): a missing or unreadable log is shown as one row saying the earlier history cannot be shown, and the conversation still resumes with `session/resume`, keeping the context `agy` holds in its database ([history YA cannot show](#history-ya-cannot-show)). |
 | Backend reload | Where the Provider Host is available, the owner runs in a Provider Host worker (plan 195 step 9), so a reload, scheduled or immediate, or a crashed backend leaves the session running: the replacement reattaches and rebuilds its view of the owner from the worker. A turn, a pending permission request, a patient message and a detached wake survive it, each shown and delivered once, and control after it is single-writer; idle reap leaves no `agy`. Real `agy` 1.5.13 and 1.5.14 on macOS arm64 ([app cases](../packages/server/test/native-app/app-antigravity-hosted-reload.test.ts)); Linux and hosted CI not run. Without the host the owner stays in the backend: a scheduled reload waits for its work and an immediate one interrupts it ([cases without the host](../packages/server/test/native-app/app-antigravity-gap-repros.test.ts)). [In the Provider Host](#in-the-provider-host) · [Reload contract](reload-safe-provider-runtimes.md#shared-worker-providers) |
-| Other controls | Model and effort changes and advertised `/compact` are implemented. A verified native checkpoint gates delivery of messages queued after compaction. Permission prompts reach the approval handler in default and accept-edits sessions. Real `agy` cases cover Allow, Deny and Stop for the tested `write_file` and `run_command` calls, and each offered mode. Inline images/documents, rewind and fork remain unavailable. |
+| Other controls | Model and effort changes and advertised `/compact` are implemented. A verified native checkpoint gates delivery of messages queued after compaction. Permission prompts reach the approval handler in default and accept-edits sessions, and `ask_question` tool calls arrive via ACP form elicitation (`elicitation/create`) and route through `AskUserQuestion` in every mode including bypass. Real `agy` cases cover Allow, Deny, Stop, and `ask_question` answer/decline/Stop. Inline images/documents, rewind and fork remain unavailable. |
 
 The [native lifecycle tests](../packages/server/test/native-app/app-antigravity-gap-repros.test.ts)
 use real `agy` with a scripted model. They cover idle reap during detached replies and patient delivery after
@@ -46,8 +46,7 @@ the floor and the update path. Auto marks the `agy` that a launch actually
 runs, the first runnable one on `PATH`, even when it is below the floor; select
 another installation explicitly to use it.
 Offline execution verification is currently unsupported and is reported as such,
-separately from authentication or an execution failure. No Windows support or new
-provider authentication/update mechanism is introduced by the selector.
+separately from authentication or an execution failure.
 
 ## Native installation and authentication
 
@@ -58,10 +57,18 @@ whatever it names as `agy acp`. An explicit path never falls back to another
 installation. YA launches the resolved target of an executable symlink. YA does
 not download, update or reconfigure the runtime.
 
+On Windows, discovery looks for the native `agy.exe` on `PATH`. Direct and
+routed launches use the same executable and process-tree teardown. When Stop
+or a hard abort ends a live ACP owner, YA forces its Windows process tree to
+exit and waits for the termination command and ACP stream closure. Windows
+tree termination requires a live root; recovery of descendants after an
+unexpected root or YA server exit is outside this guarantee.
+
 ### Supported runtime
 
-YA runs `agy` 1.5.13 or later, the [native test pin](native-provider-testing.md#checking-an-antigravity-upgrade-candidate)
-(`ANTIGRAVITY_MIN_VERSION`). The version comes from the `agentInfo.version`
+YA runs `agy` 1.5.13 or later (`ANTIGRAVITY_MIN_VERSION`), the previous
+[native test pin](native-provider-testing.md#checking-an-antigravity-upgrade-candidate).
+The version comes from the `agentInfo.version`
 that ACP `initialize` reports, so a runtime that answers costs no extra
 process. The whole value must be a valid Semantic Versioning 2.0.0 version:
 no leading zeros, and non-empty dot-separated prerelease and build
@@ -70,12 +77,30 @@ refused. A missing value, a null or absent `initialize` result, a malformed
 version, or one that merely contains a version, is refused rather than
 assumed current.
 
+From 1.5.15 (`ANTIGRAVITY_HELD_WAKE_TURN_MIN_VERSION`), `agy` answers a
+`session/prompt` only after the non-daemon shell tasks, schedules and
+subagents it started have finished, so their wakes arrive inside the
+prompt's turn (agy changelog, 1.5.15). YA follows that boundary: the
+session stays `in-turn`, not `background`, until the last wake ends.
+Ordinary queued messages wait for it, patient ones for verified idle after
+it, and a steer still reaches the running turn (maintainer direction,
+2026-12-02). `agy` sends nothing between a reply and the next wake, so YA
+commits an open reply after 2 seconds of quiet while detached work runs,
+rather than leaving it streaming until the wake. On 1.5.13 and 1.5.14 the
+prompt answers at the reply, and wakes arrive in `background` as described
+under [vanilla execution](#vanilla-execution).
+
+The native test pin is 1.5.30 as of 2026-12-13. The floor stays at
+1.5.13. The scripted macOS arm64 scenarios pass on 1.5.30, including
+comparison of the projected log with ACP replay.
+
 An `agy` before 1.5 has no `acp` subcommand. When no ACP peer answers
 `initialize` (the process exits, writes something other than the protocol, or
 reaches the 30-second initialize timeout), YA runs `agy --version` once. That
 probe gets YA's provider environment without YA's own credentials, has three
 seconds, and is killed with its process group on its deadline or when the
-owner stops the runtime; YA waits for it to exit either way. YA signals the
+owner stops the runtime (with its process tree on Windows); YA waits for it
+to exit either way. On POSIX, YA signals the
 group only while its id is anchored: on deadline or stop while the command is
 still running, and once as the command's exit is handled, so same-group
 helpers die whether or not they hold its output. After that YA sends no
@@ -211,10 +236,21 @@ so bypass-permissions launches that session's server with
 session launched that way cannot be tightened natively
 ([gap](../gaps/antigravity-bypass-launch-cannot-tighten.md)).
 Permission replies use the actual offered option IDs and never promote Allow
-once to Allow always. Native fixed-choice questions require an offered answer.
-Missing handlers and interrupted requests cancel.
+once to Allow always. Native fixed-choice questions (`session/request_permission`
+with `interaction_` IDs) require an offered answer. Interactive `ask_question`
+tool calls are negotiated via `clientCapabilities: { elicitation: { form: {} } }`
+on `initialize` and handled through inbound `elicitation/create` requests
+([handler](../packages/server/src/sdk/providers/antigravity-elicitation.ts)),
+which route to YA's `AskUserQuestion` panel in every permission mode (including
+bypass), reply with `{ action: "accept", content }` on submit, `{ action:
+"decline" }` when the user cancels, and `{ action: "cancel" }` when stopped,
+aborted, or withdrawn. Non-form or unsupported elicitation schemas are rejected
+with JSON-RPC `-32602` rather than mis-answered. Both live ACP transcripts and
+persisted brain-log projection normalize `ask_question` calls and `A1:` / `A2:`
+results into YA's canonical `AskUserQuestion` display shape. Missing handlers
+and interrupted requests cancel.
 
-Permission requests ([owner](../packages/server/src/sdk/providers/antigravity-permission-requests.ts)):
+Permission and elicitation requests ([owner](../packages/server/src/sdk/providers/antigravity-permission-requests.ts)):
 
 - **IDs and frames.** A request is recognized whatever its JSON-RPC ID
   type (`agy` 1.5.13 and 1.5.14 send strings), and its answer echoes that ID
@@ -225,8 +261,10 @@ Permission requests ([owner](../packages/server/src/sdk/providers/antigravity-pe
     refused for its missing version.
   - These get an error and open no prompt: a frame that is not JSON-RPC
     2.0, a non-string method, a request YA does not serve (including a
-    `session/update` that carries an ID), and a permission request without
-    a session, a tool call ID or options.
+    `session/update` that carries an ID), a permission request without
+    a session, a tool call ID or options, and an `elicitation/create`
+    request whose mode is not `"form"` or whose `requestedSchema` uses
+    unsupported field types.
 - **Ownership.** One `agy` connection is one YA session, and a request
   belongs to its tool call.
   - Terminal evidence for the call (a `tool_call` or `tool_call_update` that
@@ -271,7 +309,13 @@ Permission requests ([owner](../packages/server/src/sdk/providers/antigravity-pe
     started a new turn;
   - Stop while a `write_file` waited withdrew the prompt and wrote nothing.
     A message sent right after Stop was delivered once the cancelled prompt
-    returned.
+    returned;
+  - in bypass mode, a scripted `ask_question` with single-select and
+    multi-select questions arrived via `elicitation/create`, surfaced as
+    `AskUserQuestion`, delivered selected options plus custom write-in text
+    to the model, and rendered identically in live and persisted history;
+    declining delivered `User Skipped` and continued the turn, and Stop
+    withdrew the open question and allowed the next turn.
 
 Stop requests native `session/cancel`; hard abort closes the owned process
 group and waits for exit.
@@ -283,12 +327,24 @@ keeps the turn open until all submitted prompts settle. The composer
 lists native commands as the runtime advertises them, including `/plan`.
 
 When the current session advertises `/compact`, YA supports manual and queued
-compaction with optional focus instructions. The queue advances only after
-the native command returns and a new completed checkpoint appears in the
-native transcript. A missing checkpoint fails the command. An unreadable
-outcome stays unconfirmed. Both hold later input under the existing
+compaction with optional focus instructions. A bare `/compact` is a command:
+the queue advances only after the native command returns and a new completed
+checkpoint appears in the native transcript. A missing checkpoint fails the
+command. An unreadable outcome stays unconfirmed. Both hold later input under
+the existing
 [queued compaction rules](../docs/tactical/173-queued-compact-delivery.md).
-The live session shows a compaction boundary for a verified command, and
+
+`agy` answers instructions: after its checkpoint, in the same native prompt,
+the model receives only the new summary, which lists `/compact <instructions>`
+as the latest request, and works on it as a task (on 2026-12-04, 46 minutes of
+tool calls). YA therefore sends `/compact <instructions>` as an ordinary turn.
+The compaction completes, with its boundary, as soon as the new checkpoint is
+in the log; the rest is that turn, stoppable and steerable, and later input
+waits for its end. A turn that never checkpoints fails a queued compaction at
+its result. v0 reports this as `compaction.continuesWithInstructions` and
+requires `afterCompaction:"continue"` for instructions
+([HTTP API v0](http-api-v0.md#attributed-queued-input-and-consumption)).
+The live session shows a compaction boundary for a verified compaction, and
 cold history shows every checkpoint in the log.
 
 Known active root-session shell commands, schedules, and `invoke_subagent`
@@ -301,18 +357,20 @@ window while `agy` asynchronously flushes a freshly launched child row —
 checked at turn settlement, passive updates, and retention queries with no
 polling timer). Detached output appears
 in the same conversation, including replies to scheduled wakes and subagent
-completions. ACP does not guarantee a result notification for those replies. YA
-displays them as background output, with steering and verified turn completion
-available on submitted prompts.
+completions. Before 1.5.15, ACP does not guarantee a result notification for
+those replies, and YA displays them as background output, with steering and
+verified turn completion available on submitted prompts. From 1.5.15 they
+arrive inside the prompt's turn ([supported runtime](#supported-runtime)).
 
 The v0 API supports direct and AAR-routed model discovery (`selection?provider=antigravity&routing=aar|direct`), creation, conversation following,
 steering, background state, queued compaction and verified Stop using the
 existing authority and receipt contracts. Eligible bypass-permissions CLI
 launches receive their own private v0 connection when Agent API discovery is
 enabled. See [HTTP API v0](http-api-v0.md#local-agent-bootstrap).
-The shared subscription usage surface can show quota buckets from the CLI
-status line on supported hosts; a window with no usage yet shows no reset
-time (`agy` reports the Unix epoch for it). The context meter, which also
+The shared subscription usage surface reads direct Google-account quota with
+`agy usage --json` on macOS and Linux, available since `agy` 1.5.22. Older
+versions or unavailable readings yield no direct quota. A window with no use
+yet shows no reset time (`agy` reports the Unix epoch for it). The context meter, which also
 opens those quota windows, follows ACP `usage_update`: each changed `used`
 of `size` reaches clients as a `system`/`token_usage` frame, is retained on
 the live owner (and published across the Provider Host boundary) for session
@@ -341,7 +399,9 @@ effects. Rejected native resume never falls back to `session/new` or replays
 queued input into another conversation.
 
 History comes from native file facts and `agy`'s brain log, with no ACP
-replay, YA shadow transcript or protobuf decoder. Resume uses ACP
+replay or YA shadow transcript; only unlogged `ERROR_MESSAGE` database rows
+(`step_type = 17`, such as `QUOTA_EXHAUSTED`) are decoded from
+`conversations/<id>.db`. Resume uses ACP
 `session/resume`, so a resumed session's earlier history is read from the
 log as well. Session summaries take their title from the summaries index, or
 for an untitled row from the log's first prompt, and start no `agy` (before
@@ -360,8 +420,9 @@ inside `conversations/`. Durable child relationships flow through the shared
 `ProviderChildRelationshipService` via `AntigravitySessionReader.getProviderChildSource`
 using bounded read-only `conversation_summaries.db` snapshots; a missing
 summaries index stays unknown rather than publishing an authoritative empty set, and running subagents whose
-`last_modified_time` is the `0001-01-01` sentinel fall back to local `.db`/`.db-wal`
-file mtimes and in-memory activity overlays without churning durable SQL edges.
+`last_modified_time` is the `0001-01-01` sentinel fall back to local `.db`/non-empty `.db-wal`
+file mtimes and in-memory activity overlays without churning durable SQL edges
+(completed children keep `last_modified_time`, and 0-byte `.db-wal` sidecars and `.db` checkpoints are ignored).
 Authorized descendant transcript reads serve children from their own brain
 log's latest page ([children](#cold-history-from-the-log)); a running
 child's log lacks the step in progress, and its missing log is an empty
@@ -479,12 +540,19 @@ It never reads the shortened `transcript.jsonl`.
   `ERROR_MESSAGE` whose text contains it, as on a 1.5.14 cancel ("context
   canceled by user", then "API error (attempt 1): context canceled by
   user"), which shows one error. Any other pair shows both.
-- **What it no longer shows.** Steps that exist only in the conversation
-  database, which ACP replay showed: replies cut off when the owner was
-  stopped mid-response (1.5.14) and some quota errors. The step 3 census
-  found six such steps in five of twelve local conversations
-  ([census](antigravity-native-storage.md#comparison-with-acp-replay)). This
-  is the accepted cost of reading the log without decoding the database.
+- **What it no longer shows.** Database-only partial replies cut off when
+  the owner was stopped mid-response (1.5.14, `status` 6), which ACP replay
+  showed. Unlogged `ERROR_MESSAGE` (`step_type = 17`, e.g. HTTP 429
+  `QUOTA_EXHAUSTED`) steps are recovered read-only from `conversations/<id>.db`
+  (opened with `immutable=1` unless both `-wal` and `-shm` exist so cold reads
+  create no sidecars) across page step-index gaps (including behind a resumed
+  owner's boundary) and past the log's last step when `summary.stepCount`
+  indicates unlogged trailing steps, projected as `<id>:step-<n>` error rows
+  (deduplicated against logged rows and immediately preceding matching planner
+  errors), as well as at live turn settlement when `agy` ends a turn with no
+  trailing assistant text and no ACP error; missing, locked, or malformed
+  database payloads degrade to no recovered rows without failing the transcript
+  read.
 - **Children.** An `invoke_subagent` result is shown as the `spawn_agent`
   `{agent_id}` result that makes the row expandable with Open only when the
   child it names is a direct child of the conversation in the summaries
@@ -536,16 +604,31 @@ was added.
   Antigravity log does not hold it, and YA reads history only from that
   log." and the same second sentence.
 - **A stopped conversation.**
-  - An unknown log: each page is validated on its own, so pages that do
-    not read the bad record are served normally. The page that reads it
-    is the row alone, with no older-page cursor, so paging back stops
-    there; the readable records on that page, before and after the bad
-    one, are not shown (the window reader has no partial result). When
-    the bad record is inside the latest page, that is all the
-    conversation shows, including turns an owner resumed over it took
-    once that owner stops. The only real `agy` cause, a second `agy`
-    writing the same conversation, puts the bad records near the end
-    ([gap](../gaps/antigravity-unknown-log-hides-readable-prefix.md)).
+  - Adjacent byte-identical copies of a tool result within the record size
+    limit show as one result. Conflicting copies at the same step still
+    make the page unreadable.
+  - An unreadable record (a shape, field, status or wrapper YA does not
+    know, or invalid UTF-8) whose `step_index` still reads holds its
+    place, and the records around it are shown on every page:
+    [what it becomes](antigravity-native-storage.md#what-each-record-becomes).
+    A record in a tool result's position is that call's result, an error
+    saying it cannot be shown and why; any other is one informational row
+    at its step's ID, "This step cannot be shown: YA cannot read its
+    record in Antigravity's log.", with the reason in its details, which
+    also covers the results after it (it may have been a planner). Paging
+    continues past it. A reminder `SYSTEM_MESSAGE` whose head reads is
+    skipped without its body being read, so an unreadable one shows
+    nothing, as every reminder does.
+  - An unknown log (a line whose step cannot be read, a `step_index` that
+    does not increase, or a record where the tool-group rule allows none):
+    each page is validated on its own, so pages that do not read the bad
+    record are served normally. The page that reads it is the row alone,
+    with no older-page cursor, so paging back stops there; the readable
+    records on that page are not shown. When the bad record is inside the
+    latest page, that is all the conversation shows, including turns an
+    owner resumed over it took once that owner stops. A second `agy`
+    writing the same conversation can put conflicting records near the
+    end ([gap](../gaps/antigravity-unknown-log-hides-readable-prefix.md)).
   - No log, or no complete record: the row, unless the summaries index's
     `step_count` for the conversation is 0. `agy` 1.5.13 and 1.5.14 report
     0 for a conversation created and never prompted, and a positive count
@@ -554,9 +637,10 @@ was added.
     A never-prompted conversation shows an empty, complete transcript with
     no row. A missing count is taken as prompted. A count stale at 0 for a
     conversation that has steps would show no row.
-  - A log whose first record is after step 0 (what `agy` writes when it
-    resumes a conversation whose log was lost: it numbers steps from its
-    database) shows the row above its oldest page.
+  - A log whose first record is after step 0 shows the row above its
+    oldest page. Older releases could resume a lost log at the database's
+    next step. Version 1.5.27 can reconstruct it from step 0, including
+    the original exchange.
 - **A live owner.** One that resumed without a readable log shows the row
   above the oldest page it serves (see [resume](#resume-and-the-live-view)).
   One whose log goes missing, is replaced or becomes unreadable while it

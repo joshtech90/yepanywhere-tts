@@ -99,7 +99,8 @@ change the 100 ms responsiveness target or relax character-retention, focus
 or input-identity checks.
 
 The measured typing scenarios below use a 500 ms ceiling when `CI` is set
-and 100 ms locally. The observations come from changing revisions.
+unless the table specifies a different ceiling. Local runs use 100 ms.
+The observations come from changing revisions.
 
 | Scenario | CI executions | Observed maximum |
 | --- | --- | --- |
@@ -110,6 +111,10 @@ and 100 ms locally. The observations come from changing revisions.
 | Antigravity history append and live-to-log move | November 24 CI samples | 332.0 / 221.9 ms |
 | Native WebView bridge under 20 Hz, 1 MiB frames | November 24 CI sample | 229.9 ms (desktop) |
 | Goal editor during live transcript updates | Three November 25 CI misses | 132.3 ms |
+| Local Access hostname field during an independent settings save (phone) | Three December 1 CI executions | 236.5 ms |
+| Composer recall drawer with concurrent transcript updates (250 ms ceiling) | [December 3 CI run](https://github.com/kzahel/yepanywhere/actions/runs/47072113951/job/144133897607) | 108.2 ms |
+| Late relationship publication, desktop | [December 6 CI run](https://github.com/kzahel/yepanywhere/actions/runs/47710115628/job/146273593309) | 107.6 ms |
+| Session harness typing (`non-human-user-turn.spec.ts`, composer after history jump) | [December 10 CI run](https://github.com/kzahel/yepanywhere/actions/runs/48661124042/job/149562006691) | 100.9 ms |
 | iOS simulator composer under 20 Hz appends (250 ms ceiling, [README](../packages/ios/README.md)) | ~40 hosted arm64 runs, November 1–26 | 108 ms |
 
 The shared ceiling provides 1.5–3.8 times the observed maxima. The

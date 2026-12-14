@@ -22,11 +22,16 @@ export const UI_KEYS = {
   panelSlideAnimations: "yep-anywhere-panel-slide-animations",
   diffViewMode: "yep-anywhere-diff-view-mode",
   outputProseFont: "yep-anywhere-output-prose-font",
+  outputProseWebFont: "yep-anywhere-output-prose-webfont",
   outputUiFont: "yep-anywhere-output-ui-font",
+  outputUiWebFont: "yep-anywhere-output-ui-webfont",
+  titleFont: "yep-anywhere-title-font",
+  titleWebFont: "yep-anywhere-title-webfont",
   userTurnFontSizeOffset: "yep-anywhere-user-turn-font-size-offset",
   tooltipFontSizeOffset: "yep-anywhere-tooltip-font-size-offset",
   outputProseFontSize: "yep-anywhere-output-prose-font-size",
   outputFixedFont: "yep-anywhere-output-fixed-font",
+  outputFixedWebFont: "yep-anywhere-output-fixed-webfont",
   outputFixedFontSizeOffset: "yep-anywhere-output-fixed-font-size-offset",
   outputProseThinkingFontSizeOffset:
     "yep-anywhere-output-prose-thinking-font-size-offset",
@@ -47,6 +52,7 @@ export const UI_KEYS = {
   projectAppAutoReload: "yep-anywhere-project-app-auto-reload",
   searchConcurrency: "yep-anywhere-search-concurrency",
   pdfjsRenderer: "yep-anywhere-pdfjs-renderer-enabled",
+  duckDbPreview: "yep-anywhere-duckdb-preview",
   unicodeProseMath: "yep-anywhere-unicode-prose-math",
   transcriptMarginNavigation: "yep-anywhere-transcript-margin-navigation",
   escapeInterruptDisabled: "yep-anywhere-escape-interrupt-disabled",
@@ -77,6 +83,16 @@ export const UI_KEYS = {
   backgroundSessionCreation: "yep-anywhere-background-session-creation",
   questionReminderTurns: "yep-anywhere-question-reminder-turns",
   developerMode: "yep-anywhere-developer-mode",
+  /** Experimental remote-web multi-host workspace; default off. */
+  multiHostWorkspaceEnabled: "yep-anywhere-multi-host-workspace-enabled",
+  /** JSON array of checked saved-host ids; absent means the default set. */
+  multiHostWorkspaceHostIds: "yep-anywhere-multi-host-workspace-host-ids",
+  /** Saved-host id of the workspace host the user last worked on. */
+  multiHostWorkspaceLastActiveHostId:
+    "yep-anywhere-multi-host-workspace-last-active-host-id",
+  /** Sidebar Recent scope: "all" active hosts or the "current" host. */
+  multiHostWorkspaceRecentScope:
+    "yep-anywhere-multi-host-workspace-recent-scope",
   conversationView: "yep-anywhere-conversation-view-enabled",
   workflowTags: "yep-anywhere-workflow-tags-enabled",
   acliCommentary: "yep-anywhere-acli-commentary-enabled",

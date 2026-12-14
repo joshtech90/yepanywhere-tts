@@ -1,4 +1,5 @@
 import { extractCodexOssUserText } from "./codex-oss-user-text.js";
+import { codexExecPermissionArgs } from "./codex-thread-params.js";
 import { nativeStorageScope } from "./native-storage-scope.js";
 /**
  * CodexOSS Provider - Local models via Codex CLI with --oss flag.
@@ -13,7 +14,8 @@ import { nativeStorageScope } from "./native-storage-scope.js";
  * See docs/research/codex-local-models.md for background.
  */
 
-import { type ChildProcess, exec, spawn } from "node:child_process";
+import { type ChildProcess, exec } from "node:child_process";
+import { spawnCliProcess } from "../../utils/cliProcessLaunch.js";
 import { realpath } from "node:fs/promises";
 import { homedir, userInfo } from "node:os";
 import { join, resolve } from "node:path";
@@ -39,6 +41,7 @@ import {
   normalizeCodexCommandExecutionOutput,
   normalizeCodexToolInvocation,
 } from "../../codex/normalization.js";
+import { codexWebSearchBlock } from "../../codex/web-search.js";
 import { getLogger } from "../../logging/logger.js";
 import {
   CODEX_INSTALLATION_FAMILY,
@@ -240,6 +243,7 @@ interface CodexWebSearch {
   id: string;
   type: "web_search";
   query: string;
+  action?: unknown;
 }
 
 interface CodexTodoList {
@@ -743,12 +747,7 @@ export class CodexOSSProvider implements AgentProvider {
       }
       const args = isFirstTurn
         ? this.buildFirstTurnArgs(options, route)
-        : this.buildResumeTurnArgs(
-            options,
-            route,
-            currentSessionId,
-            userPrompt,
-          );
+        : this.buildResumeTurnArgs(options, route, currentSessionId);
 
       // Spawn codex process
       let codexProcess: ChildProcess;
@@ -773,7 +772,7 @@ export class CodexOSSProvider implements AgentProvider {
             ? "Spawning codex exec --oss"
             : "Spawning codex exec resume",
         );
-        codexProcess = spawn(codexPath, args, {
+        codexProcess = spawnCliProcess(codexPath, args, {
           cwd: options.cwd,
           stdio: ["pipe", "pipe", "pipe"],
           // A non-exec originator keeps these runs listed; plain `codex exec`
@@ -782,7 +781,6 @@ export class CodexOSSProvider implements AgentProvider {
             ...stripYaControlPlaneCredentials(process.env),
             CODEX_INTERNAL_ORIGINATOR_OVERRIDE: "yep-anywhere",
           },
-          shell: process.platform === "win32",
           ...processTreeSpawnOptions,
         });
         lifecycle = watchTurn(codexProcess, timeoutMs, () => {
@@ -799,14 +797,7 @@ export class CodexOSSProvider implements AgentProvider {
           lifecycle.stop();
         });
 
-        // For first turn, send prompt via stdin
-        // For resume, prompt is passed as argument
-        if (isFirstTurn && codexProcess.stdin) {
-          codexProcess.stdin.write(userPrompt);
-          codexProcess.stdin.end();
-        } else if (codexProcess.stdin) {
-          codexProcess.stdin.end();
-        }
+        codexProcess.stdin?.end(userPrompt);
       } catch (error) {
         yield {
           type: "error",
@@ -1017,22 +1008,13 @@ export class CodexOSSProvider implements AgentProvider {
     }
     args.push(...buildCodexOssModelArgs(options, service, route));
 
-    args.push(...this.sandboxArgs(options));
+    args.push(...codexExecPermissionArgs(options.permissionMode));
 
     return args;
   }
 
-  private sandboxArgs(options: StartSessionOptions): string[] {
-    return [
-      "-s",
-      options.permissionMode === "bypassPermissions"
-        ? "danger-full-access"
-        : "workspace-write",
-    ];
-  }
-
   /**
-   * Build CLI arguments for subsequent turns: `codex exec resume <session_id> <prompt> -c ...`
+   * Resume reads the prompt from stdin so batch launchers never parse it.
    *
    * The audited CLI accepts global --json on resume. Keep every turn on the
    * same event protocol; human-readable headings are not a response boundary.
@@ -1042,17 +1024,16 @@ export class CodexOSSProvider implements AgentProvider {
     options: StartSessionOptions,
     route: CodexModelRoute,
     sessionId: string,
-    prompt: string,
   ): string[] {
     const service = this.serviceById(route.serviceId);
     const args: string[] = [
       "exec",
       // Resume reloads configuration rather than inheriting the previous
       // turn's sandbox. Keep the launch policy explicit before the subcommand.
-      ...this.sandboxArgs(options),
+      ...codexExecPermissionArgs(options.permissionMode),
       "resume",
       sessionId,
-      prompt,
+      "-",
       "--json",
       "--skip-git-repo-check",
       ...(service
@@ -1349,14 +1330,7 @@ export class CodexOSSProvider implements AgentProvider {
             uuid,
             message: {
               role: "assistant",
-              content: [
-                {
-                  type: "tool_use",
-                  id: item.id,
-                  name: "WebSearch",
-                  input: { query: item.query },
-                },
-              ],
+              content: [codexWebSearchBlock(item, isComplete)],
             },
           } as SDKMessage,
         ];

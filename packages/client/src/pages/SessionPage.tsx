@@ -127,7 +127,7 @@ import type { DraftControls } from "../hooks/useDraftPersistence";
 import { applyEarlyComposerTyping } from "../lib/earlyComposerTyping";
 import type { EarlyTypingHandoff } from "../lib/earlyTypingHandoff";
 import { AsyncQuestionsProvider } from "../contexts/AsyncQuestionsContext";
-import { ComposerInsertContext } from "../contexts/ComposerInsertContext";
+import { SessionComposerProvider } from "../contexts/MobileSelectionReplyContext";
 import { useEngagementTracking } from "../hooks/useEngagementTracking";
 import { useBtwAsides } from "../hooks/useBtwAsides";
 import { useGeneratedTitleEnabled } from "../hooks/useGeneratedTitleEnabled";
@@ -237,7 +237,6 @@ import { createSessionDraftStorageKey } from "../lib/sessionDraftStorage";
 import { getSessionActivityUiState } from "../lib/sessionActivityUi";
 import { parseSessionNavigationState } from "../lib/sessionNavigationState";
 import { getPublicShareInitialPrompt } from "../lib/sessionPublicSharePrompt";
-import { getUnifiedSessionForkAvailability } from "../lib/sessionForkAvailability";
 import { SessionRewindProvider } from "../contexts/SessionRewindContext";
 import { supportsSessionRewind } from "../lib/sessionRewind";
 import { useSessionRewindControls } from "../hooks/useSessionRewindControls";
@@ -1302,19 +1301,8 @@ function SessionPageContent({
     ],
   );
 
-  // Unified Clone/Fork requires both the provider primitive and the server's
-  // real-user-turn intent resolver. Older servers get no unsupported request.
-  const forkAvailability = getUnifiedSessionForkAvailability(
-    versionInfo,
-    currentProviderInfo?.supportsForkSession,
-    effectiveProvider,
-  );
-  const supportsForkFromTurn = forkAvailability.available;
-  const forkUnavailableMessage =
-    !forkAvailability.available &&
-    forkAvailability.reason === "server-missing-codex-lineage"
-      ? t("codexForkServerUpdateRequired")
-      : undefined;
+  const supportsForkFromTurn =
+    currentProviderInfo?.supportsForkSession === true;
   // Title generation runs a helper session, which cannot keep a router pin.
   const supportsTitleGeneration = supportsForkFromTurn && !routedSession;
   const forkAfterDisabled =
@@ -2954,7 +2942,6 @@ function SessionPageContent({
           effectiveModelConfig={effectiveModelConfig}
           effectiveProvider={effectiveProvider}
           forkAfterDisabled={forkAfterDisabled}
-          forkUnavailableMessage={forkUnavailableMessage}
           generatedRetitle={generatedRetitle}
           generatedTitleEnabled={generatedTitleEnabled}
           goalDetails={goalDetails}
@@ -3289,7 +3276,6 @@ function SessionPageContent({
                               : undefined
                           }
                           forkAfterUserMessageDisabled={forkAfterDisabled}
-                          forkUnavailableMessage={forkUnavailableMessage}
                           onCopyUserMessage={copyUserMessage}
                           onHandoffFromUserMessage={
                             routedSession ? undefined : handoffFromUserMessage
@@ -3559,7 +3545,7 @@ function SessionPageContent({
       }}
     >
       <RoutedSessionContext value={session?.routerBinding ?? null}>
-        <ComposerInsertContext value={insertQuotedSelection}>
+        <SessionComposerProvider insert={insertQuotedSelection}>
           <SessionIssuesProvider
             key={`${clientSummarySourceKey}:${projectId}:${sessionId}`}
             projectId={projectId}
@@ -3568,7 +3554,7 @@ function SessionPageContent({
           >
             {content}
           </SessionIssuesProvider>
-        </ComposerInsertContext>
+        </SessionComposerProvider>
       </RoutedSessionContext>
     </AsyncQuestionsProvider>
   );

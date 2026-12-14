@@ -2,6 +2,7 @@ import {
   DEFAULT_RECAP_AFTER_SECONDS,
   HELPER_SIDE_MODEL_CHEAPEST,
   isYaSessionId,
+  type AgentAuthRouterSessionSize,
   type EffortLevel,
   type PermissionRules,
   type PromptSuggestionMode,
@@ -42,6 +43,16 @@ export interface ModelSettings {
   routerPolicy?: string;
   /** Keep claude.ai connectors in a routed Claude session. */
   routerClaudeAiConnectors?: boolean;
+  /**
+   * Let pool admission choose a Codex account whose included usage is used up
+   * by spending its paid credits. Explicit per creation, never inherited.
+   */
+  routerAllowCredits?: boolean;
+  /**
+   * Capacity hint for a fresh pool admission. Explicit per creation, never
+   * inherited.
+   */
+  routerSessionSize?: AgentAuthRouterSessionSize;
   /** Explicit installed CLI advertisement for this provider launch. */
   machineControl?: boolean;
   /** Codex account route for a new thread; Codex keeps it on resume. */
@@ -120,6 +131,8 @@ export interface SessionReactivationOverrides {
 export interface SessionReactivationOptions {
   preempt?: boolean;
   requestedOverrides?: SessionReactivationOverrides;
+  /** Reattach only to an already-live hosted runtime; never cold-launch. */
+  retainedRuntimeOnly?: boolean;
 }
 
 export class SessionConfigurationConflictError extends Error {
@@ -611,6 +624,31 @@ export class SessionActivationCoordinator {
       await this.persistProcessLaunchSettings(process);
       await this.options.sessionMetadataService?.flushPendingWrites();
     });
+  }
+
+  /**
+   * Whether durably committed launch settings already match the live process.
+   * Used when `prepareForServerReload` times out or fails so reload never
+   * detaches a worker under stale permission policy.
+   */
+  hasMatchingPersistedLaunchSettings(process: Process): boolean {
+    const service = this.options.sessionMetadataService;
+    if (!service || service.hasPendingMetadataWrite?.(process.sessionId)) {
+      return false;
+    }
+    const persisted = service.getEffectiveLaunchSettings(process.sessionId);
+    if (!persisted) return false;
+    const live = this.processLaunchSettings(process);
+    return (
+      persisted.permissionMode === live.permissionMode &&
+      persisted.requestedModel === live.requestedModel &&
+      persisted.serviceTier === live.serviceTier &&
+      thinkingConfigsEqual(
+        persisted.thinking ?? undefined,
+        live.thinking ?? undefined,
+      ) &&
+      persisted.effort === live.effort
+    );
   }
 
   private async flushPendingProcessLaunchSettings(

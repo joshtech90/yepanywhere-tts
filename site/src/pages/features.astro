@@ -92,9 +92,9 @@ const providerNames = new Map(
         <header class="section-heading">
           <div>
             <p class="eyebrow">Provider support</p>
-            <h2>Parity where it matters. Honesty where it varies.</h2>
+            <h2>Built for Claude Code, Codex, Antigravity, and more.</h2>
           </div>
-          <p>Claude Code and Codex are first-class. Experimental integrations show their narrower edges instead of borrowing a blanket support claim.</p>
+          <p>Claude Code, Codex, and Antigravity are first-class providers, alongside experimental integrations for Grok Build, pi, and OpenCode. Each card notes what that agent supports.</p>
         </header>
         <div class="provider-grid">
           {providers.map((provider) => (
@@ -119,7 +119,7 @@ const providerNames = new Map(
             <p class="eyebrow">Install and access</p>
             <h2>Choose the surface that fits your host.</h2>
           </div>
-          <p>Desktop installers are available in beta. The full client works in a mobile browser today; Android is in development and iOS is planned afterward, with neither native app published.</p>
+          <p>Desktop installers are available in beta. The full client works in a mobile browser. Android is publicly available through Google Play Open testing and iOS is in internal TestFlight.</p>
         </header>
         <div class="distribution-grid">
           {publicDistributions.map((distribution) => (
@@ -386,7 +386,7 @@ const providerNames = new Map(
   }
 
   .distribution-grid {
-    grid-template-columns: repeat(5, minmax(0, 1fr));
+    grid-template-columns: repeat(3, minmax(0, 1fr));
   }
 
   .distribution-grid article {
@@ -448,7 +448,7 @@ const providerNames = new Map(
     }
 
     .distribution-grid {
-      grid-template-columns: repeat(3, minmax(0, 1fr));
+      grid-template-columns: repeat(2, minmax(0, 1fr));
     }
   }
 

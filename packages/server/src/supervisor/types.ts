@@ -45,6 +45,10 @@ export type {
 export interface Project {
   id: UrlProjectId; // base64url encoded path
   path: string; // absolute path
+  /** Resolved physical path (realpath) when `path` is a symlink. */
+  resolvedPath?: string;
+  /** Originally entered path when the project was added through a symlink. */
+  displayPath?: string;
   name: string; // directory name
   sessionCount: number;
   sessionCountsByProvider?: Partial<Record<ProviderName, number>>;
@@ -322,6 +326,11 @@ export interface ProcessAbortResult {
 // Process events for subscribers
 export type ProcessEvent =
   | { type: "non-human-user-turn"; turn: NonHumanUserTurn }
+  | {
+      type: "non-human-user-turn-id-resolved";
+      inputMessageId: string;
+      durableMessageId: string;
+    }
   | { type: "message"; message: SDKMessage }
   | { type: "user-turn-accepted"; startedAtMs: number }
   | {

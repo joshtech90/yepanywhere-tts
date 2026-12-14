@@ -3,11 +3,18 @@ import { stripYaControlPlaneCredentials } from "./env-filter.js";
 import {
   processTreeSpawnOptions,
   signalProcessTree,
+  terminateWindowsProcessTree,
 } from "../../utils/processTree.js";
 
-/** The oldest `agy` YA runs: the native test pin. Older runtimes are refused. */
+/** The oldest `agy` YA runs; older runtimes are refused. */
 export const ANTIGRAVITY_MIN_VERSION = "1.5.13";
-const MINIMUM = [1, 5, 13] as const;
+/**
+ * From this release a `session/prompt` answers only after the non-daemon
+ * background work it started (shell tasks, schedules, subagents) has
+ * finished, so its wakes run inside YA's turn rather than after it. The
+ * adapter needs no branch: its turn ends when the prompt answers.
+ */
+export const ANTIGRAVITY_HELD_WAKE_TURN_MIN_VERSION = "1.5.15";
 // `agy` reports a bare semantic version, from ACP `initialize` and
 // `--version`. The pattern is the Semantic Versioning 2.0.0 grammar.
 const NUMBER = "0|[1-9]\\d*";
@@ -23,16 +30,29 @@ export class AntigravityVersionError extends Error {
   override name = "AntigravityVersionError";
 }
 
-/** Undefined when `raw` is not a whole semantic version. */
-function belowFloor(raw: string): boolean | undefined {
+/**
+ * Whether `raw` precedes the release `minimum` names; undefined when `raw`
+ * is not a whole semantic version.
+ */
+function below(raw: string, minimum: string): boolean | undefined {
   const match = VERSION.exec(raw);
   if (!match) return undefined;
-  for (let i = 0; i < MINIMUM.length; i++) {
+  const floor = minimum.split(".").map(Number);
+  for (let i = 0; i < 3; i++) {
     const actual = Number(match[i + 1]);
-    if (actual !== MINIMUM[i]) return actual < MINIMUM[i]!;
+    if (actual !== floor[i]) return actual < floor[i]!;
   }
   // A prerelease precedes the release it names.
   return match[4] !== undefined;
+}
+
+const belowFloor = (raw: string) => below(raw, ANTIGRAVITY_MIN_VERSION);
+
+/** Whether `agy` at `version` holds a prompt turn open across its wakes. */
+export function antigravityHoldsWakeTurn(version: string): boolean {
+  return (
+    below(version.trim(), ANTIGRAVITY_HELD_WAKE_TURN_MIN_VERSION) === false
+  );
 }
 
 function quoted(raw: string): string {
@@ -74,7 +94,7 @@ export function antigravityCliVersionRefusal(
 
 /**
  * Run `<command> --version` as an owned child: YA credentials are filtered
- * from its environment, and the deadline or `signal` kills its process group
+ * from its environment, and the deadline or `signal` kills its process tree
  * and waits for the leader to exit. The group is killed once more as the
  * leader's exit is handled, so a same-group helper does not outlive it; the
  * group is never signalled after that.
@@ -92,6 +112,7 @@ export function readAgyVersion(
     try {
       child = spawn(command, ["--version"], {
         ...processTreeSpawnOptions,
+        windowsHide: true,
         stdio: ["ignore", "pipe", "ignore"],
         env: stripYaControlPlaneCredentials(process.env),
       });
@@ -102,6 +123,7 @@ export function readAgyVersion(
     let killed = false;
     let exited = false;
     let settled = false;
+    let windowsTermination: Promise<void> | undefined;
     const finish = (value: string | undefined) => {
       if (settled) return;
       settled = true;
@@ -115,8 +137,17 @@ export function readAgyVersion(
     // unrelated group, so only the pipe is released.
     function kill() {
       killed = true;
-      if (exited) return finish(undefined);
-      signalProcessTree(child, "SIGKILL");
+      if (exited) {
+        if (!windowsTermination) finish(undefined);
+        return;
+      }
+      if (process.platform === "win32") {
+        windowsTermination ??= terminateWindowsProcessTree(child).catch(() => {
+          child.kill("SIGKILL");
+        });
+      } else {
+        signalProcessTree(child, "SIGKILL");
+      }
     }
     const deadline = setTimeout(kill, deadlineMs);
     signal?.addEventListener("abort", kill, { once: true });
@@ -130,11 +161,14 @@ export function readAgyVersion(
       exited = true;
       // Once, at once: same-group helpers die whether or not they hold the
       // pipe. A helper in its own session has left the group and is not YA's.
-      signalProcessTree(child, "SIGKILL");
-      if (killed) finish(undefined);
+      if (process.platform !== "win32") signalProcessTree(child, "SIGKILL");
+      if (killed && !windowsTermination) finish(undefined);
     });
-    child.once("close", (code) =>
-      finish(!killed && code === 0 ? output.trim() : undefined),
-    );
+    child.once("close", (code) => {
+      const result = !killed && code === 0 ? output.trim() : undefined;
+      if (windowsTermination)
+        void windowsTermination.then(() => finish(result));
+      else finish(result);
+    });
   });
 }

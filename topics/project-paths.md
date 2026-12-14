@@ -26,8 +26,18 @@ afterward.
 
 - **Adding a project** registers the folder the given path names. Adding
   `~/work` when it is a link to `/Volumes/ext/work` adds the project
-  `/Volumes/ext/work`; the link is not listed as a project. The response
-  carries that project, and the client continues with its id.
+  `/Volumes/ext/work`; the link is not listed as a second project. The response
+  carries that project, and the client continues with its id. The originally
+  entered path (with `~` expanded to the home directory) is preserved as
+  `displayPath` in project metadata so UI labels and copyable paths show the
+  path the user recognizes, while harness launches continue to use the resolved
+  physical folder as `cwd`.
+- **Resolved path as a secondary lookup key.** When a stored project's `path`
+  is itself a symlink (such as a pre-2026-11-14, provider-discovered, or
+  limited-user project), discovery records its `realpath` as `resolvedPath`
+  and indexes `resolved_identity_key` in `project_discovery_facts`. Project
+  lookups and New Session path search check `path`, `displayPath`, and
+  `resolvedPath` (as well as `~/`-shortened forms).
 - **Starting a session from the UI** in any project starts it in the folder
   that project's path names now, and saves it under that folder's project.
   The creation receipt names that project. For a project that is a folder
@@ -50,8 +60,11 @@ afterward.
   folder is gone is refused with HTTP 409 and
   `reason: "project-folder-missing"`. The message names the folder, says the
   history is still available and that restoring the folder allows continuing.
-  Nothing is started somewhere else. A session whose process is still running
-  keeps accepting input.
+  Nothing is started somewhere else, with one exception: a Claude session
+  whose working folder was a worktree its transcript records for the saved
+  project continues in the saved project, as Claude itself does
+  ([Claude transcript relocation](session-identity.md#claude-transcript-relocation)).
+  A session whose process is still running keeps accepting input.
 - **A Claude session keeps its saved project when its link changes.** A
   session saved under a link is listed under that saved project even after
   the link is retargeted or removed, and no "could not be matched" warning is

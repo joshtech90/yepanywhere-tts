@@ -71,7 +71,7 @@ export const createSessionRequest = z
       .literal("direct")
       .optional()
       .describe(
-        "Use the requested provider's direct login on the target server and skip caller routing inheritance. Cannot be combined with routerPoolId, routerAccountId, routerPolicy or routerClaudeAiConnectors.",
+        "Use the requested provider's direct login on the target server and skip caller routing inheritance. Cannot be combined with routerPoolId, routerAccountId, routerPolicy, routerClaudeAiConnectors, routerAllowCredits or routerSessionSize.",
       ),
     routerPoolId: z
       .string()
@@ -96,6 +96,18 @@ export const createSessionRequest = z
         "Router policy id from selection. Requires routerPoolId; manual requires routerAccountId.",
       ),
     routerClaudeAiConnectors: z.boolean().optional(),
+    routerAllowCredits: z
+      .boolean()
+      .optional()
+      .describe(
+        "Codex with routerPoolId only: let pool admission pick an account whose included usage is used up by spending its paid Codex credits (real money; selection reports accounts[].credits and creditsSelection). Accounts with included usage left are still preferred. Omitted or false refuses such accounts; when credits could continue, the receipt fails with failure.code credits_required. Applies to this creation only; never inherited.",
+      ),
+    routerSessionSize: z
+      .enum(["small", "standard", "large"])
+      .optional()
+      .describe(
+        "routerPoolId only: capacity hint for pool admission (small, standard or large expected work in the short usage window). The router prefers accounts whose remaining capacity fits the size; it never refuses an otherwise eligible account. Omitted keeps the pool policy's default ordering. Requires selection's sessionSizeSelection. Applies to this creation only; never inherited.",
+      ),
     apiClient: z
       .string()
       .regex(API_CLIENT_PATTERN)
@@ -134,12 +146,18 @@ export const createSessionRequest = z
       (body.routerPoolId === undefined &&
         body.routerAccountId === undefined &&
         body.routerPolicy === undefined &&
-        body.routerClaudeAiConnectors === undefined),
+        body.routerClaudeAiConnectors === undefined &&
+        body.routerAllowCredits === undefined &&
+        body.routerSessionSize === undefined),
     "Direct routing cannot be combined with router fields",
   )
   .refine(
     (body) => !body.routerPolicy || !!body.routerPoolId,
     "routerPolicy requires routerPoolId",
+  )
+  .refine(
+    (body) => body.routerSessionSize === undefined || !!body.routerPoolId,
+    "routerSessionSize requires routerPoolId",
   )
   .refine(
     (body) =>
@@ -157,6 +175,12 @@ export const createSessionRequest = z
       (body.provider === "claude" &&
         !!(body.routerPoolId || body.routerAccountId)),
     "Claude connectors require an explicit Claude router selection",
+  )
+  .refine(
+    (body) =>
+      body.routerAllowCredits === undefined ||
+      (body.provider === "codex" && !!body.routerPoolId),
+    "routerAllowCredits requires a Codex routerPoolId",
   );
 const promptInput = z
   .object({
@@ -186,7 +210,13 @@ const compactInput = z
       .refine((value) => value.trim().length > 0)
       .optional()
       .describe(
-        "Optional focus instructions. Claude and Antigravity receive them after /compact; Codex's native compaction ignores them.",
+        "Optional focus instructions. Claude and Antigravity receive them after /compact; Codex's native compaction ignores them. Antigravity also acts on them as its next request once compacted (see afterCompaction).",
+      ),
+    afterCompaction: z
+      .enum(["stop", "continue"])
+      .default("stop")
+      .describe(
+        'What the harness does once compacted. stop: the session goes idle and later queued input follows. continue: the harness answers the instructions as a request in the same turn, which the receipt reports compacted as soon as the compaction lands, then runs as an ordinary turn that later input waits behind. Only harnesses whose providers descriptor reports compaction.continuesWithInstructions continue, and only with instructions; any other combination returns 409 compaction_continuation_unsupported, naming what to send. Antigravity with instructions therefore needs afterCompaction:"continue": put the continuation in instructions and queue no separate continuation prompt.',
       ),
     delivery: z
       .enum(["deferred", "patient"])
@@ -227,6 +257,12 @@ export const inputProgressSchema = z.object({
     .enum(["pending", "compacting", "compacted", "failed", "unconfirmed"])
     .optional()
     .describe("Compact inputs only."),
+  afterCompaction: z
+    .enum(["stop", "continue"])
+    .optional()
+    .describe(
+      "Compact inputs only: the requested behavior after compaction. With continue, a model turn on the instructions follows compacted.",
+    ),
 });
 export type InputProgress = z.infer<typeof inputProgressSchema>;
 export type CreateSessionRequest = z.infer<typeof createSessionRequest>;
