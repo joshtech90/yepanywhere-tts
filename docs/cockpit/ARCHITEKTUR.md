@@ -67,11 +67,17 @@ Fuer das Cockpit wichtige Folgerungen:
   jede Minute) fuellt, und begrenzt sie auf 50 Eintraege. Ohne Variable
   antwortet die Route `configured: false` und der Block entfaellt; ein
   veralteter Stand (aelter als 5 Minuten) wird im Cockpit als solcher
-  benannt. Die Jetzt-Ansicht holt fuer ihre wartenden und alle ungelesenen
+  benannt. Das Cockpit holt fuer die wartenden und alle ungelesenen
   Sitzungen der letzten 24 Stunden den letzten Agententext ueber den
   vorhandenen Hover-Karten-Abruf (`refresh-preview`), weil die kompakte
-  Sitzungsliste keinen Text traegt; nach einer neuen Runde erneut, weil nur
-  Claude-Sitzungen frischen Text von selbst liefern. Aus der Schlusszeile
+  Sitzungsliste keinen Text traegt. Das geschieht auf Seitenebene, nicht nur
+  in der Jetzt-Ansicht, und fuer Nicht-Claude-Sitzungen nach jeder neuen Runde
+  erneut, auch wenn schon aelterer Text da ist: nur Claude-Sitzungen liefern
+  frischen Text von selbst (14.12.2026: eine Codex-Sitzung behielt sonst das
+  "Next step" der Vorrunde und stand trotz "Nichts" auf "Braucht dich").
+  Oeffnen einer ungelesenen Sitzung im Cockpit markiert sie sofort als
+  gelesen (`useCockpitReadOnOpen`), wie eine Mail; eine spaetere Runde,
+  waehrend sie offen bleibt, uebernimmt weiter die Engagement-Erkennung. Aus der Schlusszeile
   `Next step:` liest sie nur den festen Anfang (`core/outcome.ts`): "Nichts"
   heisst erledigt, "Abgebrochen" gescheitert, alles andere braucht den
   Nutzer; die beiden letzten ruecken ungelesen nach "Wartet auf dich". Ohne

@@ -39,7 +39,6 @@ import { PcIcon } from "./pocketclot/PcIcon";
 import { CockpitNewSession } from "./CockpitNewSession";
 import { CockpitQuote } from "./CockpitQuote";
 import { Spinner } from "../components/ui/Spinner";
-import { setSessionUnread } from "../lib/sessionReadActions";
 import themeStyles from "./CockpitTheme.module.css";
 import pcTokens from "./pocketclot/tokens.module.css";
 import statusStyles from "./CockpitConnectionStatus.module.css";
@@ -63,6 +62,7 @@ import {
 } from "./core/shellState";
 import { useCockpitAppearance } from "./useCockpitAppearance";
 import { useCockpitNowPreviews } from "./useCockpitNowPreviews";
+import { useCockpitReadOnOpen } from "./useCockpitReadOnOpen";
 import {
   useCockpitCatalog,
   type CockpitCatalogData,
@@ -575,28 +575,7 @@ function CockpitSourcePage() {
   // while a session fills the screen, too.
   useCockpitNowPreviews(nowView.needText);
 
-  // Opening a session reads it at once, like opening a mail (Joscha
-  // 14.12.2026); the engagement tracker waited for the whole transcript and
-  // an interaction, so "Braucht dich" stayed after the click. Only the open
-  // counts: a turn finishing later while the session stays on screen is left
-  // to that tracker.
-  const openedRef = useRef<string | undefined>(undefined);
-  const opened = useMemo(
-    () =>
-      sessionId
-        ? catalogData.catalog.projects
-            .flatMap((project) => project.sessions)
-            .find((session) => session.id === sessionId)
-        : undefined,
-    [catalogData.catalog, sessionId],
-  );
-  const openedListed = opened !== undefined;
-  const openedUnread = opened?.unread === true;
-  useEffect(() => {
-    if (!sessionId || !openedListed || openedRef.current === sessionId) return;
-    openedRef.current = sessionId;
-    if (openedUnread) void setSessionUnread(sessionId, false).catch(() => {});
-  }, [sessionId, openedListed, openedUnread]);
+  useCockpitReadOnOpen(catalogData.catalog, sessionId);
 
   const nextSession = useMemo(() => {
     // Offline or failing, every session reads as an error; no queue then.
