@@ -1,4 +1,10 @@
 .root {
+  --segmented-selected-bg: var(--pc-selected-bg);
+  --segmented-selected-fg: var(--pc-selected-fg);
+  --segmented-selected-weight: var(--cockpit-weight-strong);
+  --outline-pressed-bg: var(--pc-selected-bg);
+  --outline-pressed-fg: var(--pc-selected-fg);
+  --outline-pressed-border: var(--pc-border);
   --cockpit-sidebar-width: var(--pc-sidebar-w);
   --cockpit-viewport-height: 100dvh;
   --cockpit-viewport-offset-top: 0px;
@@ -59,15 +65,30 @@ html[data-pc-theme]:has(.root) {
   --radius-sm: var(--radius-cockpit-inner);
   --radius-md: var(--radius-cockpit-control);
   --radius-lg: var(--radius-cockpit-card);
-  --bg-surface: var(--cockpit-surface-raised);
+  --app-yep-green: var(--cockpit-accent);
+  --app-yep-green-dark: var(--cockpit-accent);
+  --shadow-sm: var(--cockpit-elevation-low);
+  --shadow-md: var(--cockpit-shadow);
+  --shadow-lg: var(--cockpit-elevation-float);
+}
+
+/* The shell and its popovers each set data-theme, which resets the shared
+   control colors from tokens.css at that boundary. */
+html[data-pc-theme]:has(.root),
+html[data-pc-theme] [data-theme] {
+  --bg-surface: color-mix(in srgb, var(--pc-surface-2) 45%, var(--pc-surface));
   --bg-elevated: var(--cockpit-surface);
   --bg-overlay: var(--pc-scrim);
   --bg-secondary: var(--cockpit-sidebar);
   --bg-hover: var(--cockpit-hover);
   --bg-selected: var(--cockpit-accent-soft);
-  --bg-input: var(--cockpit-surface);
+  --bg-input: color-mix(in srgb, var(--pc-bg) 30%, var(--pc-surface));
   --border-color: var(--cockpit-border);
-  --border-input: var(--cockpit-border-strong);
+  --border-input: color-mix(
+    in srgb,
+    var(--pc-border-strong) 92%,
+    var(--pc-text)
+  );
   --text-primary: var(--cockpit-text);
   --text-secondary: var(--cockpit-muted);
   --text-muted: var(--cockpit-muted);
@@ -77,11 +98,6 @@ html[data-pc-theme]:has(.root) {
   --error-color: var(--cockpit-danger);
   --warning-color: var(--cockpit-warning);
   --success-color: var(--cockpit-working);
-  --app-yep-green: var(--cockpit-accent);
-  --app-yep-green-dark: var(--cockpit-accent);
-  --shadow-sm: var(--cockpit-elevation-low);
-  --shadow-md: var(--cockpit-shadow);
-  --shadow-lg: var(--cockpit-elevation-float);
 }
 
 /* The classic font scale is inline on html. Controls in the shell and
@@ -100,17 +116,6 @@ html[data-pc-theme]:has(.root) > body {
 html[data-pc-theme]:has(.root) [role="menu"] {
   --radius-md: var(--radius-cockpit-card);
   --app-yep-green: var(--pc-accent);
-}
-
-html[data-pc-theme]:has(.root) [data-cockpit-session-menu] {
-  --font-size-base: var(--font-size-cockpit-md);
-  --bg-elevated: var(--pc-surface);
-  --bg-hover: var(--pc-hover);
-  --border-color: var(--pc-border);
-  --text-primary: var(--pc-text);
-  --text-secondary: var(--pc-text-soft);
-  --focus-border: var(--pc-accent);
-  --shadow-lg: var(--pc-menu-shadow);
 }
 
 html[data-pc-theme="light"]:has(.root) {

@@ -1,16 +1,15 @@
 /* Tool calls are the transcript's small print: compact rows that stack
    closely, so a run of commands does not push the answers apart. */
 .card {
-  width: min(100%, 47rem);
-  margin: 0 auto 0.5rem 0;
+  width: 100%;
+  margin: 0 0 8px;
   border: 1px solid var(--cockpit-border);
-  border-radius: var(--radius-cockpit-card);
+  border-radius: var(--radius-cockpit-control);
   background: color-mix(
     in srgb,
-    var(--cockpit-surface-raised) 91%,
+    var(--cockpit-surface-raised) 48%,
     transparent
   );
-  box-shadow: var(--cockpit-elevation-low);
   overflow: clip;
 }
 
@@ -45,8 +44,8 @@
   height: 1.75rem;
   place-items: center;
   border-radius: var(--radius-cockpit-inner);
-  color: var(--cockpit-accent);
-  background: var(--cockpit-accent-soft);
+  color: var(--cockpit-muted);
+  background: var(--cockpit-hover);
 }
 
 .title {
@@ -355,10 +354,6 @@
 }
 
 @media (width <= 700px) {
-  .card {
-    margin-bottom: 1rem;
-  }
-
   .card > summary {
     min-height: 3.1rem;
     padding: 0.45rem 0.6rem;

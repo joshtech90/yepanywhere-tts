@@ -222,7 +222,6 @@ export function CockpitFolderPicker({
                 variant="ghost"
                 size="large"
                 touchTarget="large"
-                textFlow="truncate"
                 className={styles.entry}
                 disabled={loading}
                 onClick={() => void load(entry.path, false)}

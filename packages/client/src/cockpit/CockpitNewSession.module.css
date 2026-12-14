@@ -1,19 +1,13 @@
 .root {
   --segmented-gap: 4px;
   --segmented-padding: 5px;
-  --segmented-selected-bg: var(--pc-selected-bg);
-  --segmented-selected-fg: var(--pc-selected-fg);
-  --segmented-selected-weight: var(--cockpit-weight-strong);
-  --outline-pressed-bg: var(--pc-selected-bg);
-  --outline-pressed-fg: var(--pc-selected-fg);
-  --outline-pressed-border: var(--pc-border);
   position: relative;
   display: grid;
   width: min(100%, 44rem);
   margin: 0 auto;
-  padding: clamp(1rem, 4vw, 2.4rem) clamp(0.9rem, 3vw, 1.6rem) 2.4rem;
+  padding: clamp(16px, 4vw, 32px) clamp(14px, 3vw, 32px) 40px;
   align-content: start;
-  gap: 1rem;
+  gap: 16px;
 }
 
 .header h2 {
@@ -26,8 +20,8 @@
 .card {
   display: grid;
   min-width: 0;
-  padding: clamp(0.95rem, 3vw, 1.35rem);
-  gap: 1.1rem;
+  padding: clamp(16px, 3vw, 20px);
+  gap: 18px;
   border: 1px solid var(--cockpit-border);
   border-radius: var(--radius-cockpit-card);
   background: var(--cockpit-surface);
@@ -53,8 +47,7 @@
 .folderRow {
   display: flex;
   min-width: 0;
-  align-items: center;
-  gap: 0.4rem;
+  gap: 8px;
 }
 
 .folderRow .select {
@@ -99,9 +92,9 @@
 .toolRow {
   display: flex;
   min-width: 0;
-  margin-top: -0.4rem;
+  margin-top: -6px;
   align-items: center;
-  gap: 0.4rem;
+  gap: 8px;
   /* Revealed above the keyboard with a little room, not flush against it. */
   scroll-margin-bottom: var(--space-4);
 }
@@ -119,7 +112,7 @@
   margin: 0;
   padding: 0;
   flex-wrap: wrap;
-  gap: 0.4rem;
+  gap: 8px;
   list-style: none;
 }
 
