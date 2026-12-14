@@ -49,7 +49,10 @@ import { CockpitSessionDetail } from "./CockpitSessionDetail";
 import { CockpitSettings } from "./CockpitSettings";
 import { CockpitShortcutDialog } from "./CockpitShortcutHelp";
 import type { CockpitResolvedTheme } from "./core/appearance";
-import { markCockpitSessionWorkingElsewhere } from "./core/catalogSections";
+import {
+  type CockpitFavoriteSession,
+  markCockpitSessionWorkingElsewhere,
+} from "./core/catalogSections";
 import { createCockpitNow, nextCockpitSession } from "./core/now";
 import {
   clearCockpitReturn,
@@ -524,6 +527,8 @@ export function CockpitShell({
   );
 }
 
+const NO_ROWS: CockpitFavoriteSession[] = [];
+
 function CockpitSourcePage() {
   const runtime = useCurrentSourceRuntime();
   const peerConfig = useCockpitPeerConfig();
@@ -572,10 +577,10 @@ function CockpitSourcePage() {
     [catalogData.catalog],
   );
   // Here rather than in the "Jetzt" view: the list shows how a turn ended
-  // while a session fills the screen, too.
-  useCockpitNowPreviews(nowView.needText);
-
-  useCockpitReadOnOpen(catalogData.catalog, sessionId);
+  // while a session fills the screen, too. Offline or failing, every session
+  // reads as an error, so nothing is asked then.
+  useCockpitNowPreviews(shellKind === "empty" ? nowView.needText : NO_ROWS);
+  useCockpitReadOnOpen(sessionId);
 
   const nextSession = useMemo(() => {
     // Offline or failing, every session reads as an error; no queue then.

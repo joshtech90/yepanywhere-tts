@@ -1,95 +1,93 @@
 import { renderHook } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import type { CockpitCatalogSession, CockpitCatalogView } from "./core/catalog";
+import type { CockpitCatalogSession } from "./core/catalog";
 import { useCockpitNowPreviews } from "./useCockpitNowPreviews";
 import { useCockpitReadOnOpen } from "./useCockpitReadOnOpen";
 
-const api = vi.hoisted(() => ({
-  markSessionSeen: vi.fn(async () => ({})),
-  markSessionUnread: vi.fn(async () => ({})),
-  refreshSessionPreview: vi.fn(async () => ({})),
+const mocks = vi.hoisted(() => ({
+  api: {
+    markSessionSeen: vi.fn(async () => ({})),
+    markSessionUnread: vi.fn(async () => ({})),
+    refreshSessionPreview: vi.fn(async (): Promise<unknown> => ({})),
+  },
+  records: new Map<
+    string,
+    { hasUnread?: boolean; ownership?: { owner: string } }
+  >(),
 }));
-vi.mock("../api/client", () => ({ api }));
+vi.mock("../api/client", () => ({ api: mocks.api }));
+vi.mock("../lib/clientSummaryStore", () => ({
+  useSessionCollectionRecord: (id: string | undefined) =>
+    id ? mocks.records.get(id) : undefined,
+}));
+const { api, records } = mocks;
 
-beforeEach(() => vi.clearAllMocks());
-
-function row(fields: Partial<CockpitCatalogSession>): CockpitCatalogSession {
-  return {
-    key: `local\0session\0${fields.id ?? "s1"}`,
-    id: "s1",
-    projectId: "p",
-    title: "Session",
-    pinned: false,
-    status: "complete",
-    ...fields,
-  };
-}
-
-function catalog(...sessions: CockpitCatalogSession[]): CockpitCatalogView {
-  return {
-    sourceKey: "local",
-    sessionCount: sessions.length,
-    projects: [{ key: "p", id: "p", name: "P", path: "/p", sessions }],
-  } as CockpitCatalogView;
-}
+beforeEach(() => {
+  vi.clearAllMocks();
+  records.clear();
+});
 
 describe("useCockpitReadOnOpen", () => {
-  it("reads an unread session on opening, but not a later turn while it stays open", async () => {
+  it("reads on each open, but not a turn that finishes while the session stays open", async () => {
+    records.set("a", { hasUnread: true });
     const { rerender } = renderHook(
-      ({ view, id }: { view: CockpitCatalogView; id?: string }) =>
-        useCockpitReadOnOpen(view, id),
-      {
-        initialProps: {
-          view: catalog(row({ unread: true })),
-          id: "s1" as string | undefined,
-        },
-      },
+      ({ id }: { id?: string }) => useCockpitReadOnOpen(id),
+      { initialProps: { id: "a" as string | undefined } },
     );
     await vi.waitFor(() =>
-      expect(api.markSessionSeen).toHaveBeenCalledWith("s1"),
+      expect(api.markSessionSeen).toHaveBeenCalledWith("a"),
     );
 
-    // The next turn finishes while the session stays on screen.
-    rerender({ view: catalog(row({ unread: false })), id: "s1" });
-    rerender({ view: catalog(row({ unread: true })), id: "s1" });
+    records.set("a", { hasUnread: false });
+    rerender({ id: "a" });
+    records.set("a", { hasUnread: true });
+    rerender({ id: "a" });
     await Promise.resolve();
     expect(api.markSessionSeen).toHaveBeenCalledTimes(1);
 
-    // Coming back to it is a new open.
-    rerender({ view: catalog(row({ unread: true })), id: undefined });
-    rerender({ view: catalog(row({ unread: true })), id: "s1" });
+    // Via a session the list has not loaded (archived, beyond its page) and
+    // back: both are opens.
+    rerender({ id: "b" });
+    rerender({ id: "a" });
     await vi.waitFor(() =>
-      expect(api.markSessionSeen).toHaveBeenCalledTimes(2),
+      expect(api.markSessionSeen.mock.calls).toEqual([["a"], ["b"], ["a"]]),
     );
   });
 
-  it("waits for the list before deciding, and leaves read sessions alone", async () => {
-    const { rerender } = renderHook(
-      ({ view }) => useCockpitReadOnOpen(view, "s1"),
-      { initialProps: { view: catalog() } },
-    );
-    rerender({ view: catalog(row({ unread: true })) });
-    await vi.waitFor(() =>
-      expect(api.markSessionSeen).toHaveBeenCalledTimes(1),
-    );
-
-    renderHook(() => useCockpitReadOnOpen(catalog(row({ id: "s2" })), "s2"));
+  it("skips a session known to be read or owned by another program", async () => {
+    records.set("a", { hasUnread: false });
+    records.set("x", { hasUnread: true, ownership: { owner: "external" } });
+    renderHook(() => useCockpitReadOnOpen("a"));
+    renderHook(() => useCockpitReadOnOpen("x"));
     await Promise.resolve();
-    expect(api.markSessionSeen).toHaveBeenCalledTimes(1);
+    expect(api.markSessionSeen).not.toHaveBeenCalled();
   });
 });
 
+function row(fields: Partial<CockpitCatalogSession>) {
+  return {
+    projectName: "P",
+    session: {
+      key: `local\0session\0${fields.id}`,
+      id: "s",
+      projectId: "p",
+      title: "Session",
+      pinned: false,
+      status: "complete" as const,
+      ...fields,
+    },
+  };
+}
+
 describe("useCockpitNowPreviews", () => {
-  it("asks a Codex row again after each turn, even while it shows older text", () => {
-    const codex = (lastActivityAt: string) => ({
-      projectName: "P",
-      session: row({
+  it("asks a row again after each turn, even while it shows older text", () => {
+    const codex = (lastActivityAt: string) =>
+      row({
         id: "codex",
         provider: "codex",
         lastActivityAt,
         preview: "Next step: Gib mir dein Go.",
-      }),
-    });
+      });
     const { rerender } = renderHook(({ rows }) => useCockpitNowPreviews(rows), {
       initialProps: { rows: [codex("2026-12-14T19:26:57Z")] },
     });
@@ -101,20 +99,15 @@ describe("useCockpitNowPreviews", () => {
     expect(api.refreshSessionPreview).toHaveBeenLastCalledWith("p", "codex");
   });
 
-  it("leaves Claude rows with text alone; they stay fresh on their own", () => {
-    renderHook(() =>
-      useCockpitNowPreviews([
-        {
-          projectName: "P",
-          session: row({
-            id: "claude",
-            provider: "claude",
-            lastActivityAt: "2026-12-14T19:34:15Z",
-            preview: "Next step: Nichts, fertig.",
-          }),
-        },
-      ]),
-    );
-    expect(api.refreshSessionPreview).not.toHaveBeenCalled();
+  it("asks a failed row again with the next list update", async () => {
+    api.refreshSessionPreview.mockRejectedValueOnce(new Error("offline"));
+    const rows = [row({ id: "retry", lastActivityAt: "2026-12-14T19:00Z" })];
+    const { rerender } = renderHook(({ rows }) => useCockpitNowPreviews(rows), {
+      initialProps: { rows },
+    });
+    await Promise.resolve();
+    await Promise.resolve();
+    rerender({ rows: [...rows] });
+    expect(api.refreshSessionPreview).toHaveBeenCalledTimes(2);
   });
 });
