@@ -57,6 +57,10 @@ tasks/
 .snapshots/
 /last-session.md
 /AGENTS.local.md
+/.memory/
+/CLAUDE.local.md
+*.key
+/credentials/
 # Checkout-local topic notes (personal/maintainer policy that must not ship)
 /topics/*.local.md
 /ui-report/
