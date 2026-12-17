@@ -212,9 +212,11 @@ final class CockpitFenster: NSWindowController, NSWindowDelegate, WKNavigationDe
     func oeffnen(rechnerName: String, pfad: String) {
         guard let index = rechner.firstIndex(where: { $0.name == rechnerName }) else { return }
         zeigen(index)
-        if let ziel = URL(string: pfad, relativeTo: rechner[index].basis) {
+        if let ziel = URL(string: pfad, relativeTo: rechner[index].basis)?.absoluteURL,
+           ansichten[index].url != ziel {
             ansichten[index].load(URLRequest(url: ziel))
         }
+        if window?.isMiniaturized == true { window?.deminiaturize(nil) }
         showWindow(nil)
         NSApp.activate(ignoringOtherApps: true)
     }
@@ -476,12 +478,29 @@ final class CockpitFenster: NSWindowController, NSWindowDelegate, WKNavigationDe
 final class AppSteuerung: NSObject, NSApplicationDelegate, UNUserNotificationCenterDelegate {
     private var fenster: CockpitFenster!
     private var waechter: [Waechter] = []
+    private var startLink: URL?
+
+    func application(_ application: NSApplication, open urls: [URL]) {
+        guard let url = urls.last else { return }
+        // Launch Services kann die URL schon vor applicationDidFinishLaunching liefern.
+        guard let fenster else { startLink = url; return }
+        for ziel in fenster.rechner {
+            if let pfad = sitzungspfad(url, basis: ziel.basis) {
+                fenster.oeffnen(rechnerName: ziel.name, pfad: pfad)
+                return
+            }
+        }
+    }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         let rechner = rechnerLaden()
         menueBauen(rechner)
         fenster = CockpitFenster(rechner: rechner)
         fenster.showWindow(nil)
+        if let startLink {
+            self.startLink = nil
+            application(NSApp, open: [startLink])
+        }
 
         let mitteilungen = UNUserNotificationCenter.current()
         mitteilungen.delegate = self

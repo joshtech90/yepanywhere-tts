@@ -14,6 +14,12 @@ settings stay in the native WebView, preserving their app-local preferences.
 Mailto links use the system handler. Other external schemes are not opened
 by the native new-window delegate.
 
+A macOS app can explicitly open a Cockpit HTTPS session link with Yep Cockpit.
+Both a cold launch and an already running app select the configured computer
+and bring the linked session to the front. Opening the same session again
+preserves the loaded page. Other origins, queries, fragments and non-session
+paths are ignored. The app does not register as a default browser.
+
 If the external browser needs a fresh login, successful authentication returns
 to the complete requested viewer URL, including its file query and fragment.
 Authentication credentials, principals and server-side file grants are unchanged.
