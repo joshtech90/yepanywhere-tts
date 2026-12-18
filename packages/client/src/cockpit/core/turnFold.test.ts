@@ -1,10 +1,11 @@
 import { describe, expect, it } from "vitest";
-import type {
-  CockpitAssistantEntry,
-  CockpitBoundaryEntry,
-  CockpitToolEntry,
-  CockpitTranscriptEntry,
-  CockpitUserEntry,
+import {
+  type CockpitAssistantEntry,
+  type CockpitBoundaryEntry,
+  type CockpitToolEntry,
+  type CockpitTranscriptEntry,
+  type CockpitUserEntry,
+  createCockpitTranscriptEntries,
 } from "./sessionDetail";
 import { COCKPIT_LIVE_KEY, foldCockpitTurns as projectTurns } from "./turnFold";
 
@@ -106,6 +107,111 @@ function createBoundaryEntry(
 }
 
 describe("foldCockpitTurns", () => {
+  it("keeps direct questions and notices separate from work during and after a turn", () => {
+    const text = (id: string, value: string, direct = false) => ({
+      type: "text" as const,
+      id,
+      text: value,
+      sourceBlockIndex: 0,
+      sourceMessages: [
+        {
+          uuid: id,
+          ...(direct && { codexAgentMessageDelivery: "async" as const }),
+        },
+      ],
+    });
+    const title = "Which format?";
+    const second = "Backup format?";
+    const question = `Anything else?\n\n${title}\n- PDF\n- HTML\n\n${second}\n- PDF\n- HTML`;
+    const notice = "The original file is locked.";
+    const entries = createCockpitTranscriptEntries({
+      sourceKey: "local",
+      sessionId: "session",
+      renderItems: [
+        { type: "user_prompt", id: "p", content: "Export", sourceMessages: [] },
+        {
+          type: "tool_call",
+          id: "ask",
+          toolName: "request_user_input_async",
+          toolInput: {},
+          status: "complete",
+          sourceMessages: [],
+        },
+        {
+          ...text("ask-0", `${title}\n\n${second}\n- PDF\n- HTML`),
+          augmentHtml: "<p>Which format?</p>",
+          sourceMessages: [
+            {
+              uuid: "ask",
+              codexAgentMessageDelivery: "async",
+              codexAsyncQuestions: [
+                { title: "Anything else?", options: null },
+                { title, options: ["PDF", "HTML"] },
+                { title: second, options: ["PDF", "HTML"] },
+              ],
+            },
+          ],
+        },
+        {
+          type: "thinking",
+          id: "t",
+          thinking: "Plan",
+          status: "complete",
+          sourceBlockIndex: 0,
+          sourceMessages: [],
+        },
+        text("progress", "Checking the file."),
+        text("notice", notice, true),
+        {
+          type: "tool_call",
+          id: "check",
+          toolName: "Read",
+          toolInput: {},
+          status: "complete",
+          sourceMessages: [],
+        },
+      ],
+    });
+    const compact = { expandedFoldKeys: new Set<string>() };
+    const live = foldCockpitTurns(entries, {
+      ...compact,
+      latestTurnOpen: true,
+    });
+    expect(live).toMatchObject([
+      { kind: "user" },
+      {
+        kind: "live",
+        recentSteps: [{ tool: { displayName: "Read" } }],
+        note: { spokenText: "Checking the file." },
+      },
+      { spokenText: question, thinking: [] },
+      { spokenText: notice, thinking: [] },
+    ]);
+    const shown = live[2];
+    if (shown?.kind !== "assistant") throw new Error("Missing question");
+    expect(shown.text[0]?.augmentHtml).toBeUndefined();
+    const answer = createAssistantEntry("answer");
+    const done = [...entries, answer];
+    const closed = foldCockpitTurns(done, {
+      ...compact,
+      latestTurnOpen: false,
+    });
+    expect(closed).toMatchObject([
+      { kind: "user" },
+      { kind: "fold", notes: 1 },
+      { spokenText: question, thinking: [] },
+      { spokenText: notice, thinking: [] },
+      answer,
+    ]);
+    const fold = closed[1];
+    if (fold?.kind !== "fold") throw new Error("Missing fold");
+    const expanded = foldCockpitTurns(done, {
+      latestTurnOpen: false,
+      expandedFoldKeys: new Set([fold.key]),
+    });
+    expect(expanded.slice(2)).toEqual(done.slice(1));
+  });
+
   it("collapses a finished turn with tools, interim assistant text, and final answer", () => {
     const prompt = createUserEntry("user-1", "Summarize the repository");
     const tool1 = createToolEntry("tool-1", "Bash");

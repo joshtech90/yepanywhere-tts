@@ -1,4 +1,7 @@
-import type { RenderItem } from "@yep-anywhere/shared/transcript/items";
+import type {
+  RenderItem,
+  TextItem,
+} from "@yep-anywhere/shared/transcript/items";
 import type { ContentBlock } from "@yep-anywhere/shared/transcript/message";
 import { formatFileSize } from "../../lib/formatFileSize";
 import { parseUserPrompt } from "../../lib/parseUserPrompt";
@@ -55,6 +58,7 @@ export interface CockpitUserEntry extends CockpitTranscriptEntryBase {
 
 export interface CockpitAssistantEntry extends CockpitTranscriptEntryBase {
   kind: "assistant";
+  direct?: true;
   text: CockpitTextSegment[];
   thinking: CockpitThinkingSegment[];
   spokenText: string;
@@ -221,6 +225,20 @@ function contentText(content: string | ContentBlock[]): string {
     .trim();
 }
 
+function directMessageText(item: TextItem): string {
+  const questions = item.sourceMessages.find(
+    (message) => message.codexAgentMessageDelivery === "async",
+  )?.codexAsyncQuestions;
+  if (!questions?.length || item.isStreaming) return item.text;
+  // As in the web client, prefer the ordered questions over the readable
+  // fallback, which can omit choices or even a whole question.
+  return questions
+    .map(({ title, options }) =>
+      [title, ...(options ?? []).map((option) => `- ${option}`)].join("\n"),
+    )
+    .join("\n\n");
+}
+
 // Every live update projects the whole transcript again. A tool card parses
 // diffs and serializes its input and result, so an unchanged call, which the
 // render-item projection keeps as the same object, reuses its display.
@@ -282,7 +300,7 @@ export function createCockpitTranscriptEntries(input: {
     Extract<RenderItem, { type: "text" | "thinking" }>
   > = [];
 
-  const flushAssistant = () => {
+  const flushAssistant = (direct = false) => {
     if (assistantItems.length === 0) return;
     const first = assistantItems[0];
     if (!first) return;
@@ -299,11 +317,14 @@ export function createCockpitTranscriptEntries(input: {
           model = reportedModel;
         }
       }
+      const value = direct ? directMessageText(item) : item.text;
       return [
         {
           id: item.id,
-          text: item.text,
-          ...(item.augmentHtml ? { augmentHtml: item.augmentHtml } : {}),
+          text: value,
+          ...(item.augmentHtml && value === item.text
+            ? { augmentHtml: item.augmentHtml }
+            : {}),
           isStreaming: item.isStreaming === true,
           abortedMidStream: item.abortedMidStream === true,
         },
@@ -318,6 +339,7 @@ export function createCockpitTranscriptEntries(input: {
       const timestamp = timestampForItem(first);
       push({
         kind: "assistant",
+        ...(direct ? { direct: true } : {}),
         key: entryKey(input.sourceKey, input.sessionId, "assistant", first.id),
         ...(timestamp ? { timestamp } : {}),
         sourceItems: assistantItems,
@@ -368,6 +390,20 @@ export function createCockpitTranscriptEntries(input: {
           })),
         });
       }
+      continue;
+    }
+
+    // A question or urgent notice can arrive between two progress updates.
+    // Keep its text separate so showing it never unfolds its neighbours.
+    if (
+      item.type === "text" &&
+      item.sourceMessages.some(
+        (message) => message.codexAgentMessageDelivery === "async",
+      )
+    ) {
+      flushAssistant();
+      assistantItems.push(item);
+      flushAssistant(true);
       continue;
     }
 

@@ -60,9 +60,15 @@ interface Turn {
 }
 
 const CONVERSATION_TOOLS = new Set(["AskUserQuestion", "ExitPlanMode"]);
+const DELIVERY_TOOLS = new Set([
+  "request_user_input_async",
+  "send_message_to_user_async",
+  "send_user_message_async",
+]);
 
 function staysVisible(entry: CockpitTranscriptEntry): boolean {
   if (entry.kind === "boundary") return true;
+  if (entry.kind === "assistant") return entry.direct === true;
   if (entry.kind !== "tool") return false;
   const item = entry.sourceItems?.[0];
   return (
@@ -352,6 +358,11 @@ function compactLiveTurn(
     }
     if (entry.kind === "tool") {
       steps += 1;
+      if (
+        (entry.tool.status === "complete" || entry.tool.status === "pending") &&
+        DELIVERY_TOOLS.has(entry.tool.displayName)
+      )
+        continue;
       if (recentSteps.length === 3) recentSteps.shift();
       recentSteps.push(entry);
     } else if (trailingText) {

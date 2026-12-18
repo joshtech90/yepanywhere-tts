@@ -180,6 +180,13 @@ Persisted normalization reads the canonical `item_completed` record whose
 Ordinary completed agent items and legacy `agent_message` events remain
 suppressed because they duplicate full response items.
 
+In Cockpit, the compact transcript keeps each directly delivered question
+with its answer choices and each asynchronous user notice visible in full.
+They remain in conversation order while work continues, after another user
+message and when the turn ends. Routine progress, thinking and successful
+delivery tool calls stay in the work details. Expanding those details shows
+the original sequence without duplicating the direct messages.
+
 #### Answering and discovering questions
 
 The web client renders structured async questions as answerable transcript

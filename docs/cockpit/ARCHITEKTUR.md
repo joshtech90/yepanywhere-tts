@@ -339,7 +339,11 @@ Ende springt oder scrollt. Beim Folgen übernimmt die normale Faltzeile.
 Statusgrenzen, Kompaktierungsgrenzen, `AskUserQuestion`, `ExitPlanMode` und auf
 Eingabe wartende Schritte bleiben sichtbar. Freigaben und Rückfragen sind
 weiter im Eingabebereich bedienbar, auch wenn der Prozess als ruhend gemeldet
-wird. Eine `task_notification` einer Hintergrundaufgabe beginnt einen eigenen
+wird. Direkt zugestellte Zwischenfragen mit Antwortmöglichkeiten und wichtige
+Hinweise bleiben auch bei weiteren Schritten und nach Abschluss im Gespräch
+sichtbar. Für diese Nachrichten gilt der
+[Vertrag zur asynchronen Zustellung](../../topics/provider-output-contract.md#asynchronous-codex-questions).
+Eine `task_notification` einer Hintergrundaufgabe beginnt einen eigenen
 Durchgang, wenn davor bereits eine fertige Antwort stand. Das gilt auch für
 Text, den der Provider in der Nutzerrolle einschiebt (`isMeta`, etwa die
 Anleitung eines geladenen Skills). Solcher Text erscheint nicht als Prompt.
