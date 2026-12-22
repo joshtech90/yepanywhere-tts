@@ -243,7 +243,27 @@ export function createSettingsRoutes(deps: SettingsRoutesDeps) {
     const settings = serverSettingsService.getSettings();
     const principal = c.get(PRINCIPAL_VARIABLE) as Principal | undefined;
     if (principal && principal.kind !== "superuser") {
-      return c.json({ settings: projectSettingsForLimitedUser(settings) });
+      const projected = projectSettingsForLimitedUser(settings);
+      if (
+        !principal.grants.lock.provider &&
+        !principal.grants.lock.model &&
+        process.env.YEP_CLAUDE_DEFAULT_USERS?.split(",").some(
+          (name) => name.trim() === principal.username,
+        )
+      ) {
+        const defaults = projected.newSessionDefaults;
+        projected.newSessionDefaults = {
+          ...defaults,
+          selectionMode: "fixed",
+          provider: "claude",
+          model: "opus",
+          providers: {
+            ...defaults?.providers,
+            claude: { ...defaults?.providers?.claude, model: "opus" },
+          },
+        };
+      }
+      return c.json({ settings: projected });
     }
     return c.json({
       settings: {

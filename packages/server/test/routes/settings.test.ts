@@ -3080,6 +3080,49 @@ describe("Settings Routes", () => {
       };
     });
 
+    it("preselects Opus only for configured users without a provider or model lock", async () => {
+      vi.stubEnv("YEP_CLAUDE_DEFAULT_USERS", "bob, alice");
+      try {
+        const providers = {
+          claude: { model: "sonnet", effortLevel: "medium" },
+          codex: { model: "default" },
+        } as const;
+        settings.newSessionDefaults = {
+          ...settings.newSessionDefaults,
+          providers,
+        };
+        expect((await readAs(limited)).newSessionDefaults).toEqual({
+          selectionMode: "fixed",
+          provider: "claude",
+          model: "opus",
+          providers: {
+            ...providers,
+            claude: { model: "opus", effortLevel: "medium" },
+          },
+        });
+        const inherited = { provider: "codex", providers };
+        expect(
+          (await readAs({ ...limited, username: "ali" })).newSessionDefaults,
+        ).toEqual(inherited);
+        for (const lock of [
+          { provider: "codex" },
+          { model: "custom" },
+        ] as const) {
+          const locked = await readAs({
+            ...limited,
+            grants: { ...limited.grants, lock },
+          });
+          expect(locked.newSessionDefaults).toEqual(inherited);
+        }
+        expect((await readAs(SUPERUSER)).newSessionDefaults).toEqual({
+          ...inherited,
+          lastCodexModelProvider: "alternate",
+        });
+      } finally {
+        vi.unstubAllEnvs();
+      }
+    });
+
     it("serves a limited user only the fields their client uses", async () => {
       const read = await readAs(limited);
       expect(read.newSessionDefaults).toEqual({ provider: "codex" });

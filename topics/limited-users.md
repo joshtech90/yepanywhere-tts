@@ -606,6 +606,14 @@ invalidates the displayed identity; responses from a previous server or
 superseded refresh cannot restore it.
 The placeholder is not a confirmed account for selecting browser snapshots.
 
+### Claude as the initial provider
+
+Set `YEP_CLAUDE_DEFAULT_USERS` on the server to a comma-separated list of
+limited usernames. Their new-session form starts with Claude Opus and keeps
+the configured Claude effort. They can still select another available
+provider or model for one session. Provider and model locks take precedence.
+Other accounts retain the server's usual new-session defaults.
+
 ### Browser defaults for limited users
 
 User direction, 2026-09-28. The superuser sets browser-local preferences
