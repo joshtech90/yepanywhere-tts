@@ -18,9 +18,24 @@ import {
   type ApiReadPort,
 } from "../core-api/service.js";
 import { agentLeaseRevoked } from "./controller-protocol.js";
-import { createV0Routes } from "../routes/v0/index.js";
+import { createV0Routes, v0ErrorResponse } from "../routes/v0/index.js";
+import {
+  agentApiReadScope,
+  agentV0Response,
+  readAgentV0Request,
+  type AgentApiHttpForward,
+} from "./http-forwarding.js";
 
-export type AgentApiController = { serverId: string; read: ApiReadPort };
+export type AgentApiController = {
+  serverId: string;
+  read: ApiReadPort;
+  /**
+   * The attached controller's own v0 routes, or undefined while it only
+   * accepts legacy catalog reads. Absent for in-process controllers, which
+   * already run this server's current routes.
+   */
+  forwardHttp?: () => AgentApiHttpForward | undefined;
+};
 const MAX_LEASES = 1024;
 const LEASE_MS = 24 * 60 * 60 * 1000;
 const hash = (value: string) =>
@@ -37,6 +52,7 @@ const independent = new Set<Operation>([
   "access",
   "capabilities",
 ]);
+type Attachment = { api: AgentApiController; abort: AbortController };
 interface Entry {
   abort: AbortController;
   launchId: string;
@@ -85,43 +101,72 @@ export async function createAgentApiRuntime(options: {
     throw new Error("Agent API requires a public server identity");
   // Lifecycle removal and MAX_LEASES bound idle/expired records without timers.
   const entries = new Map<string, Entry>();
-  let controller:
-    | { api: AgentApiController; abort: AbortController }
-    | undefined;
+  let controller: Attachment | undefined;
   let catalogReads = 0;
   let closing = false;
-  const unavailable = async (): Promise<never> => {
-    throw new CoreApiError(
+  const unavailableError = () =>
+    new CoreApiError(
       "controller_unavailable",
       "Catalog controller is temporarily unavailable",
       503,
     );
+  const unavailable = async (): Promise<never> => {
+    throw unavailableError();
   };
+  // Each request's attachment, fixed when it was admitted, so a slow body or
+  // a local route can never carry it onto a replacement controller.
+  const admitted = new WeakMap<AbortSignal, Attachment | undefined>();
   const own = new CoreApi(options.serverId, {
     projects: unavailable,
     sessions: unavailable,
     providers: unavailable,
     managementEnabled: () => true,
   });
+  /** Settle with the attachment that started a request; never a stale reply. */
+  const whileAttached = async <T>(
+    current: Attachment | undefined,
+    requestSignal: AbortSignal | undefined,
+    run: (signal: AbortSignal) => Promise<T>,
+  ): Promise<T> => {
+    if (!current || current !== controller) return unavailable();
+    // Leave connection headroom for own context even if a catalog stalls.
+    if (catalogReads >= 16) return unavailable();
+    const signal = AbortSignal.any([
+      current.abort.signal,
+      ...(requestSignal ? [requestSignal] : []),
+    ]);
+    if (signal.aborted) return unavailable();
+    let rejectCancelled!: (error: Error) => void;
+    const cancelled = new Promise<never>((_, reject) => {
+      rejectCancelled = reject;
+    });
+    const onAbort = () =>
+      rejectCancelled(
+        new CoreApiError(
+          "controller_unavailable",
+          "Catalog read was cancelled or its controller detached",
+          503,
+        ),
+      );
+    signal.addEventListener("abort", onAbort, { once: true });
+    catalogReads++;
+    try {
+      const result = await Promise.race([run(signal), cancelled]);
+      if (current !== controller || signal.aborted) return unavailable();
+      return result;
+    } catch (error) {
+      if (current !== controller || signal.aborted) return unavailable();
+      throw error;
+    } finally {
+      catalogReads--;
+      signal.removeEventListener("abort", onAbort);
+    }
+  };
   const reader: { read: ApiReadPort } = {
     read: async (operation, caller, input = {}) => {
-      if (input.serverId === "self")
-        input = { ...input, serverId: options.serverId };
-      const peerLease = Boolean(
-        input.launch?.peerAccess && input.launch.peerGrantId,
-      );
-      if (
-        !peerLease &&
-        input.serverId !== undefined &&
-        input.serverId !== options.serverId
-      )
-        throw new CoreApiError(
-          "server_not_found",
-          "Server is not configured here",
-          404,
-        );
+      input = agentApiReadScope(options.serverId, input);
       const peerDiscovery =
-        peerLease &&
+        Boolean(input.launch?.peerAccess && input.launch.peerGrantId) &&
         ["servers", "server", "access", "capabilities"].includes(operation);
       if (
         independent.has(operation) &&
@@ -129,43 +174,10 @@ export async function createAgentApiRuntime(options: {
         (!input.serverId || input.serverId === options.serverId)
       )
         return own.read(operation, caller, input);
-      const current = controller;
-      if (!current) return unavailable();
-      // Leave connection headroom for own context even if a catalog stalls.
-      if (catalogReads >= 16) return unavailable();
-      const signal = AbortSignal.any([
-        current.abort.signal,
-        ...(input.signal ? [input.signal] : []),
-      ]);
-      let rejectCancelled!: (error: Error) => void;
-      const cancelled = new Promise<never>((_, reject) => {
-        rejectCancelled = reject;
-      });
-      const onAbort = () =>
-        rejectCancelled(
-          new CoreApiError(
-            "controller_unavailable",
-            "Catalog read was cancelled or its controller detached",
-            503,
-          ),
-        );
-      signal.addEventListener("abort", onAbort, { once: true });
-      catalogReads++;
-      try {
-        if (signal.aborted) onAbort();
-        const result = await Promise.race([
-          current.api.read(operation, caller, { ...input, signal }),
-          cancelled,
-        ]);
-        if (current !== controller || signal.aborted) return unavailable();
-        return result;
-      } catch (error) {
-        if (current !== controller || signal.aborted) return unavailable();
-        throw error;
-      } finally {
-        catalogReads--;
-        signal.removeEventListener("abort", onAbort);
-      }
+      const current = input.signal ? admitted.get(input.signal) : undefined;
+      return whileAttached(current, input.signal, (signal) =>
+        current!.api.read(operation, caller, { ...input, signal }),
+      );
     },
   };
   const app = new Hono<{
@@ -209,10 +221,9 @@ export async function createAgentApiRuntime(options: {
         },
         403,
       );
-    c.set(
-      API_SIGNAL_VARIABLE,
-      AbortSignal.any([c.req.raw.signal, entry.abort.signal]),
-    );
+    const signal = AbortSignal.any([c.req.raw.signal, entry.abort.signal]);
+    admitted.set(signal, controller);
+    c.set(API_SIGNAL_VARIABLE, signal);
     c.set(PRINCIPAL_VARIABLE, entry.principal);
     c.set(API_LAUNCH_VARIABLE, {
       id: entry.sessionId(),
@@ -223,6 +234,39 @@ export async function createAgentApiRuntime(options: {
         : {}),
     });
     await next();
+  });
+  // An attached current controller answers all of v0 with its own routes, so
+  // a worker that outlives a server upgrade never serves stale contracts.
+  // Detached or legacy, the local routes serve own context and catalog reads.
+  app.use("*", async (c, next) => {
+    const signal = c.get(API_SIGNAL_VARIABLE);
+    const current = admitted.get(signal);
+    // Gate on the decoded path Hono routes, so an encoded /v0 prefix cannot
+    // reach stale local routes; the forwarded raw path is validated below.
+    const path = c.req.path;
+    const forward =
+      current && (path === "/v0" || path.startsWith("/v0/"))
+        ? current.api.forwardHttp?.()
+        : undefined;
+    if (!forward) return await next();
+    const method = c.req.method;
+    if (catalogReads >= 16 || (method !== "GET" && method !== "POST")) {
+      // Saturated: own context stays usable from the local routes, but no
+      // body is awaited and no catalog read bypasses the current contracts.
+      if (method === "POST") return v0ErrorResponse(unavailableError(), c);
+      admitted.set(signal, undefined);
+      return await next();
+    }
+    try {
+      const request = await readAgentV0Request(c.req.raw);
+      return agentV0Response(
+        await whileAttached(current, signal, (forwardSignal) =>
+          forward(request, c.get(API_LAUNCH_VARIABLE), forwardSignal),
+        ),
+      );
+    } catch (error) {
+      return v0ErrorResponse(error, c);
+    }
   });
   app.route("/v0", createV0Routes(reader));
   app.all("*", (c) =>

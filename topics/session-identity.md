@@ -416,7 +416,12 @@ fork/clone migration step. The [roadmap](../docs/roadmap/README.md) owns priorit
   row. Antigravity rows follow the same rule: it records the spelling its
   process was given, so a session saved under the resolved folder is
   observed under the link (ten sessions withheld on 2026-12-10, which also
-  held the catalogue at `complete: false`).
+  held the catalogue at `complete: false`). One exception re-homes: a
+  discovered Antigravity session (its public id is its native id, so no
+  person chose its project) saved under a link's spelling moves once to the
+  folder that link names, when the catalogue files its row under that folder
+  ([project paths](project-paths.md#what-a-provider-is-told)). That read
+  resolves the saved link and writes the binding's project.
 - Read-side catalogue projection withholds conflicting native observations
   while continuing to publish healthy rows. The selected project, public id,
   native binding, metadata and transcript are never rewritten to settle a
@@ -694,6 +699,18 @@ YA follows these moves:
   A running process keeps accepting input, and a retained hosted worker is
   still claimed by its session after a server reload (a Provider Host started
   before this change still requires the launch-time folder).
+- **Directory spelling.** New and resumed local Claude sessions launch from
+  the physical project path. New session bindings use that same path to
+  locate Claude's transcript folder. Listing repairs an older binding whose
+  folder spelling resolves to the exact same physical folder in the same
+  store. The folder must hold the store's only transcript for that id, as a
+  regular file with the exact native filename. A link or second copy cannot
+  authorize the repair. The public id and saved project stay the same, and
+  no `relocated` record is required because the file stayed in place.
+  Non-retained lists include Claude sessions when the discovered and saved
+  project IDs share the same project identity key, including Windows path
+  spelling variants. Each result carries the saved project ID. A worktree
+  with its own identity key cannot list a session saved to another project.
 - **Resume.** Without a selector (no `CLAUDE_CONFIG_DIR`), resuming from a
   directory whose folder is not the bound folder proceeds only when the bound
   file is the store's only copy of the session, counting folders reached
@@ -932,6 +949,12 @@ unit-test results live under test support, outside production bootstrap.
 Creation provenance travels with trusted admission context, rather than an
 additional queue field or a later runtime metadata callback. Existing-session
 association and delivery callbacks remain separate lifecycle responsibilities.
+
+Cold resume uses the provider variant from saved session metadata or the YA
+identity binding when the caller omits it. For older sessions without either
+record, YA uses the provider reported by session discovery when available.
+Claude Gateway and Claude Ollama keep their dedicated launch variants even
+when they share Claude's native transcript family.
 
 ## Retained caller consolidation
 

@@ -1,6 +1,19 @@
-import type { ModelInfo, ThinkingOption } from "./types.js";
+import { EFFORT_LEVEL_ORDER } from "./turn-effort.js";
+import type {
+  EffortLevel,
+  ModelInfo,
+  ThinkingConfig,
+  ThinkingOption,
+} from "./types.js";
 
 export interface AgentAuthRouterStatus {
+  /** YA pairing identity. Connecting again after disconnect creates a new id. */
+  id?: string;
+  /** Effective display label, including the fallback when there is no nickname. */
+  label?: string;
+  /** Explicit YA nickname. Hosted pairing names are sent to AAR separately. */
+  nickname?: string;
+  isDefault?: boolean;
   state: "pairing" | "connected" | "revocation-pending" | "disconnected";
   routerId: string | null;
   connectionKind?: "hosted";
@@ -39,6 +52,11 @@ export type AgentAuthRouterIssueCode =
   | "credits-required"
   | "operation-rejected";
 
+export interface AgentAuthRouterRenewalWarning {
+  state: "login_required" | "renewal_failed";
+  expiresAt: string;
+}
+
 export interface AgentAuthRouterAccount {
   displayName?: string;
   directAccountAccess?: boolean;
@@ -55,6 +73,34 @@ export interface AgentAuthRouterRecovery extends AgentAuthRouterStatus {
   pendingCancellations: number;
   accounts: AgentAuthRouterAccount[];
   issue?: { code: AgentAuthRouterIssueCode; message: string };
+}
+
+export interface AgentAuthRouterConnectionsResponse {
+  routers: AgentAuthRouterStatus[];
+  defaultRouterId: string | null;
+  defaultPairingName: string;
+}
+
+export interface AgentAuthRouterRecoveryList {
+  routers: AgentAuthRouterRecovery[];
+  defaultRouterId: string | null;
+  defaultPairingName: string;
+}
+
+export interface AgentAuthRouterSelectionEntry {
+  routerId: string;
+  connectionId: string;
+  label: string;
+  kind: "local" | "hosted";
+  host?: string;
+  isDefault: boolean;
+  overview: AgentAuthRouterOverview | null;
+  error?: { code: AgentAuthRouterIssueCode; message: string };
+}
+
+export interface AgentAuthRouterSelectionList {
+  routers: AgentAuthRouterSelectionEntry[];
+  defaultRouterId: string | null;
 }
 
 /**
@@ -79,6 +125,131 @@ export interface AgentAuthRouterPool {
   revision: number;
   bindings: { accountId: string; count: number }[];
 }
+export interface AgentAuthRouterLimitReset {
+  label: string | null;
+  available: number;
+  total: number | null;
+  expiresAt: string | null;
+  usableNow: boolean | null;
+}
+
+export interface AgentAuthRouterLimitResets {
+  observedAt: string;
+  available: number | null;
+  resets: AgentAuthRouterLimitReset[];
+  error?: string;
+}
+
+export type AgentAuthRouterDashboardRange = "2m" | "10m" | "1h" | "24h" | "30d";
+
+export interface AgentAuthRouterDashboardUsage {
+  input: number;
+  cacheRead: number;
+  cacheWrite: number;
+  output: number;
+}
+
+export interface AgentAuthRouterDashboardScopeRates {
+  active: number;
+  sessions?: number;
+  rate: Record<string, number>;
+  minute: Record<string, number>;
+}
+
+export interface AgentAuthRouterDashboardQuotaWindow {
+  bucket: string;
+  windowMinutes: number | null;
+  usedPercent: number | null;
+  remainingPercent: number | null;
+  resetsAt: string | null;
+  scope?: string;
+}
+
+export interface AgentAuthRouterDashboardLive {
+  at: number;
+  epoch?: string;
+  scopes: Record<string, AgentAuthRouterDashboardScopeRates>;
+  quota: Record<string, AgentAuthRouterDashboardQuotaWindow[]>;
+  quotaAt: Record<string, number>;
+  quotaChecking: string[];
+}
+
+export interface AgentAuthRouterDashboardRequest {
+  id: number;
+  startedAt: number;
+  endedAt: number | null;
+  client: string;
+  accountId: string;
+  poolId: string | null;
+  sessionId: string | null;
+  route: string;
+  model: string | null;
+  status: number | null;
+  outcome: "active" | "ok" | "error" | "client_closed";
+  usage: AgentAuthRouterDashboardUsage;
+  estimated: boolean;
+  cost: number | null;
+  costFlags: number;
+  isSelf: boolean;
+}
+
+export interface AgentAuthRouterDashboardSessionCost {
+  cost: number;
+  low: number;
+  requests: number;
+  unpriced: number;
+  estimated: number;
+}
+
+export interface AgentAuthRouterDashboardSession {
+  sessionId: string;
+  client: string;
+  accountIds: string[];
+  model: string | null;
+  firstAt: number;
+  lastAt: number;
+  requests: number;
+  errors: number;
+  usage: AgentAuthRouterDashboardUsage;
+  estimated: boolean;
+  cost: AgentAuthRouterDashboardSessionCost;
+  isSelf: boolean;
+}
+
+export interface AgentAuthRouterDashboardActivity {
+  bucketMs: number;
+  accounts: Record<string, (number | null)[]>;
+}
+
+export interface AgentAuthRouterDashboardCost {
+  total: number;
+  estimated: boolean;
+  unpriced: number;
+}
+
+export interface AgentAuthRouterDashboardSnapshot {
+  integrationId: string;
+  integrationName: string;
+  grantAll: boolean;
+  showFableQuota: boolean;
+  limitResetsEnabled: boolean;
+  range: AgentAuthRouterDashboardRange | string;
+  overview: AgentAuthRouterOverview;
+  live: AgentAuthRouterDashboardLive;
+  requests: AgentAuthRouterDashboardRequest[];
+  sessions: AgentAuthRouterDashboardSession[];
+  activity: AgentAuthRouterDashboardActivity | null;
+  cost: AgentAuthRouterDashboardCost | null;
+}
+
+export type AgentAuthRouterDashboardResponse =
+  | ({ telemetrySupported: true } & AgentAuthRouterDashboardSnapshot)
+  | {
+      telemetrySupported: false;
+      range: AgentAuthRouterDashboardRange;
+      overview: AgentAuthRouterOverview;
+    };
+
 export type AgentAuthRouterPoolInput = Omit<AgentAuthRouterPool, "bindings">;
 export interface AgentAuthRouterOverview {
   /** False for router-owned pools. Absent on legacy servers/routers. */
@@ -117,6 +288,10 @@ export interface AgentAuthRouterOverview {
     error: string | null;
     blocked?: "auth-unavailable" | "cooldown";
     cooldownUntil?: string;
+    /** ISO timestamp when the saved login expires; absent on older routers. */
+    loginExpiresAt?: string | null;
+    /** Early renewal failure while the current access token remains usable until `expiresAt`. */
+    renewalWarning?: AgentAuthRouterRenewalWarning | null;
     /** Codex accounts on `credits-v1` routers: whether the AAR owner lets sessions spend credits. */
     creditUse?: "on-request" | "blocked";
     /** `source` is absent from routers without quota-inference-headers-v1. */
@@ -128,6 +303,8 @@ export interface AgentAuthRouterOverview {
       ordinaryUsageObservedAt?: string;
       planType?: string;
       planCapacityUnits?: number;
+      /** Granted usage-limit resets, read only while the router setting is enabled. */
+      limitResets?: AgentAuthRouterLimitResets;
       /**
        * Paid Codex credits read with the usage (AAR `credits-v1`). Codex spends
        * them once included usage runs out; `balance` is in the provider's own
@@ -180,6 +357,7 @@ export interface AgentAuthRouterOverview {
 export function routerModelSupportsThinking(
   model: ModelInfo | undefined,
   thinking: ThinkingOption = "auto",
+  provider?: string,
 ): boolean {
   if (!model) return false;
   if (thinking === "auto" || thinking === "off") return true;
@@ -189,6 +367,11 @@ export function routerModelSupportsThinking(
   )
     return false;
   const effort = thinking.replace(/^on:/, "");
+  if (provider === "antigravity") {
+    if (model.supportsEffort !== true) return false;
+    if (model.supportedEffortLevels?.length)
+      return model.supportedEffortLevels.some((level) => level === effort);
+  }
   return !!model.supportedReasoningEfforts?.some(
     (r) =>
       r.reasoningEffort === effort ||
@@ -305,11 +488,11 @@ export function routerAliasTargets(
 export function resolveRouterModel(
   model: string | null | undefined,
   models: readonly ModelInfo[],
-  aliases: ReadonlyMap<string, string | null> = new Map(),
+  aliases?: ReadonlyMap<string, string | null>,
 ): string | undefined {
   if (!model) return undefined;
   if (models.some((m) => m.id === model)) return model;
-  if (aliases.size) {
+  if (aliases?.size) {
     const target = aliases.get(model);
     return target && models.some((m) => m.id === target) ? target : undefined;
   }
@@ -317,6 +500,60 @@ export function resolveRouterModel(
   return models
     .filter((m) => m.id.startsWith(`claude-${model}-`))
     .sort((a, b) => b.id.localeCompare(a.id, "en", { numeric: true }))[0]?.id;
+}
+
+function resolveAntigravityRouterModel(
+  modelId: string,
+  models: readonly ModelInfo[],
+): { modelId: string; embeddedEffort?: EffortLevel } | undefined {
+  if (models.some((row) => row.id === modelId)) return { modelId };
+  const embeddedEffort = EFFORT_LEVEL_ORDER.find((level) =>
+    modelId.endsWith(`-${level}`),
+  );
+  if (!embeddedEffort) return undefined;
+  const base = modelId.slice(0, -(embeddedEffort.length + 1));
+  // Keep the requested level even when this account cannot serve it. Otherwise
+  // a fallback to the current pin's base id would silently switch to Auto.
+  if (models.some((row) => row.id === base))
+    return { modelId: base, embeddedEffort };
+}
+
+/** Resolve the preferred available model and carry forward its legacy effort. */
+export function resolveRouterSessionModel(
+  provider: string,
+  candidates: readonly string[],
+  models: readonly ModelInfo[],
+): { modelId: string; embeddedEffort?: EffortLevel } | undefined {
+  if (provider !== "antigravity") {
+    for (const candidate of candidates) {
+      const modelId = resolveRouterModel(candidate, models);
+      if (modelId) return { modelId };
+    }
+    return undefined;
+  }
+
+  const resolved = candidates.flatMap(
+    (candidate) => resolveAntigravityRouterModel(candidate, models) ?? [],
+  );
+  const preferred = resolved[0];
+  if (!preferred || preferred.embeddedEffort) return preferred;
+  // A live process can report the base id while the saved id still carries
+  // the requested effort.
+  return (
+    resolved.find(
+      ({ modelId, embeddedEffort }) =>
+        modelId === preferred.modelId && embeddedEffort,
+    ) ?? preferred
+  );
+}
+
+export function routerThinkingOption(
+  settings?: { thinking?: ThinkingConfig | null; effort?: EffortLevel | null },
+  embeddedEffort?: EffortLevel,
+): ThinkingOption {
+  if (settings?.thinking?.type === "disabled") return "off";
+  const effort = settings?.effort ?? embeddedEffort;
+  return effort ? `on:${effort}` : "auto";
 }
 
 /** Tier availability belongs to the pinned account and exact model. */

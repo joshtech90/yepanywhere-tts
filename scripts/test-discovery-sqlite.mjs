@@ -114,12 +114,12 @@ async function collectionCursorContract(database) {
       "missing",
     ];
     const sparse = expected.filter((row) => candidates.includes(row.id));
-    const originalPrepare = database.prepare.bind(database);
+    const originalCached = database.cached.bind(database);
     let candidateSql;
-    database.prepare = (query) => {
+    database.cached = (query) => {
       if (!candidateSql && query.startsWith("SELECT id,updated_ms FROM"))
         candidateSql = query;
-      return originalPrepare(query);
+      return originalCached(query);
     };
     try {
       assert.deepEqual(
@@ -129,7 +129,7 @@ async function collectionCursorContract(database) {
         sparse.map((r) => r.id),
       );
     } finally {
-      database.prepare = originalPrepare;
+      database.cached = originalCached;
     }
     assert(
       candidateSql,
@@ -191,14 +191,13 @@ async function collectionCursorContract(database) {
     sql.put(rows[202], null, 202, false, false);
     // A failed SQL continuation must fail the read, never masquerade as an
     // authoritative empty page after the tuple parser catches an exception.
-    const prepare = database.prepare.bind(database);
+    const cached = database.cached.bind(database);
     let fail = true;
-    database.prepare = (query) => {
-      const statement = prepare(query);
+    database.cached = (query) => {
+      const statement = cached(query);
       return {
         get: statement.get.bind(statement),
         run: statement.run.bind(statement),
-        finalize: statement.finalize.bind(statement),
         all: (...args) => {
           if (fail) {
             fail = false;
@@ -218,7 +217,7 @@ async function collectionCursorContract(database) {
         /injected continuation failure/,
       );
     } finally {
-      database.prepare = prepare;
+      database.cached = cached;
     }
   } finally {
     sql.dispose();
@@ -915,31 +914,40 @@ try {
   catalogContract(catalog.getDatabase());
   await projectDiscoveryFactsContract(catalog.getDatabase());
   await collectionCursorContract(catalog.getDatabase());
-  // A transaction larger than the page cache must fail fast, not stall, while
-  // an outside reader holds its shared lock (cache_spill is off).
+  // In WAL mode an outside reader does not block a large write transaction.
   const reader = loadSqliteDriver().open(
     join(temporary, "catalog", "discovery.sqlite"),
   );
   reader.exec("BEGIN");
   reader.prepare("SELECT count(*) FROM session_catalog").get();
+  const largeRows = Array.from({ length: 5000 }, (_, index) => ({
+    catalogFamily: "codex",
+    storeKey: "/store",
+    sessionId: `big-${index}`,
+    projectId: "id",
+    projectPath: "/p",
+    projectIdentityKey: "/p",
+    updatedAt: "2026-11-09T00:00:00.000Z",
+    title: "w".repeat(1000),
+    fidelity: "head",
+    sourceVersion: "v",
+    location: { kind: "file", path: `/store/big-${index}` },
+  }));
+  const catalogStore = new SessionCatalogSqliteStore(catalog.getDatabase());
+  catalogStore.writeGeneration(
+    { epoch: "g", generation: 1, completedAt: "2026-11-09T00:00:00.000Z" },
+    largeRows,
+    [],
+  );
+  reader.exec("ROLLBACK");
+  // An outside writer still blocks writes and must fail fast within busy_timeout.
+  reader.exec("BEGIN IMMEDIATE");
   const started = Date.now();
   assert.throws(
     () =>
-      new SessionCatalogSqliteStore(catalog.getDatabase()).writeGeneration(
-        { epoch: "g", generation: 1, completedAt: "2026-11-09T00:00:00.000Z" },
-        Array.from({ length: 5000 }, (_, index) => ({
-          catalogFamily: "codex",
-          storeKey: "/store",
-          sessionId: `big-${index}`,
-          projectId: "id",
-          projectPath: "/p",
-          projectIdentityKey: "/p",
-          updatedAt: "2026-11-09T00:00:00.000Z",
-          title: "w".repeat(1000),
-          fidelity: "head",
-          sourceVersion: "v",
-          location: { kind: "file", path: `/store/big-${index}` },
-        })),
+      catalogStore.writeGeneration(
+        { epoch: "g", generation: 2, completedAt: "2026-11-09T00:00:00.000Z" },
+        largeRows.slice(0, 10),
         [],
       ),
     /locked|busy/i,

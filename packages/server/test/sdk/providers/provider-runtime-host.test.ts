@@ -2296,7 +2296,7 @@ describe.skipIf(!nativeHostSupported)("ProviderRuntimeHost", () => {
       await expect(
         assertHostedCreationSupport("opencode"),
       ).rejects.toBeInstanceOf(ProviderHostOutdated);
-      for (const provider of ["pi", "gemini", "codex"] as const) {
+      for (const provider of ["opencode", "gemini", "codex"] as const) {
         const session = await startHostedProviderSession(
           provider,
           {
@@ -2308,13 +2308,15 @@ describe.skipIf(!nativeHostSupported)("ProviderRuntimeHost", () => {
         );
         await session.abort();
       }
-      await expect(
-        startHostedProviderSession(
-          "claude",
-          { cwd: runtimeRoot, agentApi: { serverId: "old-profile" } },
-          {},
-        ),
-      ).rejects.toThrow("Restart the provider host");
+      for (const provider of ["claude", "pi"] as const) {
+        await expect(
+          startHostedProviderSession(
+            provider,
+            { cwd: runtimeRoot, agentApi: { serverId: "old-profile" } },
+            {},
+          ),
+        ).rejects.toThrow("Restart the provider host");
+      }
     } finally {
       await host.shutdown("old host qualification complete");
     }

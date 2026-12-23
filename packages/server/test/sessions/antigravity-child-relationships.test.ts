@@ -779,9 +779,14 @@ describe("Antigravity durable child relationships", () => {
     ];
     const reader = new AntigravitySummariesReader(f.dbPath);
     try {
-      const snap = reader.readRelationshipSnapshot([PARENT_ID], missing, {
-        maxSeeds: 256,
-      });
+      const snap = await reader.readRelationshipSnapshotAsync(
+        [PARENT_ID],
+        missing,
+        {
+          maxSeeds: 256,
+        },
+      );
+      if (!snap) throw new Error("Unexpected scope mismatch");
       expect(snap.truncated).toBe(true);
       const ids = snap.rows.map((r) => r.conversation_id);
       expect(ids).toContain(PARENT_ID);
@@ -879,7 +884,7 @@ describe("Antigravity durable child relationships", () => {
     const commitsBefore = f.commits();
     const snapshotSpy = vi.spyOn(
       AntigravitySummariesReader.prototype,
-      "readRelationshipSnapshot",
+      "readRelationshipSnapshotAsync",
     );
     const fs = await import("node:fs");
     const realpathCalls: string[] = [];
@@ -1063,7 +1068,7 @@ describe("Antigravity durable child relationships", () => {
 
     const snapshotSpy = vi.spyOn(
       AntigravitySummariesReader.prototype,
-      "readRelationshipSnapshot",
+      "readRelationshipSnapshotAsync",
     );
     try {
       // Activity-only change: 1 shared probe, 0 SQL commits, live overlay updated.
@@ -1127,6 +1132,8 @@ describe("Antigravity durable child relationships", () => {
       await finished;
       await f.wait(
         () =>
+          reparentCommits.has(`public-${PARENT_ID}`) &&
+          reparentCommits.has(`public-${targetParentId}`) &&
           f.service.accepted(f.parent, "public-parent")?.length === 1 &&
           f.service
             .accepted(targetNative, `public-${targetParentId}`)

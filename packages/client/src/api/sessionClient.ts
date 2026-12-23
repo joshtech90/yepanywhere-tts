@@ -4,6 +4,7 @@ import type {
   ProviderRuntimeStatus,
   PromptSuggestionMode,
   RecapMode,
+  SessionInboxVisibility,
   SessionLivenessSnapshot,
   SessionMetadataResponse,
   SessionSandboxEnforcement,
@@ -118,7 +119,11 @@ export function createSessionApi(fetchJSON: typeof FetchJson) {
     /** Move a session to a pool account, or to Direct; kills its process. */
     switchSessionRouterAccount: (
       sessionId: string,
-      target: { routerPoolId: string; routerAccountId: string } | null,
+      target: {
+        routerId?: string;
+        routerPoolId: string;
+        routerAccountId: string;
+      } | null,
     ) =>
       fetchJSON<{ routerBinding: AppSessionSummary["routerBinding"] | null }>(
         `/agent-auth-router/sessions/${encodeURIComponent(sessionId)}/switch`,
@@ -268,6 +273,10 @@ export function createSessionApi(fetchJSON: typeof FetchJson) {
         parentSessionId?: string | null;
         promptSuggestionMode?: PromptSuggestionMode | null;
         ownModelOnly?: boolean;
+        /** Requires `session-labels`; null or [] clears. */
+        labels?: string[] | null;
+        /** Requires `session-labels`; null restores default. */
+        inboxVisibility?: SessionInboxVisibility | null;
       },
     ) =>
       fetchJSON<{ updated: boolean }>(`/sessions/${sessionId}/metadata`, {

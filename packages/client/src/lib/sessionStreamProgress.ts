@@ -1,40 +1,38 @@
-export function hasUserVisibleStreamProgress(
-  streamEvent: Record<string, unknown>,
-): boolean {
-  // "user-visible liveness": only content chunks that can render visible text/thinking
-  // count as actual progress for stale->live transition.
-  const eventType = streamEvent.type;
-  if (typeof eventType !== "string") {
-    return false;
-  }
+import type { Message } from "../types";
 
-  if (eventType === "content_block_delta") {
-    const delta = streamEvent.delta;
-    if (!delta || typeof delta !== "object") {
-      return false;
-    }
-    const text = (delta as Record<string, unknown>).text;
-    const thinking = (delta as Record<string, unknown>).thinking;
-    return (
-      (typeof text === "string" && text.length > 0) ||
-      (typeof thinking === "string" && thinking.length > 0)
-    );
-  }
+export type StreamProgressSource = "stream_event" | "streamed-assistant";
 
-  if (eventType === "content_block_start") {
-    const contentBlock = streamEvent.content_block;
-    if (!contentBlock || typeof contentBlock !== "object") {
-      return false;
-    }
-    const text = (contentBlock as Record<string, unknown>).text;
-    const thinking = (contentBlock as Record<string, unknown>).thinking;
-    return (
-      (typeof text === "string" && text.length > 0) ||
-      (typeof thinking === "string" && thinking.length > 0)
-    );
-  }
+function hasTextOrThinking(block: unknown): boolean {
+  if (!block || typeof block !== "object") return false;
+  const { text, thinking } = block as Record<string, unknown>;
+  return (
+    (typeof text === "string" && text.length > 0) ||
+    (typeof thinking === "string" && thinking.length > 0)
+  );
+}
 
-  return false;
+export function visibleStreamProgressSource(
+  message: Record<string, unknown>,
+): StreamProgressSource | null {
+  if (message.type === "assistant" && message._isStreaming === true) {
+    const content = (message.message as Message["message"] | undefined)
+      ?.content;
+    const visible =
+      typeof content === "string"
+        ? content.length > 0
+        : Array.isArray(content) && content.some(hasTextOrThinking);
+    return visible ? "streamed-assistant" : null;
+  }
+  if (message.type !== "stream_event") return null;
+  const event = message.event as Record<string, unknown> | undefined;
+  if (event?.type === "content_block_delta" && hasTextOrThinking(event.delta))
+    return "stream_event";
+  if (
+    event?.type === "content_block_start" &&
+    hasTextOrThinking(event.content_block)
+  )
+    return "stream_event";
+  return null;
 }
 
 export function getKnownStreamPayloadChars(

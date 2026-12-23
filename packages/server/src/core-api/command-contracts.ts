@@ -1,7 +1,12 @@
 import { relationshipGraphPageSchema } from "./relationship-graph-contracts.js";
 import { z } from "zod";
+import {
+  MAX_SESSION_LABELS,
+  SESSION_INBOX_VISIBILITIES,
+  SESSION_LABEL_PATTERN,
+} from "@yep-anywhere/shared";
 import { attachmentIds } from "./attachment-contracts.js";
-import { selectableProvider } from "./selection-contracts.js";
+import { routerIdSchema, selectableProvider } from "./selection-contracts.js";
 import {
   API_CLIENT_PATTERN,
   BOOT_INSTRUCTIONS_MAX_CHARACTERS,
@@ -71,7 +76,12 @@ export const createSessionRequest = z
       .literal("direct")
       .optional()
       .describe(
-        "Use the requested provider's direct login on the target server and skip caller routing inheritance. Cannot be combined with routerPoolId, routerAccountId, routerPolicy, routerClaudeAiConnectors, routerAllowCredits or routerSessionSize.",
+        "Use the requested provider's direct login on the target server and skip caller routing inheritance. Cannot be combined with routerId, routerPoolId, routerAccountId, routerPolicy, routerClaudeAiConnectors, routerAllowCredits or routerSessionSize.",
+      ),
+    routerId: routerIdSchema
+      .optional()
+      .describe(
+        "Router for an explicit pool or account; launch uses exactly this router. Omit it to use the only connected router, or the one connected router that offers routerPoolId (or a bare routerAccountId). Several matches fail with 409 asking for routerId.",
       ),
     routerPoolId: z
       .string()
@@ -115,6 +125,38 @@ export const createSessionRequest = z
       .describe(
         "Name of the calling program, 1-64 of A-Z a-z 0-9 . _ - starting with a letter or digit. The session is listed in a sidebar section for this client. Caller-asserted, not authentication.",
       ),
+    labels: z
+      .array(z.string())
+      .max(256)
+      .pipe(
+        z
+          .array(
+            z
+              .string()
+              .trim()
+              .toLowerCase()
+              .refine(
+                (label) => SESSION_LABEL_PATTERN.test(label),
+                "Use 1–32 letters, digits, '.', '_' or '-', starting with a letter or digit",
+              ),
+          )
+          .overwrite((labels) => [...new Set(labels)])
+          .refine(
+            (labels) => labels.length <= MAX_SESSION_LABELS,
+            `Use at most ${MAX_SESSION_LABELS} unique labels`,
+          ),
+      )
+      .meta({ maxItems: 256 })
+      .optional()
+      .describe(
+        `Session labels. Trimmed and lowercased, then deduplicated in first-seen order. At most 256 input entries and ${MAX_SESSION_LABELS} unique labels, each 1–32 characters matching [a-z0-9][a-z0-9._-]*. Omit or send [] for no labels. Requires the target's sessionLabels capability.`,
+      ),
+    inboxVisibility: z
+      .enum(SESSION_INBOX_VISIBILITIES)
+      .optional()
+      .describe(
+        "Inbox visibility. The default setting allows every usual tier. active-only allows Needs Attention and Active. attention-only allows Needs Attention. Requires the target's sessionLabels capability.",
+      ),
     bootInstructions: z
       .union([
         z
@@ -143,13 +185,20 @@ export const createSessionRequest = z
   .refine(
     (body) =>
       body.routing !== "direct" ||
-      (body.routerPoolId === undefined &&
+      (body.routerId === undefined &&
+        body.routerPoolId === undefined &&
         body.routerAccountId === undefined &&
         body.routerPolicy === undefined &&
         body.routerClaudeAiConnectors === undefined &&
         body.routerAllowCredits === undefined &&
         body.routerSessionSize === undefined),
     "Direct routing cannot be combined with router fields",
+  )
+  .refine(
+    (body) =>
+      body.routerId === undefined ||
+      !!(body.routerPoolId || body.routerAccountId),
+    "routerId requires routerPoolId or routerAccountId",
   )
   .refine(
     (body) => !body.routerPolicy || !!body.routerPoolId,
@@ -182,6 +231,25 @@ export const createSessionRequest = z
       (body.provider === "codex" && !!body.routerPoolId),
     "routerAllowCredits requires a Codex routerPoolId",
   );
+const resumeFields = z.strictObject({
+  prompt: z.string().max(100000),
+  attachmentIds,
+});
+function hasResumeInput({
+  prompt,
+  attachmentIds,
+}: z.infer<typeof resumeFields>) {
+  return Boolean(prompt.trim() || attachmentIds?.length);
+}
+export const resumeSessionBody = resumeFields.refine(
+  hasResumeInput,
+  "Resume prompt or attachments required",
+);
+export const resumeSessionRequest = resumeFields
+  .extend({ requestId: requestIdSchema })
+  .refine(hasResumeInput, "Resume prompt or attachments required");
+export type ResumeSessionRequest = z.infer<typeof resumeSessionRequest>;
+
 const promptInput = z
   .object({
     type: z.literal("prompt"),
@@ -298,11 +366,13 @@ export const receiptSchema = z.object({
   kind: z
     .enum([
       "createSession",
+      "resumeSession",
       "input",
       "cancelInput",
       "respond",
       "cancel",
       "stop",
+      "switchRouterAccount",
       "prompt",
     ])
     .describe(
@@ -339,7 +409,12 @@ export const receiptSchema = z.object({
   input: inputProgressSchema
     .optional()
     .describe("Queue progress for input receipts."),
-  result: z.record(z.string(), z.unknown()).optional(),
+  result: z
+    .record(z.string(), z.unknown())
+    .optional()
+    .describe(
+      "Operation-specific outcome. An accepted switchRouterAccount reports {routerBinding}, the public account pin or null for Direct.",
+    ),
   failure: z.object({ code: z.string(), message: z.string() }).optional(),
 });
 export type ApiReceipt = z.infer<typeof receiptSchema>;

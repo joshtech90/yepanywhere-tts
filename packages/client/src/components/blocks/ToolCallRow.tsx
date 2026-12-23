@@ -1,4 +1,5 @@
 import { toolRowStatusClasses } from "./toolRowStatusClasses";
+import { getBashExitCode } from "./bashExitCode";
 import {
   getBashResultOutputForRichPreview,
   getHiddenCommandCount,
@@ -68,6 +69,8 @@ import {
 } from "./ToolResultMediaRows";
 import { toolRegistry } from "../renderers/tools";
 import { getOutputTailTooltip } from "../renderers/tools/outputPreview";
+import { ToolOutputNotice } from "../ToolOutputNotice";
+import { parseToolOutputNotice } from "../../lib/toolOutputNotice";
 import { shellPollOutcome } from "../renderers/tools/shellPollOutcome";
 import type { RenderContext } from "../renderers/types";
 import { getToolSummary } from "../tools/summaries";
@@ -183,18 +186,10 @@ function computeCommandElapsedTitle(
   params: CommandElapsedParams,
 ): string | null {
   const elapsed = computeCommandElapsed(params);
-  if (!elapsed) {
-    return null;
-  }
+  if (!elapsed) return null;
   const duration = formatCommandDuration(elapsed.seconds);
-  switch (elapsed.kind) {
-    case "running":
-      return `running for ${duration}`;
-    case "reported":
-      return `took ${duration}`;
-    case "approximate":
-      return `took ~${duration}`;
-  }
+  if (elapsed.kind === "running") return `running for ${duration}`;
+  return elapsed.kind === "reported" ? `took ${duration}` : `took ~${duration}`;
 }
 
 function getCommandPreview(
@@ -627,21 +622,21 @@ const ToolCallRowContent = memo(function ToolCallRowContent({
   const isGrepTool = rendererToolName === "Grep";
   const handleToolNamePointerEnter = useCallback(
     (event: React.PointerEvent<HTMLSpanElement>) => {
-      if (!isBashTool) {
-        return;
-      }
-      setElementTextTooltip(
-        event.currentTarget,
-        computeCommandElapsedTitle({
-          toolInput,
-          structuredResult,
-          status,
-          startTimestampMs,
-          resultTimestampMs,
-          nowMs: Date.now(),
-        }),
-        tooltipMode,
-      );
+      const target = event.currentTarget;
+      const textEl = target.lastElementChild as HTMLElement | null;
+      const tip = isBashTool
+        ? computeCommandElapsedTitle({
+            toolInput,
+            structuredResult,
+            status,
+            startTimestampMs,
+            resultTimestampMs,
+            nowMs: Date.now(),
+          })
+        : textEl && textEl.scrollWidth > textEl.clientWidth
+          ? textEl.textContent
+          : null;
+      setElementTextTooltip(target, tip, tooltipMode);
     },
     [
       isBashTool,
@@ -732,7 +727,12 @@ const ToolCallRowContent = memo(function ToolCallRowContent({
         />
       );
     }
-    return prepared.renderCollapsedPreview(renderContext);
+    const notice = getToolOutputNotice(toolResult);
+    return notice ? (
+      <ToolOutputNotice notice={notice} />
+    ) : (
+      prepared.renderCollapsedPreview(renderContext)
+    );
   }, [
     toolName,
     suppressCollapsedPreview,
@@ -1258,7 +1258,9 @@ const ToolCallRowContent = memo(function ToolCallRowContent({
               />
             )}
           </span>
-          {prepared.getDisplayName()}
+          <span className={toolLabelStyles.toolNameText}>
+            {prepared.getDisplayName()}
+          </span>
         </span>
 
         {hasInteractiveSummary && canRenderInteractiveSummary ? (
@@ -1570,57 +1572,6 @@ function getNoOutputBashResult(
   };
 }
 
-function getBashExitCode(
-  result: unknown,
-  fallbackContent?: string,
-  bareExitCodeIsEnvelope = false,
-): number | undefined {
-  if (typeof result === "string") {
-    return parseShellToolOutput(result, { bareExitCodeIsEnvelope }).exitCode;
-  }
-
-  if (isRecord(result)) {
-    const direct = getNumberField(result, [
-      "exitCode",
-      "exit_code",
-      "returnCode",
-      "return_code",
-      "rc",
-    ]);
-    if (direct !== undefined) {
-      return direct;
-    }
-    if (typeof result.content === "string") {
-      const parsed = parseShellToolOutput(result.content, {
-        bareExitCodeIsEnvelope,
-      }).exitCode;
-      if (parsed !== undefined) {
-        return parsed;
-      }
-    }
-  }
-
-  return fallbackContent
-    ? parseShellToolOutput(fallbackContent, { bareExitCodeIsEnvelope }).exitCode
-    : undefined;
-}
-
-function getNumberField(
-  record: Record<string, unknown>,
-  fieldNames: string[],
-): number | undefined {
-  for (const fieldName of fieldNames) {
-    const value = record[fieldName];
-    if (typeof value === "number" && Number.isFinite(value)) {
-      return value;
-    }
-    if (typeof value === "string" && /^-?\d+$/.test(value.trim())) {
-      return Number.parseInt(value, 10);
-    }
-  }
-  return undefined;
-}
-
 function hasBashPreviewResult(input: unknown): boolean {
   return isRecord(input) && input._previewResult !== undefined;
 }
@@ -1657,6 +1608,11 @@ function ToolUseExpanded({
     </div>
   );
 }
+function getToolOutputNotice(result?: ToolResultData) {
+  if (result && !result.isError && !result.media?.length)
+    return parseToolOutputNotice(result.content);
+}
+
 function ToolResultExpanded({
   prepared,
   toolResult,
@@ -1672,9 +1628,14 @@ function ToolResultExpanded({
         No result data
       </div>
     );
+  const notice = getToolOutputNotice(toolResult);
   return (
     <div className={styles.toolResultExpanded} data-tool-result-expanded>
-      {prepared.renderToolResult(context)}
+      {notice ? (
+        <ToolOutputNotice notice={notice} expanded />
+      ) : (
+        prepared.renderToolResult(context)
+      )}
     </div>
   );
 }

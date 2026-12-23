@@ -24,6 +24,7 @@ export const agentCatalogRequest = z
       "conversation",
       "followConversation",
       "createSession",
+      "resumeSession",
       "receipt",
       "relationships",
       "createInput",
@@ -36,6 +37,17 @@ export const agentCatalogRequest = z
       "respond",
       "cancel",
       "stop",
+      "switchRouterAccount",
+      "updateSessionMetadata",
+      "schedules",
+      "createSchedule",
+      "schedule",
+      "updateSchedule",
+      "pauseSchedule",
+      "resumeSchedule",
+      "deleteSchedule",
+      "runSchedule",
+      "scheduleRuns",
     ]),
     input: z
       .object({
@@ -46,6 +58,7 @@ export const agentCatalogRequest = z
         body: z.unknown().optional(),
         pendingRequestId: z.string().max(4096).optional(),
         inputId: z.string().min(1).max(256).optional(),
+        scheduleId: z.string().min(1).max(128).optional(),
         http: httpRequestSchema.optional(),
         unknownRoute: z.boolean().optional(),
         launch: launchContextSchema.optional(),
@@ -56,6 +69,13 @@ export const agentCatalogRequest = z
       })
       .strict(),
   })
+  .strict();
+/**
+ * Opaque v0 HTTP, sent only to a controller whose attach advertised
+ * `agentApiHttp`, so the attached server's current routes and schemas answer.
+ */
+export const agentApiHttpRequest = z
+  .object({ request: httpRequestSchema, launch: launchContextSchema })
   .strict();
 export const AGENT_CATALOG_TIMEOUT_MS = 10_000;
 export const AGENT_CATALOG_MAX_BYTES = 2 * 1024 * 1024;
@@ -75,6 +95,7 @@ export function agentCatalogInput(
     http: input.http,
     pendingRequestId: input.pendingRequestId,
     inputId: input.inputId,
+    scheduleId: input.scheduleId,
     unknownRoute: input.unknownRoute,
   };
 }

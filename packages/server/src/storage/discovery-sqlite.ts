@@ -1,3 +1,5 @@
+import { SCHEDULE_RUN_SCOPE_SCHEMA } from "./migrations/046-schedule-run-scope.js";
+import { SCHEDULES_SCHEMA } from "../schedules/index.js";
 import { PROJECT_RESOLVED_PATH_SCHEMA } from "./migrations/044-project-resolved-path.js";
 import { JIRA_CLOUD_BROWSE_ALIASES } from "./migrations/043-jira-cloud-browse-aliases.js";
 import { SESSION_API_COLLECTION_SCHEMA } from "./migrations/042-session-api-collection.js";
@@ -109,6 +111,8 @@ export const DISCOVERY_MIGRATIONS: readonly DiscoveryMigration[] = [
   { version: 42, sql: SESSION_API_COLLECTION_SCHEMA },
   { version: 43, sql: JIRA_CLOUD_BROWSE_ALIASES },
   { version: 44, sql: PROJECT_RESOLVED_PATH_SCHEMA },
+  { version: 45, sql: SCHEDULES_SCHEMA },
+  { version: 46, sql: SCHEDULE_RUN_SCOPE_SCHEMA },
 ];
 
 /** Construct fixtures with the actual historical schema, never a parallel SQL copy. */
@@ -224,14 +228,15 @@ export function openDiscoveryDatabase(options: {
   let database: SqliteDatabase | undefined;
   try {
     database = driver.open(path);
-    // A short, bounded wait also applies while obtaining the migration lock.
+    // A short, bounded wait also applies while switching journal mode and
+    // obtaining the migration lock.
     database.exec("PRAGMA busy_timeout = 250");
-    // In rollback-journal mode a transaction larger than the page cache
-    // spills pages mid-transaction, which needs the exclusive lock. While an
-    // outside reader holds a shared lock, each spill waits out the busy
-    // timeout and the transaction carries on, so it blocks the event loop
-    // for as long as the reader stays. Without spilling, it fails at COMMIT
-    // within the busy timeout instead, at the cost of holding its pages.
+    // Data directory placement already refuses network filesystems above, so
+    // WAL + NORMAL is local-disk safe: corruption-safe on power loss, durable
+    // across process crashes, lets readers proceed beside writes, and removes
+    // per-commit fsync stalls from the event loop.
+    database.exec("PRAGMA journal_mode = WAL");
+    database.exec("PRAGMA synchronous = NORMAL");
     database.exec("PRAGMA cache_spill = OFF");
     database.exec("PRAGMA foreign_keys = ON");
     migrateDiscoveryDatabase(database);

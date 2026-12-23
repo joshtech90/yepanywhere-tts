@@ -17,6 +17,38 @@ import {
 } from "../../core-api/contracts.js";
 import { type CoreApi, CoreApiError } from "../../core-api/service.js";
 
+export const V0_BODY_LIMIT = 256 * 1024;
+const closeConnectionErrors = new WeakSet<CoreApiError>();
+export const v0BodyTooLarge = () => {
+  const error = new CoreApiError(
+    "invalid_request",
+    "API request body exceeds 256 KiB",
+    400,
+  );
+  // Early rejection leaves unread request bytes on the wire; close the socket
+  // so HTTP/1.1 keep-alive framing stays intact (RFC 9112 §9.6).
+  closeConnectionErrors.add(error);
+  return error;
+};
+
+export function v0ErrorResponse(error: unknown, c: Context) {
+  if (error instanceof CoreApiError) {
+    if (
+      error.code === "controller_unavailable" ||
+      closeConnectionErrors.has(error)
+    )
+      c.header("Connection", "close");
+    return c.json(
+      { error: { code: error.code, message: error.message } },
+      error.status,
+    );
+  }
+  return c.json(
+    { error: { code: "internal_error", message: "API read failed" } },
+    500,
+  );
+}
+
 /** Mount after the hosting app's authentication and principal resolution. */
 export function createV0Routes(
   api: {
@@ -41,35 +73,13 @@ export function createV0Routes(
     c.header("Cache-Control", "no-store");
     await next();
   });
-  routes.onError((error, c) => {
-    if (error instanceof CoreApiError) {
-      if (error.code === "controller_unavailable")
-        c.header("Connection", "close");
-      return c.json(
-        { error: { code: error.code, message: error.message } },
-        error.status,
-      );
-    }
-    return c.json(
-      { error: { code: "internal_error", message: "API read failed" } },
-      500,
-    );
-  });
+  routes.onError(v0ErrorResponse);
   if (!readBody)
     routes.use(
       "*",
       bodyLimit({
-        maxSize: 256 * 1024,
-        onError: (c) =>
-          c.json(
-            {
-              error: {
-                code: "invalid_request",
-                message: "API request body exceeds 256 KiB",
-              },
-            },
-            400,
-          ),
+        maxSize: V0_BODY_LIMIT,
+        onError: (c) => v0ErrorResponse(v0BodyTooLarge(), c),
       }),
     );
   const handle = async (
@@ -107,6 +117,7 @@ export function createV0Routes(
         receiptId: c.req.param("receiptId"),
         pendingRequestId: c.req.param("requestId"),
         inputId: c.req.param("inputId"),
+        scheduleId: c.req.param("scheduleId"),
         query: c.req.query(),
         http: {
           method,

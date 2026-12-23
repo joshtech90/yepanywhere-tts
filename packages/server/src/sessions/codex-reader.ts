@@ -99,6 +99,7 @@ import {
   type CodexRolloutDiscoveryStats,
   createCodexSessionDiscoveryIndex,
   createCodexRolloutDiscoveryStats,
+  readCodexRolloutsInBatches,
   readCodexSessionFile,
 } from "./codex-discovery.js";
 import {
@@ -1614,7 +1615,7 @@ export class CodexSessionReader implements ISessionReader {
         const pointRead = pointIndex.readVersion();
         if ((await realpath(this.sessionsDir)) !== parent.storageScope)
           throw new Error("Codex child observation scope mismatch");
-        const lease = await openCodexSpawnIndex(this.sessionsDir);
+        const lease = await openCodexSpawnIndex(this.sessionsDir, parent.id);
         if (!lease) return undefined;
         if (signal.aborted || this.retired) {
           lease.close();
@@ -1623,12 +1624,7 @@ export class CodexSessionReader implements ISessionReader {
         indexLease = lease;
         this.childIndexLeases.add(lease);
         try {
-          const rows = lease.read(parent.id);
-          if (!rows.length) {
-            releaseIndex();
-            return undefined;
-          }
-          const rowVersion = JSON.stringify(rows);
+          const { rows } = lease;
           const points = new Map<string, { path: string; proof: string }>();
           const sessions = new CodexSessionMap();
           const p = await readPoint(rows[0]!.parentPath, parent.id);
@@ -1665,8 +1661,7 @@ export class CodexSessionReader implements ISessionReader {
               !pointIndex.accepts(pointRead) ||
               !(await lease.isCurrent()) ||
               (await realpath(this.sessionsDir).catch(() => undefined)) !==
-                parent.storageScope ||
-              JSON.stringify(lease.read(parent.id)) !== rowVersion
+                parent.storageScope
             )
               return false;
             for (const [id, point] of points)
@@ -2205,18 +2200,17 @@ export class CodexSessionReader implements ISessionReader {
     const files = await this.findJsonlFiles(this.sessionsDir, metrics);
     fileIndex.rememberPaths(files, lookupRead);
 
-    for (const filePath of files) {
-      const activeWindowSkipsBefore = metrics?.discovery.activeWindowSkips ?? 0;
-      const session = await this.readSessionMeta(filePath, options, metrics);
+    const read = await readCodexRolloutsInBatches(
+      files,
+      (path, discovery) => this.readSessionMeta(path, options, { discovery }),
+      metrics?.discovery,
+    );
+    for (const { filePath, session, skippedByWindow } of read) {
       if (session) {
         const current = sessionsById.get(session.id);
-        if (!current || isNewerCodexSessionFile(session, current)) {
+        if (!current || isNewerCodexSessionFile(session, current))
           sessionsById.set(session.id, session);
-        }
-      } else if (
-        metrics &&
-        metrics.discovery.activeWindowSkips === activeWindowSkipsBefore
-      ) {
+      } else if (metrics && !skippedByWindow) {
         metrics.failedFiles += 1;
         failedPaths?.add(plainCodexRolloutPath(filePath));
       }
@@ -3477,7 +3471,7 @@ export class CodexSessionReader implements ISessionReader {
   private readSessionMeta(
     filePath: string,
     options?: CodexScanOptions,
-    metrics?: CodexSessionReaderScanMetrics,
+    metrics?: Pick<CodexSessionReaderScanMetrics, "discovery">,
     freshHeader = false,
   ): Promise<CodexSessionFile | null> {
     return readCodexSessionFile({

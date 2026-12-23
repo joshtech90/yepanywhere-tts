@@ -122,6 +122,9 @@ function AppContent({ children, showCodexUpdatePrompt }: AppContentProps) {
     safeRestartState,
     safeRestartMutating,
     backendReloadSafetyKnown,
+    reloadBlocked,
+    reloadFailure,
+    manualRestartNotice,
   } = useReloadNotifications();
   const canAdministerHost = useCanAdministerHost();
   const visibleReloads = getVisibleReloadBanners(
@@ -140,7 +143,10 @@ function AppContent({ children, showCodexUpdatePrompt }: AppContentProps) {
         canAdministerHost && <LocalRuntimeNotice />}
       <CacheMissBillingToasts />
       {!isSessionDetailRoute && <ClientLogRecordingBadge />}
-      <ReloadBannerStack avoidSessionComposer={isSessionDetailRoute}>
+      <ReloadBannerStack
+        avoidSessionComposer={isSessionDetailRoute}
+        reserveMobileSpace={visibleReloads.backend && !!manualRestartNotice}
+      >
         {visibleReloads.backend && (
           <ReloadBanner
             target="backend"
@@ -153,6 +159,9 @@ function AppContent({ children, showCodexUpdatePrompt }: AppContentProps) {
             queuedSessionMessageCount={queuedSessionMessageCount}
             safeRestartState={safeRestartState}
             safeRestartMutating={safeRestartMutating}
+            reloadBlocked={reloadBlocked}
+            reloadFailure={reloadFailure}
+            manualRestartNotice={manualRestartNotice}
           />
         )}
         {visibleReloads.frontend && (

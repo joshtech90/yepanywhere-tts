@@ -4,12 +4,13 @@ import {
   projectDisplayName,
   DEVICE_BRIDGE_CAPABILITY,
   DEVICE_BRIDGE_DOWNLOAD_CAPABILITY,
+  SERVER_CAPABILITIES,
   type ProjectQueueItemSummary,
   serverHasCapability,
 } from "@yep-anywhere/shared";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
-import { api, type GlobalSessionItem } from "../api/client";
+import { api } from "../api/client";
 import { useOptionalRemoteConnection } from "../contexts/RemoteConnectionContext";
 import { useNewSessionDraft } from "../hooks/useDrafts";
 import { useProjectCodeNamePreferences } from "../hooks/useProjectCodeNamePreferences";
@@ -22,8 +23,10 @@ import {
 } from "../hooks/useRecentProject";
 import { usePublicShareStatus } from "../hooks/usePublicShareStatus";
 import { useRemoteBasePath } from "../hooks/useRemoteBasePath";
+import { useRouterDashboardSidebar } from "../hooks/useRouterDashboardSidebar";
 import { useServerSettings } from "../hooks/useServerSettings";
 import { useSidebarDuplicateHiding } from "../hooks/useSidebarDuplicateHiding";
+import { useSidebarNestCreatedSessions } from "../hooks/useSidebarNestCreatedSessions";
 import { useSidebarSessionRecords } from "../hooks/useSidebarSessionRecords";
 import { useSidebarSessionOrder } from "../hooks/useSidebarSessionOrder";
 import { SIDEBAR_MAX_WIDTH, SIDEBAR_MIN_WIDTH } from "../hooks/useSidebarWidth";
@@ -41,11 +44,11 @@ import {
   SwitchHostMenu,
 } from "./SwitchHostMenu";
 import { isNearScrollEnd } from "../lib/predictiveScroll";
-import { sessionCollectionRecordToGlobalSessionItem } from "../lib/sessionCollectionRecords";
 import type { SessionCollectionRecord } from "../lib/clientSummaryCollections";
 import {
   useDraftSessionIds,
   useInboxCounts,
+  useInboxRowDetails,
   useKnownProjectQueueItems,
   useProjectQueuedSessionIds,
   useProjectQueueSidebarCount,
@@ -58,6 +61,13 @@ import {
   type SidebarSectionKey,
 } from "./sidebarSectionExpansion";
 import { getSessionDisplayTitle } from "../utils";
+import {
+  buildSidebarSessionSections,
+  getEffectiveSidebarActivity,
+  nestCreatedSidebarSessions,
+  readProviderChildRouteFromPathname,
+  type SidebarNestableSession,
+} from "./sidebarCreatedSessionNesting";
 import { groupSidebarDuplicateSessions } from "./sidebarDuplicateSessions";
 import { useMultiHostSidebar } from "../hooks/useMultiHostSidebar";
 import { MultiHostSidebarControl } from "./MultiHostSidebarControl";
@@ -89,40 +99,13 @@ type SidebarPendingProjectQueueItem = ProjectQueueItemSummary & {
   target: Extract<ProjectQueueItemSummary["target"], { type: "new-session" }>;
 };
 
-type SidebarSessionItem = GlobalSessionItem & {
-  activityInferredFromInboxTier?: boolean;
-};
 const EMPTY_RECORDS: readonly SessionCollectionRecord[] = [];
-
-function sessionCollectionRecordsToSidebarSessionItems(
-  records: readonly SessionCollectionRecord[],
-): SidebarSessionItem[] {
-  const sessions: SidebarSessionItem[] = [];
-  for (const record of records) {
-    const session = sessionCollectionRecordToGlobalSessionItem(record);
-    if (!session) continue;
-    sessions.push({
-      ...session,
-      activityInferredFromInboxTier: record.activityInferredFromInboxTier,
-    });
-  }
-  return sessions;
-}
-
-function getSidebarRowActivity(
-  session: SidebarSessionItem,
-): GlobalSessionItem["activity"] {
-  if (session.activityInferredFromInboxTier) {
-    return undefined;
-  }
-  return session.activity;
-}
 
 // Named with a `debugLog` prefix so the console-chatter scanner treats its
 // console.debug site as dev-gated (topics/console-chatter.md); the call site
 // still guards on import.meta.env.DEV so nothing runs in production.
 function debugLogRepeatedSidebarSessionIds(
-  sessions: SidebarSessionItem[],
+  sessions: readonly SidebarNestableSession[],
 ): void {
   const idCounts = new Map<string, number>();
   for (const session of sessions) {
@@ -194,6 +177,8 @@ export function Sidebar({
   // Get base path for relay mode (e.g., "/remote/my-server")
   const basePath = useRemoteBasePath();
   const { sidebarDuplicateHidingEnabled } = useSidebarDuplicateHiding();
+  const { sidebarNestCreatedSessionsEnabled } = useSidebarNestCreatedSessions();
+  const inboxRowDetails = useInboxRowDetails();
   const navigate = useNavigate();
   const location = useLocation();
   const remoteConnection = useOptionalRemoteConnection();
@@ -254,6 +239,19 @@ export function Sidebar({
   );
 
   const { projectCodeNamesEnabled } = useProjectCodeNamePreferences();
+
+  const { routerDashboardSidebarEnabled } = useRouterDashboardSidebar();
+  const supportsRouterNav = serverHasCapability(
+    versionInfo,
+    SERVER_CAPABILITIES.agentAuthRouter.name,
+  );
+  const isOnRoutersRoute =
+    location.pathname === "/routers" ||
+    location.pathname === `${basePath}/routers`;
+  const showRouterNav =
+    !isLimitedUser &&
+    supportsRouterNav &&
+    (routerDashboardSidebarEnabled || isOnRoutersRoute);
 
   const supportsDeviceBridgeNav =
     serverHasCapability(versionInfo, DEVICE_BRIDGE_CAPABILITY) ||
@@ -548,68 +546,39 @@ export function Sidebar({
     navigate(`${getRelayBasePath(host.relayUsername)}/projects`);
   };
 
-  const filteredStarredSessions = useMemo(
+  const rawSections = useMemo(
     () =>
-      sessionCollectionRecordsToSidebarSessionItems(orderedSessions.starred),
-    [orderedSessions.starred],
+      buildSidebarSessionSections(orderedSessions, inboxRowDetails, {
+        category: CATEGORY_SECTION_PREFIX,
+        creator: CREATOR_SECTION_PREFIX,
+        apiClient: API_CLIENT_SECTION_PREFIX,
+      }),
+    [inboxRowDetails, orderedSessions],
   );
+  const recentDaySessions = rawSections.recent;
+  const sidebarProjectIds = rawSections.projectIds;
 
-  const recentDaySessions = useMemo(
-    () => sessionCollectionRecordsToSidebarSessionItems(orderedSessions.recent),
-    [orderedSessions.recent],
+  const nestedSections = useMemo(
+    () =>
+      nestCreatedSidebarSessions(
+        {
+          starred: rawSections.starred,
+          recent: multiHost.mergedRecent ? [] : rawSections.recent,
+          older: rawSections.older,
+          groupSessionLists: rawSections.groupSessionLists,
+        },
+        sidebarNestCreatedSessionsEnabled,
+      ),
+    [multiHost.mergedRecent, rawSections, sidebarNestCreatedSessionsEnabled],
   );
-
-  const olderSessions = useMemo(
-    () => sessionCollectionRecordsToSidebarSessionItems(orderedSessions.older),
-    [orderedSessions.older],
+  const currentProviderChild = useMemo(
+    () => readProviderChildRouteFromPathname(location.pathname),
+    [location.pathname],
   );
-
-  // Named sections, keyed for the layout hold and remembered expansion.
-  const groupSessionLists = useMemo(() => {
-    const lists: Record<string, SidebarSessionItem[]> = {};
-    for (const { name, rows } of orderedSessions.categories) {
-      lists[CATEGORY_SECTION_PREFIX + name] =
-        sessionCollectionRecordsToSidebarSessionItems(rows);
-    }
-    for (const [prefix, groups] of [
-      [CREATOR_SECTION_PREFIX, orderedSessions.creators],
-      [API_CLIENT_SECTION_PREFIX, orderedSessions.apiClients],
-    ] as const) {
-      for (const { name, rows } of groups)
-        lists[prefix + name] =
-          sessionCollectionRecordsToSidebarSessionItems(rows);
-    }
-    return lists;
-  }, [
-    orderedSessions.categories,
-    orderedSessions.creators,
-    orderedSessions.apiClients,
-  ]);
 
   const sidebarCategoryNames = useMemo(
     () => orderedSessions.categories.map(({ name }) => name),
     [orderedSessions.categories],
-  );
-
-  const sidebarProjectIds = useMemo(
-    () => [
-      ...new Set(
-        [
-          ...filteredStarredSessions,
-          ...recentDaySessions,
-          ...olderSessions,
-          ...Object.values(groupSessionLists).flat(),
-        ]
-          .map((session) => session.projectId)
-          .filter(Boolean),
-      ),
-    ],
-    [
-      filteredStarredSessions,
-      recentDaySessions,
-      olderSessions,
-      groupSessionLists,
-    ],
   );
   const projectQueueProjectIds = useMemo(
     () =>
@@ -717,45 +686,79 @@ export function Sidebar({
   // Duplicate-title hiding is fail-open (see sidebarDuplicateSessions.ts).
   const [showHiddenRecent, setShowHiddenRecent] = useState(false);
   const [showHiddenOlder, setShowHiddenOlder] = useState(false);
+  const effectiveCurrentSessionId =
+    (currentSessionId
+      ? nestedSections.parentIdByChildId.get(currentSessionId)
+      : undefined) ?? currentSessionId;
+  const parentsWithProtectedChildren = useMemo(() => {
+    const ids = new Set<string>();
+    for (const [
+      parentId,
+      children,
+    ] of nestedSections.createdChildrenByParentId) {
+      if (
+        children.some(
+          (child) =>
+            Boolean(child.pendingInputType) ||
+            child.activity === "in-turn" ||
+            child.activity === "waiting-input" ||
+            child.ownership?.owner === "self" ||
+            projectQueuedSessionIds.has(child.id),
+        )
+      ) {
+        ids.add(parentId);
+      }
+    }
+    return ids;
+  }, [nestedSections.createdChildrenByParentId, projectQueuedSessionIds]);
   const groupDuplicateSessions = useCallback(
-    (sessions: SidebarSessionItem[]) =>
+    (sessions: readonly SidebarNestableSession[]) =>
       groupSidebarDuplicateSessions(
         sessions,
-        currentSessionId,
+        effectiveCurrentSessionId,
         projectQueuedSessionIds,
+        parentsWithProtectedChildren,
       ),
-    [currentSessionId, projectQueuedSessionIds],
+    [
+      effectiveCurrentSessionId,
+      parentsWithProtectedChildren,
+      projectQueuedSessionIds,
+    ],
   );
 
   const { visibleRecent, hiddenRecent } = useMemo(() => {
     if (!sidebarDuplicateHidingEnabled) {
-      return { visibleRecent: recentDaySessions, hiddenRecent: [] };
+      return { visibleRecent: nestedSections.recent, hiddenRecent: [] };
     }
-    const { visible, hidden } = groupDuplicateSessions(recentDaySessions);
+    const { visible, hidden } = groupDuplicateSessions(nestedSections.recent);
     return { visibleRecent: visible, hiddenRecent: hidden };
   }, [
     groupDuplicateSessions,
-    recentDaySessions,
+    nestedSections.recent,
     sidebarDuplicateHidingEnabled,
   ]);
 
   const { visibleOlder, hiddenOlder } = useMemo(() => {
     if (!sidebarDuplicateHidingEnabled) {
-      return { visibleOlder: olderSessions, hiddenOlder: [] };
+      return { visibleOlder: nestedSections.older, hiddenOlder: [] };
     }
-    const { visible, hidden } = groupDuplicateSessions(olderSessions);
+    const { visible, hidden } = groupDuplicateSessions(nestedSections.older);
     return { visibleOlder: visible, hiddenOlder: hidden };
-  }, [groupDuplicateSessions, olderSessions, sidebarDuplicateHidingEnabled]);
+  }, [
+    groupDuplicateSessions,
+    nestedSections.older,
+    sidebarDuplicateHidingEnabled,
+  ]);
 
   const displayed = {
-    ...groupSessionLists,
-    starred: filteredStarredSessions,
+    ...nestedSections.groupSessionLists,
+    starred: nestedSections.starred,
     recent: visibleRecent,
     hiddenRecent,
     older: visibleOlder,
     hiddenOlder,
   };
-  const displayedByKey: Record<string, readonly SidebarSessionItem[]> =
+  const displayedByKey: Record<string, readonly SidebarNestableSession[]> =
     displayed;
   const displayedGroupKeys = (prefix: string) =>
     Object.keys(displayedByKey).filter(
@@ -811,8 +814,20 @@ export function Sidebar({
   // section render sites (starred / recent / older, each with a hidden-dups
   // sublist) stay identical. `createdAt` + `model` + `lastAgentText` feed the
   // hover card.
-  const renderCompactSession = (session: SidebarSessionItem) => {
+  const renderCompactSession = (session: SidebarNestableSession) => {
     const hasProjectQueue = projectQueuedSessionIds.has(session.id);
+    const createdChildren = nestedSections.createdChildrenByParentId.get(
+      session.id,
+    );
+    const activeNestedSessionId =
+      currentSessionId &&
+      nestedSections.parentIdByChildId.get(currentSessionId) === session.id
+        ? currentSessionId
+        : undefined;
+    const activeProviderChildId =
+      currentProviderChild?.sessionId === session.id
+        ? currentProviderChild.agentId
+        : undefined;
     return (
       <SessionListItem
         key={session.id}
@@ -835,6 +850,9 @@ export function Sidebar({
           providerChildrenBySessionId.get(session.id) ??
           session.providerChildren
         }
+        createdChildren={createdChildren}
+        activeNestedSessionId={activeNestedSessionId}
+        activeProviderChildId={activeProviderChildId}
         status={session.ownership}
         pendingInputType={session.pendingInputType}
         hasUnread={session.hasUnread}
@@ -847,7 +865,7 @@ export function Sidebar({
         clearloop={session.clearloop}
         mode="compact"
         isCurrent={session.id === currentSessionId}
-        activity={getSidebarRowActivity(session)}
+        activity={getEffectiveSidebarActivity(session)}
         onNavigate={onNavigate}
         onSessionNavigate={onSessionNavigate}
         showProjectName
@@ -1078,6 +1096,15 @@ export function Sidebar({
             )}
             {!isLimitedUser && (
               <AgentsNavItem onClick={onNavigate} basePath={basePath} />
+            )}
+            {showRouterNav && (
+              <SidebarNavItem
+                to="/routers"
+                icon={SidebarIcons.router}
+                label={t("sidebarRouter")}
+                onClick={onNavigate}
+                basePath={basePath}
+              />
             )}
             <SidebarNavItem
               to="/settings"

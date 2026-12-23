@@ -1,19 +1,9 @@
 import type { SessionProviderPhase } from "@yep-anywhere/shared";
 import { useI18n } from "../i18n";
-import { formatBriefAge } from "../lib/sessionAge";
+import { formatBriefAge, formatClockTime } from "../lib/sessionAge";
 import styles from "./SessionProviderPhase.module.css";
 import { ThinkingIndicator } from "./ThinkingIndicator";
 import { Badge } from "./ui/Badge";
-
-function formatClock(iso: string): string | null {
-  const ms = Date.parse(iso);
-  return Number.isFinite(ms)
-    ? new Date(ms).toLocaleTimeString([], {
-        hour: "numeric",
-        minute: "2-digit",
-      })
-    : null;
-}
 
 /**
  * The row mark before an active session's title: the pulsing dot while the
@@ -45,13 +35,14 @@ export function SessionProviderPhaseMark({
 
 /**
  * The meta-line pill naming what a waiting or background session holds.
- * Times lead so truncation removes the label, not the timer; ages are as of
- * the last row refresh, like the row's own timestamp.
+ * Times lead the label so they remain visible when space is tight.
  */
 export function SessionProviderPhasePill({
   providerPhase,
+  showTooltip = true,
 }: {
   providerPhase: SessionProviderPhase;
+  showTooltip?: boolean;
 }) {
   const { t } = useI18n();
   if (providerPhase.phase === "generating") return null;
@@ -61,20 +52,25 @@ export function SessionProviderPhasePill({
   if (!first) {
     text = t("sessionProviderPhaseBackgroundWork");
   } else {
-    const wake = first.until ? formatClock(first.until) : null;
-    // Ages do not tick, so a sub-minute age would only mislead.
-    const brief = first.startedAt ? formatBriefAge(first.startedAt) : null;
-    const age = brief === "0m" ? null : brief;
-    const parts =
-      first.kind === "sleep" && wake
-        ? [t("sessionProviderPhaseSleepingUntil", { time: wake })]
-        : [
-            wake ? t("sessionProviderPhaseWakesAt", { time: wake }) : age,
-            count > 1 ? t("sessionProviderPhaseTaskCount", { count }) : null,
-            first.label,
-          ];
-    text = parts.filter(Boolean).join(" · ");
+    const wake = first.until ? formatClockTime(first.until) : null;
+    const age = first.startedAt ? formatBriefAge(first.startedAt) : null;
+    const sleeping = first.kind === "sleep" && wake;
+    text = [
+      sleeping
+        ? t("sessionProviderPhaseSleepingUntil", { time: wake })
+        : wake
+          ? t("sessionProviderPhaseWakesAt", { time: wake })
+          : age === "0m"
+            ? null
+            : age,
+      count > 1 ? t("sessionProviderPhaseTaskCount", { count }) : null,
+      sleeping ? null : first.label,
+    ]
+      .filter(Boolean)
+      .join(" · ");
   }
+  const extraCommand = first?.command && first.command !== first.label;
+  const tooltip = extraCommand ? `${text}\n${first.command}` : text;
   return (
     <Badge
       palette={
@@ -90,7 +86,7 @@ export function SessionProviderPhasePill({
       className={styles.pill}
       data-phase={providerPhase.phase}
       data-provider-phase-pill=""
-      tooltip={first?.command ? `${text}\n${first.command}` : text}
+      tooltip={showTooltip ? tooltip : undefined}
     >
       <span className={styles.pillText}>{text}</span>
     </Badge>

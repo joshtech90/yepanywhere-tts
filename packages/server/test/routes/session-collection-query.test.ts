@@ -280,6 +280,105 @@ it("pages visible v0 sessions before hydration while retaining native order and 
   expect(reads).not.toHaveBeenCalled();
 });
 
+it("filters native and live sessions before breaking ties and paging in both v0 paths", async () => {
+  const f = await fixture(8);
+  const tied = "2026-11-09T10:30:00.000Z";
+  const project = toUrlProjectId(join(f.directory, "p0"));
+  const live = (id: string, labels?: string[]): ApiSession => ({
+    id,
+    projectId: project,
+    provider: "claude",
+    title: id,
+    updatedAt: tied,
+    state: "idle",
+    labels,
+  });
+  await f.change((rows) =>
+    rows.map((row, index) => ({
+      ...row,
+      updatedAt: index === 0 ? "2026-11-10T00:00:00Z" : tied,
+    })),
+  );
+  for (const index of [3, 4, 5])
+    await f.metadata.updateMetadata(f.id(index), { labels: ["triage"] });
+
+  const deps: Parameters<typeof productionApiSources>[0] = {
+    scanner: {
+      readRetainedProjects: async () => ({
+        projects: [],
+        complete: true,
+        refreshing: false,
+      }),
+    },
+    sessions: f.collections,
+    metadata: f.metadata,
+    ownedSessions: () => [
+      live("Z-live", ["triage"]),
+      live("a-live", ["triage", "review"]),
+      live("ignored-live", ["triage-extra"]),
+      live(f.id(3), ["triage"]),
+    ],
+    providers: () => [],
+    hiddenProjects: async () => new Set(),
+  };
+  const retained = new CoreApi(
+    "local",
+    productionApiSources({
+      ...deps,
+      collection: () => retainedSessionQuery(f.collections, f.deps),
+    }),
+  );
+  const fallback = new CoreApi("local", productionApiSources(deps));
+  const list = (
+    core: CoreApi,
+    query: {
+      label: string;
+      limit?: string;
+      cursor?: string;
+      projectId?: string;
+    },
+  ) => core.read("sessions", { kind: "superuser" }, { query });
+  const read = vi.spyOn(f.collections, "read");
+  const expected = [f.id(4), f.id(5), "Z-live", "a-live"].sort((a, b) =>
+    a.localeCompare(b),
+  );
+  for (const core of [retained, fallback]) {
+    for (const offset of [0, 2, 3, 4]) {
+      expect(
+        await list(core, {
+          label: "  TRIAGE ",
+          limit: "2",
+          cursor: String(offset),
+        }),
+      ).toMatchObject({
+        items: expected
+          .slice(offset, offset + 2)
+          .map((id) => ({ id, labels: expect.arrayContaining(["triage"]) })),
+        nextCursor: offset + 2 < expected.length ? String(offset + 2) : null,
+        catalog: { complete: true },
+      });
+    }
+    expect(
+      await list(core, { label: "triage", projectId: project }),
+    ).toMatchObject({
+      items: expected.filter((id) => id !== f.id(5)).map((id) => ({ id })),
+      nextCursor: null,
+    });
+    if (core === retained) expect(read).not.toHaveBeenCalled();
+  }
+
+  await f.metadata.updateMetadata(f.id(4), { labels: null });
+  await f.metadata.updateMetadata(f.id(0), { labels: ["triage"] });
+  expect(await list(retained, { label: "triage", limit: "1" })).toMatchObject({
+    items: [{ id: f.id(0), labels: ["triage"] }],
+    nextCursor: "1",
+  });
+  expect(await list(retained, { label: "triage", cursor: "1" })).toMatchObject({
+    items: expected.filter((id) => id !== f.id(4)).map((id) => ({ id })),
+    nextCursor: null,
+  });
+});
+
 it("uses one SQL owner for list and Inbox polls and touches only changed metadata after publication", async () => {
   const f = await fixture();
   await f.metadata.recordEffectiveLaunchSettings(f.id(0), {
@@ -334,6 +433,43 @@ it("uses one SQL owner for list and Inbox polls and touches only changed metadat
   expect(reads.mock.calls.length).toBeLessThan(20);
 });
 
+it("computes identical waiting list reads once and a later read afresh", async () => {
+  const f = await fixture(8);
+  await f.get();
+  const reads = vi.spyOn(f.collections, "readChanges");
+  const sidebar = async () => {
+    const response = await createGlobalSessionsRoutes(f.deps).request(
+      "/sidebar",
+    );
+    expect(response.status).toBe(200);
+    expect(response.headers.get("Content-Type")).toBe("application/json");
+    return response.json();
+  };
+  // The first read starts at once; the rest arrive while it runs and share
+  // the one run queued behind it. A different window is its own read.
+  const herd = await Promise.all([
+    ...Array.from({ length: 6 }, () => f.get()),
+    f.get("?summaryMode=retained&limit=3"),
+  ]);
+  expect(reads.mock.calls.length).toBeLessThanOrEqual(3);
+  for (const page of herd.slice(0, 6)) expect(page).toEqual(herd[0]);
+  expect(herd[6].sessions).toHaveLength(3);
+
+  reads.mockClear();
+  const windows = await Promise.all(Array.from({ length: 6 }, sidebar));
+  expect(reads.mock.calls.length).toBeLessThanOrEqual(2);
+  for (const snapshot of windows) expect(snapshot).toEqual(windows[0]);
+
+  // Nothing is retained once delivered: a later read sees a later change.
+  await f.metadata.setStarred(f.id(2), true);
+  reads.mockClear();
+  const later = await f.get();
+  expect(reads).toHaveBeenCalledTimes(1);
+  expect(
+    later.sessions.find((s: { id: string }) => s.id === f.id(2)).isStarred,
+  ).toBe(true);
+});
+
 it("leaves a live session's row alone on a read that projects it unchanged", async () => {
   const f = await fixture(8);
   f.processes.set(f.id(1), {
@@ -341,15 +477,18 @@ it("leaves a live session's row alone on a read that projects it unchanged", asy
     getPendingInputRequest: () => null,
   });
   await f.getInbox();
-  // Counts every row change on the connection, trigger-made ones included.
+  // Counts every row change on the connection, trigger-made ones included,
+  // and verifies unchanged polls take zero write transactions or checkpoint saves.
   const changes = () =>
     f.collections.queryDatabase
       .prepare("SELECT total_changes() AS changes")
       .get<{ changes: number }>()!.changes;
+  const txSpy = vi.spyOn(f.collections.queryDatabase, "transaction");
   const settled = changes();
   expect((await f.getInbox()).active[0].sessionId).toBe(f.id(1));
   await f.get();
   expect(changes()).toBe(settled);
+  expect(txSpy).not.toHaveBeenCalled();
 
   // A live change that no catalog or metadata event announces still lands.
   f.processes.set(f.id(1), {
@@ -359,6 +498,8 @@ it("leaves a live session's row alone on a read that projects it unchanged", asy
   const inbox = await f.getInbox();
   expect(inbox.needsAttention[0].sessionId).toBe(f.id(1));
   expect(changes()).toBeGreaterThan(settled);
+  expect(txSpy).toHaveBeenCalled();
+  txSpy.mockRestore();
 });
 
 it("keeps delivery receipts out of SQL attention while preserving pending questions and approvals", async () => {
@@ -557,6 +698,11 @@ it("uses publication order when a new native alias precedes an existing public r
 
 it("restores a SQL query checkpoint without rehydrating cold metadata", async () => {
   const f = await fixture(600);
+  const hidden = f.id(0);
+  await f.metadata.updateMetadata(hidden, {
+    labels: ["triage"],
+    inboxVisibility: "active-only",
+  });
   await f.get();
   const expected = await f.get();
   const { retainedSessionQuery, RetainedSessionQuery } = await import(
@@ -571,6 +717,12 @@ it("restores a SQL query checkpoint without rehydrating cold metadata", async ()
     expect(api.native.map((row) => row?.title)).toEqual(["Title 0"]);
     expect(api.hasMore).toBe(true);
     expect(api.catalog.complete).toBe(true);
+    const filtered = await restored.apiPage(
+      { offset: 0, limit: 1, label: "triage" },
+      () => [],
+    );
+    expect(filtered.rows.map((row) => row.id)).toEqual([hidden]);
+    expect(filtered.hasMore).toBe(false);
     const recent = await restored.recentVisits([f.id(0)]);
     expect(recent.sources).toMatchObject([
       { sessionId: f.id(0), title: "Title 0" },
@@ -581,6 +733,18 @@ it("restores a SQL query checkpoint without rehydrating cold metadata", async ()
     const page = await restored.page({ limit: 10 });
     expect(page.sessions).toEqual(expected.sessions);
     expect(page.stats).toEqual(expected.stats);
+    const inbox = await restored.inbox({ queueIds: [], now: Date.now() });
+    expect(inbox.sessions.some((row) => row.id === hidden)).toBe(false);
+    const includeHidden = await restored.inbox({
+      queueIds: [],
+      now: Date.now(),
+      includeHidden: true,
+    });
+    expect(includeHidden.sessions[0]).toMatchObject({
+      id: hidden,
+      labels: ["triage"],
+      inboxVisibility: "active-only",
+    });
     expect(metadata).not.toHaveBeenCalled();
   } finally {
     restored.dispose();

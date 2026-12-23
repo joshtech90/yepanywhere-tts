@@ -279,7 +279,7 @@ export class CodexSession {
 
   /** The `AgentSession` the provider returns for this session. */
   toAgentSession(): AgentSession {
-    const session = this;
+    const currentPid = () => this.appServer?.pid;
     return {
       iterator: this.prefetchedStartup
         ? replayCodexStartup(this.prefetchedStartup, this.iterator)
@@ -290,7 +290,7 @@ export class CodexSession {
       getProviderRetention: () => this.providerWork.getSnapshot(),
       getProviderActivity: () => this.getProviderActivity(),
       get pid() {
-        return session.appServer?.pid;
+        return currentPid();
       },
       probeLiveness: () => this.probeLiveness(),
       publishAgentctlSessionId: (sessionId, browserDebugEnvironment) =>
@@ -315,7 +315,7 @@ export class CodexSession {
           }
         : {}),
       steer: (message) => this.steer(message),
-      interrupt: () => this.interrupt(),
+      interrupt: (source) => this.interrupt(source),
       runProviderCommand: (command, argument) =>
         this.runProviderCommand(command, argument),
     };
@@ -1277,7 +1277,7 @@ export class CodexSession {
     }
   }
 
-  async interrupt(): Promise<boolean> {
+  async interrupt(source = "ya"): Promise<boolean> {
     if (this.runtimeState.overloadRetryController) {
       this.runtimeState.overloadRetryController.abort();
       return true;
@@ -1288,6 +1288,8 @@ export class CodexSession {
     let turnId = this.runtimeState.activeTurnId;
     let retriedAfterMismatch = false;
     while (true) {
+      const request = { turnId, source };
+      this.runtimeState.interruptRequest ??= request;
       try {
         await this.client.request<TurnInterruptResponse>("turn/interrupt", {
           threadId: this.runtimeState.threadId,
@@ -1295,6 +1297,8 @@ export class CodexSession {
         } satisfies TurnInterruptParams);
         break;
       } catch (error) {
+        if (this.runtimeState.interruptRequest === request)
+          this.runtimeState.interruptRequest = undefined;
         const actualTurnId = getCodexActiveTurnMismatchId(error);
         if (actualTurnId && actualTurnId !== turnId) {
           this.runtimeState.activeTurnId = actualTurnId;

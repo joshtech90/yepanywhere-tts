@@ -12,6 +12,8 @@ import {
 import { SessionCreationRecovery } from "./SessionCreationRecovery";
 import styles from "../pages/SessionPage.module.css";
 import { BtwAsideStickyCards } from "./BtwAsideStickyCards";
+import { ComposerProviderPhaseBar } from "./ComposerProviderPhaseBar";
+import { ComposerSubagentsBar } from "./ComposerSubagentsBar";
 import {
   CodexHardwareKeyNotice,
   needsCodexHardwareKey,
@@ -139,7 +141,7 @@ export interface SessionComposerFooterProps {
     typeof useSessionForkActions
   >["forkSummaryDraft"];
   generallySupportsSteering: boolean;
-  handleAbort: () => Promise<void>;
+  handleAbort: (source: "esc" | "button") => Promise<void>;
   handleApprove: () => Promise<void>;
   handleApproveAcceptEdits: () => Promise<void>;
   handleAttach: ReturnType<typeof useSessionAttachmentUploads>["handleAttach"];
@@ -603,6 +605,26 @@ export function SessionComposerFooter({
             }}
           />
         )}
+
+        <div className={chromeSessionComposerFooterStyles.rails}>
+          <ComposerProviderPhaseBar
+            activityRenderItems={activityRenderItems}
+            canStopOwnedProcess={canStopOwnedProcess}
+            hidden={Boolean(pendingInputRequest)}
+            ownsProcess={status.owner === "self"}
+            sessionLiveness={sessionLiveness}
+          />
+          {session && (
+            <ComposerSubagentsBar
+              basePath={basePath}
+              projectId={projectId}
+              sessionId={actualSessionId}
+              providerChildrenFromSession={session.providerChildren}
+              processState={processState}
+              hidden={Boolean(pendingInputRequest)}
+            />
+          )}
+        </div>
 
         {/* No pending approval: show full message input */}
         {!(

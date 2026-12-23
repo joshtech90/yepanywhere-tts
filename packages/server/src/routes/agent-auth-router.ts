@@ -1,3 +1,5 @@
+import { registerAgentAuthRouterDashboardRoutes } from "./agent-auth-router-dashboard.js";
+import { registerAgentAuthRouterMultiRoutes } from "./agent-auth-router-multi.js";
 import { registerHostedRouterRoutes } from "./agent-auth-router-hosted.js";
 import { registerAgentAuthRouterPoolRoutes } from "./agent-auth-router-pools.js";
 import { Hono, type Env } from "hono";
@@ -6,10 +8,8 @@ import {
   RouterUnavailable,
 } from "../services/AgentAuthRouter.js";
 import { registerAgentAuthRouterRecoveryRoutes } from "./agent-auth-router-recovery.js";
-import {
-  registerAgentAuthRouterSessionSwitchRoute,
-  type SessionSwitchSupervisor,
-} from "./agent-auth-router-session-switch.js";
+import { registerAgentAuthRouterSessionSwitchRoute } from "./agent-auth-router-session-switch.js";
+import type { SessionSwitchSupervisor } from "../services/session-router-account-switch.js";
 /** Existing /api authorization denies this administration namespace to limited users. */
 export function createAgentAuthRouterRoutes(
   router: AgentAuthRouter,
@@ -31,6 +31,8 @@ export function createAgentAuthRouterRoutes(
   routes.post("/agent-auth-router/selection", async (c) =>
     c.json(await router.selection((await c.req.json()).provider)),
   );
+  registerAgentAuthRouterMultiRoutes(routes, router);
+  registerAgentAuthRouterDashboardRoutes(routes, router);
   registerHostedRouterRoutes(routes, router);
   registerAgentAuthRouterRecoveryRoutes(routes, router);
   registerAgentAuthRouterPoolRoutes(routes, router);

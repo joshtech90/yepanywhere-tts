@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import type { AgentAuthRouterStatus } from "@yep-anywhere/shared";
+import { api } from "../api/client";
 import { hostedRouterApi } from "../api/hostedRouter";
 import { useI18n } from "../i18n";
 import { Button, buttonClassName } from "./ui/Button";
@@ -8,32 +9,54 @@ import styles from "./AgentAuthRouterControls.module.css";
 
 export function HostedRouterControls({
   status,
+  connectionId,
   busy,
   run,
 }: {
   status: AgentAuthRouterStatus;
+  connectionId?: string;
   busy: boolean;
-  run: (action?: () => Promise<unknown>) => Promise<void>;
+  run: (action?: () => Promise<unknown>) => Promise<unknown>;
 }) {
   const { t } = useI18n();
   const [url, setUrl] = useState(status.origin ?? "");
   const [name, setName] = useState(
     status.pairingName ?? status.defaultPairingName ?? "Yep Anywhere",
   );
-  const [now, setNow] = useState(Date.now());
+  const [now, setNow] = useState(Date.now);
   const pairing = status.pairing;
+  const expiresAt = pairing ? Date.parse(pairing.expiresAt) : 0;
   useEffect(() => {
-    if (!pairing || status.pairingExpired) return;
-    const timer = setInterval(() => setNow(Date.now()), 1000);
+    if (!expiresAt || status.pairingExpired) return;
+    setNow(Date.now());
+    const timer = setInterval(() => {
+      const current = Date.now();
+      setNow(current);
+      if (current >= expiresAt) clearInterval(timer);
+    }, 1000);
     return () => clearInterval(timer);
-  }, [pairing, status.pairingExpired]);
-  const seconds = pairing
-    ? Math.max(0, Math.ceil((Date.parse(pairing.expiresAt) - now) / 1000))
-    : 0;
+  }, [expiresAt, status.pairingExpired]);
+  const seconds = Math.max(0, Math.ceil((expiresAt - now) / 1000));
   const expired = status.pairingExpired || (pairing && seconds === 0);
+  const pairingUrl = connectionId && status.origin ? status.origin : url;
   if (status.state === "connected" || status.state === "revocation-pending")
     return status.state === "connected" ? null : (
       <p>{t("routerHostedCancelPending")}</p>
+    );
+  const cancelPairing = status.state === "pairing" &&
+    !status.pairingExpired && (
+      <Button
+        disabled={busy}
+        onClick={() =>
+          void run(() =>
+            connectionId
+              ? api.routerCancelConnectionPairing(connectionId)
+              : hostedRouterApi.cancel(),
+          )
+        }
+      >
+        {t("routerHostedCancel")}
+      </Button>
     );
   return (
     <>
@@ -43,7 +66,8 @@ export function HostedRouterControls({
           <Field label={t("routerHostedUrl")}>
             <TextInput
               type="url"
-              value={url}
+              value={pairingUrl}
+              readOnly={!!(connectionId && status.origin)}
               onChange={(event) => setUrl(event.target.value)}
               placeholder="https://aar.example.com"
             />
@@ -58,13 +82,21 @@ export function HostedRouterControls({
           <div className={styles.actions}>
             <Button
               variant="primary"
-              disabled={busy || !url.trim() || !name.trim()}
+              disabled={busy || !pairingUrl.trim() || !name.trim()}
               onClick={() =>
-                void run(() => hostedRouterApi.connect(url.trim(), name.trim()))
+                void run(() =>
+                  connectionId
+                    ? api.routerConnectHosted({
+                        url: pairingUrl.trim(),
+                        name: name.trim(),
+                      })
+                    : hostedRouterApi.connect(pairingUrl.trim(), name.trim()),
+                )
               }
             >
               {expired ? t("routerHostedNewCode") : t("routerHostedConnect")}
             </Button>
+            {cancelPairing}
           </div>
         </>
       ) : (
@@ -90,12 +122,7 @@ export function HostedRouterControls({
           ) : (
             <p>{t("routerHostedPreparing")}</p>
           )}
-          <Button
-            disabled={busy}
-            onClick={() => void run(() => hostedRouterApi.cancel())}
-          >
-            {t("routerHostedCancel")}
-          </Button>
+          {cancelPairing}
         </div>
       )}
     </>

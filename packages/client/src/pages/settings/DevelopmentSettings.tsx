@@ -1,7 +1,7 @@
 import rowsStyles from "./SettingsRows.module.css";
 import developmentStyles from "./DevelopmentSettings.module.css";
 import aboutStyles from "./AboutSettings.module.css";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useMemo, useState } from "react";
 import { useSchemaValidationContext } from "../../contexts/SchemaValidationContext";
 import { useOptionalMultiHostWorkspaceController } from "../../contexts/MultiHostWorkspaceControllerContext";
 import { useOptionalRemoteConnection } from "../../contexts/RemoteConnectionContext";
@@ -15,6 +15,7 @@ import {
   setMultiHostWorkspaceEnabled,
   useMultiHostWorkspaceEnabled,
 } from "../../hooks/useMultiHostWorkspacePreference";
+import { DevManualRestartText } from "../../components/DevManualRestartText";
 import { useReloadNotifications } from "../../hooks/useReloadNotifications";
 import { useSchemaValidation } from "../../hooks/useSchemaValidation";
 import { useServerSettings } from "../../hooks/useServerSettings";
@@ -86,8 +87,10 @@ export function DevelopmentSettings() {
   const {
     isManualReloadMode,
     pendingReloads,
-    connected,
     reloadBackend,
+    reloadBlocked,
+    reloadFailure,
+    manualRestartNotice,
     unsafeToRestart,
     interruptibleSessionCount,
     queuedSessionMessageCount,
@@ -159,17 +162,23 @@ export function DevelopmentSettings() {
   useSettingsUndoBaseline(undoState, restoreUndoState);
 
   const [restarting, setRestarting] = useState(false);
-  // When SSE reconnects after restart, re-enable the button
-  useEffect(() => {
-    if (restarting && connected) {
-      setRestarting(false);
-    }
-  }, [restarting, connected]);
-
   const handleRestartServer = async () => {
     setRestarting(true);
-    await reloadBackend();
+    try {
+      await reloadBackend();
+    } finally {
+      setRestarting(false);
+    }
   };
+
+  const reloadProblem = reloadFailure
+    ? t("developmentReloadFailure", {
+        error: reloadFailure.error,
+        hint: reloadFailure.hint,
+      })
+    : reloadBlocked
+      ? t("developmentReloadDependenciesChanged")
+      : undefined;
 
   const restartWarning =
     interruptibleSessionCount > 0 && queuedSessionMessageCount > 0
@@ -386,6 +395,19 @@ export function DevelopmentSettings() {
                     </span>
                   )}
                 </p>
+                {reloadProblem && (
+                  <Banner tone="warning" role="none" compact>
+                    {reloadProblem}
+                  </Banner>
+                )}
+                {manualRestartNotice && (
+                  <Banner tone="warning" role="none" compact>
+                    <DevManualRestartText
+                      notice={manualRestartNotice}
+                      showHint
+                    />
+                  </Banner>
+                )}
                 {unsafeToRestart && (
                   <Banner tone="warning" role="none" compact>
                     {restartWarning}
@@ -397,7 +419,7 @@ export function DevelopmentSettings() {
             <Button
               variant={unsafeToRestart ? "danger" : "secondary"}
               onClick={handleRestartServer}
-              disabled={restarting}
+              disabled={restarting || reloadBlocked}
             >
               {restarting
                 ? t("developmentRestarting")

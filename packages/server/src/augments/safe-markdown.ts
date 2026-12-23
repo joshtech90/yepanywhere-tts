@@ -20,16 +20,19 @@ import MarkdownIt, {
 } from "markdown-it";
 import sanitizeHtml from "sanitize-html";
 import type { CitationRenderOptions } from "./citation-sources.js";
+import { installCodexDirectives } from "./codex-directives.js";
 import { installMarkdownCitations } from "./markdown-citations.js";
+import { decodeVisualizationHref } from "./markdown-visualizations.js";
 import {
-  decodeVisualizationHref,
-  installVisualizationMarker,
-} from "./markdown-visualizations.js";
-import { decodeMarkdownDestinationPath } from "./markdown-destination-path.js";
+  decodeMarkdownDestinationPath,
+  isWindowsDriveAbsolutePath,
+} from "./markdown-destination-path.js";
 import { escapeHtml } from "./markdown-html-escaping.js";
 export { escapeHtml } from "./markdown-html-escaping.js";
 import type { ProjectPathIndex } from "../projects/projectPathIndex.js";
 import { expandHomePath, isHomeRelativePath } from "../utils/expandHomePath.js";
+import { sourceLineStartOffsets } from "./source-lines.js";
+import { installTableMathPipes } from "./table-math-pipes.js";
 import { renderUnicodeScripts } from "./unicode-math.js";
 import {
   findUnicodeMath,
@@ -271,10 +274,6 @@ function isMarkdownExtension(ext: string): boolean {
   return MARKDOWN_EXTENSIONS.has(ext);
 }
 
-function isWindowsDriveAbsolutePath(path: string): boolean {
-  return /^[A-Za-z]:[\\/]/.test(path);
-}
-
 interface RawMarkdownDestination {
   enclosed: boolean;
   pathStart: number;
@@ -439,19 +438,6 @@ function repairWindowsDriveMarkdownDestinations(state: StateCore): void {
       reference.href = corrected;
     }
   }
-}
-
-function sourceLineStartOffsets(source: string): number[] {
-  const starts = [0];
-  let newline = source.indexOf("\n");
-  while (newline >= 0) {
-    starts.push(newline + 1);
-    newline = source.indexOf("\n", newline + 1);
-  }
-  if (starts[starts.length - 1] !== source.length) {
-    starts.push(source.length);
-  }
-  return starts;
 }
 
 const LITERAL_MATH_META = "yaLiteralMath";
@@ -670,6 +656,7 @@ function localMarkdownImageExists(absolutePath: string): boolean {
   );
   const normalizedPath = resolveProjectPath(absolutePath, "", flavor);
   if (!isPathInsideProject(normalizedPath, projectRoot, flavor)) {
+    projectOptions.onUnversionedLookup?.();
     return defaultProjectFileExists(normalizedPath);
   }
 
@@ -1687,17 +1674,10 @@ const markdownRenderer = new MarkdownIt({
   xhtmlOut: false,
 }).disable("strip_references");
 
-installVisualizationMarker(
-  markdownRenderer,
-  () => !activeRenderOptions.projectFileLinks?.publicShare,
-  (path) =>
-    renderLocalFileLink(
-      { filePath: path },
-      escapeHtml(path.split(/[\\/]/).pop() ?? path),
-      { visualization: true },
-    ),
-);
-
+installCodexDirectives(markdownRenderer, {
+  options: () => activeRenderOptions,
+  renderLocalFileLink,
+});
 installMarkdownCitations(markdownRenderer, () => activeRenderOptions);
 
 markdownRenderer.use(markdownItKatex, {
@@ -1767,6 +1747,7 @@ markdownRenderer.block.ruler.before(
   "ya_quarto_include",
   tokenizeQuartoInclude,
 );
+installTableMathPipes(markdownRenderer);
 markdownRenderer.core.ruler.after(
   "block",
   "ya_windows_drive_paths",

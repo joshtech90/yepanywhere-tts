@@ -1,12 +1,14 @@
 # Agent Auth Router
 
-YA supports an optional local or hosted HTTPS Agent Auth Router (AAR) connection for pinned native Claude, Codex and Antigravity sessions on macOS and Linux, and a hosted connection on Windows.
+YA supports optional local and hosted HTTPS Agent Auth Router (AAR) connections
+for pinned native Claude, Codex and Antigravity sessions on macOS and Linux.
+Windows supports hosted connections.
 Router-owned pools offer every selection policy the connected AAR lists
 (currently Manual, Round robin, Most remaining and Weekly pace) for new sessions.
 A pool's policy is its default; New Session can choose another router policy or
 a specific account. Automatic admission refreshes stale evidence when AAR
-advertises that support. Existing sessions keep their chosen account. Auto and
-cross-account continuation remain future work.
+advertises that support. Existing sessions keep their chosen account until an
+owner applies an account change.
 The design and deferred work are in [plan 143](../docs/tactical/143-agent-auth-router-integration.md).
 
 ## Set up and use
@@ -21,7 +23,7 @@ The design and deferred work are in [plan 143](../docs/tactical/143-agent-auth-r
    grant this integration permission to use a pool. Its current members become
    available without restarting or pairing again. New Session refreshes discovery
    automatically on opening, provider changes and returning to the visible form.
-3. On **New Session**, choose native Claude or Codex, expand advanced options,
+3. On **New Session**, choose native Claude, Codex or Antigravity, expand advanced options,
    keep the normal Model and Thinking selections and optionally choose a compatible
    Pool. The pool uses its router-configured default policy unless the Router
    account dropdown chooses another router policy or a specific account; a
@@ -40,6 +42,78 @@ The design and deferred work are in [plan 143](../docs/tactical/143-agent-auth-r
    If AAR is offline, YA persists `revocation-pending`, blocks new routed
    launches locally, and offers **Finish disconnecting**.
    Already-issued capabilities are not claimed revoked until AAR acknowledges.
+
+## Multiple router connections
+
+The optional `agent-auth-router-multi` capability advertises the owner-only
+`/api/agent-auth-router/connections` namespace. The collection lists saved
+connection statuses and `defaultRouterId`. Its `/recovery` and `/selection`
+reads report each router independently, so an unavailable router can appear
+alongside healthy results. Connection actions use the status row's `id` and
+affect that connection only. An owner can set a label or select a connected
+router as the default. A request that changes both applies both together. The
+original router endpoints remain available for default-router operations.
+
+In **Settings → Providers → Agent Auth Router**, **Add router** creates another
+local or hosted pairing. Each card has its own nickname, status and controls.
+Choose **Set as default** on a connected card to choose the router that the
+original single-router endpoints and unfiltered discovery's top-level fields
+describe. If one router is unreachable, healthy cards and
+their pools stay usable. The **Pool** dropdown groups choices by router in
+**New Session** and the session **Account** tab, so identical pool names can be
+distinguished. After a rollback to a server with single-router discovery, a
+saved pool preference matches by pool ID when it remains usable.
+
+For fresh routed launches on `/api/projects/:projectId/session-creations` and
+`/api/session-creations`, supply `routerId` with the pool or account selection.
+The same rule applies to the pool/account form of
+`/api/agent-auth-router/sessions/:sessionId/switch`, the v0 `createSession` and
+`switchRouterAccount` operations, and Project Queue targets. The Direct switch
+takes only `direct: true`. A router ID is a string of 1–200 characters with no
+control characters. Pool and account IDs identify choices within their router.
+An explicit `routerId` pins that router. If it is unavailable or lacks the pool
+or account, the launch is refused and no other router is tried.
+
+Without `routerId`, the launch resolves its router as follows:
+
+- With at most one connected router, that router is used without discovery.
+- A pool, including a pool with a manual account, resolves by pool ID and
+  provider among the pools each connected router's `/v1/overview` lists, a
+  registry read that starts no upstream discovery. Router-generated pool IDs
+  do not recur on another router, so once one router offers the pool, routers
+  still answering get one more second and are then skipped. A pool offered by
+  a second router within that time is still refused as ambiguous.
+- A bare account ID resolves among the accounts each router's `/v1/accounts`
+  lists for the launch's provider with direct access; pool-only accounts do
+  not count. One router with the account enabled is used. When none has it
+  enabled, a single router listing it disabled is used, so AAR's refusal can
+  say so. Account IDs are human slugs that another router may reuse, so a bare
+  account resolves only when every connected router answered; a match plus a
+  router that could not be checked is refused with 503 asking for `routerId`.
+- A selection offered by more than one router, as with cloned AAR state, is
+  refused with 409 naming the routers and asking for `routerId`. For accounts,
+  this counts enabled matches, or disabled ones when none is enabled.
+- A selection found nowhere is refused with 503 when a connected router could
+  not be checked, otherwise with 404.
+- Each discovery request has a 5-second deadline. Only a transport failure,
+  timeout or server error leaves a router unchecked. A revoked, incompatible
+  or mismatched router cannot serve the launch and counts as offering nothing.
+
+These refusals precede any allocation. v0 `createSession` and
+`switchRouterAccount` receipts fail with `router_ambiguous`,
+`router_unavailable` or `router_selection_not_found` and the message naming
+the routers; the Web UI routes return the status with that message.
+Resume and service-tier discovery use the original pairing. A retry after a
+definitive refusal of a fresh allocation before commit can select another router.
+Once a pin has been retained, an explicit retry selection must match its router
+as well as its account and pool.
+
+The private credential file stays at format version 1 and exposes the primary
+pairing to servers through v0.15.1 on rollback. Multi-router servers can also
+read the version 2 format written by earlier development builds. Older servers
+operate on the primary pairing and their connection edits can diverge from the
+multi-router records, so the startup compatibility is limited to reading the
+primary pairing and its allocations.
 
 ## Status and recovery
 
@@ -64,7 +138,9 @@ scrubs of secrets and paths.
 
 - **Pairing incomplete:** Retry connection reuses the saved pairing and socket
   unless the operator explicitly supplies another socket. Identity checks still
-  forbid substituting another router.
+  forbid substituting another router. An incomplete local pairing can be retried
+  by socket path even with several routers configured. The optional **Change
+  socket** editor can be cancelled without changing the pairing.
 - **Router unavailable:** Start AAR on the YA server and check again. A saved
   pairing does not establish that existing workers can currently infer.
 - **Account disabled:** Settings labels it and disables usage refresh. The new
@@ -137,19 +213,22 @@ pool, account, policy and reason. The chip is a shortcut to the **Account** tab
 in the model/session dialog, with no separate dropdown. On phones, tap the
 model pill and select Account. With `agent-auth-router-session-switch`, that
 pane offers Pool and Router account dropdowns plus an explicit Apply action,
-using the same owner, executor and sandbox restrictions at every width. Without switching support it
-shows the saved account read-only. Session Info retains the detailed pin ids.
+using the same owner, executor and sandbox restrictions at every width.
+Antigravity also requires `agent-auth-router-antigravity-session-switch` and a
+saved router pin. Without switching support the pane shows the saved account
+read-only. Session Info retains the detailed pin ids.
 The pin keeps AAR's names as display labels captured at
 launch, so an AAR outage or removed account still shows which account to restore;
 a resume refreshes a renamed account and backfills a missing pool name, and the
 unavailable-account error names the saved account. Identity remains the ids.
-Pool selection is only for new owner sessions;
-continuation, remote executors, limited users and sandboxes cannot change a pin.
+Ordinary continuation uses the saved pin. Remote executors, limited users and
+project-write sandboxes cannot change it.
 
 **Switching an existing session's account**
 ([plan 185](../docs/tactical/185-switch-session-router-account.md)). The
 Account tab shows the current binding separately from the draft selection.
-Choose a Pool and Router account, or **This computer (direct login)** in Pool.
+Choose a Pool and Router account. Claude and Codex also offer **This computer
+(direct login)** in Pool.
 Both dropdowns use New Session's pool and account rows: each pool shows how
 many of its accounts fit and their best remaining quota, and each account
 shows its status dot, cached quota windows with reset times and any reason it
@@ -167,15 +246,14 @@ selected (or Direct is selected for a routed session). Discovery refreshes do
 not silently substitute another account. A refusal preserves the draft for
 retry and leaves the saved binding unchanged. Controls lock while applying.
 An older binding without a pool shows a distinct current-account placeholder
-and can still switch to Direct or to a pool account.
+and can still switch to a pool account. Claude and Codex can also switch to Direct.
 The explanation beside **Apply account change** states that applying stops the
 provider immediately, interrupts an active turn, and resumes this conversation
 on the selected account only when the next message is sent. There is no queued
 switch at the end of the current turn.
 
-A direct session's header shows a "Direct" chip only when the router has a
-pool with an enabled account for that session's provider; a connected router
-serving only the other provider shows nothing.
+A direct Claude or Codex session's header shows a "Direct" chip when the
+router has a pool with an enabled account for that provider.
 
 Applying calls `POST /api/agent-auth-router/sessions/:id/switch`
 (`{routerPoolId, routerAccountId}` or `{direct: true}`), which:
@@ -204,6 +282,14 @@ prompt cache is lost. Claude accepts thinking signatures from another account
 on resume (tested 2026-11-08). The page reloads after a switch. Remote
 executors, project-write sandboxes and other providers are refused; limited
 users cannot reach the route. There is no automatic failover.
+
+V0 clients use
+`POST /v0/servers/{serverId}/sessions/{sessionId}/router-account`
+(`switchRouterAccount`) with management authority and an `Idempotency-Key`.
+It uses the same switch logic for running and stopped sessions. A 202
+receipt settles with the public pin or null for Direct, or a safe failure
+code and message. See [the v0 switch contract](http-api-v0.md#switch-an-existing-sessions-router-account)
+for request bodies, peer grants, retries and receipt outcomes.
 
 The overview shows each account's windows, usage bars, remaining percentages,
 reset times, observation freshness and model/policy-specific eligibility reasons.
@@ -547,8 +633,8 @@ an isolation boundary against that user's own local files.
   until their effort catalog is account-scoped; they must not probe the direct
   account. The new-session form uses provider-default reasoning; explicit
   API effort values remain subject to provider support.
-- Cross-account continuation and advanced balancing are not implemented. Re-pairing creates
-  a new integration; old sessions do not migrate to it.
+- Explicit account changes use the owner Account pane. Re-pairing creates a
+  new integration; old sessions do not migrate to it.
 - Successful inference does not verify durable OAuth renewal. Accounts without
   a configured helper report manual renewal; configured helpers remain
   unverified until separately proved. No credential exchange or refresh is
@@ -628,9 +714,9 @@ If resumed, the suggested sequence is refresh/admission first, Most remaining
 second, then inheritance. This is a dependency recommendation within the
 workstream, not a change to the product roadmap's priorities. Combined Auto
 scoring should wait for evidence about headroom, reset timing and concurrent
-activity. Renewal, cross-account continuation and a separate browser-served HTML
-dashboard remain deferred. The Tauri administration app is covered by the agreed
-ownership and desktop direction above.
+activity. Automated cross-account failover, further renewal work and a separate
+browser-served HTML dashboard remain deferred. The Tauri administration app is
+covered by the agreed ownership and desktop direction above.
 
 ## Verification
 
@@ -792,9 +878,9 @@ their meanings.
 ## New Session defaults
 
 Since 2026-10-13, explicit Pool and Router account selections automatically
-save `routerPoolId`, optional `routerAccountId` and optional `routerPolicy` in
-server-owned `newSessionDefaults.providers[provider]`. Choosing Direct clears
-all three. Preferences belong to the connected YA host and provider, shared
+save `routerPoolId`, optional `routerId`, `routerAccountId` and `routerPolicy` in
+server-owned `newSessionDefaults.providers[provider]`. The server keeps
+`routerId` only with a pool. Choosing Direct clears the saved routing choices. Preferences belong to the connected YA host and provider, shared
 across its clients. They do not change existing session pins or API-created
 sessions, and no credential is stored in these defaults.
 
@@ -904,9 +990,12 @@ One server-owned timer polls pairing status at AAR's bounded interval, with no
 overlap. Pending URL, name, integration identity, credential, code and deadline
 live in the private durable store, so closing the tab or restarting YA resumes
 waiting. Approval stops polling and exposes the ordinary accounts, pools,
-quotas and pinned-session behavior. Expiry stops waiting and offers **Get a new
-code**. A pending request dropped by AAR (401, including a router restart) is
-shown as expired. Lost replies or unreachable routers stop automatic work at
+quotas and pinned-session behavior. At the code deadline the multi-router card
+makes a final status check and keeps cancellation available. **Get a new code**
+on a retained card uses its saved HTTPS origin and the edited pairing name.
+A pending request dropped by AAR (401, including a router restart) leaves a
+named expiry notice in Settings after its card is removed. Lost replies or
+unreachable routers stop automatic work at
 the pending deadline; the private identity remains available for explicit
 recovery. An unacknowledged request gets a ten-minute recovery budget.
 
@@ -915,18 +1004,18 @@ pending-request deletion operation: YA retains the private credential and
 boundedly observes the original request. If approval raced cancellation, YA
 revokes it before declaring disconnection; a 401 acknowledges that no active
 grant remains. Expiry or unavailable AAR leaves explicit disconnect/recovery
-available. YA does not claim that issued credentials were revoked without an
-acknowledgement. Disconnecting an established connection retries only on the
-owner's explicit action, rather than starting background reconnect work.
+available. With multiple pending connections, the legacy cancel endpoint
+requires the owner to use a connection-specific control. YA does not claim
+that issued credentials were revoked without an acknowledgement. Disconnecting
+an established connection retries only on the owner's explicit action.
 
 A connected router that later answers 401 is shown as removed/revoked and offers
 **Pair again**. This acknowledges the old revocation and creates a distinct
 integration for new sessions. Unreachable routers offer **Check status** and
-keep pins. One router is configured per installation: changing between local
-and hosted, or changing origins, requires Disconnect first. Old sessions retain
-their old router/integration binding and cannot move to a new pairing. Native
-Claude/Codex adapters receive the same per-binding token and `/claude` or
-`/codex` launch URL as before; only the validated origin changes.
+keep pins. Sessions retain their original router and pairing when the owner
+adds another router, changes the default, or pairs the same router again.
+Native Claude/Codex adapters receive a per-binding token and a `/claude` or
+`/codex` launch URL on the router that issued the binding.
 
 Optional capability 162 (`agent-auth-router-hosted`) covers the three hosted
 setup/status/cancel routes and their public status metadata. It is advertised
@@ -936,8 +1025,8 @@ Without it, clients show only local controls and send no hosted requests. The
 (2026-11-12) and `v0.11.0` (2026-10-24): both have the local routes and neither
 has hosted operations. Existing capability meanings and the remote protocol
 level are unchanged. Older clients can observe additive status fields and
-Disconnect; they cannot initiate hosted pairing. Downgrading routed app data
-remains unsupported.
+Disconnect; they cannot initiate hosted pairing. See the [multi-router
+credential file](#multiple-router-connections) for rollback behavior.
 
 HTTPS service tests cover trusted and rejected certificates, endpoint and
 router-identity checks, lost pairing/commit replies, private file permissions,
@@ -1013,8 +1102,76 @@ server-wide `CLOUD_CODE_URL` or `GEMINI_HOME` environment variables
   routed sessions use `<dataDir>/agent-auth-router/antigravity-home`. YA's
   catalog, watcher and merged reader observe both stores independently so direct
   and routed Antigravity sessions coexist cleanly.
-- **v1 scope.** New routed launches, continuation/resume on the pinned account,
-  and v0 API `selection?provider=antigravity&routing=aar` + session creation are
-  supported. Mid-session account switching (`POST /api/agent-auth-router/sessions/:id/switch`)
-  remains refused with `409` for Antigravity; the session header shows the pin
-  read-only.
+- **Account switching (2026-12-16).** An owner can apply a different AAR
+  account to a routed Antigravity session. Both accounts use
+  `<dataDir>/agent-auth-router/antigravity-home/antigravity-cli/conversations`,
+  so the next message resumes the same conversation. The target account must
+  serve the session's model and saved thinking settings. An effort-suffixed
+  legacy model ID can resolve to the catalog's base model and preserves its
+  embedded effort when no separate effort is saved and thinking is enabled.
+  AAR must advertise `antigravity-control-v1` to switch.
+- **Separate Direct store.** Direct sessions use
+  `~/.gemini/antigravity-cli/conversations`. Both directions between Direct and
+  AAR return HTTP 409 from `POST /api/agent-auth-router/sessions/:sessionId/switch`.
+  The Account pane for a routed session offers only router accounts.
+- **Compatibility.** Optional capability 166
+  (`agent-auth-router-antigravity-session-switch`, introduced in 0.15.2)
+  gates the switch controls. The review corpus was 0.14.1 and 0.15.1.
+  Both advertise `agent-auth-router-session-switch` and
+  `agent-auth-router-antigravity` and return 409 for Antigravity switches.
+  Clients keep the saved Antigravity pin read-only with either release.
+- **Live verification (2026-12-16).** An isolated hosted AAR probe with
+  `agy 1.5.32` ran `gemini-4-neon` with `on:high` thinking and tool calls.
+  After the idle session moved from Account A to Account B in the shared
+  routed store, Google's `v1internal:streamGenerateContent` returned HTTP 200
+  while replaying Account A's `thoughtSignature` values and tool call/response
+  history. Account B recalled facts from Turn 1 and completed Turns 2 and 3
+  with zero upstream errors.
+
+## Standalone router dashboard (2026-12-18)
+
+Owners can open the standalone, quota-first router dashboard at `/routers`
+(both direct and relay-prefixed routes) to inspect accounts, quota usage with
+elapsed-window pace lines, unused limit resets, and live router telemetry.
+
+- **Sidebar default-off and Providers cleanup.** In accordance with vanilla
+  defaults, the **Router** sidebar entry defaults to off (`false` in browser
+  local storage). Owners on servers advertising `agent-auth-router` can pin it
+  via **Show Router in sidebar** in **Settings → Appearance** or the shortcut
+  bar in **Settings → Providers → Agent Auth Router**. Visiting `/routers`
+  temporarily shows the **Router** sidebar item while on that route.
+  **Settings → Providers** keeps connection setup, status, recovery and
+  disconnect controls compact and links to `/routers` via **Open Router
+  Dashboard** instead of rendering the inline pool/usage card grid.
+- **Capability gate and proxy routes.** Permanent optional capability 169
+  (`agent-auth-router-dashboard`, introduced in 0.15.2) advertises the
+  owner-only proxy routes:
+  - `POST /api/agent-auth-router/connections/:id/dashboard` proxies AAR's
+    `POST /v1/dashboard` (or `/control/v1/dashboard` on hosted HTTPS) with a
+    validated `range` (`2m | 10m | 1h | 24h | 30d`). When the connected AAR
+    does not advertise `dashboard-telemetry-v1` or returns 404, the server
+    falls back to `/v1/overview` and returns
+    `{ telemetrySupported: false, range, overview }`.
+  - `GET /api/agent-auth-router/connections/:id/dashboard/stream?range=...`
+    proxies AAR's SSE stream (`/v1/dashboard/stream` or
+    `/control/v1/dashboard/stream`) with `Content-Type: text/event-stream`,
+    `Cache-Control: no-store`, and `X-Accel-Buffering: no`, and works over both
+    direct HTTP and encrypted relay streaming. When AAR lacks telemetry support
+    (or returns 404), the route responds with 404 so the client falls back
+    without retrying in a loop.
+  - Both routes deny limited users under default-deny, strip AAR filesystem
+    paths (`home`, `credentialStore`) from overview accounts, never expose
+    `aar_ctl_` tokens or socket paths, and pass through `loginExpiresAt` and
+    `quota.limitResets` safely.
+- **Resource quiescence.** The client opens `/dashboard/stream` only while
+  `/routers` is mounted and `document.visibilityState === "visible"`, and
+  immediately aborts the stream on unmount, router tab switch, range change, or
+  tab hide. On client abort or disconnect, the server immediately destroys its
+  upstream AAR request and response so AAR stops its stream and 1-second timer.
+- **Compatibility (approved 2026-12-18).** Checked corpus: `v0.14.1`
+  (2026-11-27) and `v0.15.1` (2026-12-04). Neither release advertises
+  `agent-auth-router-dashboard`. Without `agent-auth-router`, `/routers` shows
+  an unavailable notice and sends zero router API requests. Without
+  `agent-auth-router-dashboard`, the client sends zero `/dashboard` or
+  `/dashboard/stream` requests and renders the Accounts & Quotas, pace lines,
+  and Limit Resets sections from existing overview endpoints.

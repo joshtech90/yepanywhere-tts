@@ -1,3 +1,6 @@
+import { principalFor } from "../auth/limitedLaunchPolicy.js";
+import { interruptionText } from "../codex/turn-interruption.js";
+import { createdSessionParentField } from "../sessions/created-session-parent-read.js";
 import type { Context, Hono } from "hono";
 import { performance } from "node:perf_hooks";
 import {
@@ -119,7 +122,15 @@ export function effectiveModelSettingsFromMetadata(
   metadata: SessionMetadata | undefined,
 ): SessionEffectiveModelSettings | undefined {
   const settings = metadata?.effectiveLaunchSettings;
-  if (!settings) return undefined;
+  if (!settings)
+    return metadata?.routerBinding?.provider === "antigravity" &&
+      metadata.requestedModel
+      ? {
+          requestedModel: metadata.requestedModel,
+          thinking: null,
+          effort: metadata.requestedEffort ?? null,
+        }
+      : undefined;
 
   return {
     requestedModel: settings.requestedModel,
@@ -775,7 +786,7 @@ export function registerSessionDetailRoute(
         ? session?.provider === "codex"
           ? await readCodexHardwareKeyStatus(nativeSource.native)
           : session?.provider === "antigravity"
-            ? readAntigravityLatestTerminalStatus(nativeSource.native)
+            ? await readAntigravityLatestTerminalStatus(nativeSource.native)
             : null
         : null);
 
@@ -809,6 +820,13 @@ export function registerSessionDetailRoute(
       ),
       sessionId,
     );
+    const createdBy = publicShare
+      ? {}
+      : createdSessionParentField(
+          deps.providerChildRelationships,
+          principalFor(c),
+          sessionId,
+        );
 
     const metadataMs = performance.now() - metadataStartMs;
 
@@ -922,6 +940,8 @@ export function registerSessionDetailRoute(
             parentSessionKind: metadata?.parentSessionKind,
             forkedFromSessionId: metadata?.forkedFromSessionId,
             creationProvenance: metadata?.creationProvenance,
+            labels: metadata?.labels,
+            inboxVisibility: metadata?.inboxVisibility,
             creation: creationStatusForSession(
               deps.sessionMetadataService,
               sessionId,
@@ -948,6 +968,7 @@ export function registerSessionDetailRoute(
             effectiveLaunchSettings: metadata?.effectiveLaunchSettings,
             contextUsage,
             ...(providerChildren ? { providerChildren } : {}),
+            ...createdBy,
           },
           messages: visibleProcessMessages,
           transcriptSnapshotUpdatedAt,
@@ -1228,6 +1249,19 @@ export function registerSessionDetailRoute(
         },
       ),
     };
+    const sources = metadata?.interruptSources;
+    if (sources) {
+      for (const [i, message] of session.messages.entries()) {
+        if (message.subtype !== "turn_aborted" || !message.uuid) continue;
+        const source = sources[message.uuid];
+        if (source && !message.interruptSource)
+          session.messages[i] = {
+            ...message,
+            content: interruptionText(message.content, source),
+            interruptSource: source,
+          };
+      }
+    }
     if (!beforeMessageId) {
       session = applySessionOverlaysToSession(
         session,
@@ -1428,6 +1462,8 @@ export function registerSessionDetailRoute(
         forkedFromSessionId:
           metadata?.forkedFromSessionId ?? session.forkedFromSessionId,
         creationProvenance: metadata?.creationProvenance,
+        labels: metadata?.labels,
+        inboxVisibility: metadata?.inboxVisibility,
         creation: creationStatusForSession(
           deps.sessionMetadataService,
           sessionId,
@@ -1452,6 +1488,7 @@ export function registerSessionDetailRoute(
         lastSeenAt,
         hasUnread,
         ...(providerChildren ? { providerChildren } : {}),
+        ...createdBy,
       },
       messages: session.messages,
       ...(loadedSession.transcriptComplete === false

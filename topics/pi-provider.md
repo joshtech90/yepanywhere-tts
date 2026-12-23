@@ -14,6 +14,67 @@ Candidate designs that are not current behavior, including YA-supplied web
 search/fetch tools for pi, live in
 [`pi-provider.sketches.md`](pi-provider.sketches.md).
 
+## Current first-class contracts (2026-12-18)
+
+pi is a first-class **local** provider. Its landed contracts, each owned by the
+named module and summarized here:
+
+- **Deterministic live↔durable identity.** YA's extension
+  (`pi-yep-anywhere-extension.mjs`) stamps a `yaMessageId` on every assistant
+  `message_start`/`message_end`, and pi saves it with the entry. Live
+  snapshots, the commit, any Edit patch re-commit and the reader's row all use
+  that uuid; tool results are `pi-tool-result-<toolCallId>` on both paths, and
+  effort-retry notices use the saved `yep-anywhere.effort-retry` custom entry
+  id on both paths. The client therefore sets `usesDurableOrderAnchors`,
+  `usesDurableReplayIdentity` and `needsApproxMessageDedup: false`; only the
+  user prompt differs (YA queue uuid live, pi node id saved), which
+  `dedupSelfSendUserEchoes: true` folds.
+  See [stream durable-id dedup](stream-durable-id-dedup.md#pi-deterministic-ids).
+- **v0 API, `agent-self` and Machine Control.** `startSession` goes through
+  `startAgentSelfSession`; ambient YA credentials (`AGENT_YA_V0_*`,
+  `AGENT_YA_API_*`, `AGENT_SERVER_TOKEN`) are stripped from every pi subprocess
+  (including `--version` and model-catalog probes) before adding the launch's
+  own grants (`agentApiEnvironmentFor`, `agentServerEnvironmentFor`). Operator,
+  v0 API and Machine Control instructions are passed to YA's extension via
+  `YEP_PI_LAUNCH_INSTRUCTIONS` (removed from `process.env` on extension load
+  and attached in `before_agent_start`), preserving pi's native global and
+  trusted project `APPEND_SYSTEM.md` discovery and never treating literal text
+  as a file path. Like Claude, local pi runs unsandboxed in the user namespace
+  (so configured stdio MCP children inherit pi's launch environment). Remote
+  SSH executors and session sandboxes are refused; pi needs its local session
+  store.
+- **Live controls.** `setEffort` and `setMaxThinkingTokens` confirm effective
+  levels from `get_state` (handling model clamping and native `off`),
+  `supportedCommands` surfaces extension commands, prompt templates, skills and
+  `/compact` (hiding only YA's internal `yep-anywhere-effort-retry` extension
+  command), and `getContextBreakdown` reports known context usage. `mapPiModels`
+  publishes context window, input modalities and per-model effort levels to the
+  picker.
+- **Native gentle steering** (`supportsSteering: true`, `supportsSteerNow:
+  false`): mid-turn input is sent as RPC `steer` and lands at the next tool
+  boundary (`pi-steering.ts`). Settled-turn races clear pi's queue and fall
+  back to normal queuing; graceful interrupts clear and preserve undelivered
+  steers in chronological order ahead of the next turn.
+- **Permission-mode bridge** (`supportsPermissionMode: true`): with
+  `YEP_PI_PERMISSION_GATE=1` startup verifies that YA's extension loaded
+  before accepting prompts (fail-closed). The extension's `pi.on("tool_call")`
+  blocks if UI is unavailable, opens an `extension_ui_request` input dialog
+  titled `yep-anywhere:tool-approval`, and calls `ctx.abort()` on a plain
+  interrupting denial so mixed tool batches stop immediately. `pi-permissions.ts`
+  answers every dialog from `onToolApproval` and cancels pending approvals on
+  abort or teardown.
+- **Compaction and schemas.** `PiSessionReader` renders saved `compaction`
+  nodes as `compact_boundary` rows under the extension-announced entry id, the
+  same id the live `compaction_end` boundary uses; idle manual `/compact`
+  events drain live without waiting for the next user prompt. Pi 1.10.0 session
+  entries and RPC events are typed in `@yep-anywhere/shared/pi-schema`;
+  `npx tsx scripts/validate-jsonl.ts --pi` validates local session files.
+- **Captured baseline.** `packages/server/test/fixtures/captured/pi-basic-2026-12-18`
+  is the real Pi 1.10.0 CLI with YA's extension against a scripted local model
+  (Read, Write, Edit, Bash success/failure, thinking, continuation). Replay
+  asserts that the live and cold paths produce the same item ids; see
+  [render parity](stream-persisted-render-parity.md#pi-baseline--2026-12-18).
+
 ## Queued native compaction completion
 
 A successful Pi `compact` RPC is completion evidence: Pi writes the native
@@ -270,10 +331,12 @@ Registered in `providers/index.ts`; `pi` added to `ProviderName` /
 `ALL_PROVIDERS` (additive). Verified by the `pi-rpc-client` framing/correlation
 test and a transport smoke against the real binary (39 `provider/id` models).
 Durable `PiSessionReader` **LANDED 2026-06-22** (see § "Durable transcripts" —
-pi sessions now survive a YA server restart). Remaining deferred follow-ups:
-true steering wiring (`supportsSteering=false` for now), and the
-`tool_execution_start` permission bridge (tools run autonomously). Tool name **and argument-field** normalization
-is **done** (`pi-tools.ts` `normalizePiTool`; see
+pi sessions now survive a YA server restart). Both deferred follow-ups from
+that initial landing — gentle steering (`supportsSteering=true`, `pi-steering.ts`)
+and the permission-mode bridge (`supportsPermissionMode=true`,
+`pi-permissions.ts` + `pi.on("tool_call")`) — **LANDED 2026-12-18**; see
+[current contracts](#current-first-class-contracts-2026-12-18). Tool name **and
+argument-field** normalization is **done** (`pi-tools.ts` `normalizePiTool`; see
 [`provider-read-edit-disciplines.md`](provider-read-edit-disciplines.md)).
 
 The original implementation used `agent_end` as the boundary. The 0.81.1
@@ -304,6 +367,33 @@ Event normalization: pi `message_*` deltas → YA `text`/`thinking` blocks,
 The `assistantMessageEvent.text_delta` stream is the high-rate path — apply the
 same coalescing discipline YA already requires (see CLAUDE.local.md *Client
 Performance Path Coverage*).
+
+### Live message contract
+
+`pi-event-mapping.ts` is the pure, IO-free live mapper; `pi.ts` owns the process
+and turn loop. Its live shapes match what `PiSessionReader` reads back:
+
+- **Deltas are streaming snapshots.** `thinking_*` / `text_*` events (placed by
+  `contentIndex`, appended in order when absent) publish one combined
+  assistant message, `[thinking, text…]`, under the step's uuid with
+  `_isStreaming: true`. Streaming off (`wantsLiveDeltas: false`, client
+  `streamingEnabled: false`) withholds them, and `StreamingSnapshotCoalescer`
+  rate-limits them.
+- **`message_end` commits.** The same uuid is re-sent without `_isStreaming`,
+  built from pi's authoritative `message.content` (thinking, text, and
+  `toolCall` → canonical `tool_use`, with `role` and `toolUse` as the reader
+  sets them), else from the streamed blocks. An empty reply (an error with
+  `content: []`) commits nothing.
+- **Tool messages always carry a uuid.** `tool_execution_start` repeats nothing
+  a commit already showed; a call no commit carried is sent as
+  `pi-tool-<toolCallId>`. Results are `pi-tool-result-<toolCallId>`. When a
+  result's `details.patch` gives an Edit its `_rawPatch`, the owning commit is
+  re-sent under its uuid and timestamp so the diff renders live.
+- **Bash output streams as a result.** `tool_execution_update` sends a
+  streaming `tool_result` under the result's uuid (`toolUseResult` preview,
+  `_isStreaming: true`), which the final result replaces in place. It is live
+  tool output, so `wantsLiveToolOutput: false` and streaming-off viewers do not
+  receive it, and the call's input stays as pi wrote it.
 
 **Framing caveat (real bug source):** RPC is strict LF-only JSONL. Node
 `readline` is **not** protocol-compliant (it also splits on U+2028/U+2029, valid
@@ -387,23 +477,18 @@ constraint that pushed the OpenCode DB reader to `node:sqlite` over
 latency/memory/failure behavior before defaulting to it (the research doc's
 Phase 2).
 
-## Permissions (shared by A and B) — the one real integration cost
+## Permissions (shared by A and B) — historical design vs. landed bridge
 
-pi has **no OpenCode-style standalone permission endpoint**; by default it runs
-tools autonomously. Confirmed mechanism for a YA approval UX: the extension hook
-`tool_execution_start` is documented as *"Fired before a tool executes. Can
-block."* So YA bundles a small **permission-bridge extension** in the fork that,
-per `tool_execution_start`, asks YA for a decision and blocks the tool until it
-returns:
+**LANDED without forking pi (2026-12-18).** Upstream pi's `tool_call` extension
+event can block, so no fork was needed: YA's shipped extension
+(`pi-yep-anywhere-extension.mjs`) gates `pi.on("tool_call")` and round-trips an
+`input` dialog (`yep-anywhere:tool-approval`) through `pi-permissions.ts`, as
+summarized in [current contracts](#current-first-class-contracts-2026-12-18).
 
-- **Under Plan A (RPC):** the extension round-trips through RPC's
-  `extension_ui_request {method:"confirm"}` → `extension_ui_response {confirmed}`.
-- **Under Plan B (SDK):** the extension calls YA's `onToolApproval`/`canUseTool`
-  in-process directly.
-
-This is the "thin permission-policy layer" the research doc predicted, and the
-clearest single justification for pinning the fork (ship the extension with pi
-rather than depend on upstream adding a permission protocol).
+*Historical initial design notes (superseded):* before `tool_call` + `input`
+dialog bridging landed, the early plan considered forking pi to gate
+`tool_execution_start` via `confirm` under Plan A or calling `onToolApproval`
+in-process under Plan B.
 
 ## Durable transcripts — `PiSessionReader` (opencode-DB-reader analogue)
 
@@ -574,9 +659,9 @@ these pieces:
    raw pi transcript contains.
 3. **Consumed live `tool_execution_update` deliberately.** The live mapper keeps
    a per-tool state map keyed by `toolCallId`; pi Bash partial results update
-   the same pending row via a duplicate same-id `tool_use` snapshot carrying
-   `_previewResult`, while the terminal result still arrives only on
-   `tool_execution_end`. Acceptance check: a long-running pi `bash` command
+   the same pending row (since superseded by a streaming `tool_result`; see
+   [Live message contract](#live-message-contract)), while the terminal result
+   still arrives only on `tool_execution_end`. Acceptance check: a long-running pi `bash` command
    shows progressive output, final output is not only the last update, and
    truncated output exposes pi's `fullOutputPath` when available.
 4. **Fixed stale advisories and docs in the same pass.** The client Pi provider
@@ -638,7 +723,13 @@ those at or below the level asked for; when the server says only that the level
 is wrong, it steps down one level. At most three retries per turn. Observed
 refusal, pi 0.85.1 over vLLM 0.29 serving Qwen3.8-Flash-Next:
 `400: {"message":"Unexpected reasoning effort high. Supported types are xhigh
-(default), medium, and low."…}`.
+(default), medium, and low."…}`. Qwen4 on vLLM words the set as a tuple,
+`expected one of ('xhigh', 'high', 'low', 'off')`, where `off` is no thinking.
+
+The level retried from is YA's chosen effort, else pi's own active level (from
+`get_state` `thinkingLevel` and `thinking_level_changed`), so a fresh session
+refused at pi's default `medium` also retries lower. YA thinking off sends
+`set_thinking_level` `off` at launch, and nothing is retried below it.
 
 The retry holds the prompt once, in the model context and in pi's session file:
 
@@ -676,13 +767,14 @@ YA's configured gateway services can be published into pi's registry; see
 whose own file YA merges into, because `PI_CODING_AGENT_DIR` moves the whole
 agent directory rather than the registry alone.
 
-## Capability flags (initial `AgentProvider`)
+## Capability flags
 
-`supportsSteering=true`, `supportsSteerNow=true` (steer lands before next LLM
-call), `supportsThinkingToggle=true`, `supportsSlashCommands` — pi has native
-`/compact`, `/fork`, etc.; advertise once the command inventory is wired,
-otherwise start `false`. `supportsPermissionMode=true` (via the bridge
-extension). `supportsRecaps`/`supportsNativePromptSuggestions` start absent.
+Current server flags: `supportsSteering=true` (gentle only),
+`supportsSteerNow=false`, `supportsThinkingToggle=true`,
+`supportsSlashCommands=true` (wired command inventory),
+`supportsPermissionMode=true` (extension bridge), `supportsInlineImages=true`,
+`supportsNativeResumeSource=true`. `supportsRecaps` and
+`supportsNativePromptSuggestions` remain absent.
 `forkSession` implemented (real fork): YA writes a new Pi-format JSONL session
 file containing the retained branch. Per CLAUDE.local.md *UI Changes Preserve
 Non-Buggy Defaults*, gate the provider behind `ENABLED_PROVIDERS` and do not

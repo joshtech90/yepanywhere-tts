@@ -12,7 +12,7 @@ import { assertProviderForkSource } from "./types.js";
  * a headless JSON-RPC front-door that is a peer of its TUI on one shared
  * AgentSessionRuntime — so this is "pi as shipped, headless", not TUI driving.
  * See topics/pi-provider.md for the full plan (Plan A here; Plan B = in-process
- * SDK; PiSessionReader / steering / permission-bridge are documented follow-ups).
+ * SDK).
  *
  * One `pi --mode rpc` child runs per YA session. Commands go to stdin as
  * LF-JSONL; stdout interleaves command responses, agent events, and extension
@@ -37,6 +37,7 @@ import {
   type ModelCatalogStatus,
   type ModelInfo,
 } from "@yep-anywhere/shared";
+import { startAgentSelfSession } from "./agent-self.js";
 import { getLogger } from "../../logging/logger.js";
 import {
   fallbackModelCatalog,
@@ -48,18 +49,44 @@ import { MessageQueue } from "../messageQueue.js";
 import { forkPiSessionFile } from "../../sessions/pi-fork.js";
 import { PiSessionReader } from "../../sessions/pi-reader.js";
 import type {
-  ContentBlock,
   ProviderCommandResult,
   ProviderLivenessProbeResult,
   SDKMessage,
 } from "../types.js";
 import {
   PI_EFFORT_RETRY_COMMAND,
+  PI_EFFORT_RETRY_ENTRY_TYPE,
   type PiEffortRetryRecord,
   piEffortRetryNoticeText,
   yepAnywherePiExtensionPath,
 } from "./pi-effort-retry.js";
 import { PiRpcClient } from "./pi-rpc-client.js";
+import {
+  attachPiPermissionBridge,
+  PI_PERMISSION_GATE_ENV,
+} from "./pi-permissions.js";
+import {
+  createPiSteering,
+  type PiImageContent,
+  type PreservedPiSteer,
+  piSteeringCapabilities,
+} from "./pi-steering.js";
+import {
+  createPiThinkingState,
+  mapPiModels,
+  PI_LAUNCH_INSTRUCTIONS_ENV,
+  piContextBreakdown,
+  piContextUsageFrame,
+  piLaunchInstructionsText,
+  type PiModel,
+  piModelId,
+  type PiThinkingState,
+  piSlashCommands,
+  readPiContextUsage,
+  setPiEffort,
+  setPiMaxThinkingTokens,
+  setPiThinkingLevel,
+} from "./pi-controls.js";
 import { stripYaControlPlaneCredentials } from "./env-filter.js";
 import {
   buildPiLaunchArgs,
@@ -68,19 +95,21 @@ import {
   selectPiLaunchTarget,
 } from "./pi-launch-target.js";
 import {
-  attachPiResultDetailToToolInput,
-  normalizePiTool,
-  normalizePiToolResult,
-  stringifyPiToolResult,
-  type PiToolState,
-} from "./pi-tools.js";
-import type {
-  AgentProvider,
-  AgentSession,
-  AuthStatus,
-  ProviderForkOptions,
-  ProviderForkResult,
-  StartSessionOptions,
+  createPiStreamState,
+  mapPiEvent,
+  type PiStreamState,
+  resetPiAssistantStream,
+  resetPiTurnStream,
+} from "./pi-event-mapping.js";
+import {
+  type AgentProvider,
+  type AgentSession,
+  agentApiEnvironmentFor,
+  agentServerEnvironmentFor,
+  type AuthStatus,
+  type ProviderForkOptions,
+  type ProviderForkResult,
+  type StartSessionOptions,
 } from "./types.js";
 
 const execAsync = promisify(exec);
@@ -93,26 +122,14 @@ const PI_AGENT_SETTLED_MIN_VERSION = [0, 80, 4] as const;
  */
 const PI_PROMPT_RESPONSE_TIMEOUT_MS = 120_000;
 
-/** pi image content block, as accepted by the RPC `prompt`/`steer` commands. */
-interface PiImageContent {
-  type: "image";
-  data: string;
-  mimeType: string;
-}
-
-/** Subset of pi's `Model` we read from get_available_models / get_state. */
-interface PiModel {
-  provider: string;
-  id: string;
-  name?: string;
-}
-
 /** Subset of pi's `RpcSessionState` we read from get_state. */
 interface PiSessionState {
   sessionId: string;
   sessionFile?: string;
   isStreaming?: boolean;
   model?: PiModel | null;
+  /** pi's active thinking level (`off`, `minimal`, … `max`). */
+  thinkingLevel?: string;
 }
 
 interface PiModelSelection {
@@ -121,50 +138,10 @@ interface PiModelSelection {
 }
 
 interface PiRuntimeState {
+  turnActive: boolean;
+  effortRetryActive: boolean;
   lastRawProviderEventAt: Date | null;
   lastRawProviderEventSource: string | null;
-}
-
-/** Per-turn streaming state for the in-flight assistant message. */
-interface PiStreamState {
-  /** Stable base id; text uses it, thinking uses `${id}-thinking`. */
-  currentAssistantId: string | null;
-  /** Cumulative assistant text so far (emitted whole each update). */
-  text: string;
-  /** Cumulative assistant thinking so far (emitted whole each update). */
-  thinking: string;
-  /**
-   * Every model request of this YA turn, summed. One pi run makes a request per
-   * tool round, plus any retry, and each is charged; the `result` reports the
-   * total, as Claude's and OpenCode's do.
-   */
-  runUsage: SdkUsage | null;
-  runCostUsd: number | null;
-  /** Version-selected event that ends one YA provider turn. */
-  terminalEvent: "agent_end" | "agent_settled";
-  /**
-   * What the model server said when this turn failed.
-   *
-   * pi reports a failed turn as an ordinary assistant `message_end` carrying
-   * `stopReason: "error"` and an `errorMessage`, not as an event of its own.
-   * Reading only the terminal event therefore ended the turn silently, which is
-   * how an unusable thinking level looked like nothing happening at all.
-   */
-  turnError: string | null;
-  /** Canonical tool inputs by pi toolCallId, updated by live partial/final events. */
-  toolStates: Map<string, PiToolState>;
-}
-
-/** Stable per-message id for streamed assistant content. */
-function mintAssistantId(): string {
-  return `pi-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
-}
-
-interface SdkUsage {
-  input_tokens: number;
-  output_tokens: number;
-  cache_read_input_tokens: number;
-  cache_creation_input_tokens: number;
 }
 
 export interface PiProviderConfig {
@@ -196,6 +173,19 @@ export function piVersionUsesAgentSettled(rawVersion: string): boolean | null {
  */
 function effortToThinkingLevel(effort: EffortLevel): string {
   return effort;
+}
+
+/** The pi thinking level a new session is set to, or undefined to keep pi's. */
+function piStartupThinkingLevel(
+  options: Pick<StartSessionOptions, "effort" | "thinking">,
+): string | undefined {
+  if (options.thinking?.type === "disabled") return "off";
+  return options.effort ? effortToThinkingLevel(options.effort) : undefined;
+}
+
+/** A pi thinking level YA can lower from; `off` and `minimal` are not. */
+function asEffortLevel(level: string | undefined): EffortLevel | undefined {
+  return EFFORT_LEVEL_ORDER.find((candidate) => candidate === level);
 }
 
 /**
@@ -257,29 +247,6 @@ function isProcessStillAlive(proc: ChildProcess): boolean {
   );
 }
 
-function mapPiUsage(usage: unknown): {
-  usage: SdkUsage;
-  costUsd: number | null;
-} | null {
-  if (!usage || typeof usage !== "object") return null;
-  const u = usage as {
-    input?: number;
-    output?: number;
-    cacheRead?: number;
-    cacheWrite?: number;
-    cost?: { total?: number };
-  };
-  return {
-    usage: {
-      input_tokens: u.input ?? 0,
-      output_tokens: u.output ?? 0,
-      cache_read_input_tokens: u.cacheRead ?? 0,
-      cache_creation_input_tokens: u.cacheWrite ?? 0,
-    },
-    costUsd: typeof u.cost?.total === "number" ? u.cost.total : null,
-  };
-}
-
 /**
  * pi provider (RPC subprocess mode).
  */
@@ -288,16 +255,14 @@ export class PiProvider implements AgentProvider {
   readonly displayName = "pi";
   readonly supportsNativeResumeSource = true;
   readonly supportsInlineImages = true;
-  // pi runs tools autonomously; the YA approval bridge (tool_execution_start
-  // "can block" hook over extension_ui_request) is a documented follow-up, so
-  // YA permission modes do not yet gate pi tools.
-  readonly supportsPermissionMode = false;
+  // YA's pi extension holds each tool call for onToolApproval (pi-permissions.ts).
+  readonly supportsPermissionMode = true;
   readonly supportsThinkingToggle = true;
-  // Native /compact etc. exist, but the command inventory isn't surfaced yet.
-  readonly supportsSlashCommands = false;
-  // True steering exists in pi (steer lands before the next LLM call); wiring
-  // it to YA's steer dispatch is a follow-up, so start conservative (queue).
-  readonly supportsSteering = false;
+  // pi's extension commands, prompt templates and skills, plus /compact.
+  readonly supportsSlashCommands = true;
+  readonly supportsSteering = true;
+  readonly supportsSteerNow = false;
+  readonly steering = piSteeringCapabilities;
 
   private readonly configuredPath?: string;
   private readonly sessionsDir?: string;
@@ -385,9 +350,7 @@ export class PiProvider implements AgentProvider {
       );
       const models =
         response.success && response.data
-          ? this.mapModels(
-              (response.data as { models?: PiModel[] }).models ?? [],
-            )
+          ? mapPiModels((response.data as { models?: PiModel[] }).models ?? [])
           : [];
       const result = models.length > 0 ? [defaultModel, ...models] : fallback;
       this.cachedModels = { at: Date.now(), models: result };
@@ -403,13 +366,6 @@ export class PiProvider implements AgentProvider {
     } finally {
       proc?.kill("SIGTERM");
     }
-  }
-
-  private mapModels(models: PiModel[]): ModelInfo[] {
-    return models.map((m) => ({
-      id: `${m.provider}/${m.id}`,
-      name: m.name ?? `${m.provider}/${m.id}`,
-    }));
   }
 
   private async nativeResumeFile(
@@ -521,12 +477,36 @@ export class PiProvider implements AgentProvider {
     return { family: "pi" as const, storageScope };
   }
 
+  /**
+   * Start a pi session. Local pi runs its tools unsandboxed in this host's
+   * user namespace, so the v0 API and Machine Control reach it the way they
+   * reach Claude: through its environment and system prompt.
+   */
   async startSession(options: StartSessionOptions): Promise<AgentSession> {
+    return startAgentSelfSession(this.name, options, (resolved) =>
+      this.startSessionInternal(resolved),
+    );
+  }
+
+  private async startSessionInternal(
+    options: StartSessionOptions,
+  ): Promise<AgentSession> {
     const log = getLogger();
-    const env = stripYaControlPlaneCredentials({
-      ...process.env,
-      ...options.remoteEnv,
-    });
+    const launchInstructions = piLaunchInstructionsText(options);
+    const env: NodeJS.ProcessEnv = {
+      // Ambient YA credentials never reach pi; this launch's own grants do.
+      ...stripYaControlPlaneCredentials({
+        ...process.env,
+        ...options.remoteEnv,
+      }),
+      ...options.agentEnvironment,
+      ...agentServerEnvironmentFor(options),
+      ...agentApiEnvironmentFor(options),
+      // Gate tools only when YA can answer; spawn drops undefined values.
+      [PI_PERMISSION_GATE_ENV]: options.onToolApproval ? "1" : undefined,
+      // Read and removed immediately on extension load so children never see it.
+      [PI_LAUNCH_INSTRUCTIONS_ENV]: launchInstructions,
+    };
     if (options.publicSessionId && !options.resumeSessionId) {
       if (
         env.PI_CODING_AGENT_DIR !== process.env.PI_CODING_AGENT_DIR ||
@@ -578,10 +558,18 @@ export class PiProvider implements AgentProvider {
     });
 
     const client = new PiRpcClient(proc);
+    const abortController = new AbortController();
+    const detachPermissionBridge = attachPiPermissionBridge(client, {
+      onToolApproval: options.onToolApproval,
+      signal: abortController.signal,
+    });
 
     // Resolve the pi session id synchronously (relative to Supervisor startup)
     // so the first init yield carries the native binding.
     let sessionId: string;
+    let piThinkingLevel: string | undefined;
+    let piModel: string | undefined;
+    let extensionLoaded: boolean | undefined;
     try {
       const state = await client.request({ type: "get_state" }, 10000);
       if (!state.success) {
@@ -590,6 +578,14 @@ export class PiProvider implements AgentProvider {
       sessionId = parseNativeSessionId(
         (state.data as PiSessionState).sessionId,
       );
+      piThinkingLevel = (state.data as PiSessionState).thinkingLevel;
+      piModel = piModelId((state.data as PiSessionState).model);
+      if (options.onToolApproval) {
+        extensionLoaded = await this.hasEffortRetryCommand(client);
+        if (!extensionLoaded) {
+          throw new Error("pi permission gate extension did not load");
+        }
+      }
       if (options.publicSessionId && !options.resumeSessionId) {
         const namespace = await this.getNewSessionNamespace(options.cwd);
         const file = (state.data as PiSessionState).sessionFile;
@@ -621,6 +617,7 @@ export class PiProvider implements AgentProvider {
           throw new Error("Pi opened a different native session file or id");
       }
     } catch (error) {
+      detachPermissionBridge();
       proc.kill("SIGTERM");
       return this.errorSession(
         `pi session did not start: ${error instanceof Error ? error.message : String(error)}`,
@@ -629,22 +626,44 @@ export class PiProvider implements AgentProvider {
     }
     log.info({ sessionId, cwd: options.cwd }, "pi RPC session ready");
 
-    // Best-effort thinking level (effort wins; else leave pi's model default).
-    if (options.effort) {
-      void client
-        .request({
-          type: "set_thinking_level",
-          level: effortToThinkingLevel(options.effort),
-        })
-        .catch(() => {});
+    // Best-effort thinking level: off when thinking is disabled, else the
+    // requested effort, else pi's own default for the model. Confirm effective
+    // level in case pi clamped the requested value.
+    const startupLevel = piStartupThinkingLevel(options);
+    let effectiveStartupLevel = startupLevel;
+    if (startupLevel) {
+      effectiveStartupLevel = await setPiThinkingLevel(
+        client,
+        startupLevel,
+      ).catch(() => startupLevel);
     }
+    const thinking = createPiThinkingState(
+      options,
+      piThinkingLevel,
+      effectiveStartupLevel,
+    );
+    thinking.model = piModel;
 
     const queue = new MessageQueue();
-    const abortController = new AbortController();
     const runtime: PiRuntimeState = {
+      turnActive: false,
+      effortRetryActive: false,
       lastRawProviderEventAt: null,
       lastRawProviderEventSource: null,
     };
+    const steering = createPiSteering(
+      client,
+      () =>
+        runtime.turnActive &&
+        !runtime.effortRetryActive &&
+        !abortController.signal.aborted &&
+        isProcessStillAlive(proc),
+      (message) => {
+        queue.acknowledgeNativeSteer(message);
+        if (message.uuid)
+          options.onNativeInputConsumed?.(sessionId, message.uuid);
+      },
+    );
     if (options.initialMessage) {
       queue.push(options.initialMessage);
     }
@@ -658,24 +677,26 @@ export class PiProvider implements AgentProvider {
       options,
       runtime,
       terminalEvent,
+      thinking,
+      {
+        detachPermissionBridge,
+        extensionLoaded,
+        markSteersDelivered: steering.markDelivered,
+        takePreservedSteers: steering.takePreserved,
+      },
     );
 
     return {
       iterator,
       queue,
+      steerConsumptionReported: steering.steerConsumptionReported,
+      steer: steering.steer,
+      interrupt: steering.interrupt,
       abort: () => {
         // The consumer may abort before its first iterator pull installs hooks.
+        detachPermissionBridge();
         proc.kill("SIGTERM");
         abortController.abort();
-      },
-      // Graceful turn interrupt: stop the in-flight turn but keep the process.
-      interrupt: async () => {
-        try {
-          const r = await client.request({ type: "abort" }, 5000);
-          return r.success;
-        } catch {
-          return false;
-        }
       },
       isProcessAlive: () => isProcessStillAlive(proc),
       probeLiveness: () => this.probeLiveness(client, proc),
@@ -694,7 +715,14 @@ export class PiProvider implements AgentProvider {
         });
         if (!response.success)
           throw new Error(response.error ?? "Pi rejected the model selection");
+        thinking.model = `${sel.provider}/${sel.modelId}`;
       },
+      setEffort: (effort?: EffortLevel) =>
+        setPiEffort(client, thinking, effort),
+      setMaxThinkingTokens: (tokens: number | null) =>
+        setPiMaxThinkingTokens(client, thinking, tokens),
+      supportedCommands: () => piSlashCommands(client),
+      getContextBreakdown: () => piContextBreakdown(client, thinking.model),
       runProviderCommand: (command, argument) =>
         this.runProviderCommand(client, command, argument),
       sessionId,
@@ -861,11 +889,18 @@ export class PiProvider implements AgentProvider {
     options: StartSessionOptions,
     runtime: PiRuntimeState,
     terminalEvent: PiStreamState["terminalEvent"],
+    thinking: PiThinkingState = createPiThinkingState(options, undefined),
+    hooks: {
+      detachPermissionBridge?: () => void;
+      extensionLoaded?: boolean;
+      markSteersDelivered?: (source?: "user_message" | "turn_complete") => void;
+      takePreservedSteers?: () => PreservedPiSteer[];
+    } = {},
   ): AsyncIterableIterator<SDKMessage> {
     const log = getLogger();
 
-    // Shared event buffer fed by the single stdout subscription, drained per
-    // turn. `wake` lets the per-turn drain block until the next event/exit.
+    // Shared event buffer fed by the single stdout subscription, drained both
+    // during active turns and while idle (e.g. manual /compact boundaries).
     const events: SDKMessage[] = [];
     let wake: (() => void) | null = null;
     let processExited = false;
@@ -873,40 +908,46 @@ export class PiProvider implements AgentProvider {
     /** Whether a run started since the current turn's latest prompt send. */
     let runStartedSinceSend = false;
 
-    const stream: PiStreamState = {
-      currentAssistantId: null,
-      text: "",
-      thinking: "",
-      runUsage: null,
-      runCostUsd: null,
-      terminalEvent,
-      turnError: null,
-      toolStates: new Map(),
-    };
+    const stream = createPiStreamState(terminalEvent);
 
-    /**
-     * The thinking level this session is currently asking for.
-     *
-     * Kept here rather than read from `options` because a turn rejected for an
-     * unusable effort lowers it, and the next turn must start from the level
-     * that worked instead of walking back up into the same rejection.
-     */
-    let effort = options.effort;
+    // `thinking` is what this session asks for now. A refused turn lowers it
+    // so the next turn starts from the level that worked; while YA has not
+    // chosen one, pi's own active level (a fresh session's `medium`) is as
+    // retryable as a picked one. Live controls change it between turns.
 
     /** Whether this pi loaded YA's extension command; asked on first need. */
-    let effortRetryCommandLoaded: Promise<boolean> | undefined;
+    let effortRetryCommandLoaded: Promise<boolean> | undefined =
+      hooks.extensionLoaded !== undefined
+        ? Promise.resolve(hooks.extensionLoaded)
+        : undefined;
 
     const unsubscribe = client.subscribe((event) => {
       runtime.lastRawProviderEventAt = new Date();
       runtime.lastRawProviderEventSource = `pi:event:${event.type}`;
-      if (event.type === "agent_start") runStartedSinceSend = true;
-      for (const sdk of this.mapEvent(event, sessionId, stream)) {
+      if (event.type === "agent_start") {
+        runStartedSinceSend = true;
+        runtime.turnActive = true;
+      } else if (event.type === terminalEvent) {
+        runtime.turnActive = false;
+      } else if (
+        event.type === "message_start" &&
+        (event.message as { role?: unknown } | undefined)?.role === "user"
+      ) {
+        hooks.markSteersDelivered?.();
+      }
+      if (
+        event.type === "thinking_level_changed" &&
+        typeof event.level === "string"
+      )
+        thinking.level = event.level;
+      for (const sdk of mapPiEvent(event, sessionId, stream)) {
         events.push(sdk);
       }
       wake?.();
     });
     const onExit = () => {
       processExited = true;
+      runtime.turnActive = false;
       void input.return();
       wake?.();
     };
@@ -914,6 +955,7 @@ export class PiProvider implements AgentProvider {
     if (proc.exitCode != null || proc.signalCode != null) onExit();
 
     const abortHandler = () => {
+      runtime.turnActive = false;
       log.info({ sessionId }, "Aborting pi process");
       proc.kill("SIGTERM");
       void input.return();
@@ -931,32 +973,56 @@ export class PiProvider implements AgentProvider {
         cwd: options.cwd,
       } as SDKMessage;
 
-      let isFirst = true;
-      for await (const message of input) {
+      let nextInput: Promise<IteratorResult<SDKUserMessage>> | null = null;
+      while (!signal.aborted && !processExited) {
+        while (events.length > 0) {
+          const passive = events.shift();
+          if (passive) yield passive;
+        }
+        nextInput ??= input.next();
+        const raced = await Promise.race([
+          nextInput.then((result) => ({ kind: "input" as const, result })),
+          new Promise<{ kind: "wake" }>((resolve) => {
+            wake = () => resolve({ kind: "wake" });
+          }),
+        ]);
+        wake = null;
+        if (raced.kind === "wake") continue;
+        nextInput = null;
+        if (raced.result.done) break;
+        const message = raced.result.value;
         if (signal.aborted || processExited) break;
 
-        let text = this.extractText(message);
-        const images = this.extractImages(message);
-        if (isFirst && options.globalInstructions) {
-          text = `[Global context]\n${options.globalInstructions}\n\n---\n\n${text}`;
-        }
-        isFirst = false;
+        // Launch instructions travel in pi's system prompt, never this text.
+        const rawText = this.extractText(message);
+        const rawImages = this.extractImages(message);
+        const preservedSteers = hooks.takePreservedSteers?.() ?? [];
+        const text =
+          preservedSteers.length > 0
+            ? [...preservedSteers.map((steer) => steer.text), rawText]
+                .filter(Boolean)
+                .join("\n\n")
+            : rawText;
+        const images =
+          preservedSteers.length > 0
+            ? [
+                ...preservedSteers.flatMap((steer) => steer.images),
+                ...rawImages,
+              ]
+            : rawImages;
 
         yield {
           type: "user",
           uuid: message.uuid,
           session_id: sessionId,
-          message: { role: "user", content: text },
+          message: { role: "user", content: rawText },
         } as SDKMessage;
 
         // `agent_settled` flips this true after retries, compaction, and queued
         // continuations finish; the drain loop stops only at that boundary.
         let turnComplete = false;
         let effortRetries = 0;
-        stream.currentAssistantId = null;
-        stream.text = "";
-        stream.thinking = "";
-        stream.toolStates.clear();
+        resetPiTurnStream(stream);
         // A prompt that starts no run never reaches `agent_settled`: an
         // extension command or input handler consumed it (Pi 0.99+ reports
         // `disposition: "handled"`), or Pi rejected it before acceptance. Its
@@ -971,6 +1037,7 @@ export class PiProvider implements AgentProvider {
           runStartedSinceSend = false;
           const endTurn = (error?: string) => {
             if (send !== promptSends) return;
+            runtime.turnActive = false;
             promptEnd = {
               type: "result",
               session_id: sessionId,
@@ -1031,37 +1098,51 @@ export class PiProvider implements AgentProvider {
               // is retried lower rather than handed back as a failure: the
               // level came from a picker that offered it, so the user has no
               // way to know which of the offered levels this model takes.
+              const current = thinking.effort ?? asEffortLevel(thinking.level);
               const lowered =
                 sdk.error && effortRetries < MAX_EFFORT_RETRIES_PER_TURN
-                  ? loweredEffortForRejection(String(sdk.error), effort)
+                  ? loweredEffortForRejection(String(sdk.error), current)
                   : undefined;
-              if (effort && lowered) {
+              if (current && lowered) {
                 effortRetries += 1;
+                runtime.effortRetryActive = true;
                 const record: PiEffortRetryRecord = {
-                  refusedLevel: effort,
+                  refusedLevel: current,
                   retryLevel: lowered,
                   error: String(sdk.error),
                 };
-                effortRetryCommandLoaded ??= this.hasEffortRetryCommand(client);
-                // Set aside before changing the level: pi records the level
-                // change on its active branch, which the set-aside moves.
-                const setAside =
-                  (await effortRetryCommandLoaded) &&
-                  (await this.setAsideRefusedTurn(client, record, sessionId));
-                effort = lowered;
-                await client
-                  .request({ type: "set_thinking_level", level: lowered })
-                  .catch(() => {});
-                yield this.effortRetryNotice(sessionId, record, setAside);
-                if (setAside) {
-                  stream.currentAssistantId = null;
-                  stream.text = "";
-                  stream.thinking = "";
-                  sendPrompt();
-                  continue;
+                try {
+                  effortRetryCommandLoaded ??=
+                    this.hasEffortRetryCommand(client);
+                  // Set aside before changing the level: pi records the level
+                  // change on its active branch, which the set-aside moves.
+                  const setAside = (await effortRetryCommandLoaded)
+                    ? await this.setAsideRefusedTurn(client, record, sessionId)
+                    : { ok: false };
+                  thinking.effort = lowered;
+                  thinking.level = await setPiThinkingLevel(
+                    client,
+                    lowered,
+                  ).catch(() => lowered);
+                  yield this.effortRetryNotice(
+                    sessionId,
+                    record,
+                    setAside.ok,
+                    setAside.entryId,
+                  );
+                  if (setAside.ok) {
+                    resetPiAssistantStream(stream);
+                    sendPrompt();
+                    continue;
+                  }
+                } finally {
+                  runtime.effortRetryActive = false;
                 }
               }
               turnComplete = true;
+              hooks.markSteersDelivered?.("turn_complete");
+              yield* this.withContextUsage(client, sessionId, thinking, sdk);
+              continue;
             }
             yield sdk;
           }
@@ -1082,6 +1163,9 @@ export class PiProvider implements AgentProvider {
         }
       }
     } finally {
+      runtime.turnActive = false;
+      runtime.effortRetryActive = false;
+      hooks.detachPermissionBridge?.();
       unsubscribe();
       await input.return();
       proc.off("exit", onExit);
@@ -1093,210 +1177,32 @@ export class PiProvider implements AgentProvider {
   }
 
   /**
-   * Map one pi AgentSessionEvent to zero or more YA SDKMessages.
-   *
-   * Streaming text/thinking are emitted as delta slices under a stable per-
-   * message uuid (YA appends same-uuid assistant content). `agent_settled`
-   * becomes a `result` carrying the run's summed usage — the drain loop's turn
-   * boundary. `agent_end` only ends one low-level run and may precede automatic
-   * retry, compaction, or queued continuation.
+   * A settled turn's result with pi's context reading: a meter frame, and the
+   * model's window on the result, where Process records observed windows.
    */
-  private mapEvent(
-    event: { type: string; [key: string]: unknown },
+  private async *withContextUsage(
+    client: PiRpcClient,
     sessionId: string,
-    stream: PiStreamState,
-  ): SDKMessage[] {
-    switch (event.type) {
-      case "message_start": {
-        // A fresh assistant message: mint a stable id and reset accumulators.
-        const message = event.message as { role?: string } | undefined;
-        if (message?.role === "assistant") {
-          stream.currentAssistantId = mintAssistantId();
-          stream.text = "";
-          stream.thinking = "";
-        }
-        return [];
-      }
-
-      case "message_update": {
-        const ame = event.assistantMessageEvent as
-          | { type?: string; delta?: string }
-          | undefined;
-        if (!ame?.delta) return [];
-        // YA merges same-uuid assistant messages by replacement (mergeMessage:
-        // both-SDK -> keep newer), not by appending — so each emission must carry
-        // the *cumulative* content, like codex-oss/gemini/grok. Emitting bare
-        // deltas drops all but the final chunk (text appears truncated at the
-        // start). Text and thinking get distinct stable uuids so their string vs
-        // block-array content shapes don't clobber one another.
-        if (!stream.currentAssistantId) {
-          stream.currentAssistantId = mintAssistantId();
-        }
-        const baseId = stream.currentAssistantId;
-        if (ame.type === "text_delta") {
-          stream.text += ame.delta;
-          return [
-            {
-              type: "assistant",
-              session_id: sessionId,
-              uuid: baseId,
-              message: { role: "assistant", content: stream.text },
-            } as SDKMessage,
-          ];
-        }
-        if (ame.type === "thinking_delta") {
-          stream.thinking += ame.delta;
-          return [
-            {
-              type: "assistant",
-              session_id: sessionId,
-              uuid: `${baseId}-thinking`,
-              message: {
-                role: "assistant",
-                content: [
-                  { type: "thinking", thinking: stream.thinking },
-                ] satisfies ContentBlock[],
-              },
-            } as SDKMessage,
-          ];
-        }
-        return [];
-      }
-
-      case "message_end": {
-        const message = event.message as
-          | { stopReason?: unknown; errorMessage?: unknown }
-          | undefined;
-        if (message?.stopReason === "error") {
-          stream.turnError =
-            typeof message.errorMessage === "string" && message.errorMessage
-              ? message.errorMessage
-              : "pi reported a failed turn";
-        }
-        stream.currentAssistantId = null;
-        stream.text = "";
-        stream.thinking = "";
-        return [];
-      }
-
-      case "turn_end": {
-        const message = event.message as { usage?: unknown } | undefined;
-        const mapped = mapPiUsage(message?.usage);
-        if (mapped) {
-          const run = stream.runUsage;
-          stream.runUsage = run
-            ? {
-                input_tokens: run.input_tokens + mapped.usage.input_tokens,
-                output_tokens: run.output_tokens + mapped.usage.output_tokens,
-                cache_read_input_tokens:
-                  run.cache_read_input_tokens +
-                  mapped.usage.cache_read_input_tokens,
-                cache_creation_input_tokens:
-                  run.cache_creation_input_tokens +
-                  mapped.usage.cache_creation_input_tokens,
-              }
-            : mapped.usage;
-          if (mapped.costUsd !== null) {
-            stream.runCostUsd = (stream.runCostUsd ?? 0) + mapped.costUsd;
-          }
-        }
-        return [];
-      }
-
-      case "tool_execution_start": {
-        const toolName = String(event.toolName ?? "tool");
-        const id = String(event.toolCallId ?? "");
-        const { name, input } = normalizePiTool(toolName, event.args ?? {});
-        stream.toolStates.set(id, { name, input });
-        return [this.makeToolUseMessage(sessionId, id, name, input)];
-      }
-
-      case "tool_execution_update": {
-        const id = String(event.toolCallId ?? "");
-        const state = stream.toolStates.get(id);
-        if (state?.name !== "Bash") return [];
-        const preview = normalizePiToolResult(
-          state.name,
-          event.partialResult,
-          state.input,
-          false,
-        );
-        if (preview === undefined) return [];
-        state.input = { ...state.input, _previewResult: preview };
-        stream.toolStates.set(id, state);
-        return [
-          this.makeToolUseMessage(sessionId, id, state.name, state.input),
-        ];
-      }
-
-      case "tool_execution_end": {
-        const id = String(event.toolCallId ?? "");
-        const state =
-          stream.toolStates.get(id) ??
-          (() => {
-            const normalized = normalizePiTool(
-              String(event.toolName ?? "tool"),
-              event.args ?? {},
-            );
-            return { name: normalized.name, input: normalized.input };
-          })();
-        const isError = event.isError === true;
-        attachPiResultDetailToToolInput(state.name, state.input, event.result);
-        const structured = normalizePiToolResult(
-          state.name,
-          event.result,
-          state.input,
-          isError,
-        );
-        const resultMessage: SDKMessage = {
-          type: "user",
-          session_id: sessionId,
-          ...(structured !== undefined ? { toolUseResult: structured } : {}),
-          message: {
-            role: "user",
-            content: [
-              {
-                type: "tool_result",
-                tool_use_id: id,
-                content: stringifyPiToolResult(event.result),
-                is_error: isError,
-              },
-            ],
-          },
-        } as SDKMessage;
-        const messages: SDKMessage[] = [resultMessage];
-        if (state.input._rawPatch || state.input._previewResult) {
-          messages.unshift(
-            this.makeToolUseMessage(sessionId, id, state.name, state.input),
-          );
-        }
-        stream.toolStates.delete(id);
-        return messages;
-      }
-
-      case "agent_end":
-      case "agent_settled": {
-        if (event.type !== stream.terminalEvent) return [];
-        const result: SDKMessage = {
-          type: "result",
-          session_id: sessionId,
-          ...(stream.turnError ? { error: stream.turnError } : {}),
-        } as SDKMessage;
-        stream.turnError = null;
-        if (stream.runUsage) {
-          result.usage = stream.runUsage;
-        }
-        if (stream.runCostUsd !== null) {
-          result.total_cost_usd = stream.runCostUsd;
-        }
-        stream.runUsage = null;
-        stream.runCostUsd = null;
-        return [result];
-      }
-
-      default:
-        return [];
+    thinking: PiThinkingState,
+    result: SDKMessage,
+  ): AsyncGenerator<SDKMessage> {
+    const usage = await readPiContextUsage(client, 2_000).catch(
+      () => undefined,
+    );
+    if (!usage) {
+      yield result;
+      return;
     }
+    const frame = piContextUsageFrame(sessionId, usage);
+    if (frame) yield frame;
+    yield thinking.model
+      ? ({
+          ...result,
+          modelUsage: {
+            [thinking.model]: { contextWindow: usage.contextWindow },
+          },
+        } as SDKMessage)
+      : result;
   }
 
   /** Whether pi loaded YA's extension, so its command will not reach the model. */
@@ -1331,11 +1237,26 @@ export class PiProvider implements AgentProvider {
     client: PiRpcClient,
     record: PiEffortRetryRecord,
     sessionId: string,
-  ): Promise<boolean> {
+  ): Promise<{ ok: boolean; entryId?: string }> {
     const failures: string[] = [];
+    let entryId: string | undefined;
     const stopObserving = client.onExtensionError((event) => {
       if (event.extensionPath === `command:${PI_EFFORT_RETRY_COMMAND}`) {
         failures.push(event.error ?? "unknown error");
+      }
+    });
+    const unsubscribe = client.subscribe((event) => {
+      if (event.type !== "entry_appended") return;
+      const entry = event.entry as
+        | { type?: unknown; customType?: unknown; id?: unknown }
+        | undefined;
+      if (
+        entry?.type === "custom" &&
+        entry.customType === PI_EFFORT_RETRY_ENTRY_TYPE &&
+        typeof entry.id === "string" &&
+        entry.id
+      ) {
+        entryId = entry.id;
       }
     });
     try {
@@ -1343,19 +1264,21 @@ export class PiProvider implements AgentProvider {
         type: "prompt",
         message: `/${PI_EFFORT_RETRY_COMMAND} ${JSON.stringify(record)}`,
       });
-      if (response.success && failures.length === 0) return true;
+      if (response.success && failures.length === 0)
+        return { ok: true, entryId };
       getLogger().warn(
         { sessionId, failures, error: response.error },
         "pi: refused turn could not be set aside; not resending it",
       );
-      return false;
+      return { ok: false };
     } catch (error) {
       getLogger().warn(
         { sessionId, error },
         "pi: refused turn could not be set aside; not resending it",
       );
-      return false;
+      return { ok: false };
     } finally {
+      unsubscribe();
       stopObserving();
     }
   }
@@ -1367,43 +1290,21 @@ export class PiProvider implements AgentProvider {
    * the picker offered, and the record of the model refusing it belongs in the
    * transcript beside the answer that level did not produce. When the turn was
    * set aside, pi's session also holds the record, and the reader shows the
-   * same text from it.
+   * same text from it under the same custom-entry id.
    */
   private effortRetryNotice(
     sessionId: string,
     record: PiEffortRetryRecord,
     resent: boolean,
+    entryId?: string,
   ): SDKMessage {
     return {
       type: "assistant",
       session_id: sessionId,
-      uuid: `pi-effort-retry-${Date.now()}`,
+      uuid: entryId ?? `pi-effort-retry-${Date.now()}`,
       message: {
         role: "assistant",
         content: piEffortRetryNoticeText(record, resent),
-      },
-    } as SDKMessage;
-  }
-
-  private makeToolUseMessage(
-    sessionId: string,
-    id: string,
-    name: string,
-    input: Record<string, unknown>,
-  ): SDKMessage {
-    return {
-      type: "assistant",
-      session_id: sessionId,
-      message: {
-        role: "assistant",
-        content: [
-          {
-            type: "tool_use",
-            id,
-            name,
-            input,
-          },
-        ],
       },
     } as SDKMessage;
   }
@@ -1497,7 +1398,10 @@ export class PiProvider implements AgentProvider {
       const { stdout } = await execFileAsync(
         piTarget.command,
         buildPiLaunchArgs(piTarget, ["--version"]),
-        { encoding: "utf-8" },
+        {
+          encoding: "utf-8",
+          env: stripYaControlPlaneCredentials(process.env),
+        },
       );
       const usesAgentSettled = piVersionUsesAgentSettled(stdout);
       if (usesAgentSettled === null) return null;

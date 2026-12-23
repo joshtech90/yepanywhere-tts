@@ -10,6 +10,8 @@ import {
 import {
   NON_HUMAN_USER_TURN_CAPABILITY,
   SESSION_ASYNC_QUESTIONS_CAPABILITY,
+  SESSION_CREATION_PROVENANCE_CAPABILITY,
+  SESSION_LABELS_CAPABILITY,
 } from "@yep-anywhere/shared";
 import type { ReactNode } from "react";
 import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
@@ -35,6 +37,14 @@ import {
   resetSourceRuntimeRegistryForTests,
 } from "../../lib/sourceRuntime";
 import { saveSessionDraft } from "../../lib/sessionDraftStorage";
+import type { InboxResponse } from "../../api/client";
+import { selectInboxCounts } from "../../lib/clientSummaryQueries";
+import {
+  createClientSummaryHostSourceKey,
+  getCurrentClientSummarySourceKey,
+  setCurrentClientSummarySourceKey,
+} from "../../lib/clientSummarySourceKey";
+import { FakeSourceTransport } from "../../lib/transport/FakeSourceTransport";
 import { upsertRelayHost } from "../../lib/hostStorage";
 import { MultiHostInboxGate } from "../MultiHostInboxGate";
 import { MultiHostInboxStandalonePage } from "../MultiHostInboxPage";
@@ -78,6 +88,11 @@ vi.mock("../../RemoteApp", () => ({
 }));
 
 let lastLocationState: unknown = null;
+
+/** Transport calls other than the merged Inbox's per-host capability read. */
+function hostWrites(spy: { mock: { calls: unknown[][] } }) {
+  return spy.mock.calls.filter(([path]) => path !== "/version");
+}
 
 function LocationProbe() {
   const location = useLocation();
@@ -235,14 +250,13 @@ describe("MultiHostInboxPage", () => {
           isStarred: true,
           providerPhase: {
             phase: "waiting",
-            work: [
-              {
-                id: "w1",
-                kind: "shell",
-                label: "pnpm test",
-                source: "test",
-              },
-            ],
+            workCount: 4,
+            work: ["pnpm test", "pnpm lint", "pnpm typecheck"].map((label) => ({
+              id: label,
+              kind: "shell",
+              label,
+              source: "test",
+            })),
           },
           modelConfig: { provider: "claude", model: "claude-opus-5-5" },
           providerRuntimeStatus: {
@@ -278,7 +292,7 @@ describe("MultiHostInboxPage", () => {
       /5\.5/,
     );
     expect(row.querySelector('[data-phase="waiting"]')).toBeTruthy();
-    expect(row.querySelector("[data-provider-phase-pill]")).toBeTruthy();
+    expect(within(row).getByText("4 tasks · pnpm test")).toBeTruthy();
     expect(
       within(row).getByTestId("inbox-provider-runtime-status"),
     ).toBeTruthy();
@@ -375,11 +389,11 @@ describe("MultiHostInboxPage", () => {
     await act(async () => {
       fireEvent.keyDown(betaLink, { key: "u" });
     });
-    expect(betaFetch.mock.calls).toEqual([
+    expect(hostWrites(betaFetch)).toEqual([
       ["/sessions/s1/mark-seen", { method: "POST", body: "{}" }],
       ["/sessions/s1/mark-seen", { method: "DELETE" }],
     ]);
-    expect(alphaFetch).not.toHaveBeenCalled();
+    expect(hostWrites(alphaFetch)).toEqual([]);
     expect(
       currentFetch.mock.calls.filter(([path]) =>
         String(path).includes("mark-seen"),
@@ -616,12 +630,11 @@ describe("MultiHostInboxPage", () => {
       fireEvent.keyDown(link, { key: "u" });
     });
     // The unread waits for the delayed read instead of racing past it.
-    expect(fetch).toHaveBeenCalledTimes(1);
+    expect(hostWrites(fetch)).toHaveLength(1);
     await act(async () => releaseRead());
-    expect(fetch.mock.calls.map(([, init]) => init?.method)).toEqual([
-      "POST",
-      "DELETE",
-    ]);
+    expect(
+      hostWrites(fetch).map(([, init]) => (init as RequestInit)?.method),
+    ).toEqual(["POST", "DELETE"]);
     expect(serverUnread).toBe(true);
 
     // The server's resulting state converges the row.
@@ -736,7 +749,7 @@ describe("MultiHostInboxPage", () => {
         body: JSON.stringify({ starred: true }),
       }),
     );
-    expect(alphaFetch).not.toHaveBeenCalled();
+    expect(hostWrites(alphaFetch)).toEqual([]);
     expect(currentFetch).not.toHaveBeenCalled();
 
     // Multi-select both colliding rows via tier Select and bulk Mark read.
@@ -768,6 +781,672 @@ describe("MultiHostInboxPage", () => {
       expect.objectContaining({ method: "DELETE" }),
     );
     expect(currentFetch).not.toHaveBeenCalled();
+  });
+
+  it("filters merged rows by labels and Started via across mixed-version hosts", async () => {
+    const alpha = makeHostState("alpha");
+    const beta = makeHostState("beta");
+    reportInbox(alpha, {
+      needsAttention: [
+        inboxItem("worker", {
+          sessionTitle: "Alpha worker",
+          creationProvenance: { surface: "api" },
+          labels: ["implementor"],
+          inboxVisibility: "active-only",
+        }),
+        inboxItem("mine", {
+          sessionTitle: "Alpha mine",
+          creationProvenance: { surface: "web" },
+        }),
+      ],
+    });
+    // An older host: no labels, provenance or label capability.
+    reportInbox(beta, {
+      needsAttention: [inboxItem("old", { sessionTitle: "Beta old" })],
+    });
+    const alphaFetch = vi
+      .spyOn(alpha.runtime!.transport, "fetch")
+      .mockImplementation(async (path) =>
+        path === "/version"
+          ? ({
+              current: "0.15.2",
+              capabilities: [
+                SESSION_LABELS_CAPABILITY,
+                SESSION_CREATION_PROVENANCE_CAPABILITY,
+              ],
+            } as never)
+          : ({ updated: true } as never),
+      );
+    const betaFetch = vi
+      .spyOn(beta.runtime!.transport, "fetch")
+      .mockImplementation(async (path) =>
+        path === "/version"
+          ? ({ current: "0.11.0", capabilities: [] } as never)
+          : ({ updated: true } as never),
+      );
+    renderWithWorkspace(
+      new FakeWorkspaceController(makeSnapshot([alpha, beta])),
+      <MultiHostInboxStandalonePage />,
+    );
+    await act(async () => {});
+    const titles = () =>
+      [
+        ...document.querySelectorAll(
+          "[data-multi-host-row] [data-session-list-item__title]",
+        ),
+      ].map((title) => title.textContent);
+
+    expect(
+      hostRow("host-alpha", "worker").querySelector(
+        "[data-inbox-session-labels]",
+      )?.textContent,
+    ).toBe("Active onlyimplementor");
+    const labelsFilter = screen.getByRole("button", {
+      name: "Filter by Labels",
+    });
+    fireEvent.click(labelsFilter);
+    fireEvent.click(
+      screen.getByRole("menuitemcheckbox", { name: "implementor" }),
+    );
+    expect(titles()).toEqual(["Alpha worker"]);
+    fireEvent.click(
+      screen.getByRole("menuitemcheckbox", { name: "Unlabeled" }),
+    );
+    expect(titles()).toEqual(
+      expect.arrayContaining(["Alpha worker", "Alpha mine", "Beta old"]),
+    );
+    expect(
+      localStorage.getItem("yep-anywhere-inbox-labels:multi-host-inbox"),
+    ).toBe(JSON.stringify(["__unlabeled__", "implementor"]));
+    fireEvent.click(
+      screen.getByRole("menuitemcheckbox", { name: "All labels" }),
+    );
+    fireEvent.keyDown(document.activeElement ?? document.body, {
+      key: "Escape",
+    });
+
+    fireEvent.click(
+      screen.getByRole("button", { name: "Filter by Started via" }),
+    );
+    fireEvent.click(screen.getByRole("menuitemradio", { name: "YA UI" }));
+    expect(titles()).toEqual(["Alpha mine"]);
+    fireEvent.click(
+      screen.getByRole("button", { name: "Filter by Started via" }),
+    );
+    fireEvent.click(
+      screen.getByRole("menuitemradio", { name: "Unknown / external" }),
+    );
+    expect(titles()).toEqual(["Beta old"]);
+    fireEvent.click(
+      screen.getByRole("button", { name: "Filter by Started via" }),
+    );
+    fireEvent.click(
+      screen.getByRole("menuitemradio", { name: "All sessions" }),
+    );
+
+    // Editing is offered only on the host that stores labels, and saves there.
+    fireEvent.click(
+      within(hostRow("host-beta", "old")).getByLabelText("Session options"),
+    );
+    expect(
+      screen.queryByRole("menuitem", { name: "Labels & Inbox..." }),
+    ).toBeNull();
+    fireEvent.keyDown(document.activeElement ?? document.body, {
+      key: "Escape",
+    });
+    fireEvent.click(
+      within(hostRow("host-alpha", "worker")).getByLabelText("Session options"),
+    );
+    fireEvent.click(
+      screen.getByRole("menuitem", { name: "Labels & Inbox..." }),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Add label reviewer" }));
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    });
+    // Only the changed field: visibility was not touched.
+    expect(alphaFetch).toHaveBeenCalledWith("/sessions/worker/metadata", {
+      method: "PUT",
+      body: JSON.stringify({ labels: ["implementor", "reviewer"] }),
+    });
+    expect(hostWrites(betaFetch)).toEqual([]);
+  });
+
+  it("rechecks a host's capabilities on reconnect and runtime replacement, failing closed meanwhile", async () => {
+    const alpha = makeHostState("alpha");
+    reportInbox(alpha, {
+      needsAttention: [inboxItem("worker", { sessionTitle: "Alpha worker" })],
+    });
+    const labelsVersion = {
+      current: "0.15.2",
+      capabilities: [SESSION_LABELS_CAPABILITY],
+    };
+    let serverVersion: object = labelsVersion;
+    const alphaFetch = vi
+      .spyOn(alpha.runtime!.transport, "fetch")
+      .mockImplementation(async (path) =>
+        path === "/version"
+          ? (serverVersion as never)
+          : ({ updated: true } as never),
+      );
+    const versionReads = () =>
+      alphaFetch.mock.calls.filter(([path]) => path === "/version").length;
+    const controller = new FakeWorkspaceController(makeSnapshot([alpha]));
+    renderWithWorkspace(controller, <MultiHostInboxStandalonePage />);
+    await act(async () => {});
+    const offersLabels = () => {
+      fireEvent.click(
+        within(hostRow("host-alpha", "worker")).getByLabelText(
+          "Session options",
+        ),
+      );
+      const offered =
+        screen.queryByRole("menuitem", { name: "Labels & Inbox..." }) !== null;
+      fireEvent.keyDown(document.activeElement ?? document.body, {
+        key: "Escape",
+      });
+      return offered;
+    };
+    expect(offersLabels()).toBe(true);
+    expect(versionReads()).toBe(1);
+
+    // The pooled runtime drops and reconnects to a downgraded server.
+    serverVersion = { current: "0.11.0", capabilities: [] };
+    await act(async () => {
+      controller.publish(makeSnapshot([{ ...alpha, status: "connecting" }]));
+    });
+    expect(offersLabels()).toBe(false);
+    await act(async () => {
+      controller.publish(makeSnapshot([{ ...alpha, status: "connected" }]));
+    });
+    expect(versionReads()).toBe(2);
+    expect(offersLabels()).toBe(false);
+
+    // A replacement runtime is unknown until its own read answers.
+    let answer: ((version: object) => void) | undefined;
+    const replacementFetch = vi.fn(async (path: string) =>
+      path === "/version"
+        ? new Promise((resolve) => {
+            answer = resolve;
+          })
+        : { updated: true },
+    );
+    const replacement = {
+      ...alpha.runtime!,
+      transport: Object.create(alpha.runtime!.transport, {
+        fetch: { value: replacementFetch },
+      }),
+    };
+    serverVersion = labelsVersion;
+    await act(async () => {
+      controller.publish(
+        makeSnapshot([{ ...alpha, status: "connected", runtime: replacement }]),
+      );
+    });
+    expect(replacementFetch).toHaveBeenCalledWith("/version");
+    expect(offersLabels()).toBe(false);
+    await act(async () => answer?.(labelsVersion));
+    expect(offersLabels()).toBe(true);
+    expect(versionReads()).toBe(2);
+  });
+});
+
+describe("MultiHostInboxPage Show hidden", () => {
+  const routeSourceKey = getCurrentClientSummarySourceKey();
+  afterEach(() => setCurrentClientSummarySourceKey(routeSourceKey));
+
+  const LABELS_VERSION = {
+    current: "0.15.2",
+    capabilities: [SESSION_LABELS_CAPABILITY],
+  };
+  const OLDER_VERSION = { current: "0.11.0", capabilities: [] };
+  const showHidden = () =>
+    screen.queryByRole("button", { name: "Show hidden" });
+  const titles = () =>
+    [
+      ...document.querySelectorAll(
+        "[data-multi-host-row] [data-session-list-item__title]",
+      ),
+    ].map((title) => title.textContent);
+  const hiddenReads = (spy: { mock: { calls: unknown[][] } }) =>
+    spy.mock.calls
+      .map(([path]) => String(path))
+      .filter((path) => path.includes("includeHidden"));
+
+  function emptyInbox(overrides: Partial<InboxResponse> = {}): InboxResponse {
+    return {
+      needsAttention: [],
+      active: [],
+      recentActivity: [],
+      unread8h: [],
+      unread24h: [],
+      ...overrides,
+    };
+  }
+
+  /** A host answering `/version` and its Inbox reads. */
+  function serve(
+    host: ReturnType<typeof makeHostState>,
+    version: object,
+    hiddenInbox: () => Promise<InboxResponse> = async () => emptyInbox(),
+  ) {
+    return vi
+      .spyOn(host.runtime!.transport, "fetch")
+      .mockImplementation(async (path) => {
+        if (path === "/version") return version as never;
+        if (path.includes("includeHidden"))
+          return (await hiddenInbox()) as never;
+        return { updated: true } as never;
+      });
+  }
+
+  it("offers Show hidden only while a host advertises session labels", async () => {
+    const alpha = makeHostState("alpha");
+    reportInbox(alpha, {
+      needsAttention: [inboxItem("worker", { sessionTitle: "Alpha worker" })],
+    });
+    serve(alpha, OLDER_VERSION);
+    localStorage.setItem(
+      "yep-anywhere-inbox-include-hidden:multi-host-inbox",
+      "true",
+    );
+    const controller = new FakeWorkspaceController(makeSnapshot([alpha]));
+    renderWithWorkspace(controller, <MultiHostInboxStandalonePage />);
+    await act(async () => {});
+    expect(showHidden()).toBeNull();
+    expect(titles()).toEqual(["Alpha worker"]);
+
+    // A capable host joins: the remembered choice applies.
+    const beta = makeHostState("beta");
+    serve(beta, LABELS_VERSION);
+    await act(async () => {
+      controller.publish(makeSnapshot([alpha, beta]));
+    });
+    expect(showHidden()?.getAttribute("aria-pressed")).toBe("true");
+  });
+
+  it("remembers its choice apart from any single-host Show hidden", async () => {
+    const alpha = makeHostState("alpha");
+    reportInbox(alpha, {
+      needsAttention: [inboxItem("worker", { sessionTitle: "Alpha worker" })],
+    });
+    const alphaFetch = serve(alpha, LABELS_VERSION);
+    const singleHostKey = `yep-anywhere-inbox-include-hidden:${encodeURIComponent(alpha.sourceKey)}`;
+    localStorage.setItem(singleHostKey, "true");
+    renderWithWorkspace(
+      new FakeWorkspaceController(makeSnapshot([alpha])),
+      <MultiHostInboxStandalonePage />,
+    );
+    await act(async () => {});
+    // The host's own Show hidden being on does not turn this one on.
+    expect(showHidden()?.getAttribute("aria-pressed")).toBe("false");
+    expect(hiddenReads(alphaFetch)).toEqual([]);
+
+    await act(async () => {
+      fireEvent.click(showHidden()!);
+    });
+    expect(showHidden()?.getAttribute("aria-pressed")).toBe("true");
+    expect(
+      localStorage.getItem(
+        "yep-anywhere-inbox-include-hidden:multi-host-inbox",
+      ),
+    ).toBe("true");
+    await act(async () => {
+      fireEvent.click(showHidden()!);
+    });
+    expect(
+      localStorage.getItem(
+        "yep-anywhere-inbox-include-hidden:multi-host-inbox",
+      ),
+    ).toBe("false");
+    expect(localStorage.getItem(singleHostKey)).toBe("true");
+  });
+
+  it("merges capable hosts' hidden rows, the current host's included, beside older hosts' default rows", async () => {
+    const alpha = makeHostState("alpha");
+    const beta = makeHostState("beta");
+    const worker = inboxItem("worker", {
+      sessionTitle: "Alpha worker",
+      labels: ["implementor"],
+    });
+    const done = inboxItem("done", {
+      sessionTitle: "Alpha done",
+      labels: ["reviewer"],
+      inboxVisibility: "active-only",
+      hasUnread: true,
+    });
+    reportInbox(alpha, { needsAttention: [worker] });
+    reportInbox(beta, {
+      needsAttention: [inboxItem("old", { sessionTitle: "Beta old" })],
+    });
+    const alphaDefault = alpha.runtime!.summary.getSnapshot().inbox;
+    const alphaCounts = selectInboxCounts(alpha.runtime!.summary.getSnapshot());
+    const alphaFetch = serve(alpha, LABELS_VERSION, async () =>
+      emptyInbox({ needsAttention: [worker], unread8h: [done] }),
+    );
+    const betaFetch = serve(beta, OLDER_VERSION);
+    // Alpha is the route's host, and its own single-host Show hidden is off,
+    // so its InboxContext is not reading hidden rows.
+    setCurrentClientSummarySourceKey(alpha.sourceKey);
+    renderWithWorkspace(
+      new FakeWorkspaceController(makeSnapshot([alpha, beta])),
+      <MultiHostInboxStandalonePage />,
+    );
+    await act(async () => {});
+    expect(titles()).not.toContain("Alpha done");
+    expect(hiddenReads(alphaFetch)).toEqual([]);
+
+    await act(async () => {
+      fireEvent.click(showHidden()!);
+    });
+    expect(hiddenReads(alphaFetch)[0]).toBe(
+      "/inbox?summaryMode=retained&includeHidden=1",
+    );
+    expect(titles()).toEqual(
+      expect.arrayContaining(["Alpha worker", "Alpha done", "Beta old"]),
+    );
+    expect(hiddenReads(betaFetch)).toEqual([]);
+    // Every default Inbox, which the sidebar counts read, is untouched.
+    expect(alpha.runtime!.summary.getSnapshot().inbox.tiers).toEqual(
+      alphaDefault.tiers,
+    );
+    expect(selectInboxCounts(alpha.runtime!.summary.getSnapshot())).toEqual(
+      alphaCounts,
+    );
+
+    // A hidden session's labels are offered and filter.
+    fireEvent.click(screen.getByRole("button", { name: "Filter by Labels" }));
+    fireEvent.click(screen.getByRole("menuitemcheckbox", { name: "reviewer" }));
+    expect(titles()).toEqual(["Alpha done"]);
+    fireEvent.click(
+      screen.getByRole("menuitemcheckbox", { name: "All labels" }),
+    );
+    fireEvent.keyDown(document.activeElement ?? document.body, {
+      key: "Escape",
+    });
+
+    // Off: default rows only, at once.
+    await act(async () => {
+      fireEvent.click(showHidden()!);
+    });
+    expect(titles()).not.toContain("Alpha done");
+    expect(titles()).toEqual(
+      expect.arrayContaining(["Alpha worker", "Beta old"]),
+    );
+    expect(hiddenReads(betaFetch)).toEqual([]);
+  });
+
+  it("shows a host's default rows until a fresh hidden read lands, then drops a read that lands after toggling off", async () => {
+    const alpha = makeHostState("alpha");
+    const worker = inboxItem("worker", { sessionTitle: "Alpha worker" });
+    reportInbox(alpha, { needsAttention: [worker] });
+    const answers: Array<(inbox: InboxResponse) => void> = [];
+    const alphaFetch = serve(
+      alpha,
+      LABELS_VERSION,
+      () =>
+        new Promise((resolve) => {
+          answers.push(resolve);
+        }),
+    );
+    renderWithWorkspace(
+      new FakeWorkspaceController(makeSnapshot([alpha])),
+      <MultiHostInboxStandalonePage />,
+    );
+    await act(async () => {});
+    await act(async () => {
+      fireEvent.click(showHidden()!);
+    });
+    expect(hiddenReads(alphaFetch)).toHaveLength(1);
+    // Loading: the default rows stay, rather than an empty Inbox.
+    expect(titles()).toEqual(["Alpha worker"]);
+    await act(async () => {
+      answers[0]!(
+        emptyInbox({
+          needsAttention: [worker],
+          unread8h: [inboxItem("done", { sessionTitle: "Alpha done" })],
+        }),
+      );
+    });
+    expect(titles()).toEqual(["Alpha worker", "Alpha done"]);
+
+    // Off, then on again: the earlier hidden membership is not shown before
+    // this hold's own read lands.
+    await act(async () => {
+      fireEvent.click(showHidden()!);
+    });
+    expect(titles()).toEqual(["Alpha worker"]);
+    await act(async () => {
+      fireEvent.click(showHidden()!);
+    });
+    expect(hiddenReads(alphaFetch)).toHaveLength(2);
+    expect(titles()).toEqual(["Alpha worker"]);
+
+    // Off with that read in flight: its late answer changes nothing.
+    await act(async () => {
+      fireEvent.click(showHidden()!);
+    });
+    await act(async () => {
+      answers[1]!(
+        emptyInbox({
+          needsAttention: [worker],
+          unread8h: [inboxItem("late", { sessionTitle: "Alpha late" })],
+        }),
+      );
+    });
+    expect(
+      alpha.runtime!.summary.getSnapshot().hiddenInbox?.tiers.unread8h,
+    ).toEqual(["done"]);
+    expect(titles()).toEqual(["Alpha worker"]);
+  });
+
+  it("never shows a hidden membership cached in the toggle's own millisecond, but shows a same-millisecond fresh read", async () => {
+    const now = Date.parse("2026-12-16T12:00:00Z");
+    vi.spyOn(Date, "now").mockReturnValue(now);
+    try {
+      const alpha = makeHostState("alpha");
+      const worker = inboxItem("worker", { sessionTitle: "Alpha worker" });
+      reportInbox(alpha, { needsAttention: [worker] });
+      // Left by an earlier hold or another reader, in this very millisecond.
+      alpha.runtime!.summary.reportInboxCollectionSnapshot(
+        emptyInbox({
+          needsAttention: [worker],
+          unread8h: [inboxItem("stale", { sessionTitle: "Alpha stale" })],
+        }),
+        now,
+        "includeHidden",
+      );
+      let answer: ((inbox: InboxResponse) => void) | undefined;
+      serve(
+        alpha,
+        LABELS_VERSION,
+        () =>
+          new Promise((resolve) => {
+            answer = resolve;
+          }),
+      );
+      renderWithWorkspace(
+        new FakeWorkspaceController(makeSnapshot([alpha])),
+        <MultiHostInboxStandalonePage />,
+      );
+      await act(async () => {});
+      await act(async () => {
+        fireEvent.click(showHidden()!);
+      });
+      expect(answer).toBeDefined();
+      expect(titles()).toEqual(["Alpha worker"]);
+
+      await act(async () => {
+        answer!(
+          emptyInbox({
+            needsAttention: [worker],
+            unread8h: [inboxItem("done", { sessionTitle: "Alpha done" })],
+          }),
+        );
+      });
+      expect(titles()).toEqual(["Alpha worker", "Alpha done"]);
+    } finally {
+      vi.mocked(Date.now).mockRestore();
+    }
+  });
+
+  it("re-reads /version after a transport bounce no render saw, and re-acquires the hidden hold only while labels are advertised", async () => {
+    let version: object = LABELS_VERSION;
+    const fetch = vi.fn(async (path: string) =>
+      path === "/version" ? version : emptyInbox(),
+    );
+    const transport = new FakeSourceTransport({
+      fetch: fetch as never,
+      capabilities: { streamedResponses: false, sameOriginUrls: true },
+    });
+    getSourceRuntimeRegistry().registerSourceTransport(
+      createClientSummaryHostSourceKey("host-alpha"),
+      { kind: "custom", createTransport: () => transport },
+    );
+    const alpha = makeHostState("alpha");
+    expect(alpha.runtime!.transport).toBe(transport);
+    reportInbox(alpha, {
+      needsAttention: [inboxItem("worker", { sessionTitle: "Alpha worker" })],
+    });
+    localStorage.setItem(
+      "yep-anywhere-inbox-include-hidden:multi-host-inbox",
+      "true",
+    );
+    renderWithWorkspace(
+      new FakeWorkspaceController(makeSnapshot([alpha])),
+      <MultiHostInboxStandalonePage />,
+    );
+    await act(async () => {});
+    const versionReads = () =>
+      fetch.mock.calls.filter(([path]) => path === "/version").length;
+    expect(versionReads()).toBe(1);
+    expect(hiddenReads(fetch)).toHaveLength(1);
+
+    // Drop and reconnect in one synchronous run: the workspace snapshot never
+    // changes, and no render sees the transport not ready.
+    const bounce = async () => {
+      await act(async () => {
+        transport.setState("reconnecting");
+        transport.setState("ready");
+      });
+      await act(async () => {});
+    };
+    await bounce();
+    expect(versionReads()).toBe(2);
+    expect(hiddenReads(fetch)).toHaveLength(2);
+    expect(showHidden()?.getAttribute("aria-pressed")).toBe("true");
+
+    // The new connection lands on a downgraded server: the hold stays off.
+    version = OLDER_VERSION;
+    await bounce();
+    expect(versionReads()).toBe(3);
+    expect(hiddenReads(fetch)).toHaveLength(2);
+    expect(showHidden()).toBeNull();
+
+    // Upgraded again: a fresh hold starts on its own.
+    version = LABELS_VERSION;
+    await bounce();
+    expect(versionReads()).toBe(4);
+    expect(hiddenReads(fetch)).toHaveLength(3);
+    expect(showHidden()?.getAttribute("aria-pressed")).toBe("true");
+  });
+
+  it("waits out a transport drop the page renders through, then re-reads /version and re-acquires the hidden hold", async () => {
+    let transport!: FakeSourceTransport;
+    // Like a relay, a read while the transport is down fails.
+    const fetch = vi.fn(async (path: string) => {
+      if (transport.status.getSnapshot().state !== "ready") {
+        throw new Error("transport not ready");
+      }
+      return path === "/version" ? LABELS_VERSION : emptyInbox();
+    });
+    transport = new FakeSourceTransport({
+      fetch: fetch as never,
+      capabilities: { streamedResponses: false, sameOriginUrls: true },
+    });
+    getSourceRuntimeRegistry().registerSourceTransport(
+      createClientSummaryHostSourceKey("host-alpha"),
+      { kind: "custom", createTransport: () => transport },
+    );
+    const alpha = makeHostState("alpha");
+    reportInbox(alpha, {
+      needsAttention: [inboxItem("worker", { sessionTitle: "Alpha worker" })],
+    });
+    localStorage.setItem(
+      "yep-anywhere-inbox-include-hidden:multi-host-inbox",
+      "true",
+    );
+    renderWithWorkspace(
+      new FakeWorkspaceController(makeSnapshot([alpha])),
+      <MultiHostInboxStandalonePage />,
+    );
+    await act(async () => {});
+    const versionReads = () =>
+      fetch.mock.calls.filter(([path]) => path === "/version").length;
+    expect(versionReads()).toBe(1);
+    expect(hiddenReads(fetch)).toHaveLength(1);
+
+    // The page renders while the transport is down; the workspace snapshot
+    // still says connected.
+    await act(async () => {
+      transport.setState("reconnecting");
+    });
+    await act(async () => {});
+    expect(versionReads()).toBe(1);
+    expect(hiddenReads(fetch)).toHaveLength(1);
+    expect(showHidden()).toBeNull();
+
+    await act(async () => {
+      transport.setState("ready");
+    });
+    await act(async () => {});
+    expect(versionReads()).toBe(2);
+    expect(hiddenReads(fetch)).toHaveLength(2);
+    expect(showHidden()?.getAttribute("aria-pressed")).toBe("true");
+  });
+
+  it("stops a host's hidden reads while it reconnects, and resumes only if the new connection advertises labels", async () => {
+    const alpha = makeHostState("alpha");
+    reportInbox(alpha, {
+      needsAttention: [inboxItem("worker", { sessionTitle: "Alpha worker" })],
+    });
+    let version: object = LABELS_VERSION;
+    const alphaFetch = vi
+      .spyOn(alpha.runtime!.transport, "fetch")
+      .mockImplementation(async (path) => {
+        if (path === "/version") return version as never;
+        return emptyInbox() as never;
+      });
+    localStorage.setItem(
+      "yep-anywhere-inbox-include-hidden:multi-host-inbox",
+      "true",
+    );
+    const controller = new FakeWorkspaceController(makeSnapshot([alpha]));
+    renderWithWorkspace(controller, <MultiHostInboxStandalonePage />);
+    await act(async () => {});
+    expect(hiddenReads(alphaFetch)).toHaveLength(1);
+
+    // Reconnecting to a downgraded server: no hidden read is sent.
+    version = OLDER_VERSION;
+    await act(async () => {
+      controller.publish(makeSnapshot([{ ...alpha, status: "connecting" }]));
+    });
+    await act(async () => {
+      controller.publish(makeSnapshot([{ ...alpha, status: "connected" }]));
+    });
+    expect(showHidden()).toBeNull();
+    expect(hiddenReads(alphaFetch)).toHaveLength(1);
+
+    // Upgraded again: the remembered choice resumes on the new connection.
+    version = LABELS_VERSION;
+    await act(async () => {
+      controller.publish(makeSnapshot([{ ...alpha, status: "connecting" }]));
+    });
+    await act(async () => {
+      controller.publish(makeSnapshot([{ ...alpha, status: "connected" }]));
+    });
+    expect(showHidden()?.getAttribute("aria-pressed")).toBe("true");
+    expect(hiddenReads(alphaFetch)).toHaveLength(2);
   });
 });
 

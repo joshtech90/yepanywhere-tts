@@ -54,9 +54,10 @@ function compareDuplicateRepresentative(
  * also visible in this section.
  */
 export function groupSidebarDuplicateSessions<T extends GlobalSessionItem>(
-  sessions: T[],
+  sessions: readonly T[],
   currentSessionId: string | undefined,
   projectQueuedSessionIds: ReadonlySet<string>,
+  protectedSessionIds?: ReadonlySet<string>,
 ): { visible: T[]; hidden: T[] } {
   const groups = new Map<string, T[]>();
   for (const s of sessions) {
@@ -93,6 +94,7 @@ export function groupSidebarDuplicateSessions<T extends GlobalSessionItem>(
         session.id === currentSessionId ||
         isActiveSession(session) ||
         projectQueuedSessionIds.has(session.id) ||
+        protectedSessionIds?.has(session.id) === true ||
         session.ownership?.owner === "self" ||
         Boolean(session.parentSessionId) ||
         Boolean(session.forkedFromSessionId) ||

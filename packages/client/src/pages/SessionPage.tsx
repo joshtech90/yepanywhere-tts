@@ -91,6 +91,7 @@ import { useComposerHistoryScope } from "../hooks/useComposerHistoryScope";
 import { ExternalSessionWarning } from "../components/ExternalSessionWarning";
 import { useStartNewSessionWithPrefillAction } from "../components/FileResourceActions";
 import { PendingToolWarning } from "../components/PendingToolWarning";
+import { useQueuedEffortContext } from "../components/QueuedEffortBadge";
 import { Button, ButtonBase } from "../components/ui/Button";
 import { useQuestionAside } from "../hooks/useQuestionAside";
 import { useQuestionAsideSetting } from "../hooks/useQuestionAsideSetting";
@@ -2395,8 +2396,14 @@ function SessionPageContent({
   );
 
   const liveBadgeModel = effectiveModelConfig?.model ?? effectiveModel;
+  const queuedEffortContext = useQueuedEffortContext(
+    currentProviderInfo?.models,
+    effectiveModelConfig?.requestedModel ?? liveBadgeModel,
+    getImplicitComposerThinking(),
+    effectiveProvider,
+  );
 
-  const handleAbort = async () => {
+  const handleAbort = async (source: "esc" | "button") => {
     if (status.owner === "self" && status.processId) {
       // Try interrupt first (graceful stop), fall back to abort if not supported
       try {
@@ -2405,7 +2412,7 @@ function SessionPageContent({
           processId: status.processId,
           processState,
         });
-        const result = await api.interruptProcess(status.processId);
+        const result = await api.interruptProcess(status.processId, source);
         logSessionUiTrace("stop-interrupt-result", {
           sessionId,
           processId: status.processId,
@@ -2990,7 +2997,6 @@ function SessionPageContent({
           openSessionInfo={openSessionInfo}
           openSidebar={openSidebar}
           pendingElsewhereDismissed={pendingElsewhereDismissed}
-          processState={processState}
           project={project}
           projectAppEnabled={projectAppEnabled}
           projectAppOpen={projectAppOpen}
@@ -3188,18 +3194,7 @@ function SessionPageContent({
                           scrollToTurnRequest={scrollToTurnRequest}
                           pendingMessages={pendingMessages}
                           deferredMessages={deferredMessages}
-                          queuedEffortContext={(() => {
-                            const model = currentProviderInfo?.models?.find(
-                              (candidate) =>
-                                candidate.id ===
-                                (effectiveModelConfig?.requestedModel ??
-                                  liveBadgeModel),
-                            );
-                            const normal = getImplicitComposerThinking();
-                            return model && normal
-                              ? { model, normal, provider: effectiveProvider }
-                              : undefined;
-                          })()}
+                          queuedEffortContext={queuedEffortContext}
                           projectQueueMessages={inlineProjectQueueMessages}
                           projectQueueDispatchPaused={
                             projectQueues.dispatchState.status === "paused"

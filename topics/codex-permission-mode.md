@@ -216,6 +216,42 @@ an approval for a request Codex never emitted. It should preserve the provider
 diagnostic, show that the failure is sandbox/environment related, and leave the
 user able to interrupt and select an explicit usable mode for the next turn.
 
+### MCP server elicitation
+
+Codex sends `mcpServer/elicitation/request` for MCP tool approvals and for
+requests originating from an MCP server. YA accepts the older untagged form
+and URL payloads when their fields identify the mode unambiguously.
+
+- A standard empty `mcp_tool_call` form appears as a `server:tool` approval.
+  Its input contains the tool arguments. YA matches explicit deny and allow
+  rules against those arguments before applying its standing permission mode.
+  Changing the mode can resolve a pending approval, and Bypass can grant it
+  through the same permission checks. Accepting grants one call and sends
+  empty content.
+- Empty confirmations and empty MCP tool forms marked
+  `codex_requires_user_input: true` show the full server message in the
+  question panel, with a fallback prompt when the message is blank. They
+  require an explicit Allow or Decline choice even in Bypass. Allow sends
+  empty content.
+- Forms with fields use the question panel and always require user input,
+  including in Bypass. The first question includes the server's message,
+  and each field includes its title and description when supplied. The
+  current panel requires an answer for every displayed field. YA maps labels
+  back to enum values and returns typed strings, booleans, finite numbers,
+  safe integers, and arrays of enum values.
+- URL requests accept valid HTTP or HTTPS URLs with no embedded credentials.
+  The question panel shows the full message and URL and requires an explicit
+  Allow or Decline choice even in Bypass. Allow acknowledges the request
+  with null content. Tagged URL requests require a non-empty elicitation
+  ID, and older untagged requests may omit it.
+
+Denial sends `decline` with null content. Interrupting a pending request
+sends `cancel` with null content. For an interrupted MCP tool approval, the
+reply also carries `codex_approval_cancellation_reason: "interrupted"`.
+Invalid requests and unsupported schemas or modes, including OpenAI-specific
+forms and user verification, are logged and cancelled before prompting.
+Incomplete or invalid answers to a displayed question cancel the request.
+
 ## Linux And Bubblewrap
 
 Codex's native read-only and workspace-write sandboxes use Bubblewrap plus

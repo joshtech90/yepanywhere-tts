@@ -40,7 +40,7 @@ const SQLITE_GATED_CAPABILITY_NAMES: ReadonlySet<string> = new Set([
 const originalFetch = global.fetch;
 
 describe("GET /version", () => {
-  it("advertises router recovery only when local router support is available", async () => {
+  it("advertises router administration only when router support is available", async () => {
     const { getServerCapabilities } = await importVersion();
     for (const available of [true, false]) {
       const capabilities = getServerCapabilities({
@@ -54,6 +54,14 @@ describe("GET /version", () => {
       ).toBe(available);
       expect(
         capabilities.includes(SERVER_CAPABILITIES.agentAuthRouterPools.name),
+      ).toBe(available);
+      expect(
+        capabilities.includes(SERVER_CAPABILITIES.agentAuthRouterMulti.name),
+      ).toBe(available);
+      expect(
+        capabilities.includes(
+          SERVER_CAPABILITIES.agentAuthRouterDashboard.name,
+        ),
       ).toBe(available);
     }
   });

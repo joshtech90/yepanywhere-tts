@@ -125,6 +125,9 @@ const loadNewSessionPageModule = cachedModule(
 const loadProjectsPageModule = cachedModule(
   () => import("./pages/ProjectsPage"),
 );
+const loadRouterDashboardPageModule = cachedModule(
+  () => import("./pages/RouterDashboardPage"),
+);
 const loadPublicShareFilePageModule = cachedModule(
   () => import("./pages/PublicShareFilePage"),
 );
@@ -277,6 +280,11 @@ const ProjectsPage = lazy(() =>
     default: ProjectsPage,
   })),
 );
+const RouterDashboardPage = lazy(() =>
+  loadRouterDashboardPageModule().then(({ RouterDashboardPage }) => ({
+    default: RouterDashboardPage,
+  })),
+);
 const PublicShareFilePage = lazy(() =>
   loadPublicShareFilePageModule().then(({ PublicShareFilePage }) => ({
     default: PublicShareFilePage,
@@ -347,6 +355,7 @@ const initialRemoteModuleLoaders: Record<
   newSessionPage: loadNewSessionPageModule,
   projectSessionsRedirect: loadProjectSessionsRedirectModule,
   projectsPage: loadProjectsPageModule,
+  routerDashboardPage: loadRouterDashboardPageModule,
   publicShareFilePage: loadPublicShareFilePageModule,
   publicSharePage: loadPublicSharePageModule,
   relayConnectionGate: loadRelayConnectionGateModule,
@@ -448,6 +457,7 @@ const APP_ROUTES = (
       />
       <Route path="sessions" element={routeModule(<GlobalSessionsPage />)} />
       <Route path="agents" element={routeModule(<AgentsPage />)} />
+      <Route path="routers" element={routeModule(<RouterDashboardPage />)} />
       <Route path="inbox" element={routeModule(<InboxPage />)} />
       <Route path="issues" element={routeModule(<IssuesPage />)} />
       <Route path="git-status" element={routeModule(<GitStatusPage />)} />

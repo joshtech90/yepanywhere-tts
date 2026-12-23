@@ -71,6 +71,34 @@ afterward.
   raised for it. See
   [session identity](session-identity.md#current-implementation).
 
+## What a provider is told
+
+A provider process is started in the physical folder and inherits no `PWD`.
+The server removes `PWD` and `OLDPWD` from its own environment at startup
+(`packages/server/src/startupEnv.ts`): they are the launching shell's
+spelling of its directory, and a child started in that same folder would
+trust them over `getcwd`. Bash does, and so does Go's `os.Getwd`, which is
+how a server launched from `~/ya` made `agy` record that link as a workspace
+beside the real folder for every session in the project
+([Antigravity](antigravity.md)). A provider that names its own folder
+therefore names the real one.
+
+A provider run outside YA from a linked directory can still record the link
+alone: `agy`'s own terminal UI does, because it trusts its shell's `PWD`.
+YA files such a session under the folder the recorded path names when it
+catalogs it (`readAntigravityMetadata`), and adopts it under that folder, so
+the link gets no project of its own. A discovered Antigravity session that
+was adopted under a link's spelling before 2026-12-11 moves to that folder
+the first time it is listed (`rehomeDiscovered`), and only then: once its
+saved project is a folder, retargeting the link moves nothing. Only a
+session YA discovered moves; one a person started in a link-spelled project
+keeps it, as [upgrades](#upgrades) says. Claude and Codex record the
+physical folder themselves.
+
+One limit follows. If such a link is retargeted, the catalog counts the
+session under the link's new folder while the session stays listed under
+its saved one, since `agy` recorded only the link.
+
 ## Upgrades
 
 No stored record is rewritten. Resolving an old link today says where it

@@ -22,6 +22,7 @@ export type RemoteRouteModuleKey =
   | "newSessionPage"
   | "projectSessionsRedirect"
   | "projectsPage"
+  | "routerDashboardPage"
   | "publicShareFilePage"
   | "publicSharePage"
   | "relayConnectionGate"
@@ -64,6 +65,7 @@ function selectedAppPageModules(pathname: string): RemoteRouteModuleKey[] {
   }
   if (pathname === "/sessions") return [...modules, "globalSessionsPage"];
   if (pathname === "/agents") return [...modules, "agentsPage"];
+  if (pathname === "/routers") return [...modules, "routerDashboardPage"];
   if (pathname === "/inbox") return [...modules, "inboxPage"];
   if (pathname === "/issues") return [...modules, "issuesPage"];
   if (pathname === "/git-status") return [...modules, "gitStatusPage"];

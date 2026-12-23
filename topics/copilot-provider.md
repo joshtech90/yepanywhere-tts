@@ -43,9 +43,21 @@ complete JSONL transcript and ignores an unfinished final line.
 
 Discovery and text viewing were checked against Copilot CLI 1.0.114.
 On 2026-12-09 the 1.0.123 session-event schema still defines string
-`content` on both authoritative message events. The installed 1.0.123
-transcript sample contained startup, model change and shutdown only.
-The SDK proposal below covers execution.
+`content` on both authoritative message events. On 2026-12-15 against
+1.0.126, the npm packages are loaders around a compressed native binary
+and no longer expose that schema, so the check is empirical: all 32 local
+sessions (CLI 1.0.63 through 1.0.126) start with `session.start` carrying
+a string `context.cwd`, and every `user.message` and `assistant.message`
+has string `content`. Commentary-phase assistant messages may arrive as
+chunks (`chunkIndex`/`chunkCount`), each with its own `messageId`, and
+render as separate messages. `user.message` events with `source` `memory`
+or `system` render as user text. On 2026-12-19 a one-shot 1.0.129 run
+wrote `session.start` with `copilotVersion` 1.0.129 and a string
+`context.cwd`, and a `user.message` with string `content`. The account's
+monthly quota stopped the turn before any `assistant.message`, so the
+assistant shape is unverified on 1.0.129. `@github/copilot-sdk` 1.0.34, still the latest
+release, records
+`copilotCliVersion` 1.0.112. The SDK proposal below covers execution.
 
 ## Correction recorded (2026-06-21)
 

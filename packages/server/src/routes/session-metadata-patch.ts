@@ -3,6 +3,9 @@ import {
   type PromptSuggestionMode,
   clampRecapAfterSeconds,
   normalizeSidebarCategory,
+  parseSessionInboxVisibility,
+  parseSessionLabels,
+  type SessionInboxVisibility,
 } from "@yep-anywhere/shared";
 
 export interface SessionMetadataPatch {
@@ -11,6 +14,8 @@ export interface SessionMetadataPatch {
   starred?: boolean;
   /** Normalized category name; null files the session under no category. */
   sidebarCategory?: string | null;
+  labels?: string[] | null;
+  inboxVisibility?: SessionInboxVisibility | null;
   parentSessionId?: string | null;
   wakeTurnsEnabled?: boolean | null;
   ownModelOnly?: boolean;
@@ -23,6 +28,8 @@ interface SessionMetadataPatchBody {
   archived?: boolean;
   starred?: boolean;
   sidebarCategory?: unknown;
+  labels?: unknown;
+  inboxVisibility?: unknown;
   parentSessionId?: string | null;
   wakeTurnsEnabled?: unknown;
   ownModelOnly?: unknown;
@@ -69,6 +76,8 @@ export function parseSessionMetadataPatch(
     body.archived === undefined &&
     body.starred === undefined &&
     body.sidebarCategory === undefined &&
+    body.labels === undefined &&
+    body.inboxVisibility === undefined &&
     body.parentSessionId === undefined &&
     body.wakeTurnsEnabled === undefined &&
     body.ownModelOnly === undefined &&
@@ -108,6 +117,21 @@ export function parseSessionMetadataPatch(
     } else {
       return invalidPatch("sidebarCategory must be a string or null");
     }
+  }
+
+  let labels: SessionMetadataPatch["labels"];
+  let inboxVisibility: SessionMetadataPatch["inboxVisibility"];
+  try {
+    labels = body.labels === null ? null : parseSessionLabels(body.labels);
+    if (labels?.length === 0) labels = null;
+    inboxVisibility =
+      body.inboxVisibility === null
+        ? null
+        : parseSessionInboxVisibility(body.inboxVisibility);
+    if (inboxVisibility === "default") inboxVisibility = null;
+  } catch (error) {
+    if (!(error instanceof Error)) throw error;
+    return invalidPatch(error.message);
   }
 
   const parentSessionId =
@@ -159,6 +183,8 @@ export function parseSessionMetadataPatch(
       archived: body.archived,
       starred: body.starred,
       sidebarCategory,
+      labels,
+      inboxVisibility,
       parentSessionId,
       wakeTurnsEnabled: body.wakeTurnsEnabled as boolean | null | undefined,
       ownModelOnly: body.ownModelOnly as boolean | undefined,

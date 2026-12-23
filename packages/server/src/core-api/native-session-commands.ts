@@ -1,3 +1,5 @@
+import type { SessionMetadataService } from "../metadata/SessionMetadataService.js";
+import { nativeSessionResume } from "./native-session-resume.js";
 import { nativeSessionControl } from "./native-session-control.js";
 import type { SessionCreationStore } from "../sessions/SessionCreationStore.js";
 import {
@@ -14,13 +16,25 @@ import {
 } from "./native-session-inputs.js";
 import {
   RouterRefusedBeforeProvider,
+  type AgentAuthRouter,
   type RouterBindingRef,
   routerSelectionFromBinding,
 } from "../services/AgentAuthRouter.js";
+import {
+  prepareSessionRouterAccountSwitch,
+  SessionRouterSwitchError,
+} from "../services/session-router-account-switch.js";
+import { routerAccountSwitchResult } from "./router-account-switch-contracts.js";
+import { routerTargetFailureCode } from "../services/router-target-resolution.js";
 
 /** Uses incumbent native ownership. Monitoring is shared per process, not caller. */
 export function nativeSessionCommandOwner(
-  deps: Omit<NativeSessionInputDeps, "supervisor"> & {
+  deps: Omit<
+    NativeSessionInputDeps,
+    "supervisor" | "sessionMetadataService"
+  > & {
+    sessionMetadataService?: Pick<SessionMetadataService, "getMetadata"> &
+      Partial<Pick<SessionMetadataService, "getProvider">>;
     supervisor: Pick<
       Supervisor,
       "startSession" | "getAllProcesses" | "getProcessForSession"
@@ -30,9 +44,13 @@ export function nativeSessionCommandOwner(
           Supervisor,
           | "interruptProcess"
           | "abortProcessWithVerification"
+          | "abortSessionWithVerification"
           | "pauseRecapsUntilUserTurn"
+          | "getQueueInfo"
+          | "resumeSession"
         >
       >;
+    agentAuthRouter?: AgentAuthRouter;
     dataDir?: string;
     approvalAuditEnabled?: () => boolean;
     globalInstructions: () => string | undefined;
@@ -130,6 +148,36 @@ export function nativeSessionCommandOwner(
   const inputs = nativeSessionInputs(deps);
   return {
     ...control,
+    ...nativeSessionResume(deps, watch),
+    prepareRouterAccountSwitch(id, target) {
+      const { agentAuthRouter, supervisor } = deps;
+      const abort = supervisor.abortSessionWithVerification?.bind(supervisor);
+      if (!agentAuthRouter?.metadata || !abort)
+        throw new CoreApiError(
+          "router_unavailable",
+          "Session account switching is unavailable",
+          503,
+        );
+      try {
+        const execute = prepareSessionRouterAccountSwitch(
+          agentAuthRouter,
+          () => ({
+            getProcessForSession: (id) => supervisor.getProcessForSession(id),
+            abortSessionWithVerification: abort,
+          }),
+          id,
+          target,
+        );
+        return async () => routerAccountSwitchResult.parse(await execute());
+      } catch (error) {
+        if (
+          error instanceof SessionRouterSwitchError &&
+          error.code === "session_not_found"
+        )
+          throw new CoreApiError("session_not_found", error.message, 404);
+        throw error;
+      }
+    },
     prepareControl(id, operation, pendingRequestId, response) {
       return operation === "cancelInput"
         ? inputs.prepareCancel(id, pendingRequestId ?? "")
@@ -323,6 +371,7 @@ export function nativeSessionCommandOwner(
             ...thinking,
             ...(explicitRouter
               ? {
+                  routerId: request.routerId,
                   routerPoolId: request.routerPoolId,
                   routerAccountId: request.routerAccountId,
                   routerPolicy: request.routerPolicy,
@@ -335,6 +384,8 @@ export function nativeSessionCommandOwner(
                 : {}),
             serviceTier: request.serviceTier,
             apiClient: request.apiClient,
+            labels: request.labels,
+            inboxVisibility: request.inboxVisibility,
             bootInstructions: request.bootInstructions ?? undefined,
             globalInstructions: deps.globalInstructions(),
             recapMode: "off",
@@ -371,15 +422,20 @@ export function nativeSessionCommandOwner(
       } catch (error) {
         // A router refusal precedes any provider start: a known rejection,
         // not an uncertain launch.
-        if (error instanceof RouterRefusedBeforeProvider)
+        if (error instanceof RouterRefusedBeforeProvider) {
+          // Typed, so a caller can retry with routerAllowCredits or a
+          // routerId without parsing prose.
+          const code =
+            routerTargetFailureCode(error) ??
+            (error.code === "credits-required"
+              ? "credits_required"
+              : undefined);
           return {
             rejected: true,
             message: error.message,
-            // Typed, so a caller can retry with routerAllowCredits without parsing prose.
-            ...(error.code === "credits-required"
-              ? { code: "credits_required" }
-              : {}),
+            ...(code ? { code } : {}),
           };
+        }
         throw error;
       }
       if ("error" in result) return { rejected: true };

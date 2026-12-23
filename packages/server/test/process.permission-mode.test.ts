@@ -1012,6 +1012,7 @@ describe("Process", () => {
         behavior: "deny",
         message: "Operation interrupted",
         interrupt: true,
+        cancelled: true,
       });
     });
   });

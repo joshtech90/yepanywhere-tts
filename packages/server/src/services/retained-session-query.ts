@@ -128,6 +128,11 @@ export class RetainedSessionQuery {
   /** The working index's project rows, read again only after they change. */
   private projectRows?: ReturnType<SessionCollectionSql["sourceProjects"]>;
   private chain: Promise<void> = Promise.resolve();
+  /** Identical list reads still waiting their turn on `chain`, by request. */
+  private readonly waitingReads = new Map<
+    string,
+    { task: Promise<unknown>; relationships: unknown }
+  >();
   private disposed = false;
   private readonly unsubscribers: Array<() => void> = [];
   constructor(
@@ -160,12 +165,16 @@ export class RetainedSessionQuery {
           Boolean(metadata),
           Boolean(seen),
           NAMED_SIDEBAR_SESSION_RULE,
+          "inbox-visibility-v1",
         ]);
         this.checkpoint = new SessionQueryCheckpoint(
           this.sql.db,
           this.sql.prefix,
         );
-        const restored = this.checkpoint.claim(this.checkpointSignature);
+        const restored = this.checkpoint.claim(
+          this.checkpointSignature,
+          Boolean(metadata),
+        );
         if (restored) {
           this.token = restored.token;
           this.nextOrdinal = restored.nextOrdinal;
@@ -217,6 +226,33 @@ export class RetainedSessionQuery {
       () => undefined,
       () => undefined,
     );
+    return task;
+  }
+  /**
+   * Share one run among identical list reads that are waiting their turn, so
+   * a reconnect herd asking for the same view computes it once. A read leaves
+   * the waiting set when it starts: every caller's answer is computed after
+   * that caller asked, and nothing is retained once it is delivered.
+   */
+  private runShared<T>(
+    request: string,
+    relationships: unknown,
+    read: () => Promise<T>,
+  ): Promise<T> {
+    const waiting = this.waitingReads.get(request);
+    if (waiting && waiting.relationships === relationships)
+      return waiting.task as Promise<T>;
+    const started = () => {
+      if (this.waitingReads.get(request)?.task === task)
+        this.waitingReads.delete(request);
+    };
+    const task: Promise<T> = this.run(() => {
+      started();
+      return read();
+    });
+    this.waitingReads.set(request, { task, relationships });
+    // A retired or aborted owner rejects before the read starts.
+    task.catch(started);
     return task;
   }
   private cutoff(now: number) {
@@ -378,36 +414,78 @@ export class RetainedSessionQuery {
     const affectedIds = [...affected];
     let metadataBatch: ReadonlyMap<string, SessionMetadata | undefined> =
       new Map();
+    const sourcesById = new Map<
+      string,
+      ReturnType<SessionCollectionSql["sourcesFor"]>
+    >();
+    const prefetchSources = async (chunkIds: readonly string[]) => {
+      const missingKeys = new Set<string>();
+      for (const id of chunkIds) {
+        const sources = this.sql
+          .sourcesFor(id)
+          .sort((a, b) => this.service.compareRowOrder(a.key, b.key));
+        sourcesById.set(id, sources);
+        const primary = sources[0];
+        if (primary && !projectedByKey.has(primary.key))
+          missingKeys.add(primary.key);
+        if (
+          !sources.some((other) => other.project_id !== primary?.project_id)
+        ) {
+          const selected = sources
+            .filter(
+              (candidate) =>
+                candidate.project_path !== null &&
+                !isDetachedProjectPath(JSON.parse(candidate.project_path)),
+            )
+            .at(-1);
+          if (selected && !projectedByKey.has(selected.key))
+            missingKeys.add(selected.key);
+        }
+      }
+      if (!missingKeys.size) return;
+      const toRead: string[] = [];
+      const toProject: Readonly<SessionCatalogRow>[] = [];
+      for (const key of missingKeys) {
+        const cached = native.get(key);
+        if (cached) toProject.push(cached);
+        else toRead.push(key);
+      }
+      if (toRead.length) {
+        const fetched = await Promise.all(
+          toRead.map((key) => this.service.readRow(key)),
+        );
+        for (const original of fetched) {
+          if (original) toProject.push(original);
+        }
+      }
+      if (!toProject.length) return;
+      const projectedChunk = await projectCatalogIdentities(
+        toProject,
+        metadata,
+        this.service.querySignal,
+      );
+      for (const row of projectedChunk) {
+        projectedByKey.set(
+          sessionCatalogRowKey({ ...row, sessionId: row.nativeSessionId }),
+          row,
+        );
+      }
+    };
     for (const [position, id] of affectedIds.entries()) {
       if (position % 256 === 0) {
-        await new Promise<void>((resolve) => setImmediate(resolve));
+        if (position > 0)
+          await new Promise<void>((resolve) => setImmediate(resolve));
         this.service.querySignal.throwIfAborted();
-        metadataBatch =
-          metadata?.getMetadataBatch?.(
-            affectedIds.slice(position, position + 256),
-          ) ?? new Map();
+        const chunkIds = affectedIds.slice(position, position + 256);
+        await prefetchSources(chunkIds);
+        metadataBatch = metadata?.getMetadataBatch?.(chunkIds) ?? new Map();
       }
       const stored = metadataBatch.has(id)
         ? metadataBatch.get(id)
         : metadata?.getMetadata(id);
-      const sources = this.sql
-        .sourcesFor(id)
-        .sort((a, b) => this.service.compareRowOrder(a.key, b.key));
+      const sources = sourcesById.get(id) ?? [];
       const source = sources[0];
-      const readSource = async (key: string) => {
-        const projected = projectedByKey.get(key);
-        if (projected) return projected;
-        const original = native.get(key) ?? (await this.service.readRow(key));
-        if (original)
-          return (
-            await projectCatalogIdentities(
-              [original],
-              metadata,
-              this.service.querySignal,
-            )
-          )[0];
-      };
-      const row = source && (await readSource(source.key));
+      const row = source ? projectedByKey.get(source.key) : undefined;
       const control = metadata?.creations?.projectionForSession(id);
       let item: StoredCollectionItem | undefined,
         parent: NativeSessionRef | undefined;
@@ -434,6 +512,7 @@ export class RetainedSessionQuery {
           native_key: null,
           creator: null,
           updated_ms: 0,
+          labels_json: null,
         };
       } else {
         // V0 omits detached rows and chooses the last same-project source in
@@ -448,7 +527,9 @@ export class RetainedSessionQuery {
         const apiRow =
           selected?.key === source?.key
             ? row
-            : selected && (await readSource(selected.key));
+            : selected
+              ? projectedByKey.get(selected.key)
+              : undefined;
         if (selected && apiRow?.sessionId === id) {
           api = {
             id,
@@ -456,6 +537,9 @@ export class RetainedSessionQuery {
             native_key: selected.key,
             creator: stored?.createdByUser ?? null,
             updated_ms: apiTimestamp(apiRow.updatedAt),
+            labels_json: stored?.labels?.length
+              ? JSON.stringify(stored.labels)
+              : null,
           };
         }
       }
@@ -499,12 +583,33 @@ export class RetainedSessionQuery {
     }
     this.service.querySignal.throwIfAborted();
     if (this.disposed) throw new Error("Collection query owner retired");
+    // Filter out unchanged live-session updates before opening a write
+    // transaction so read-only polls take no write lock and fire no mirror
+    // triggers when nothing changed.
+    const pendingWrites = full
+      ? updates
+      : updates.filter(
+          (update) =>
+            !this.sql.cards.matches(update.id, update.cards) ||
+            !this.sql.api.matches(update.api, update.id) ||
+            !this.sql.matchesRow(
+              update.id,
+              update.item,
+              update.key,
+              update.ordinal,
+              update.automatic,
+              update.live,
+              cutoff,
+              update.parent,
+              update.attention,
+            ),
+        );
     // Only this owner reads these TEMP tables. Chunk initial replacement so
     // unrelated API input can run; a failed partial build resets before reuse.
-    for (let offset = 0; offset < updates.length; offset += 256) {
+    for (let offset = 0; offset < pendingWrites.length; offset += 256) {
       this.service.querySignal.throwIfAborted();
       this.sql.db.transaction(() => {
-        for (const update of updates.slice(offset, offset + 256)) {
+        for (const update of pendingWrites.slice(offset, offset + 256)) {
           this.sql.cards.replace(update.id, update.cards);
           if (update.api) this.sql.api.set(update.api);
           else this.sql.api.remove(update.id);
@@ -522,14 +627,21 @@ export class RetainedSessionQuery {
           else this.sql.remove(update.id);
         }
       });
-      if (offset + 256 < updates.length)
+      if (offset + 256 < pendingWrites.length)
         await new Promise<void>((resolve) => setImmediate(resolve));
     }
     if (full) {
       await this.sql.finishReplacement(this.service.querySignal);
       this.checkpoint?.finishReplacement();
     }
-    await this.sql.expire(cutoff, this.service.querySignal);
+    const expired = await this.sql.expire(cutoff, this.service.querySignal);
+    const mutated =
+      full ||
+      changes.removed.length > 0 ||
+      originals.length > 0 ||
+      sourceProjects.size > 0 ||
+      pendingWrites.length > 0 ||
+      expired;
     this.token = {
       catalogEpoch: changes.catalogEpoch,
       catalogGeneration: changes.catalogGeneration,
@@ -551,6 +663,7 @@ export class RetainedSessionQuery {
           !this.pendingIds.size &&
           !this.sql.hasDirty() &&
           !metadata?.collectionState?.().pending.size,
+        mutated,
       );
   }
   projectCards(projectId?: string) {
@@ -577,6 +690,7 @@ export class RetainedSessionQuery {
       | ReadonlyMap<string, ProviderChildSessionSummary[] | undefined>
       | undefined,
     forInbox = false,
+    creators?: ReadonlyMap<string, string>,
   ): GlobalSessionItem & { modelConfig?: InboxModelConfig } {
     const item = JSON.parse(row.item) as StoredCollectionItem;
     const modelConfig = item.inboxModelConfig;
@@ -589,13 +703,20 @@ export class RetainedSessionQuery {
       );
     const accepted = children?.get(item.id);
     if (accepted !== undefined) item.providerChildren = accepted;
+    const creator = creators?.get(item.id);
+    if (creator) item.createdBySessionId = creator;
     return forInbox && modelConfig ? { ...item, modelConfig } : item;
   }
+  /** `includeCreators` is the caller's principal decision; rows never store it. */
   private hydrateRows(
     rows: readonly CollectionStoredRow[],
     relationships?: RetainedItemsDeps["providerChildRelationships"],
     forInbox = false,
+    includeCreators = false,
   ) {
+    const creators = includeCreators
+      ? relationships?.createdSessionParents(rows.map((row) => row.id))
+      : undefined;
     const children = relationships?.acceptedMany(
       rows.flatMap((row) =>
         row.parent_json
@@ -608,7 +729,7 @@ export class RetainedSessionQuery {
           : [],
       ),
     );
-    return rows.map((row) => this.hydrate(row, children, forInbox));
+    return rows.map((row) => this.hydrate(row, children, forInbox, creators));
   }
   private async synchronizeSources(includeMetadata = false) {
     const state = await this.service.readState();
@@ -680,6 +801,7 @@ export class RetainedSessionQuery {
   private pageResult(
     query: CollectionPageQuery,
     relationships?: RetainedItemsDeps["providerChildRelationships"],
+    includeCreators = false,
   ) {
     const rows = this.sql.select({ ...query, limit: query.limit + 1 });
     const projects = new Map(this.names);
@@ -687,7 +809,12 @@ export class RetainedSessionQuery {
       projects.set(row.project_id, JSON.parse(row.name_json) as string);
     }
     return {
-      sessions: this.hydrateRows(rows.slice(0, query.limit), relationships),
+      sessions: this.hydrateRows(
+        rows.slice(0, query.limit),
+        relationships,
+        false,
+        includeCreators,
+      ),
       hasMore: rows.length > query.limit,
       stats: this.sql.stats(query.accessibleProjectIds),
       projects: [...projects]
@@ -728,19 +855,31 @@ export class RetainedSessionQuery {
   page(
     query: CollectionPageQuery,
     relationships?: RetainedItemsDeps["providerChildRelationships"],
+    includeCreators = false,
   ) {
-    return this.run(async () => {
-      await this.synchronize(Date.now());
-      return this.pageResult(query, relationships);
-    });
+    return this.runShared(
+      JSON.stringify(["page", query, includeCreators]),
+      relationships,
+      async () => {
+        await this.synchronize(Date.now());
+        return this.pageResult(query, relationships, includeCreators);
+      },
+    );
   }
   /** One fresh SQL read boundary; no per-session membership patches or result cache. */
   sidebar(
     limits: SidebarSessionLimits,
     accessibleProjectIds?: readonly string[],
     relationships?: RetainedItemsDeps["providerChildRelationships"],
+    includeCreators = false,
   ) {
-    return this.run(async () => {
+    const request = JSON.stringify([
+      "sidebar",
+      limits,
+      accessibleProjectIds,
+      includeCreators,
+    ]);
+    return this.runShared(request, relationships, async () => {
       const start = performance.now();
       await this.synchronize(Date.now());
       const synchronized = performance.now();
@@ -763,7 +902,12 @@ export class RetainedSessionQuery {
       }
       const selectedAt = performance.now();
       const snapshot: SidebarSessionSnapshot<GlobalSessionItem> = {
-        rows: this.hydrateRows([...selected.values()], relationships),
+        rows: this.hydrateRows(
+          [...selected.values()],
+          relationships,
+          false,
+          includeCreators,
+        ),
         windows,
         catalog: this.catalog(),
         nextTransitionAt: this.archiveTransition(accessibleProjectIds),
@@ -814,6 +958,7 @@ export class RetainedSessionQuery {
     accessibleProjectIds?: readonly string[];
     queueIds: readonly string[];
     now: number;
+    includeHidden?: boolean;
   }) {
     return this.run(async () => {
       await this.synchronize(options.now);
@@ -823,14 +968,22 @@ export class RetainedSessionQuery {
         limit: 20,
       };
       const queue = JSON.stringify(options.queueIds);
-      const none =
-        "attention=0 AND active=0 AND id NOT IN (SELECT value FROM json_each(?))";
+      const activeVisibility = options.includeHidden
+        ? ""
+        : " AND inbox_visibility != 'attention-only'";
+      const recentVisibility = options.includeHidden
+        ? ""
+        : " AND inbox_visibility = 'default'";
+      const none = `attention=0 AND active=0 AND id NOT IN (SELECT value FROM json_each(?))${recentVisibility}`;
       const active = new Map<string, CollectionStoredRow>();
       for (const row of [
-        ...this.sql.select(query, "attention=0 AND active=1"),
+        ...this.sql.select(
+          query,
+          `attention=0 AND active=1${activeVisibility}`,
+        ),
         ...this.sql.select(
           { ...query, sessionIds: options.queueIds },
-          "attention=0",
+          `attention=0${activeVisibility}`,
         ),
       ])
         active.set(row.id, row);

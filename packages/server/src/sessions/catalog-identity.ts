@@ -144,9 +144,10 @@ export async function projectCatalogIdentityResult(
   // A followed Claude move leaves earlier projections of the old folder.
   for (const row of nativeRows)
     if (
+      identities &&
       row.catalogFamily === "claude" &&
       row.nativeStorageScope &&
-      claudeBindingLeft(row.nativeStorageScope, row.sessionId)
+      claudeBindingLeft(identities, row.nativeStorageScope, row.sessionId)
     )
       cached?.delete(row);
   const rows = nativeRows.map(
@@ -207,7 +208,7 @@ export async function projectCatalogIdentityResult(
     };
     const candidates: DiscoveredSessionIdentity[] = [];
     const positions: number[] = [];
-    // Conflicting observations: followed as Claude moves, or withheld.
+    // Conflicting observations need filesystem proof before a Claude rebind.
     const relocations: Array<{ position: number; native: NativeSessionRef }> =
       [];
     // After an await, a binding may have landed since the batch read; later
@@ -216,16 +217,42 @@ export async function projectCatalogIdentityResult(
     for (const [index, { position, native }] of scoped.entries()) {
       if (signal?.aborted) return { rows: [], conflicts };
       const row = nativeRows[position]!;
-      const bound = yielded
+      let saved = yielded
         ? identities.lookupNative(native)
         : boundIdentities[index];
+      // A session `agy` ran from its own terminal UI in a linked directory
+      // was once adopted under the link's spelling. Nobody chose that
+      // project, and the catalog now files the row under the folder, so the
+      // identity follows once: afterwards its project is a folder, which
+      // names nothing else, and a later retarget of the link moves nothing.
+      if (
+        row.catalogFamily === "antigravity" &&
+        saved &&
+        saved.projectId !== row.projectId &&
+        saved.sessionId === String(native.id)
+      ) {
+        const link = fromUrlProjectId(saved.projectId);
+        yielded = true;
+        const names = await physicalProject(link);
+        if (signal?.aborted) return { rows: [], conflicts };
+        if (
+          names !== undefined &&
+          getProjectIdentityKey(names) !== getProjectIdentityKey(link) &&
+          getProjectIdentityKey(names) === row.projectIdentityKey
+        )
+          saved =
+            identities.rehomeDiscovered(saved, row.projectId) ??
+            identities.lookupNative(native);
+      }
+      const bound = saved;
       let projectId = row.projectId;
       // Claude records the folder its process ran in, which is not the saved
       // project when that was selected through a link (or /tmp on macOS).
       // The binding names this exact transcript directory and id, so the row
       // is the saved session whatever the link names today: a retargeted or
       // missing link is not a second claim on it. The observed folder never
-      // re-homes the session; only the saved project is published.
+      // re-homes the session (the discovered Antigravity case above aside);
+      // only the saved project is published.
       // Antigravity likewise records the spelling its process was given, so
       // a session saved under the resolved folder is observed under the link.
       const savedBoundProject =
@@ -303,11 +330,14 @@ export async function projectCatalogIdentityResult(
       else if (identity) project(position, identity);
       else excluded.add(position);
     }
-    // A conflict is usually Claude having moved a bound transcript into a
-    // worktree's folder or back; only a verified move is followed.
     for (const { position, native } of relocations) {
       const row = nativeRows[position]!;
-      const moved = await followClaudeRelocation(row, native, identities);
+      const moved = await followClaudeRelocation(
+        native,
+        identities,
+        signal,
+        row.provider ?? row.catalogFamily,
+      );
       if (signal?.aborted) return { rows: [], conflicts };
       if (moved) project(position, moved);
       else {
@@ -321,7 +351,7 @@ export async function projectCatalogIdentityResult(
         if (
           row.catalogFamily === "claude" &&
           row.nativeStorageScope &&
-          claudeBindingLeft(row.nativeStorageScope, row.sessionId)
+          claudeBindingLeft(identities, row.nativeStorageScope, row.sessionId)
         ) {
           cached.delete(row);
           excluded.add(position);

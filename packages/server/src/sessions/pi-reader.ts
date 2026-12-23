@@ -26,11 +26,21 @@ import { readFile, readdir, stat } from "node:fs/promises";
 import { basename, join } from "node:path";
 import type { UrlProjectId } from "@yep-anywhere/shared";
 import {
+  type PiContentBlock,
+  type PiMessage,
+  type PiSessionEntry,
+  normalizePiTimestamp,
+} from "@yep-anywhere/shared/pi-schema";
+import {
   PI_SESSIONS_DIR,
   canonicalizeProjectPath,
   getProjectIdentityKey,
   readCwdFromSessionFile,
 } from "../projects/paths.js";
+import {
+  piCompactionBoundary,
+  piToolResultUuid,
+} from "../sdk/providers/pi-event-mapping.js";
 import {
   PI_EFFORT_RETRY_ENTRY_TYPE,
   piEffortRetryNoticeText,
@@ -64,42 +74,10 @@ export interface PiSessionReaderOptions {
   projectPath?: string;
 }
 
-/** One JSONL node, kept loose and discriminated by `type`. */
-interface PiRawNode {
-  type?: string;
-  id?: string;
-  parentId?: string;
-  timestamp?: string;
-  cwd?: string;
-  version?: number;
-  modelId?: string;
-  provider?: string;
-  message?: PiRawMessage;
-  /** `custom` entries: the writing extension's type and payload. */
-  customType?: string;
-  data?: unknown;
-}
-
-interface PiRawMessage {
-  role?: string;
-  content?: unknown;
-  timestamp?: string;
-  toolCallId?: string;
-  toolName?: string;
-  isError?: boolean;
-  model?: string;
-  provider?: string;
-  details?: unknown;
-}
-
-interface PiContentBlock {
-  type?: string;
-  text?: string;
-  thinking?: string;
-  id?: string;
-  name?: string;
-  arguments?: unknown;
-}
+type PiTranscriptNode = Extract<
+  PiSessionEntry,
+  { type: "message" | "custom" | "compaction" }
+>;
 
 interface PiSessionInfo {
   /** Canonical durable id: the uuid in the filename (= session header id). */
@@ -113,10 +91,10 @@ interface PiSessionInfo {
 
 interface PiParsedSession {
   /**
-   * Active leaf → root path, chronological: message nodes plus the custom
-   * entries YA's pi extension writes.
+   * Active path in chronological order: messages, compactions and effort
+   * refusal entries.
    */
-  messageNodes: PiRawNode[];
+  messageNodes: PiTranscriptNode[];
   /** Header `cwd`. */
   cwd: string;
   /** Header timestamp (session creation), if present. */
@@ -311,7 +289,9 @@ export class PiSessionReader implements ISessionReader {
     if (forkPath && piSessionIdFromFilename(basename(forkPath)) === sessionId) {
       try {
         const line = await readFirstLine(forkPath, 1024 * 1024);
-        const header = line ? (JSON.parse(line) as PiRawNode | null) : null;
+        const header = line
+          ? (JSON.parse(line) as PiSessionEntry | null)
+          : null;
         if (
           header?.type === "session" &&
           header.id === sessionId &&
@@ -381,11 +361,13 @@ export class PiSessionReader implements ISessionReader {
     }
 
     if (this.closed) return null;
-    const nodes: PiRawNode[] = [];
+    const nodes: PiSessionEntry[] = [];
     for (const line of raw.split(/\r?\n/)) {
       if (!line.trim()) continue;
       try {
-        nodes.push(JSON.parse(line) as PiRawNode);
+        // Unknown entry types can link the active leaf to known messages.
+        const node = JSON.parse(line) as PiSessionEntry | null;
+        if (typeof node?.id === "string") nodes.push(node);
       } catch {
         // skip malformed line
       }
@@ -405,23 +387,27 @@ export class PiSessionReader implements ISessionReader {
     // Active leaf = last appended node; walk parentId to the root, then reverse
     // to chronological order. For a linear (unbranched) session this is every
     // node; forks/branches collapse to the saved active branch.
-    const byId = new Map<string, PiRawNode>();
+    const byId = new Map<string, PiSessionEntry>();
     for (const n of nodes) {
       if (n.id) byId.set(n.id, n);
     }
-    const path: PiRawNode[] = [];
+    const path: PiSessionEntry[] = [];
     const seen = new Set<string>();
-    let cur: PiRawNode | undefined = nodes[nodes.length - 1];
+    let cur = nodes.at(-1);
     while (cur?.id && !seen.has(cur.id)) {
       seen.add(cur.id);
       path.push(cur);
-      cur = cur.parentId ? byId.get(cur.parentId) : undefined;
+      cur =
+        cur.type !== "session" && cur.parentId
+          ? byId.get(cur.parentId)
+          : undefined;
     }
     path.reverse();
 
     const messageNodes = path.filter(
-      (n) =>
+      (n): n is PiTranscriptNode =>
         n.type === "message" ||
+        n.type === "compaction" ||
         (n.type === "custom" && n.customType === PI_EFFORT_RETRY_ENTRY_TYPE),
     );
     const model = this.modelFromPath(path);
@@ -440,7 +426,7 @@ export class PiSessionReader implements ISessionReader {
     return parsed;
   }
 
-  private modelFromPath(path: PiRawNode[]): string | null {
+  private modelFromPath(path: PiSessionEntry[]): string | null {
     // Prefer the last model_change on the active path; fall back to the last
     // assistant message's own provider/model.
     for (let i = path.length - 1; i >= 0; i -= 1) {
@@ -450,7 +436,8 @@ export class PiSessionReader implements ISessionReader {
       }
     }
     for (let i = path.length - 1; i >= 0; i -= 1) {
-      const m = path[i]?.message;
+      const node = path[i];
+      const m = node?.type === "message" ? node.message : undefined;
       if (m?.role === "assistant" && m.model) {
         return m.provider ? `${m.provider}/${m.model}` : m.model;
       }
@@ -475,7 +462,15 @@ export class PiSessionReader implements ISessionReader {
   }
 
   private mapNode(
-    node: PiRawNode,
+    node: {
+      type?: string;
+      id?: string;
+      timestamp?: string;
+      message?: unknown;
+      data?: unknown;
+      summary?: unknown;
+      tokensBefore?: unknown;
+    },
     index: number,
     toolStates: Map<string, PiToolState>,
   ): Message | null {
@@ -486,7 +481,7 @@ export class PiSessionReader implements ISessionReader {
       return {
         type: "assistant",
         uuid,
-        timestamp: node.timestamp,
+        timestamp: normalizePiTimestamp(node.timestamp),
         role: "assistant",
         message: {
           role: "assistant",
@@ -494,9 +489,23 @@ export class PiSessionReader implements ISessionReader {
         },
       };
     }
-    const m = node.message;
+    if (node.type === "compaction") {
+      if (
+        typeof node.summary !== "string" ||
+        typeof node.tokensBefore !== "number"
+      ) {
+        return null;
+      }
+      return piCompactionBoundary(
+        uuid,
+        normalizePiTimestamp(node.timestamp),
+        node.summary,
+        node.tokensBefore,
+      );
+    }
+    const m = node.message as PiMessage | undefined;
     if (!m) return null;
-    const timestamp = m.timestamp ?? node.timestamp;
+    const timestamp = normalizePiTimestamp(node.timestamp, m.timestamp);
 
     if (m.role === "user") {
       return {
@@ -512,7 +521,7 @@ export class PiSessionReader implements ISessionReader {
       const blocks: ContentBlock[] = [];
       let firstTool: { id: string; name: string; input: unknown } | undefined;
       if (Array.isArray(m.content)) {
-        for (const b of m.content as PiContentBlock[]) {
+        for (const b of m.content) {
           if (b?.type === "thinking" && typeof b.thinking === "string") {
             blocks.push({ type: "thinking", thinking: b.thinking });
           } else if (b?.type === "text" && typeof b.text === "string") {
@@ -529,9 +538,23 @@ export class PiSessionReader implements ISessionReader {
           }
         }
       }
+      // Effort retries leave the refused attempt off the active path and
+      // persist their own notice. An active failure needs visible text itself.
+      if (
+        m.stopReason === "error" &&
+        typeof m.errorMessage === "string" &&
+        m.errorMessage.trim() &&
+        !firstTool?.id &&
+        !blocks.some((block) => block.type === "text" && block.text?.trim())
+      ) {
+        blocks.push({ type: "text", text: m.errorMessage });
+      }
       const message: Message = {
         type: "assistant",
-        uuid,
+        uuid:
+          typeof m.yaMessageId === "string" && m.yaMessageId
+            ? m.yaMessageId
+            : uuid,
         timestamp,
         role: "assistant",
         message: { role: "assistant", content: blocks },
@@ -560,7 +583,7 @@ export class PiSessionReader implements ISessionReader {
       toolStates.delete(toolCallId);
       return {
         type: "user",
-        uuid,
+        uuid: toolCallId ? piToolResultUuid(toolCallId) : uuid,
         timestamp,
         role: "user",
         ...(structured !== undefined ? { toolUseResult: structured } : {}),
@@ -596,7 +619,7 @@ export class PiSessionReader implements ISessionReader {
         return;
       }
       messages.push(mapped);
-      if (node.message?.role === "user") {
+      if (node.type === "message" && node.message?.role === "user") {
         messages.push(...refusals);
         refusals = [];
       }
@@ -607,9 +630,9 @@ export class PiSessionReader implements ISessionReader {
 
   private deriveTitle(parsed: PiParsedSession): string | null {
     const firstUser = parsed.messageNodes.find(
-      (n) => n.message?.role === "user",
+      (n) => n.type === "message" && n.message?.role === "user",
     );
-    if (!firstUser) return null;
+    if (firstUser?.type !== "message") return null;
     const text = this.contentText(firstUser.message?.content).trim();
     if (!text) return null;
     const firstLine = (text.split("\n")[0] ?? "").trim();

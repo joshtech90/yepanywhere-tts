@@ -1,4 +1,11 @@
-import type { SessionClearloopBadge } from "@yep-anywhere/shared";
+import type {
+  DevDependencyDrift,
+  DevManualRestartChangedEvent,
+} from "@yep-anywhere/shared/safe-restart";
+import type {
+  SessionClearloopBadge,
+  SessionInboxVisibility,
+} from "@yep-anywhere/shared";
 import type {
   AgentActivity,
   NonHumanUserTurn,
@@ -140,6 +147,10 @@ export interface SessionMetadataChangedEvent {
   starred?: boolean;
   /** Sidebar category after the change; null when removed. */
   sidebarCategory?: string | null;
+  /** Normalized labels after the change; null when cleared. */
+  labels?: string[] | null;
+  /** Inbox visibility after the change; null restores default. */
+  inboxVisibility?: SessionInboxVisibility | null;
   parentSessionId?: string | null;
   parentSessionKind?: "btw-aside" | null;
   forkedFromSessionId?: string | null;
@@ -189,6 +200,7 @@ export interface SourceChangeEvent {
   type: "source-change";
   target: "backend" | "frontend";
   files: string[];
+  dependencyDrift?: DevDependencyDrift | null;
   timestamp: string;
 }
 
@@ -297,6 +309,7 @@ export interface ActivityEventMap {
   "cache-miss-billing-expected-expiry": CacheMissBillingEvent;
   // Dev mode events
   "source-change": SourceChangeEvent;
+  "dev-manual-restart-changed": DevManualRestartChangedEvent;
   "backend-reloaded": undefined;
   "network-binding-changed": NetworkBindingChangedEvent;
   "worker-activity-changed": WorkerActivityEvent;
@@ -712,6 +725,7 @@ class ActivityBus {
       "cache-miss-billing",
       "cache-miss-billing-expected-expiry",
       "source-change",
+      "dev-manual-restart-changed",
       "backend-reloaded",
       "network-binding-changed",
       "worker-activity-changed",

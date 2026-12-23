@@ -1,0 +1,251 @@
+import type {
+  SessionClearloopBadge,
+  SessionInboxVisibility,
+} from "@yep-anywhere/shared";
+import type { GlobalSessionItem } from "../api/client";
+import type {
+  SessionCollectionObservationKind,
+  SessionCollectionObservationSource,
+  SessionCollectionRecord,
+} from "./clientSummaryCollections";
+import { NO_OBSERVATION } from "./sessionRecordRemapMerge";
+
+// Each session reducer entry point names whether it is applying a fuller row
+// snapshot or a partial observation. The merge rules currently resolve
+// conflicts by field-group freshness and allow older observations to backfill
+// empty fields; the explicit source/kind keeps that distinction auditable.
+export interface SessionCollectionObservation {
+  observedAt: number;
+  kind: SessionCollectionObservationKind;
+  source: SessionCollectionObservationSource;
+}
+
+export function isFreshObservation(
+  observation: SessionCollectionObservation,
+  recordObservedAt: number | undefined,
+): boolean {
+  return observation.observedAt >= (recordObservedAt ?? NO_OBSERVATION);
+}
+
+/** Related-session metadata that rows and events carry under the same names. */
+export function sessionRelationMetadataFields(source: {
+  parentSessionId?: string | null;
+  parentSessionKind?: "btw-aside" | null;
+  forkedFromSessionId?: string | null;
+  createdBySessionId?: string;
+}) {
+  return {
+    parentSessionId: source.parentSessionId,
+    parentSessionKind: source.parentSessionKind,
+    forkedFromSessionId: source.forkedFromSessionId,
+    createdBySessionId: source.createdBySessionId,
+  };
+}
+
+export function canApplyObservedField<T>(
+  currentValue: T | undefined,
+  nextValue: T | undefined,
+  isFresh: boolean,
+): nextValue is T {
+  return nextValue !== undefined && (isFresh || currentValue === undefined);
+}
+
+/**
+ * Label metadata as observed. `null` (or `[]` / `"default"`) reports a clear;
+ * `undefined` means the observation did not carry the field.
+ */
+export interface SessionLabelMetadataFields {
+  labels?: readonly string[] | null;
+  inboxVisibility?: SessionInboxVisibility | null;
+}
+
+/**
+ * A whole session row omits cleared labels and default visibility, so its
+ * absence is a clear rather than an unknown. Older servers have neither.
+ */
+export function wholeRowSessionLabelFields(row: {
+  labels?: readonly string[];
+  inboxVisibility?: SessionInboxVisibility;
+}): Required<SessionLabelMetadataFields> {
+  return {
+    labels: row.labels ?? null,
+    inboxVisibility: row.inboxVisibility ?? null,
+  };
+}
+
+/**
+ * An observed clear is kept as `[]` / `"default"` rather than `undefined`, so
+ * an older observation that settles later cannot backfill over it.
+ */
+const NO_LABELS: string[] = [];
+
+function sameLabels(
+  left: readonly string[] | undefined,
+  right: readonly string[],
+): boolean {
+  return (
+    left !== undefined &&
+    left.length === right.length &&
+    left.every((label, index) => label === right[index])
+  );
+}
+
+function sessionLabelFieldUpdates(
+  record: SessionCollectionRecord,
+  fields: SessionLabelMetadataFields,
+  isFresh: boolean,
+): Pick<SessionCollectionRecord, "labels" | "inboxVisibility"> {
+  const updates: Pick<SessionCollectionRecord, "labels" | "inboxVisibility"> =
+    {};
+  const labels =
+    fields.labels === null || fields.labels?.length === 0
+      ? NO_LABELS
+      : fields.labels;
+  if (
+    canApplyObservedField(record.labels, labels, isFresh) &&
+    !sameLabels(record.labels, labels)
+  ) {
+    updates.labels = labels.length === 0 ? NO_LABELS : [...labels];
+  }
+  const inboxVisibility =
+    fields.inboxVisibility === null ? "default" : fields.inboxVisibility;
+  if (
+    canApplyObservedField(record.inboxVisibility, inboxVisibility, isFresh) &&
+    record.inboxVisibility !== inboxVisibility
+  ) {
+    updates.inboxVisibility = inboxVisibility;
+  }
+  return updates;
+}
+
+export function withMetadataFields(
+  record: SessionCollectionRecord,
+  fields: {
+    customTitle?: string;
+    nonHumanUserTurn?: GlobalSessionItem["nonHumanUserTurn"];
+    isArchived?: boolean;
+    isStarred?: boolean;
+    sidebarCategory?: string | null;
+    createdByUser?: string;
+    apiClient?: string;
+    autoResumeDisabled?: boolean;
+    parentSessionId?: string | null;
+    parentSessionKind?: "btw-aside" | null;
+    forkedFromSessionId?: string | null;
+    createdBySessionId?: string;
+    creationProvenance?: GlobalSessionItem["creationProvenance"];
+    clearloop?: SessionClearloopBadge | null;
+    executor?: string;
+  } & SessionLabelMetadataFields,
+  observation: SessionCollectionObservation,
+): SessionCollectionRecord {
+  if (Object.values(fields).every((value) => value === undefined)) {
+    return record;
+  }
+  const isFresh = isFreshObservation(observation, record.metadataObservedAt);
+
+  return {
+    ...record,
+    ...(canApplyObservedField(record.customTitle, fields.customTitle, isFresh)
+      ? { customTitle: fields.customTitle }
+      : {}),
+    ...(canApplyObservedField(
+      record.nonHumanUserTurn,
+      fields.nonHumanUserTurn,
+      isFresh,
+    )
+      ? { nonHumanUserTurn: fields.nonHumanUserTurn }
+      : {}),
+    ...(canApplyObservedField(record.isArchived, fields.isArchived, isFresh)
+      ? { isArchived: fields.isArchived }
+      : {}),
+    ...(canApplyObservedField(record.isStarred, fields.isStarred, isFresh)
+      ? { isStarred: fields.isStarred }
+      : {}),
+    ...(fields.sidebarCategory === null
+      ? isFresh
+        ? { sidebarCategory: undefined }
+        : {}
+      : canApplyObservedField(
+            record.sidebarCategory,
+            fields.sidebarCategory,
+            isFresh,
+          )
+        ? { sidebarCategory: fields.sidebarCategory }
+        : {}),
+    ...(canApplyObservedField(
+      record.createdByUser,
+      fields.createdByUser,
+      isFresh,
+    )
+      ? { createdByUser: fields.createdByUser }
+      : {}),
+    // Fixed at creation, so any observation that carries it is current.
+    ...(fields.apiClient ? { apiClient: fields.apiClient } : {}),
+    ...(canApplyObservedField(
+      record.autoResumeDisabled,
+      fields.autoResumeDisabled,
+      isFresh,
+    )
+      ? { autoResumeDisabled: fields.autoResumeDisabled }
+      : {}),
+    ...(fields.parentSessionId === null
+      ? isFresh
+        ? { parentSessionId: undefined }
+        : {}
+      : canApplyObservedField(
+            record.parentSessionId,
+            fields.parentSessionId,
+            isFresh,
+          )
+        ? { parentSessionId: fields.parentSessionId }
+        : {}),
+    ...(fields.parentSessionKind === null
+      ? isFresh
+        ? { parentSessionKind: undefined }
+        : {}
+      : canApplyObservedField(
+            record.parentSessionKind,
+            fields.parentSessionKind,
+            isFresh,
+          )
+        ? { parentSessionKind: fields.parentSessionKind }
+        : {}),
+    ...(fields.forkedFromSessionId === null
+      ? isFresh
+        ? { forkedFromSessionId: undefined }
+        : {}
+      : canApplyObservedField(
+            record.forkedFromSessionId,
+            fields.forkedFromSessionId,
+            isFresh,
+          )
+        ? { forkedFromSessionId: fields.forkedFromSessionId }
+        : {}),
+    // A durable creator never changes, and omission (an unauthorized or older
+    // server projection) is unknown rather than a clear.
+    ...(fields.createdBySessionId
+      ? { createdBySessionId: fields.createdBySessionId }
+      : {}),
+    ...(canApplyObservedField(
+      record.creationProvenance,
+      fields.creationProvenance,
+      isFresh,
+    )
+      ? { creationProvenance: fields.creationProvenance }
+      : {}),
+    ...(fields.clearloop === null
+      ? isFresh
+        ? { clearloop: undefined }
+        : {}
+      : canApplyObservedField(record.clearloop, fields.clearloop, isFresh)
+        ? { clearloop: fields.clearloop }
+        : {}),
+    ...(canApplyObservedField(record.executor, fields.executor, isFresh)
+      ? { executor: fields.executor }
+      : {}),
+    ...sessionLabelFieldUpdates(record, fields, isFresh),
+    ...(isFresh ? { metadataObservedAt: observation.observedAt } : {}),
+    observedAt: Math.max(record.observedAt, observation.observedAt),
+  };
+}

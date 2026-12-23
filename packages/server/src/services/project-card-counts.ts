@@ -1,7 +1,10 @@
 import type { ProviderName } from "@yep-anywhere/shared";
 import type { SessionMetadataService } from "../metadata/SessionMetadataService.js";
 import type { SessionCreationProjection } from "../sessions/SessionCreationStore.js";
-import type { SqliteDatabase, SqliteStatement } from "../storage/sqlite.js";
+import type {
+  SqliteCachedStatement,
+  SqliteDatabase,
+} from "../storage/sqlite.js";
 
 export interface ProjectCardGroup {
   provider: ProviderName;
@@ -83,7 +86,7 @@ export class ProjectCardCounts {
   constructor(
     private readonly prefix: string,
     db: SqliteDatabase,
-    private readonly prepare: (sql: string) => SqliteStatement,
+    private readonly prepare: (sql: string) => SqliteCachedStatement,
   ) {
     const p = prefix;
     db.exec(`CREATE TEMP TABLE ${p}_cards(key TEXT PRIMARY KEY, session_id TEXT NOT NULL,
@@ -102,6 +105,35 @@ export class ProjectCardCounts {
           WHERE project_id=OLD.project_id AND provider=COALESCE(OLD.provider,'');
         DELETE FROM ${p}_card_totals WHERE project_id=OLD.project_id AND provider=COALESCE(OLD.provider,'') AND members=0 AND controls=0;
       END;`);
+  }
+
+  matches(id: string, members: readonly Member[]): boolean {
+    const rows = this.prepare(
+      `SELECT project_id,provider,control_provider,control_order,control_updated FROM ${this.prefix}_cards WHERE session_id=?`,
+    ).all<{
+      project_id: string;
+      provider: string | null;
+      control_provider: string | null;
+      control_order: number | null;
+      control_updated: string | null;
+    }>(id);
+    if (rows.length !== members.length) return false;
+    const old = new Map(rows.map((row) => [row.project_id, row]));
+    for (const { project, provider, control } of members) {
+      const row = old.get(project);
+      if (!row) return false;
+      const first = control?.provider ?? null,
+        order = control?.order ?? null,
+        updated = control && !control.deleted ? control.updatedAt : null;
+      if (
+        row.provider !== provider ||
+        row.control_provider !== first ||
+        row.control_order !== order ||
+        row.control_updated !== updated
+      )
+        return false;
+    }
+    return true;
   }
 
   replace(id: string, members: readonly Member[]) {

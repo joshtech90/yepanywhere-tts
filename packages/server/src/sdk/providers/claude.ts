@@ -82,7 +82,7 @@ import {
   getClaudeLoginCommand,
   resolveClaudeLoginExecutable,
   resolveLocalClaudeCodeExecutable,
-  resolvePathExecutable,
+  resolvePathExecutableAsync,
 } from "./claude-executable.js";
 import {
   fallbackModelCatalog,
@@ -655,29 +655,18 @@ export class ClaudeProvider implements AgentProvider {
         family: "claude" as const,
         storageScope: await nativeStorageScope(sandbox.transcriptDir),
       };
-    // The CLI resolves cwd before selecting its conventional project key.
     const physicalCwd = await realpath(cwd);
-    const project = claudeCwdProjectDirectory(physicalCwd);
-    let root = resolve(
-      physicalCwd,
-      process.env.CLAUDE_CONFIG_DIR ?? join(homedir(), ".claude"),
-      "projects",
-      project,
-    );
-    const missing: string[] = [];
-    for (;;) {
-      try {
-        root = join(await realpath(root), ...missing.reverse());
-        break;
-      } catch (error) {
-        if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
-        const parent = dirname(root);
-        if (parent === root) throw error;
-        missing.push(basename(root));
-        root = parent;
-      }
-    }
-    return { family: "claude" as const, storageScope: root };
+    return {
+      family: "claude" as const,
+      storageScope: await nativeStorageScope(
+        resolve(
+          physicalCwd,
+          process.env.CLAUDE_CONFIG_DIR ?? join(homedir(), ".claude"),
+          "projects",
+          claudeCwdProjectDirectory(physicalCwd),
+        ),
+      ),
+    };
   }
 
   /**
@@ -855,7 +844,7 @@ export class ClaudeProvider implements AgentProvider {
     // Recheck the captured path before admitting a saved startup attempt.
     return (
       executable !== undefined &&
-      resolvePathExecutable(executable) !== undefined
+      (await resolvePathExecutableAsync(executable)) !== undefined
     );
   }
 
@@ -1208,7 +1197,7 @@ export class ClaudeProvider implements AgentProvider {
           await assertSoleClaudeTranscript(scope, source.native.id);
       }
     }
-    return nativeCwd;
+    return sessionSandbox?.projectPath ?? nativeCwd;
   }
 
   private async generateForkBackedSummary(
@@ -1617,14 +1606,22 @@ export class ClaudeProvider implements AgentProvider {
         },
         this.name,
       );
-      await this.nativeSourceEnvironment(
-        options.nativeResumeSource,
-        options.cwd,
-        options.sessionSandbox,
+      return {
         baseClaudeEnv,
-      );
+        effectiveCwd: await this.nativeSourceEnvironment(
+          options.nativeResumeSource,
+          options.cwd,
+          options.sessionSandbox,
+          baseClaudeEnv,
+        ),
+      };
     }
-    return baseClaudeEnv;
+    return {
+      baseClaudeEnv,
+      // Match the cwd used to predict the first transcript's project key.
+      effectiveCwd:
+        options.sessionSandbox?.projectPath ?? (await realpath(options.cwd)),
+    };
   }
 
   private async startSessionInternal(
@@ -1637,7 +1634,8 @@ export class ClaudeProvider implements AgentProvider {
     const providerSessionOptions = getClaudeSessionLaunchOptions(
       options.sessionOptions,
     );
-    const baseClaudeEnv = await this.sessionEnvironment(options);
+    const { baseClaudeEnv, effectiveCwd } =
+      await this.sessionEnvironment(options);
     const launchBridge = createLaunchAgentctlSessionEnvBridge({
       initialSessionId: options.publicSessionId ?? options.resumeSessionId,
       getSessionEnv: options.getSessionChildEnv,
@@ -1651,7 +1649,6 @@ export class ClaudeProvider implements AgentProvider {
     const claudeEnv = agentctlSessionEnvBridge
       ? agentctlSessionEnvBridge.extendEnv(baseClaudeEnv)
       : baseClaudeEnv;
-    const effectiveCwd = options.cwd;
 
     // Push the initial message into the queue (if provided)
     // If no message, the agent will wait until one is pushed

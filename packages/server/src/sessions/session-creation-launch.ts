@@ -2,7 +2,10 @@ import {
   RECAP_MODES,
   PROMPT_SUGGESTION_MODES,
   SESSION_SANDBOX_LEVELS,
+  parseSessionInboxVisibility,
+  parseSessionLabels,
 } from "@yep-anywhere/shared";
+import { routerIdError } from "../services/router-launch-selection.js";
 import type { ModelSettings } from "../supervisor/SessionActivationCoordinator.js";
 import {
   parseApiClient,
@@ -14,6 +17,7 @@ export type CreationLaunchSnapshot = Pick<
   ModelSettings,
   | "model"
   | "clientName"
+  | "routerId"
   | "routerAccountId"
   | "routerPoolId"
   | "routerPolicy"
@@ -36,6 +40,8 @@ export type CreationLaunchSnapshot = Pick<
   | "sandboxNetworkFirewall"
   | "sandboxStateKey"
   | "apiClient"
+  | "labels"
+  | "inboxVisibility"
   | "bootInstructions"
 > & {
   schemaVersion: 1;
@@ -66,6 +72,8 @@ export function snapshotCreationLaunch(
     input.resumeDropsTurn !== undefined
   )
     throw new Error("New session creation cannot contain resume options");
+  const routerError = routerIdError(input);
+  if (routerError) throw new Error(routerError);
   const result: CreationLaunchSnapshot = { schemaVersion: 1 };
   if (input.runtimeOwner !== undefined) {
     if (input.runtimeOwner !== "local" && input.runtimeOwner !== "host")
@@ -75,6 +83,7 @@ export function snapshotCreationLaunch(
   for (const key of [
     "model",
     "clientName",
+    "routerId",
     "routerAccountId",
     "routerPoolId",
     "routerPolicy",
@@ -141,6 +150,11 @@ export function snapshotCreationLaunch(
   }
   const apiClient = parseApiClient(input.apiClient);
   if (apiClient) result.apiClient = apiClient;
+  const labels = parseSessionLabels(input.labels);
+  if (labels?.length) result.labels = labels;
+  const inboxVisibility = parseSessionInboxVisibility(input.inboxVisibility);
+  if (inboxVisibility && inboxVisibility !== "default")
+    result.inboxVisibility = inboxVisibility;
   const bootInstructions = parseBootInstructions(input.bootInstructions);
   if (bootInstructions) result.bootInstructions = bootInstructions;
   if (input.sandboxLevel !== undefined) {

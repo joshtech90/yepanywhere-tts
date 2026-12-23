@@ -4,6 +4,15 @@ export {
   type SessionCreationReceipt,
   isSessionCreationPending,
 } from "./session-creation.js";
+export {
+  MAX_SESSION_LABELS,
+  SESSION_INBOX_VISIBILITIES,
+  SESSION_LABEL_PATTERN,
+  normalizeSessionLabel,
+  parseSessionInboxVisibility,
+  parseSessionLabels,
+  type SessionInboxVisibility,
+} from "./session-labels.js";
 export type {
   ArtifactVhost,
   ArtifactVhostLinkedFiles,
@@ -218,7 +227,6 @@ export {
   type LongContextEffortChangeQuery,
   type LongContextEffortWarningSettings,
 } from "./long-context-effort-warning.js";
-
 export {
   EFFORT_LEVEL_ORDER,
   effortOfThinkingOption,
@@ -229,12 +237,10 @@ export {
   isTurnEffort,
   type TurnEffort,
 } from "./turn-effort.js";
-
 export type {
   ProjectFileCompletionEntry,
   ProjectFileCompletionResult,
 } from "./project-file-completion.js";
-
 export {
   FILE_VIEW_MAX_PART_LENGTH,
   FILE_VIEW_MAX_PARTS,
@@ -247,7 +253,6 @@ export {
   type ParsedFileViewArgument,
   parseFileViewArgument,
 } from "./file-view-command.js";
-
 export {
   isIdeMetadata,
   stripIdeMetadata,
@@ -255,7 +260,6 @@ export {
   parseOpenedFiles,
   getFilename,
 } from "./ideMetadata.js";
-
 export {
   AndroidSecurityClientDescriptorSchema,
   CheckInSecurityClientRequestSchema,
@@ -824,13 +828,11 @@ export {
   normalizePatientCompactPercent,
   stripPatientQueuePrefix,
 } from "./user-message-metadata.js";
-
 export {
   orderByParentChain,
   needsReorder,
   type DagOrderable,
 } from "./dag.js";
-
 export {
   THUMBNAIL_HEIGHT_PX,
   THUMBNAIL_MAX_ASPECT_RATIO,
@@ -838,14 +840,11 @@ export {
   type ThumbnailPlan,
   planThumbnail,
 } from "./attachment-thumbnail.js";
-
 export { DEFAULT_RELAY_URL, normalizeRelayUrl } from "./relay-url.js";
-
 export {
   isLiveToolOutputMessage,
   TOOL_OUTPUT_PREVIEW_MESSAGE_TYPE,
 } from "./live-tool-output.js";
-
 export {
   DEFAULT_YA_CLIENT_BASE_URL,
   buildYaClientPublicShareBaseUrl,
@@ -1023,6 +1022,7 @@ export {
   NON_HUMAN_USER_TURN_CAPABILITY,
   SESSION_CONTENT_SEARCH_CAPABILITY,
   SESSION_CREATION_PROVENANCE_CAPABILITY,
+  SESSION_LABELS_CAPABILITY,
   SIDEBAR_SESSION_CATEGORIES_CAPABILITY,
   SESSION_SCOPED_LOCAL_FILES_CAPABILITY,
   AGENT_SERVER_ACCESS_CAPABILITY,
@@ -1852,20 +1852,21 @@ export {
   EMPTY_DRAFT,
   mergeDrafts,
 } from "./drafts.js";
-export type {
-  AgentAuthRouterStatus,
-  AgentAuthRouterIssueCode,
-  AgentAuthRouterAccount,
-  AgentAuthRouterRecovery,
-  AgentAuthRouterPoolPolicy,
-  AgentAuthRouterSessionSize,
-  AgentAuthRouterPool,
-  AgentAuthRouterPoolInput,
-  AgentAuthRouterOverview,
-  AgentAuthRouterCliModel,
-} from "./agent-auth-router.js";
-
 export {
+  type AgentAuthRouterStatus,
+  type AgentAuthRouterIssueCode,
+  type AgentAuthRouterAccount,
+  type AgentAuthRouterRecovery,
+  type AgentAuthRouterConnectionsResponse,
+  type AgentAuthRouterRecoveryList,
+  type AgentAuthRouterSelectionEntry,
+  type AgentAuthRouterSelectionList,
+  type AgentAuthRouterPoolPolicy,
+  type AgentAuthRouterSessionSize,
+  type AgentAuthRouterPool,
+  type AgentAuthRouterPoolInput,
+  type AgentAuthRouterOverview,
+  type AgentAuthRouterCliModel,
   routerModelSupportsThinking,
   routerModelSupportsServiceTier,
   resolveRouterModel,
@@ -1873,7 +1874,6 @@ export {
   routerCliModelTarget,
   sanitizeRouterCliModels,
 } from "./agent-auth-router.js";
-
 export type {
   PeerServerIdentity,
   PeerConnectionRoute,

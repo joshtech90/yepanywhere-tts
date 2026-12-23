@@ -3,6 +3,7 @@ import { realpath, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { antigravitySummariesPath } from "../sdk/providers/antigravity-runtime.js";
+import { physicalProjectPath } from "../projects/launch-project.js";
 import { isAbsolutePath } from "../projects/paths.js";
 import { statPhysicalBrainTranscript } from "./antigravity-subagent-links.js";
 import {
@@ -72,9 +73,11 @@ async function cliSummary(
   let cached = summaryCache.get(path);
   if (cached?.version !== version) {
     const reader = new AntigravitySummariesReader(path);
-    let snapshot: ReturnType<AntigravitySummariesReader["readAllRows"]>;
+    let snapshot: Awaited<
+      ReturnType<AntigravitySummariesReader["readAllRowsAsync"]>
+    >;
     try {
-      snapshot = reader.readAllRows(bulkLimit);
+      snapshot = await reader.readAllRowsAsync(bulkLimit, { keepOpen: false });
     } finally {
       reader.close();
     }
@@ -92,7 +95,7 @@ async function cliSummary(
   // so callers preserve prior catalog state instead of promoting a child.
   const reader = new AntigravitySummariesReader(path);
   try {
-    return reader.readRowStrict(id);
+    return await reader.readRowStrictAsync(id, { keepOpen: false });
   } finally {
     reader.close();
   }
@@ -190,6 +193,11 @@ export async function readAntigravityMetadata(
     return {
       scope,
       cwd,
+      // `agy` run from its own terminal UI in a linked directory trusts
+      // `PWD` and records the link alone. The link is a way to reach the
+      // folder, not a project (topics/project-paths.md), so the session is
+      // filed under the folder the recorded path names.
+      projectPath: await physicalProjectPath(cwd),
       title,
       parentConversationId,
       isChild,

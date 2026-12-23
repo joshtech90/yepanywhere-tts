@@ -4,7 +4,15 @@ import {
   resolveNativeCompactTokenLimit,
   shouldYaOrchestrateCompactThreshold,
 } from "./compactThreshold.js";
+import {
+  assertStoppedResume,
+  processWorkerLaunchQueue,
+  RetryableSessionLaunchError,
+  resumeColdWorker,
+} from "./session-worker-launches.js";
+import { validateRouterLaunchSelection } from "../services/router-launch-selection.js";
 import { resolveProviderLaunchModel } from "./providerLaunchModel.js";
+import { recordTurnInterruption } from "../codex/turn-interruption.js";
 import { handleNonHumanUserTurnEvent } from "./non-human-user-turn.js";
 import { instructionLaunchOptions } from "./instruction-launch-options.js";
 import { assertRouterSelectionShape } from "./router-selection-shape.js";
@@ -205,6 +213,7 @@ import {
   type QueuedRequestInfo,
   type QueuedResponse,
   type SessionStartedCallback,
+  type WorkerLaunchOptions,
   WorkerQueue,
   isQueueFullError,
 } from "./WorkerQueue.js";
@@ -363,18 +372,9 @@ function getQuietResetAtMs(
 
 export class SessionMessageRejectedError extends Error {}
 
-export class RetryableSessionLaunchError extends Error {
-  readonly cause: unknown;
+export { RetryableSessionLaunchError } from "./session-worker-launches.js";
 
-  constructor(cause: unknown) {
-    const detail = cause instanceof Error ? cause.message : String(cause);
-    super(`Provider session startup did not settle: ${detail}`);
-    this.name = "RetryableSessionLaunchError";
-    this.cause = cause;
-  }
-}
-
-export interface SessionLaunchOptions {
+export interface SessionLaunchOptions extends WorkerLaunchOptions {
   /** Trusted request admission; retained callers migrate explicitly. */
   creation?: {
     context: CreationContext;
@@ -389,21 +389,6 @@ export interface SessionLaunchOptions {
   };
   /** Canonical YA project id when it differs from the provider cwd. */
   projectId?: UrlProjectId;
-  /**
-   * One-shot callback once an immediate or queued launch has a canonical YA
-   * id, from `startSession` and `createSession` alike. The single place a
-   * caller records what the launch settled, since a queued launch returns to
-   * its caller before it starts.
-   */
-  onStarted?: SessionStartedCallback;
-  /** One-shot callback when a deferred launch cannot start. */
-  onFailed?: (reason: string, error?: unknown) => void | Promise<void>;
-  /** One-shot callback when transient provider startup should be retried. */
-  onRetryableFailure?: (reason: string) => void | Promise<void>;
-  /** Classify provider startup rejection as retryable for a durable caller. */
-  retryProviderStartupFailure?: boolean;
-  /** Await provider init and reject a resumed session whose native id changed. */
-  requireProviderSessionId?: boolean;
 }
 
 /** Error response when queue is full */
@@ -2746,8 +2731,7 @@ export class Supervisor {
       modelSettings,
     );
     const routed =
-      modelSettings?.routerAccountId ||
-      modelSettings?.routerPoolId ||
+      validateRouterLaunchSelection(modelSettings) ||
       this.sessionMetadataService?.getMetadata(tempSessionId)?.routerBinding;
     if (
       routed &&
@@ -3114,7 +3098,9 @@ export class Supervisor {
     this.assertSessionSandboxSettings(modelSettings);
     await this.activationCoordinator.waitForActivation(sessionId);
 
-    // Check if already have a process for this session
+    if (launchOptions?.authorizeResume)
+      assertStoppedResume(this.getProcessForSession(sessionId));
+
     const existingProcessId = this.sessionToProcess.get(sessionId);
     if (existingProcessId) {
       const existingProcess = this.processes.get(existingProcessId);
@@ -3268,77 +3254,34 @@ export class Supervisor {
       }
     }
 
-    // Check if there's already a queued request for this session
-    const existingQueued = this.workerQueue.findBySessionId(sessionId);
-    if (existingQueued) {
-      // Already queued - return current position
-      const position = this.workerQueue.getPosition(existingQueued.id);
-      return {
-        queued: true,
-        queueId: existingQueued.id,
-        position: position ?? 1,
-      };
-    }
-
-    const projectId = encodeProjectId(projectPath);
-
-    if (this.isAtCapacity() && !this.findPreemptableWorker()) {
-      const result = this.workerQueue.enqueue({
-        type: "resume-session",
-        projectPath,
-        projectId,
-        sessionId,
-        message,
-        permissionMode,
-        modelSettings,
-      });
-      if (isQueueFullError(result)) {
-        return result;
-      }
-      return {
-        queued: true,
-        queueId: result.queueId,
-        position: result.position,
-      };
-    }
-
-    if (await this.activationCoordinator.waitForActivation(sessionId)) {
-      return this.resumeSession(
-        sessionId,
-        projectPath,
-        message,
-        permissionMode,
-        modelSettings,
-        launchOptions,
-      );
-    }
-
-    return this.activationCoordinator.startActivation(sessionId, async () => {
-      if (this.isAtCapacity()) {
-        const preemptable = this.findPreemptableWorker();
-        if (preemptable) {
-          await this.preemptWorker(preemptable);
-        } else {
-          throw new Error(
-            "Cannot resume: server is at worker capacity and no idle process can be preempted",
-          );
-        }
-      }
-
-      const process = await this.startSessionInternal(
-        projectPath,
-        projectId,
-        message,
-        sessionId,
-        permissionMode,
-        modelSettings,
-      );
-
-      if (launchOptions?.requireProviderSessionId) {
-        await this.settleProviderSessionId(process, sessionId);
-      }
-      return process;
-    });
+    return resumeColdWorker(
+      sessionId,
+      projectPath,
+      message,
+      permissionMode,
+      modelSettings,
+      launchOptions,
+      {
+        queue: this.workerQueue,
+        activation: this.activationCoordinator,
+        getProcessForSession: (id) => this.getProcessForSession(id),
+        isAtCapacity: () => this.isAtCapacity(),
+        findPreemptableWorker: () => this.findPreemptableWorker(),
+        preemptWorker: (process) => this.preemptWorker(process),
+        startSession: (...args) => this.startSessionInternal(...args),
+        settleProviderSessionId: (process, id) =>
+          this.settleProviderSessionId(process, id),
+        retry: () =>
+          this.resumeSession(
+            sessionId,
+            projectPath,
+            message,
+            permissionMode,
+            modelSettings,
+            launchOptions,
+          ),
+      },
+    );
   }
 
   private async nativeForkSource(
@@ -5155,14 +5098,10 @@ export class Supervisor {
     return process ? this.abortProcessWithVerification(process.id) : null;
   }
 
-  /**
-   * Interrupt the current turn of a running process gracefully.
-   * Unlike abort, this stops the current turn but keeps the process alive.
-   *
-   * @returns Object with success status and whether interrupt is supported
-   */
+  /** Keep the provider alive unless the interrupt fails or times out. */
   async interruptProcess(
     processId: string,
+    source = "ya",
   ): Promise<{ success: boolean; supported: boolean; hardAborted?: boolean }> {
     const process = this.processes.get(processId);
     if (!process) return { success: false, supported: false };
@@ -5177,36 +5116,35 @@ export class Supervisor {
 
     await this.pauseRecapsUntilUserTurn(processId);
 
-    // Check if the process supports interrupt
-    if (!process.supportsInterrupt) {
-      return { success: false, supported: false };
-    }
+    if (!process.supportsInterrupt) return { success: false, supported: false };
 
     const log = getLogger();
+    const context = {
+      source,
+      sessionId: process.sessionId,
+      processId: process.id,
+      projectId: process.projectId,
+    };
     log.info(
       {
+        ...context,
         event: "session_interrupt_requested",
-        sessionId: process.sessionId,
-        processId: process.id,
-        projectId: process.projectId,
         currentState: process.state.type,
       },
       `Session interrupt requested: ${process.sessionId}`,
     );
 
-    const { interrupted, timedOut } =
-      await this.interruptProcessWithTimeout(process);
-    if (interrupted) {
-      return { success: true, supported: true };
-    }
+    const { interrupted, timedOut } = await this.interruptProcessWithTimeout(
+      process,
+      source,
+    );
+    if (interrupted) return { success: true, supported: true };
 
     if (timedOut) {
       log.warn(
         {
+          ...context,
           event: "session_interrupt_timeout",
-          sessionId: process.sessionId,
-          processId: process.id,
-          projectId: process.projectId,
           currentState: process.state.type,
           timeoutMs: this.interruptTimeoutMs,
         },
@@ -5216,10 +5154,8 @@ export class Supervisor {
 
     log.warn(
       {
+        ...context,
         event: "session_interrupt_incomplete",
-        sessionId: process.sessionId,
-        processId: process.id,
-        projectId: process.projectId,
         currentState: process.state.type,
       },
       `Session interrupt incomplete; hard-aborting process: ${process.sessionId}`,
@@ -5318,11 +5254,11 @@ export class Supervisor {
 
   private async interruptProcessWithTimeout(
     process: Process,
-    options?: { extraMessages?: UserMessage[]; preamble?: string },
+    source: string,
   ): Promise<{ interrupted: boolean; timedOut: boolean }> {
     const log = getLogger();
     const interruptPromise = process
-      .interrupt(options)
+      .interrupt({ source })
       .then((interrupted) => ({ interrupted, timedOut: false }))
       .catch((error) => {
         log.warn(
@@ -5637,6 +5573,11 @@ export class Supervisor {
           event.message,
         );
         this.dirtyFileEditorService?.observeMessage(process, event.message);
+        recordTurnInterruption(
+          this.sessionMetadataService,
+          process.sessionId,
+          event.message,
+        );
         if (
           isCompactBoundaryMessage(event.message) ||
           isCompactSuccessStatus(event.message)
@@ -6523,109 +6464,19 @@ export class Supervisor {
     this.unregisterProcess(process);
   }
 
-  /**
-   * Process the queue - called when a worker becomes available.
-   */
-  private async processQueue(): Promise<void> {
-    while (!this.workerQueue.isEmpty && !this.isAtCreationCapacity()) {
-      const request = this.workerQueue.dequeue();
-      if (!request) break;
-
-      try {
-        let process: Process;
-
-        if (request.creationFence) {
-          if (!request.authorizeCreation)
-            throw new Error("Queued creation lacks current authority");
-          process = await this.dispatchSavedSession(
-            request.creationFence,
-            request.authorizeCreation,
-          );
-        } else if (request.type === "new-session") {
-          const result = await this.startSessionInternal(
-            request.projectPath,
-            request.projectId,
-            request.message,
-            undefined,
-            request.permissionMode,
-            request.modelSettings,
-            request.retryProviderStartupFailure,
-            request.requireProviderSessionId,
-          );
-          process = result;
-        } else {
-          const result = await this.startSessionInternal(
-            request.projectPath,
-            request.projectId,
-            request.message,
-            request.sessionId,
-            request.permissionMode,
-            request.modelSettings,
-            false,
-            false,
-          );
-          process = result;
-        }
-
-        this.eventBus?.emit({
-          type: "queue-request-removed",
-          queueId: request.id,
-          sessionId: request.sessionId,
-          reason: "started",
-          timestamp: new Date().toISOString(),
-        });
-
-        request.resolve({ status: "started", processId: process.id });
-        try {
-          await request.onStarted?.(process.sessionId, process);
-        } catch (error) {
-          getLogger().warn(
-            {
-              event: "queued_session_started_callback_failed",
-              sessionId: process.sessionId,
-              processId: process.id,
-              projectId: request.projectId,
-              queueId: request.id,
-              error: error instanceof Error ? error.message : String(error),
-            },
-            "Queued session started but its association callback failed",
-          );
-        }
-      } catch (error) {
-        const reason = error instanceof Error ? error.message : String(error);
-        this.eventBus?.emit({
-          type: "queue-request-removed",
-          queueId: request.id,
-          sessionId: request.sessionId,
-          reason: "cancelled",
-          timestamp: new Date().toISOString(),
-        });
-        request.resolve({ status: "cancelled", reason });
-        try {
-          const failureCallback =
-            error instanceof RetryableSessionLaunchError &&
-            !request.creationFence
-              ? request.onRetryableFailure
-              : request.onFailed;
-          if (error instanceof ProviderMemoryCapacityError)
-            await failureCallback?.(reason, error);
-          else await failureCallback?.(reason);
-        } catch (callbackError) {
-          getLogger().warn(
-            {
-              event: "queued_session_failed_callback_failed",
-              projectId: request.projectId,
-              queueId: request.id,
-              error:
-                callbackError instanceof Error
-                  ? callbackError.message
-                  : String(callbackError),
-            },
-            "Queued session failed and its failure callback also failed",
-          );
-        }
-      }
-    }
+  private processQueue(): Promise<void> {
+    return processWorkerLaunchQueue({
+      queue: this.workerQueue,
+      eventBus: this.eventBus,
+      isAtCreationCapacity: () => this.isAtCreationCapacity(),
+      dispatchSavedSession: (fence, authorize) =>
+        this.dispatchSavedSession(fence, authorize),
+      startSession: (...args) => this.startSessionInternal(...args),
+      activation: this.activationCoordinator,
+      getProcessForSession: (id) => this.getProcessForSession(id),
+      settleProviderSessionId: (process, id) =>
+        this.settleProviderSessionId(process, id),
+    });
   }
 
   /** Starts a provider after the caller has checked worker capacity. */

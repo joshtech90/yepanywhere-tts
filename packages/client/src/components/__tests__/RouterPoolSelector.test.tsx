@@ -8,25 +8,44 @@ import {
   waitFor,
   within,
 } from "@testing-library/react";
-import type { AgentAuthRouterOverview } from "@yep-anywhere/shared";
-import type { ReactNode } from "react";
+import type {
+  AgentAuthRouterSelectionEntry,
+  AgentAuthRouterOverview,
+} from "@yep-anywhere/shared";
+import { type ReactNode, useState } from "react";
 import { afterEach, expect, it, vi } from "vitest";
 import {
-  RouterPoolSelector,
+  RouterPoolSelector as Selector,
+  type RouterSelection,
   formatReset,
   observationAge,
   poolReason,
   routerAccountIssue,
+  routerAccountLoginWarning,
   routerBindingChip,
+  encodeRouterPoolChoice,
   routerPoolMembers,
   restoreRouterSelection,
   routedModels,
   tightestRemaining,
 } from "../RouterPoolSelector";
 import { useRouterDiscovery } from "../../hooks/useRouterDiscovery";
-const fixture = vi.hoisted(() => ({ source: "local", selection: vi.fn() }));
+const fixture = vi.hoisted(() => ({
+  source: "local",
+  selection: vi.fn(),
+  selectionMulti: vi.fn(),
+  multi: false,
+}));
+vi.mock("../../hooks/useVersion", () => ({
+  useVersion: () => ({
+    version: { capabilities: fixture.multi ? ["agent-auth-router-multi"] : [] },
+  }),
+}));
 vi.mock("../../api/client", () => ({
-  api: { routerSelection: fixture.selection },
+  api: {
+    routerSelection: fixture.selection,
+    routerConnectionsSelection: fixture.selectionMulti,
+  },
 }));
 vi.mock("../../lib/clientSummaryStore", () => ({
   useClientSummarySourceKey: () => fixture.source,
@@ -38,6 +57,7 @@ vi.mock("../FilterDropdown", () => ({
     options,
     selected,
     onChange,
+    triggerContent,
   }: {
     label: string;
     options: Array<{
@@ -46,18 +66,24 @@ vi.mock("../FilterDropdown", () => ({
       description?: string;
       disabled?: boolean;
       meta?: ReactNode;
+      groupLabelBefore?: string;
     }>;
     selected: string[];
+    triggerContent?: ReactNode;
     onChange: (selected: string[]) => void;
   }) => (
     <div data-testid={`filter-${label}`}>
       <span data-testid="filter-selected">{selected[0] ?? ""}</span>
+      {triggerContent && (
+        <span data-testid="trigger-label">{triggerContent}</span>
+      )}
       {options.map((option) => (
         <button
           type="button"
           key={option.value}
           disabled={option.disabled}
           title={option.description}
+          data-router-group={option.groupLabelBefore}
           onClick={() => onChange([option.value])}
         >
           {option.label}
@@ -67,6 +93,14 @@ vi.mock("../FilterDropdown", () => ({
     </div>
   ),
 }));
+function RouterPoolSelector(
+  props: Omit<React.ComponentProps<typeof Selector>, "failedRouters"> & {
+    failedRouters?: AgentAuthRouterSelectionEntry[];
+  },
+) {
+  return <Selector {...props} failedRouters={props.failedRouters ?? []} />;
+}
+
 function dropdown(label: string) {
   return within(screen.getByTestId(`filter-${label}`));
 }
@@ -74,6 +108,7 @@ afterEach(() => {
   cleanup();
   vi.clearAllMocks();
   fixture.source = "local";
+  fixture.multi = false;
 });
 const model = {
   id: "claude-opus-4-8",
@@ -103,8 +138,28 @@ it("restores only usable pool, account and policy preferences", () => {
     selectedModel = "opus",
     thinking: import("@yep-anywhere/shared").ThinkingOption = "on:high",
   ) =>
-    restoreRouterSelection(value, snapshot, provider, selectedModel, thinking);
+    restoreRouterSelection(
+      value,
+      legacyRouter(snapshot),
+      provider,
+      selectedModel,
+      thinking,
+    );
   expect(restore()).toEqual(preference);
+  const qualified = { ...preference, routerId: "saved-router" };
+  expect(restore(qualified)).toEqual(preference);
+  expect(
+    restoreRouterSelection(
+      qualified,
+      legacyRouter(data).map((router) => ({
+        ...router,
+        routerId: "other-router",
+      })),
+      "claude",
+      "opus",
+      "on:high",
+    ),
+  ).toBeNull();
   expect(restore(preference, null)).toBeNull();
   expect(restore({ ...preference, poolId: "deleted" })).toBeNull();
   expect(restore(preference, data, "codex")).toBeNull();
@@ -120,6 +175,23 @@ it("restores only usable pool, account and policy preferences", () => {
   });
   expect(restore(preference, disabled)).toBeNull();
 });
+function legacyRouter(
+  overview: AgentAuthRouterOverview | null,
+): AgentAuthRouterSelectionEntry[] {
+  return overview
+    ? [
+        {
+          routerId: "",
+          connectionId: "",
+          kind: "local",
+          label: "Local router",
+          isDefault: true,
+          overview,
+        },
+      ]
+    : [];
+}
+
 function overview(): AgentAuthRouterOverview {
   return {
     observedAt: "now",
@@ -202,7 +274,7 @@ it("lists Direct first and every pool with its policy and compatible count, disa
   data.accounts[1]!.models = [];
   render(
     <RouterPoolSelector
-      data={data}
+      routers={legacyRouter(data)}
       provider="claude"
       model="opus"
       thinking="on:high"
@@ -248,7 +320,7 @@ it("offers the pool default, the router's other policies and each account in any
   const data = overview(),
     change = vi.fn();
   const props = {
-    data,
+    routers: legacyRouter(data),
     provider: "claude",
     model: "opus",
     thinking: "on:high" as const,
@@ -296,7 +368,7 @@ it("offers the pool default, the router's other policies and each account in any
   });
   // A Manual default needs a pick unless only one account fits.
   data.pools[0]!.policy = "manual";
-  view.rerender(<RouterPoolSelector {...props} />);
+  view.rerender(<RouterPoolSelector {...props} routers={legacyRouter(data)} />);
   expect(choices().map((o) => o.textContent)).toEqual([
     "Round robin",
     "Most remaining",
@@ -308,7 +380,7 @@ it("offers the pool default, the router's other policies and each account in any
     dropdown("routerAccount").getByTestId("filter-selected").textContent,
   ).toBe("");
   data.accounts[1]!.enabled = false;
-  view.rerender(<RouterPoolSelector {...props} />);
+  view.rerender(<RouterPoolSelector {...props} routers={legacyRouter(data)} />);
   expect(
     choices()
       .slice(3)
@@ -321,7 +393,10 @@ it("offers the pool default, the router's other policies and each account in any
     dropdown("routerAccount").getByTestId("filter-selected").textContent,
   ).toBe("a");
   view.rerender(
-    <RouterPoolSelector {...props} data={{ ...data, pools: [] }} />,
+    <RouterPoolSelector
+      {...props}
+      routers={legacyRouter({ ...data, pools: [] })}
+    />,
   );
   expect(
     dropdown("routerPool").getByTestId("filter-selected").textContent,
@@ -339,7 +414,7 @@ it("offers the pool default, the router's other policies and each account in any
 it("shows discovery failure with Retry, and progress while checking", () => {
   const retry = vi.fn();
   const props = {
-    data: null,
+    routers: [],
     provider: "claude",
     model: "opus",
     thinking: "on:high" as const,
@@ -358,7 +433,11 @@ it("shows discovery failure with Retry, and progress while checking", () => {
   fireEvent.click(screen.getByRole("button", { name: "routerRetry" }));
   expect(retry).toHaveBeenCalledTimes(1);
   view.rerender(
-    <RouterPoolSelector {...props} error={false} data={overview()} />,
+    <RouterPoolSelector
+      {...props}
+      error={false}
+      routers={legacyRouter(overview())}
+    />,
   );
   expect(screen.getByRole("status").textContent).toBe("routerChecking");
   view.rerender(<RouterPoolSelector {...props} error={false} busy={false} />);
@@ -370,7 +449,7 @@ it("shows discovery failure with Retry, and progress while checking", () => {
       provider="codex"
       error={false}
       busy={false}
-      data={overview()}
+      routers={legacyRouter(overview())}
     />,
   );
   expect(view.container.textContent).toBe("");
@@ -422,6 +501,27 @@ it("coalesces mount and focus, discards old-provider responses, and refreshes on
   fireEvent(window, new Event("router-connection-changed"));
   await waitFor(() => expect(fixture.selection).toHaveBeenCalledTimes(3));
 });
+it("reads again after a connection change during an in-flight selection read", async () => {
+  let resolve!: (data: AgentAuthRouterOverview) => void;
+  fixture.selection.mockImplementationOnce(
+    () =>
+      new Promise((done) => {
+        resolve = done;
+      }),
+  );
+  fixture.selection.mockResolvedValueOnce({
+    ...overview(),
+    pools: [{ ...overview().pools[0]!, name: "Renamed pool" }],
+  });
+  render(<Discovery />);
+  fireEvent(window, new Event("router-connection-changed"));
+  fireEvent.focus(window);
+  expect(fixture.selection).toHaveBeenCalledTimes(1);
+  await act(async () => resolve(overview()));
+  await screen.findByText("Renamed pool");
+  expect(fixture.selection).toHaveBeenCalledTimes(2);
+});
+
 it("does not discover without the overall feature and hides data immediately on source changes", async () => {
   const view = render(<Discovery enabled={false} />);
   expect(fixture.selection).not.toHaveBeenCalled();
@@ -512,7 +612,7 @@ it("explains a pool no account can serve", () => {
   const data = overview(),
     change = vi.fn();
   const props = {
-    data,
+    routers: legacyRouter(data),
     provider: "claude",
     model: "opus",
     thinking: "on:max" as const,
@@ -534,7 +634,7 @@ it("explains a pool no account can serve", () => {
   view.rerender(<RouterPoolSelector {...props} model={null} />);
   expect(workOption().title).toBe("Most remaining · routerReasonChooseModel");
   for (const a of data.accounts) a.enabled = false;
-  view.rerender(<RouterPoolSelector {...props} />);
+  view.rerender(<RouterPoolSelector {...props} routers={legacyRouter(data)} />);
   expect(workOption().title).toBe(
     "Most remaining · routerReasonNoEnabledAccounts",
   );
@@ -608,7 +708,7 @@ it("shows every cached quota window per account and the best remaining per pool"
   data.accounts[1]!.error = "Quota refresh unavailable";
   render(
     <RouterPoolSelector
-      data={data}
+      routers={legacyRouter(data)}
       provider="claude"
       model="opus"
       thinking="on:high"
@@ -695,10 +795,12 @@ it("labels a session pin by saved names and never shows the account id", () => {
     ...pin,
     poolName: "work-claude",
     accountDisplayName: "Alice",
+    routerLabel: "Office router",
   });
   expect(named.label).toBe("work-claude · Alice");
   expect(named.tooltip.split("\n")).toEqual([
     "routerChipTooltipTitle",
+    "routerChipTooltipRouter:Office router",
     "routerChipTooltipPool:work-claude",
     "routerChipTooltipAccount:Alice",
     "routerChipTooltipPolicy:Round robin",
@@ -888,7 +990,7 @@ it("lets a pool be chosen from the synthetic default model by switching to a con
   };
   const change = vi.fn();
   const baseProps = {
-    data: agyData,
+    routers: legacyRouter(agyData),
     provider: "antigravity",
     model: "default",
     thinking: "on:high" as const,
@@ -971,7 +1073,7 @@ it("lets a pool be chosen from the synthetic default model by switching to a con
   view.rerender(
     <RouterPoolSelector
       {...baseProps}
-      data={aliasedData}
+      routers={legacyRouter(aliasedData)}
       provider="claude"
       model="default"
     />,
@@ -986,5 +1088,327 @@ it("lets a pool be chosen from the synthetic default model by switching to a con
     sourceKey: "local",
     poolId: "work",
     accountId: "",
+  });
+});
+
+it("groups colliding pools by router and keeps healthy choices after partial discovery", async () => {
+  const entry = (
+    id: string,
+    label: string,
+    isDefault: boolean,
+  ): AgentAuthRouterSelectionEntry => ({
+    routerId: id,
+    connectionId: `connection-${id}`,
+    label,
+    isDefault,
+    kind: "hosted",
+    overview: overview(),
+  });
+  const hosted = entry("hosted", "Hosted router", false);
+  const local = entry("local", "Laptop router", true);
+  const offline = {
+    ...entry("offline", "Offline router", false),
+    overview: null,
+    error: { code: "unavailable" as const, message: "Router offline" },
+  };
+  const result = {
+    routers: [hosted, offline, local],
+    defaultRouterId: local.routerId,
+  };
+  fixture.multi = true;
+  fixture.selectionMulti.mockResolvedValue(result);
+  const onChange = vi.fn();
+  function DiscoveredSelector() {
+    const discovery = useRouterDiscovery("claude", true);
+    const [value, setValue] = useState<RouterSelection | null>(null);
+    return (
+      <RouterPoolSelector
+        {...discovery}
+        retry={() => void discovery.reload()}
+        provider="claude"
+        model="opus"
+        thinking="on:high"
+        sourceKey="local"
+        value={value}
+        disabled={false}
+        onChange={(selection) => {
+          setValue(selection);
+          onChange(selection);
+        }}
+      />
+    );
+  }
+  render(<DiscoveredSelector />);
+  await screen.findByText("routerDiscoveryPartial");
+  const choices = dropdown("routerPool").getAllByRole("button");
+  expect(choices.map((choice) => choice.textContent)).toEqual([
+    "sessionAccountDirectLogin",
+    "Work",
+    "Work",
+  ]);
+  expect(choices.map((choice) => choice.dataset.routerGroup)).toEqual([
+    undefined,
+    "Laptop router",
+    "Hosted router",
+  ]);
+  fireEvent.click(choices[2]!);
+  expect(onChange).toHaveBeenCalledWith({
+    sourceKey: "local",
+    routerId: "hosted",
+    poolId: "work",
+    accountId: "",
+  });
+  expect(dropdown("routerPool").getByTestId("trigger-label").textContent).toBe(
+    "Work · Hosted router",
+  );
+  expect(
+    dropdown("routerPool").getByTestId("filter-selected").textContent,
+  ).toBe(encodeRouterPoolChoice({ routerId: "hosted", poolId: "work" }));
+
+  fixture.selectionMulti.mockResolvedValue({
+    routers: [hosted],
+    defaultRouterId: hosted.routerId,
+  });
+  fireEvent.click(screen.getByRole("button", { name: "routerRetry" }));
+  await waitFor(() =>
+    expect(screen.queryByText("routerDiscoveryPartial")).toBeNull(),
+  );
+  expect(
+    dropdown("routerPool").getByRole("button", { name: "Work" }).dataset
+      .routerGroup,
+  ).toBeUndefined();
+  expect(dropdown("routerPool").queryByTestId("trigger-label")).toBeNull();
+  expect(fixture.selection).not.toHaveBeenCalled();
+
+  const preference = { sourceKey: "local", poolId: "work", accountId: "" };
+  expect(
+    restoreRouterSelection(
+      preference,
+      result.routers,
+      "claude",
+      "opus",
+      "auto",
+    ),
+  ).toEqual({ ...preference, routerId: "local" });
+  expect(
+    restoreRouterSelection(
+      { ...preference, routerId: "hosted" },
+      result.routers,
+      "claude",
+      "opus",
+      "auto",
+    ),
+  ).toEqual({ ...preference, routerId: "hosted" });
+  expect(
+    restoreRouterSelection(
+      { ...preference, routerId: "offline" },
+      result.routers,
+      "claude",
+      "opus",
+      "auto",
+    ),
+  ).toBeNull();
+});
+
+it("surfaces non-blocking advice warnings for renewal failures and imminent login expiry", () => {
+  const t = ((key: string, params?: Record<string, unknown>) =>
+    params ? `${key}:${Object.values(params).join(",")}` : key) as Parameters<
+    typeof routerAccountIssue
+  >[0];
+  const now = Date.parse("2026-12-18T12:00:00Z");
+  const inHours = (hours: number) =>
+    new Date(now + hours * 3_600_000).toISOString();
+  const inDays = (days: number) =>
+    new Date(now + days * 86_400_000).toISOString();
+  const base = overview().accounts[0]!;
+  const issue = (patch: Partial<typeof base>) =>
+    routerAccountIssue(
+      t,
+      { ...base, ...patch },
+      "opus",
+      "Opus",
+      "claude-opus-4-8",
+      "on:high",
+      undefined,
+      now,
+    );
+
+  // Renewal warnings surface as non-blocking advice; login_required picks the earlier valid deadline.
+  expect(
+    issue({
+      loginExpiresAt: inDays(2),
+      renewalWarning: { state: "login_required", expiresAt: inHours(12) },
+    }),
+  ).toEqual({
+    blocking: false,
+    text: `routerReasonRenewalLoginRequired:${formatReset(inHours(12), now)}`,
+  });
+  expect(
+    issue({
+      loginExpiresAt: inHours(6),
+      renewalWarning: { state: "login_required", expiresAt: inDays(2) },
+    }),
+  ).toEqual({
+    blocking: false,
+    text: `routerReasonRenewalLoginRequired:${formatReset(inHours(6), now)}`,
+  });
+  expect(
+    issue({
+      loginExpiresAt: inHours(-1),
+      renewalWarning: { state: "login_required", expiresAt: inDays(2) },
+    }),
+  ).toEqual({
+    blocking: false,
+    text: "routerReasonLoginExpired",
+  });
+  expect(
+    issue({
+      renewalWarning: { state: "renewal_failed", expiresAt: inDays(2) },
+    }),
+  ).toEqual({
+    blocking: false,
+    text: `routerReasonRenewalFailed:${formatReset(inDays(2), now)}`,
+  });
+
+  // Past renewalWarning deadlines report expired rather than a past future-tense time.
+  expect(
+    issue({
+      renewalWarning: { state: "login_required", expiresAt: inHours(-2) },
+    }),
+  ).toEqual({
+    blocking: false,
+    text: "routerReasonLoginExpired",
+  });
+  expect(
+    issue({
+      renewalWarning: { state: "renewal_failed", expiresAt: inHours(-2) },
+    }),
+  ).toEqual({
+    blocking: false,
+    text: "routerReasonLoginExpired",
+  });
+
+  // Malformed renewalWarning.expiresAt or unknown state falls back cleanly to loginExpiresAt (or null).
+  expect(
+    routerAccountLoginWarning(
+      t,
+      {
+        loginExpiresAt: inDays(1),
+        renewalWarning: { state: "login_required", expiresAt: "not-a-date" },
+      },
+      now,
+    ),
+  ).toBe(`routerReasonLoginExpiring:${formatReset(inDays(1), now)}`);
+  expect(
+    routerAccountLoginWarning(
+      t,
+      {
+        renewalWarning: { state: "login_required", expiresAt: "not-a-date" },
+      },
+      now,
+    ),
+  ).toBeNull();
+  expect(
+    routerAccountLoginWarning(
+      t,
+      {
+        loginExpiresAt: inDays(1),
+        renewalWarning: {
+          state: "unknown_state" as "login_required",
+          expiresAt: inHours(4),
+        },
+      },
+      now,
+    ),
+  ).toBe(`routerReasonLoginExpiring:${formatReset(inDays(1), now)}`);
+  expect(
+    routerAccountLoginWarning(
+      t,
+      {
+        renewalWarning: {
+          state: "unknown_state" as "login_required",
+          expiresAt: inHours(4),
+        },
+      },
+      now,
+    ),
+  ).toBeNull();
+
+  // Login expiry warns within 3 days or once expired, stays quiet further out.
+  expect(issue({ loginExpiresAt: inDays(3) })).toEqual({
+    blocking: false,
+    text: `routerReasonLoginExpiring:${formatReset(inDays(3), now)}`,
+  });
+  expect(issue({ loginExpiresAt: inHours(-1) })).toEqual({
+    blocking: false,
+    text: "routerReasonLoginExpired",
+  });
+  expect(issue({ loginExpiresAt: inDays(20) })).toBeNull();
+  expect(
+    routerAccountLoginWarning(t, { loginExpiresAt: "not-a-date" }, now),
+  ).toBeNull();
+
+  // Blocked and exhausted-quota states take precedence over renewalWarning and loginExpiresAt.
+  expect(
+    issue({
+      blocked: "auth-unavailable",
+      renewalWarning: { state: "login_required", expiresAt: inHours(12) },
+      loginExpiresAt: inDays(1),
+    }),
+  ).toEqual({
+    blocking: false,
+    text: "routerReasonAuthBlocked",
+  });
+  expect(
+    issue({
+      windows: [quotaWindow("five_hour", 0, "all", null)],
+      renewalWarning: { state: "login_required", expiresAt: inHours(12) },
+      loginExpiresAt: inDays(1),
+    }),
+  ).toEqual({
+    blocking: false,
+    text: "routerReasonExhausted",
+  });
+
+  // In the selector, accounts with renewal/expiry warnings stay selectable.
+  const data = overview();
+  data.accounts[0]!.renewalWarning = {
+    state: "login_required",
+    expiresAt: new Date(Date.now() + 86_400_000).toISOString(),
+  };
+  data.accounts[1]!.loginExpiresAt = new Date(
+    Date.now() + 20 * 86_400_000,
+  ).toISOString();
+  const change = vi.fn();
+  render(
+    <RouterPoolSelector
+      routers={legacyRouter(data)}
+      provider="claude"
+      model="opus"
+      thinking="on:high"
+      value={{ sourceKey: "local", poolId: "work", accountId: "" }}
+      onChange={change}
+      sourceKey="local"
+      busy={false}
+      error={false}
+      retry={vi.fn()}
+      disabled={false}
+    />,
+  );
+  const accountButtons = dropdown("routerAccount")
+    .getAllByRole("button")
+    .slice(3);
+  expect(
+    accountButtons.map((b) => [b.title, (b as HTMLButtonElement).disabled]),
+  ).toEqual([
+    ["routerReasonRenewalLoginRequired", false],
+    ["", false],
+  ]);
+  fireEvent.click(accountButtons[0]!);
+  expect(change).toHaveBeenLastCalledWith({
+    sourceKey: "local",
+    poolId: "work",
+    accountId: "a",
+    policy: undefined,
   });
 });

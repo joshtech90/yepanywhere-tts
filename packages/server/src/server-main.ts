@@ -246,7 +246,8 @@ let nativePushForShutdown: NativePushService | null = null;
 let providerSessionWatchersForShutdown: ProviderSessionWatcherRegistry | null =
   null;
 let attachmentStagingCleanupTimer: ReturnType<typeof setInterval> | null = null;
-let stopResourceSampling: (() => void) | null = null;
+let sourceWatcherForShutdown: SourceWatcher | undefined;
+let stopResourceSampling: (() => Promise<void>) | null = null;
 let isShuttingDown = false;
 let queueRestartForShutdown: QueueRestartHandoff | undefined;
 
@@ -268,6 +269,7 @@ async function gracefulShutdown(signal: string, source = signal) {
   // Shutdown is intentional on every platform, whether providers are aborted
   // locally or detached to the Linux host. Cleanup is not new task activity.
   stopNotificationsForShutdown?.();
+  sourceWatcherForShutdown?.stop();
 
   console.log(`[Shutdown] Received ${source}, cleaning up...`);
 
@@ -302,7 +304,7 @@ async function gracefulShutdown(signal: string, source = signal) {
   }
 
   if (stopResourceSampling) {
-    stopResourceSampling();
+    await stopResourceSampling();
     stopResourceSampling = null;
   }
 
@@ -510,12 +512,7 @@ observeCodexRolloutTree({
   epoch: () => providerSessionWatchers.getObservationEpoch("codex"),
 });
 
-// When running without tsx watch (NO_BACKEND_RELOAD=true), start source watcher
-// to notify the UI when server code changes and needs manual reload
-if (process.env.NO_BACKEND_RELOAD === "true") {
-  const sourceWatcher = new SourceWatcher({ eventBus });
-  sourceWatcher.start();
-}
+sourceWatcherForShutdown = await SourceWatcher.startManual({ eventBus });
 
 // The SQLite database is required: session metadata lives there, so a server
 // that cannot open it does not start (topics/required-sqlite.md).

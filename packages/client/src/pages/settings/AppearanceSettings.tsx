@@ -99,7 +99,6 @@ import {
   SETTINGS_ICON_STYLES,
   useSettingsIconStyle,
 } from "../../hooks/useSettingsIconStyle";
-import { useSidebarDuplicateHiding } from "../../hooks/useSidebarDuplicateHiding";
 import {
   SIDEBAR_SPACINGS,
   useSidebarSpacing,
@@ -136,6 +135,10 @@ import { useWiderConversationActivityPreviews } from "../../hooks/useWiderConver
 import { useWorkflowTags } from "../../hooks/useWorkflowTags";
 import { TypographySettingsHeading } from "./TypographySettingsHeading";
 import { FilePreviewSettings } from "./FilePreviewSettings";
+import {
+  SidebarListSettings,
+  useSidebarListSettings,
+} from "./SidebarListSettings";
 import { duckDbPreview, useDuckDbPreview } from "../../lib/duckDbPreview";
 import { useUnicodeProseMathSetting } from "../../hooks/useUnicodeProseMathSetting";
 import { useTranscriptMarginNavigation } from "../../hooks/useTranscriptMarginNavigation";
@@ -152,9 +155,7 @@ import {
 } from "../../lib/projectPathLinkPreferences";
 import { useVersion } from "../../hooks/useVersion";
 
-function formatNumberSetting(value: number): string {
-  return Number.isInteger(value) ? String(value) : String(value);
-}
+const formatNumberSetting = (value: number): string => String(value);
 
 export function AppearanceSettings() {
   const { locale, setLocale, t } = useI18n();
@@ -314,8 +315,7 @@ export function AppearanceSettings() {
     setSelectionNewSessionActionEnabled,
   } = useSelectionActionPreferences();
   const { funPhrasesEnabled, setFunPhrasesEnabled } = useFunPhrases();
-  const { sidebarDuplicateHidingEnabled, setSidebarDuplicateHidingEnabled } =
-    useSidebarDuplicateHiding();
+  const sidebarListSettings = useSidebarListSettings();
   const {
     projectCodeNamesEnabled,
     setProjectCodeNamesEnabled,
@@ -435,7 +435,7 @@ export function AppearanceSettings() {
       setSelectionNewSessionActionEnabled,
     ),
     undoEntry(funPhrasesEnabled, setFunPhrasesEnabled),
-    undoEntry(sidebarDuplicateHidingEnabled, setSidebarDuplicateHidingEnabled),
+    ...sidebarListSettings.undoEntries,
     undoEntry(projectCodeNamesEnabled, setProjectCodeNamesEnabled),
     undoEntry(tabTitleActivityEnabled, setTabTitleActivityEnabled),
     undoEntry(composerBeaconEnabled, setComposerBeaconEnabled),
@@ -1227,17 +1227,7 @@ export function AppearanceSettings() {
             onCheckedChange={setFunPhrasesEnabled}
           />
         </SettingsItem>
-        <SettingsItem
-          label={t("appearanceSidebarDuplicateHidingTitle")}
-          description={t("appearanceSidebarDuplicateHidingDescription")}
-          doc="topics/session-list-hidden-duplicates.md#contract"
-        >
-          <Switch
-            checked={sidebarDuplicateHidingEnabled}
-            aria-label={t("appearanceSidebarDuplicateHidingTitle")}
-            onCheckedChange={setSidebarDuplicateHidingEnabled}
-          />
-        </SettingsItem>
+        <SidebarListSettings {...sidebarListSettings} />
         <SettingsItem
           label={t("appearanceProjectCodeNamesTitle")}
           description={t("appearanceProjectCodeNamesDescription")}

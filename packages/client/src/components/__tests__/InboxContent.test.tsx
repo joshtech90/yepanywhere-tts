@@ -10,8 +10,9 @@ import {
 import {
   PROJECT_QUEUE_CAPABILITY,
   SESSION_CREATION_PROVENANCE_CAPABILITY,
+  SESSION_LABELS_CAPABILITY,
 } from "@yep-anywhere/shared";
-import type { ReactElement } from "react";
+import type { ReactElement, ReactNode } from "react";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { InboxContent } from "../InboxContent";
@@ -37,7 +38,9 @@ const {
   queuedSessionIds,
   versionState,
   serverSettingsState,
+  runtimeState,
 } = vi.hoisted(() => ({
+  runtimeState: { current: null as unknown },
   draftSessionIds: new Set<string>(),
   queuedSessionIds: new Set<string>(),
   projectQueueItems: [] as Array<Record<string, unknown>>,
@@ -80,6 +83,7 @@ const {
     loading: false,
     error: null as Error | null,
     warning: null as Error | null,
+    includeHidden: false,
   },
 }));
 
@@ -91,6 +95,13 @@ vi.mock("../../api/client", () => ({
     updateSessionMetadata: (...args: unknown[]) =>
       mockUpdateSessionMetadata(...args),
   },
+}));
+
+vi.mock("../../contexts/SourceRuntimeContext", async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import("../../contexts/SourceRuntimeContext")
+  >()),
+  useCurrentSourceRuntime: () => runtimeState.current,
 }));
 
 vi.mock("../../lib/activityBus", () => ({
@@ -184,8 +195,10 @@ vi.mock("../../hooks/usePublicShareStatus", () => ({
 vi.mock("../SessionListItem", () => ({
   SessionListItem: ({
     activity,
+    cardMetadata,
     hasCustomTitle,
     hasDraft,
+    onEditLabels,
     hasProjectQueue,
     isSelected,
     isSelectionMode,
@@ -197,8 +210,10 @@ vi.mock("../SessionListItem", () => ({
     title,
   }: {
     activity?: string;
+    cardMetadata?: ReactNode;
     hasCustomTitle?: boolean;
     hasDraft?: boolean;
+    onEditLabels?: () => void;
     hasProjectQueue?: boolean;
     isSelected?: boolean;
     isSelectionMode?: boolean;
@@ -236,6 +251,14 @@ vi.mock("../SessionListItem", () => ({
       {isStarred ? <span>Star</span> : null}
       {hasDraft ? <span>Draft</span> : null}
       {hasProjectQueue ? <span>Q</span> : null}
+      {cardMetadata}
+      {onEditLabels ? (
+        <button
+          type="button"
+          aria-label={`Edit labels ${sessionId}`}
+          onClick={onEditLabels}
+        />
+      ) : null}
     </li>
   ),
 }));
@@ -290,6 +313,24 @@ function makeProjectQueueItem(
   };
 }
 
+function fakeRuntime(sourceKey: string) {
+  let settle: (() => void) | undefined;
+  const runtime = {
+    sourceKey,
+    transport: {
+      fetch: vi.fn(
+        () =>
+          new Promise((resolve) => {
+            settle = () => resolve({ updated: true });
+          }),
+      ),
+    },
+    summary: { reportSessionCollectionMetadataChanged: vi.fn() },
+    settle: () => settle?.(),
+  };
+  return runtime;
+}
+
 function renderInbox(ui: ReactElement) {
   return render(<MemoryRouter>{ui}</MemoryRouter>);
 }
@@ -307,6 +348,8 @@ describe("InboxContent", () => {
     inboxState.loading = false;
     inboxState.error = null;
     inboxState.warning = null;
+    inboxState.includeHidden = false;
+    runtimeState.current = fakeRuntime(LOCAL_CLIENT_SUMMARY_SOURCE_KEY);
     projectQueueItems.length = 0;
     versionState.version = { capabilities: [PROJECT_QUEUE_CAPABILITY] };
     serverSettingsState.settings = {
@@ -320,6 +363,7 @@ describe("InboxContent", () => {
     mockUseProjectQueuedSessionIds.mockReset();
     mockListReviewInbox.mockReset();
     mockListReviewInbox.mockResolvedValue({ items: [] });
+    mockUpdateSessionMetadata.mockClear();
   });
 
   afterEach(() => {
@@ -886,5 +930,229 @@ describe("InboxContent", () => {
     });
     expect(mockMarkSessionUnread).toHaveBeenCalledTimes(1);
     expect(mockMarkSessionUnread).toHaveBeenCalledWith("ok-1");
+  });
+
+  describe("session labels", () => {
+    const labelsVersion = () => ({
+      capabilities: [PROJECT_QUEUE_CAPABILITY, SESSION_LABELS_CAPABILITY],
+    });
+    function labeled(
+      sessionId: string,
+      labels?: string[],
+      inboxVisibility?: string,
+    ) {
+      return {
+        ...makeInboxItem(sessionId, "one"),
+        ...(labels ? { labels } : {}),
+        ...(inboxVisibility ? { inboxVisibility } : {}),
+      };
+    }
+    function toggleLabel(name: string) {
+      // Multi-select keeps the menu open between choices.
+      if (!screen.queryByRole("menu"))
+        fireEvent.click(screen.getByRole("button", { name: "filterByLabel" }));
+      fireEvent.click(screen.getByRole("menuitemcheckbox", { name }));
+    }
+    const shown = () =>
+      screen
+        .getAllByTestId(/^session-/)
+        .map((row) => row.getAttribute("data-testid"));
+
+    it("adds no card chrome to unlabeled default rows and caps label pills", () => {
+      versionState.version = labelsVersion();
+      inboxState.active = [
+        labeled("plain"),
+        labeled("many", ["a", "b", "c", "d", "e"]),
+        labeled("quiet", undefined, "attention-only"),
+      ];
+      renderInbox(<InboxContent />);
+      const plain = screen.getByTestId("session-plain");
+      expect(plain.querySelector("[data-inbox-session-labels]")).toBeNull();
+      const pills = screen
+        .getByTestId("session-many")
+        .querySelector("[data-inbox-session-labels]");
+      expect(pills?.textContent).toBe("abc+2");
+      expect(
+        screen
+          .getByTestId("session-quiet")
+          .querySelector("[data-inbox-session-labels]")?.textContent,
+      ).toBe("inboxVisibilityAttentionOnly");
+    });
+
+    it("filters by several labels plus Unlabeled and remembers each source", () => {
+      versionState.version = labelsVersion();
+      inboxState.needsAttention = [
+        labeled("plain"),
+        labeled("impl", ["implementor"]),
+      ];
+      inboxState.unread8h = [
+        labeled("rev", ["reviewer"]),
+        labeled("both", ["implementor", "reviewer"]),
+      ];
+      const view = renderInbox(<InboxContent />);
+      toggleLabel("inboxLabelsUnlabeled");
+      toggleLabel("implementor");
+      expect(shown()).toEqual([
+        "session-plain",
+        "session-impl",
+        "session-both",
+      ]);
+      expect(localStorage.getItem("yep-anywhere-inbox-labels:local")).toBe(
+        JSON.stringify(["__unlabeled__", "implementor"]),
+      );
+
+      // A selected label stays offered after its rows leave the Inbox.
+      inboxState.needsAttention = [labeled("plain")];
+      inboxState.unread8h = [labeled("rev", ["reviewer"])];
+      view.rerender(
+        <MemoryRouter>
+          <InboxContent />
+        </MemoryRouter>,
+      );
+      expect(
+        screen.getByRole("menuitemcheckbox", { name: "implementor" }),
+      ).toBeTruthy();
+      toggleLabel("inboxLabelsUnlabeled");
+      expect(screen.queryAllByTestId(/^session-/)).toEqual([]);
+      expect(screen.getByText("inboxFilteredEmptyTitle")).toBeTruthy();
+      expect(
+        screen.getByText("inboxFilteredEmptyDescriptionLabels"),
+      ).toBeTruthy();
+
+      act(() =>
+        setCurrentClientSummarySourceKey(
+          createClientSummaryHostSourceKey("second"),
+        ),
+      );
+      expect(shown()).toEqual(["session-plain", "session-rev"]);
+      act(() =>
+        setCurrentClientSummarySourceKey(LOCAL_CLIENT_SUMMARY_SOURCE_KEY),
+      );
+      toggleLabel("inboxAllLabels");
+      expect(shown()).toEqual(["session-plain", "session-rev"]);
+    });
+
+    it("hides the label filter until a label exists and toggles Show hidden per source", () => {
+      versionState.version = labelsVersion();
+      inboxState.active = [labeled("plain")];
+      const view = renderInbox(<InboxContent />);
+      expect(
+        screen.queryByRole("button", { name: "filterByLabel" }),
+      ).toBeNull();
+      const showHidden = screen.getByRole("button", {
+        name: "inboxShowHidden",
+      });
+      expect(showHidden.getAttribute("aria-pressed")).toBe("false");
+      fireEvent.click(showHidden);
+      expect(
+        localStorage.getItem("yep-anywhere-inbox-include-hidden:local"),
+      ).toBe("true");
+      // The provider owns the effective state and the request it implies.
+      inboxState.includeHidden = true;
+      view.rerender(
+        <MemoryRouter>
+          <InboxContent />
+        </MemoryRouter>,
+      );
+      expect(
+        screen
+          .getByRole("button", { name: "inboxShowHidden" })
+          .getAttribute("aria-pressed"),
+      ).toBe("true");
+    });
+
+    const editLabelsToReviewer = async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Edit labels impl" }));
+      fireEvent.change(screen.getByLabelText("sessionLabelsField"), {
+        target: { value: "Reviewer" },
+      });
+      await act(async () => {
+        fireEvent.click(
+          screen.getByRole("button", { name: "sessionLabelsSave" }),
+        );
+      });
+    };
+
+    it("saves only the changed labels for a row, then refetches", async () => {
+      versionState.version = labelsVersion();
+      inboxState.active = [labeled("impl", ["implementor"], "active-only")];
+      const runtime = fakeRuntime(LOCAL_CLIENT_SUMMARY_SOURCE_KEY);
+      runtimeState.current = runtime;
+      renderInbox(<InboxContent />);
+      await editLabelsToReviewer();
+      expect(runtime.transport.fetch).toHaveBeenCalledWith(
+        "/sessions/impl/metadata",
+        {
+          method: "PUT",
+          body: JSON.stringify({ labels: ["implementor", "reviewer"] }),
+        },
+      );
+      await act(async () => runtime.settle());
+      expect(
+        runtime.summary.reportSessionCollectionMetadataChanged,
+      ).toHaveBeenCalledWith(
+        expect.objectContaining({
+          sessionId: "impl",
+          labels: ["implementor", "reviewer"],
+        }),
+      );
+      // Visibility was untouched, so its echo does not carry it either.
+      expect(
+        runtime.summary.reportSessionCollectionMetadataChanged.mock
+          .calls[0]?.[0],
+      ).not.toHaveProperty("inboxVisibility");
+      expect(mockRefresh).toHaveBeenCalled();
+      expect(mockUpdateSessionMetadata).not.toHaveBeenCalled();
+    });
+
+    it("keeps a save on the host it started on when the source switches before it settles", async () => {
+      versionState.version = labelsVersion();
+      inboxState.active = [labeled("impl", ["implementor"])];
+      const first = fakeRuntime(LOCAL_CLIENT_SUMMARY_SOURCE_KEY);
+      const second = fakeRuntime(createClientSummaryHostSourceKey("other"));
+      runtimeState.current = first;
+      const view = renderInbox(<InboxContent />);
+      await editLabelsToReviewer();
+      expect(first.transport.fetch).toHaveBeenCalledTimes(1);
+
+      runtimeState.current = second;
+      view.rerender(
+        <MemoryRouter>
+          <InboxContent />
+        </MemoryRouter>,
+      );
+      await act(async () => first.settle());
+
+      expect(
+        first.summary.reportSessionCollectionMetadataChanged,
+      ).toHaveBeenCalledTimes(1);
+      expect(second.transport.fetch).not.toHaveBeenCalled();
+      expect(
+        second.summary.reportSessionCollectionMetadataChanged,
+      ).not.toHaveBeenCalled();
+      // The now-current source's Inbox is not refetched for another host's write.
+      expect(mockRefresh).not.toHaveBeenCalled();
+    });
+
+    it("shows no label controls or editor and ignores saved label filters without the capability", () => {
+      localStorage.setItem(
+        "yep-anywhere-inbox-labels:local",
+        JSON.stringify(["reviewer"]),
+      );
+      invalidateLocalStorageValues();
+      inboxState.active = [labeled("plain"), labeled("impl", ["implementor"])];
+      renderInbox(<InboxContent />);
+      expect(shown()).toEqual(["session-plain", "session-impl"]);
+      expect(
+        screen.queryByRole("button", { name: "filterByLabel" }),
+      ).toBeNull();
+      expect(
+        screen.queryByRole("button", { name: "inboxShowHidden" }),
+      ).toBeNull();
+      expect(screen.queryByRole("button", { name: /^Edit labels/ })).toBeNull();
+      expect(localStorage.getItem("yep-anywhere-inbox-labels:local")).toBe(
+        JSON.stringify(["reviewer"]),
+      );
+    });
   });
 });

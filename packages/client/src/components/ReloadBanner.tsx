@@ -1,12 +1,15 @@
 import type {
+  DevReloadFailure,
+  DevManualRestartNotice,
   SafeRestartBlocker,
   SafeRestartPreservedWork,
   SafeRestartState,
-} from "@yep-anywhere/shared";
-import { type ReactNode, useLayoutEffect, useRef } from "react";
+} from "@yep-anywhere/shared/safe-restart";
+import { type ReactNode, useLayoutEffect, useRef, useState } from "react";
 import { useI18n } from "../i18n";
 import { querySessionRouteLayerElement } from "../lib/sessionRouteLayer";
 import styles from "./ReloadBanner.module.css";
+import { DevManualRestartText } from "./DevManualRestartText";
 import { Banner } from "./ui/Banner";
 import { Button } from "./ui/Button";
 
@@ -25,7 +28,7 @@ function rectsOverlap(first: DOMRect, second: DOMRect, gap: number): boolean {
 
 interface Props {
   target: "backend" | "frontend";
-  onReload: () => void;
+  onReload: () => unknown;
   onDismiss: () => void;
   onRestartWhenSafe?: () => void;
   onCancelSafeRestart?: () => void;
@@ -34,14 +37,19 @@ interface Props {
   queuedSessionMessageCount?: number;
   safeRestartState?: SafeRestartState;
   safeRestartMutating?: boolean;
+  reloadBlocked?: boolean;
+  reloadFailure?: DevReloadFailure;
+  manualRestartNotice?: DevManualRestartNotice;
 }
 
 export function ReloadBannerStack({
   children,
   avoidSessionComposer = false,
+  reserveMobileSpace = false,
 }: {
   children: ReactNode;
   avoidSessionComposer?: boolean;
+  reserveMobileSpace?: boolean;
 }) {
   const stackRef = useRef<HTMLDivElement>(null);
 
@@ -50,7 +58,28 @@ export function ReloadBannerStack({
     if (!stack) return;
 
     let animationFrame: number | null = null;
+    let reservedInset = "";
+    const viewportStyle = stack.ownerDocument.documentElement.style;
+    const updateMobileInset = (inset: string) => {
+      if (inset === reservedInset) return;
+      reservedInset = inset;
+      if (inset)
+        viewportStyle.setProperty("--reload-banner-mobile-inset", inset);
+      else viewportStyle.removeProperty("--reload-banner-mobile-inset");
+    };
     const updatePlacement = () => {
+      // A wrapped mobile notice needs space above the navigation and its inputs.
+      if (
+        reserveMobileSpace &&
+        window.innerWidth <= 600 &&
+        stack.firstElementChild
+      ) {
+        updateMobileInset(
+          `${Math.ceil(stack.getBoundingClientRect().bottom) + 8}px`,
+        );
+        return;
+      }
+      updateMobileInset("");
       // The empty stack stays mounted for future notices. Measuring it after
       // composer mutations would force page layout on ordinary typing.
       if (!stack.firstElementChild) return;
@@ -94,7 +123,7 @@ export function ReloadBannerStack({
       );
     };
     const schedulePlacement = () => {
-      if (!stack.firstElementChild) return;
+      if (!stack.firstElementChild && !reservedInset) return;
       if (animationFrame !== null) {
         window.cancelAnimationFrame(animationFrame);
       }
@@ -132,11 +161,12 @@ export function ReloadBannerStack({
       if (animationFrame !== null) {
         window.cancelAnimationFrame(animationFrame);
       }
+      updateMobileInset("");
       window.removeEventListener("resize", schedulePlacement);
       resizeObserver?.disconnect();
       mutationObserver?.disconnect();
     };
-  }, [avoidSessionComposer]);
+  }, [avoidSessionComposer, reserveMobileSpace]);
 
   return (
     // `reload-banner-stack` stays literal: the placement effect above and
@@ -172,8 +202,12 @@ export function ReloadBanner({
   queuedSessionMessageCount = 0,
   safeRestartState,
   safeRestartMutating = false,
+  reloadBlocked = false,
+  reloadFailure,
+  manualRestartNotice,
 }: Props) {
   const { t } = useI18n();
+  const [reloadPending, setReloadPending] = useState(false);
   const label =
     target === "backend"
       ? t("reloadBannerTargetServer")
@@ -182,6 +216,14 @@ export function ReloadBanner({
     target === "backend" &&
     safeRestartState !== undefined &&
     safeRestartState.status !== "idle";
+  const reloadProblem = reloadFailure
+    ? t("developmentReloadFailure", {
+        error: reloadFailure.error,
+        hint: reloadFailure.hint,
+      })
+    : reloadBlocked
+      ? t("developmentReloadDependenciesChanged")
+      : undefined;
   const showWarning =
     (unsafeToRestart && target === "backend") || hasScheduledRestart;
   const canScheduleSafeRestart =
@@ -283,9 +325,18 @@ export function ReloadBanner({
     ? t("reloadBannerReloadNow")
     : t("reloadBannerReloadTarget", { target: label });
 
-  const handleImmediateReloadClick = () => {
-    onDismiss();
-    onReload();
+  const handleImmediateReloadClick = async () => {
+    if (target === "frontend") {
+      onDismiss();
+      onReload();
+      return;
+    }
+    setReloadPending(true);
+    try {
+      if ((await onReload()) === true) onDismiss();
+    } finally {
+      setReloadPending(false);
+    }
   };
   const handleRestartWhenSafeClick = () => {
     onDismiss();
@@ -303,7 +354,7 @@ export function ReloadBanner({
     // The data boundary supports document selection shielding and captures.
     <Banner
       elevated
-      tone={showWarning ? "error" : "warning"}
+      tone={showWarning || reloadProblem ? "error" : "warning"}
       role="status"
       className={styles.banner}
       data-reload-banner=""
@@ -315,6 +366,8 @@ export function ReloadBanner({
             variant={showWarning ? "secondary" : "primary"}
             className={`${styles.button} ${styles.buttonPrimary}`}
             onClick={handleImmediateReloadClick}
+            disabled={reloadBlocked || reloadPending}
+            busy={reloadPending}
             aria-label={primaryReloadLabel}
             title={primaryReloadLabel}
           >
@@ -351,24 +404,33 @@ export function ReloadBanner({
         </>
       }
     >
-      <span className={styles.content}>
-        <span className={styles.message}>
-          {t("reloadBannerCodeChangedCompact", { target: label })}
-        </span>
-        {showWarning && (
-          <span
-            className={styles.warningText}
-            aria-hidden="true"
-            title={warningDetail}
-          >
-            {" · "}
-            {compactWarningStatus}
+      {reloadProblem ? (
+        <p className={styles.problem}>{reloadProblem}</p>
+      ) : (
+        <span className={styles.content}>
+          <span className={styles.message}>
+            {t("reloadBannerCodeChangedCompact", { target: label })}
           </span>
-        )}
-        {showWarning && (
-          <span className={styles.warningDetail}>{warningDetail}</span>
-        )}
-      </span>
+          {showWarning && (
+            <span
+              className={styles.warningText}
+              aria-hidden="true"
+              title={warningDetail}
+            >
+              {" · "}
+              {compactWarningStatus}
+            </span>
+          )}
+          {showWarning && (
+            <span className={styles.warningDetail}>{warningDetail}</span>
+          )}
+        </span>
+      )}
+      {target === "backend" && manualRestartNotice && (
+        <span className={styles.manualRestart}>
+          <DevManualRestartText notice={manualRestartNotice} />
+        </span>
+      )}
     </Banner>
   );
 }

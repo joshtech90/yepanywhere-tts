@@ -90,9 +90,16 @@ rather than leaving it streaming until the wake. On 1.5.13 and 1.5.14 the
 prompt answers at the reply, and wakes arrive in `background` as described
 under [vanilla execution](#vanilla-execution).
 
-The native test pin is 1.5.30 as of 2026-12-13. The floor stays at
+The native test pin is 1.6.1 as of 2026-12-19. The floor stays at
 1.5.13. The scripted macOS arm64 scenarios pass on 1.5.30, including
-comparison of the projected log with ACP replay.
+comparison of the projected log with ACP replay. On 2026-12-19 the Linux x64
+scenarios pass on 1.6.1 (82, with the app/v0, gap-repro and hosted-reload
+cases). The only drift found is an integer `error_code` after `error` in
+the log, e.g. on a canceled reply; YA's strict reader marked that record
+unreadable, which dropped the partial reply and merged the surrounding
+user rows, until the reader accepted the field
+([storage](antigravity-native-storage.md)). The ACP stream needed no
+change.
 
 An `agy` before 1.5 has no `acp` subcommand. When no ACP peer answers
 `initialize` (the process exits, writes something other than the protocol, or
@@ -428,9 +435,17 @@ log's latest page ([children](#cold-history-from-the-log)); a running
 child's log lacks the step in progress, and its missing log is an empty
 transcript. A settled child whose log is missing or unknown shows the
 [notice row](#history-ya-cannot-show) instead, after revalidating
-project-eligible lineage. When several workspace URIs are listed
-(`/private/tmp/x`, `/tmp/x`), the last is the cwd the client supplied and
-matches YA's project binding. Reading never sends a prompt or auth request.
+project-eligible lineage. When several workspace URIs are listed, the first
+is the cwd the client supplied in `session/new` and matches YA's project
+binding. The second is `agy`'s own process directory as Go's `os.Getwd`
+reports it, which honours an inherited `PWD`: started in `/real/x` with
+`PWD=/link/x` and given `/real/x`, `agy` 1.5.28 on Linux records
+`["file:///real/x", "file:///link/x"]`; given `/link/x` with `PWD=/real/x`
+it records them the other way round; when both agree it records one
+(measured 2026-12-11 with `session/new` alone, no prompt). The server
+therefore drops `PWD` and `OLDPWD` at startup (`startupEnv.ts`), so a server
+launched from a linked directory does not hand its children that spelling.
+Reading never sends a prompt or auth request.
 Unknown/foreign project files are not adopted. Around a native
 `session/resume` (or `session/load`, which YA no longer sends) of a stopped
 conversation, snapshots found its database content and brain log unchanged,

@@ -65,6 +65,7 @@ export interface StartSessionBody {
   intent?: "prepare";
   requestId?: string;
   stagedAttachments?: StagedAttachmentRef[];
+  routerId?: string;
   routerAccountId?: string;
   routerPoolId?: string;
   routerPolicy?: string;
@@ -151,6 +152,7 @@ export function routerSessionSizeError(body: {
 /** Router selection belongs to creation; a continued session keeps its pin. */
 export function namesRouterSelection(body: StartSessionBody): boolean {
   return (
+    body.routerId !== undefined ||
     body.routerAccountId !== undefined ||
     body.routerPoolId !== undefined ||
     body.routerPolicy !== undefined ||
@@ -170,6 +172,7 @@ export function hasSessionMessageContent(body: StartSessionBody): boolean {
 }
 
 export interface CreateSessionBody {
+  routerId?: string;
   routerAccountId?: string;
   routerPoolId?: string;
   routerPolicy?: string;

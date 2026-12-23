@@ -1,6 +1,14 @@
 // @vitest-environment jsdom
 
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import type { DevManualRestartNotice } from "@yep-anywhere/shared/safe-restart";
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  within,
+} from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
@@ -8,6 +16,7 @@ import {
   getRelayDebugEnabled,
 } from "../../../hooks/useDeveloperMode";
 import { MultiHostWorkspaceControllerContext } from "../../../contexts/MultiHostWorkspaceControllerContext";
+import en from "../../../i18n/en.json";
 import { saveHost } from "../../../lib/hostStorage";
 import type { MultiHostWorkspaceController } from "../../../lib/multiHostWorkspace";
 import {
@@ -19,6 +28,9 @@ import { DevelopmentSettings } from "../DevelopmentSettings";
 import { SettingsSearchScopeProvider } from "../SettingsSearchContext";
 
 let isManualReloadMode = true;
+let reloadBlocked = false;
+let manualRestartNotice: DevManualRestartNotice | undefined;
+const reloadBackend = vi.fn(async () => true);
 let interruptibleSessionCount = 0;
 let queuedSessionMessageCount = 0;
 const { remoteConnectionState } = vi.hoisted(() => ({
@@ -47,7 +59,9 @@ vi.mock("../../../hooks/useReloadNotifications", () => ({
     isManualReloadMode,
     pendingReloads: { backend: false },
     connected: true,
-    reloadBackend: vi.fn(),
+    reloadBackend,
+    reloadBlocked,
+    manualRestartNotice,
     unsafeToRestart:
       interruptibleSessionCount > 0 || queuedSessionMessageCount > 0,
     interruptibleSessionCount,
@@ -105,6 +119,8 @@ vi.mock("../../../i18n", () => ({
           developmentSessionScrollMemoryModeNoMemory: "No memory",
           developmentSessionScrollMemoryModeNoMemoryDescription:
             "Do not retain scroll snapshots",
+          developmentReloadDependenciesChanged:
+            "Run pnpm install, then reload.",
           developmentRestartTitle: "Restart Server",
           developmentRestartDescription: "Restart the backend server",
           developmentInterruptedWarning:
@@ -117,7 +133,9 @@ vi.mock("../../../i18n", () => ({
         }) as Record<string, string>
       )[key]?.replaceAll(/\{(\w+)\}/gu, (_match, name: string) =>
         String(params?.[name] ?? ""),
-      ) ?? key,
+      ) ??
+      en[key as keyof typeof en] ??
+      key,
   }),
 }));
 
@@ -139,6 +157,9 @@ describe("DevelopmentSettings", () => {
 
   beforeEach(() => {
     isManualReloadMode = true;
+    reloadBlocked = false;
+    manualRestartNotice = undefined;
+    reloadBackend.mockClear();
     interruptibleSessionCount = 0;
     queuedSessionMessageCount = 0;
     remoteConnectionState.value = null;
@@ -173,6 +194,69 @@ describe("DevelopmentSettings", () => {
     expect(screen.getByText("Browser Diagnostics")).toBeTruthy();
     expect(screen.queryByText("Restart Server")).toBeNull();
   });
+
+  it("blocks restart during drift and enables it when dependencies are ready", async () => {
+    reloadBlocked = true;
+    const { rerender } = renderSettings();
+    const button = screen.getByRole<HTMLButtonElement>("button", {
+      name: "Restart Server",
+    });
+    expect(button.disabled).toBe(true);
+    const guidance = screen.getByText("Run pnpm install, then reload.");
+    expect(guidance.closest('[role="status"], [role="alert"]')).toBeNull();
+    fireEvent.click(button);
+    expect(reloadBackend).not.toHaveBeenCalled();
+
+    reloadBlocked = false;
+    rerender(
+      <MemoryRouter>
+        <DevelopmentSettings />
+      </MemoryRouter>,
+    );
+    expect(button.disabled).toBe(false);
+    expect(screen.queryByText("Run pnpm install, then reload.")).toBeNull();
+  });
+
+  it.each<{
+    notice: DevManualRestartNotice;
+    guidance: string;
+  }>([
+    {
+      notice: { components: ["wrapper"], ownership: "wrapper" },
+      guidance: "Dev wrapper changed. Restart pnpm dev or the YA launcher.",
+    },
+    {
+      notice: { components: ["provider-host"], ownership: "wrapper" },
+      guidance: "Provider host changed. Restart pnpm dev or the YA launcher.",
+    },
+    {
+      notice: { components: ["provider-host"], ownership: "external" },
+      guidance: "Provider host changed. Restart pnpm provider-host.",
+    },
+    {
+      notice: {
+        components: ["wrapper", "provider-host"],
+        ownership: "external",
+      },
+      guidance:
+        "Dev wrapper and provider host changed. Restart pnpm provider-host and pnpm dev (or the YA launcher).",
+    },
+  ])(
+    "keeps ownership-specific guidance in the restart row after reload ($guidance)",
+    async ({ notice, guidance }) => {
+      manualRestartNotice = notice;
+      renderSettings();
+      const button = screen.getByRole<HTMLButtonElement>("button", {
+        name: "Restart Server",
+      });
+      const row = within(button.closest<HTMLElement>("[data-settings-item]")!);
+      expect(row.getByText(guidance)).toBeTruthy();
+      expect(button.disabled).toBe(false);
+      await act(async () => fireEvent.click(button));
+      expect(reloadBackend).toHaveBeenCalledOnce();
+      expect(row.getByText(guidance)).toBeTruthy();
+    },
+  );
 
   it("warns about the work the restart would actually interrupt", () => {
     interruptibleSessionCount = 1;

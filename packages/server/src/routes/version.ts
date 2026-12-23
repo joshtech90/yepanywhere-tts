@@ -71,6 +71,7 @@ import {
   NON_HUMAN_USER_TURN_CAPABILITY,
   SESSION_CONTENT_SEARCH_CAPABILITY,
   SESSION_CREATION_PROVENANCE_CAPABILITY,
+  SESSION_LABELS_CAPABILITY,
   PROJECT_QUEUE_CAPABILITY,
   PROJECT_QUEUE_ATTACHMENT_EDITING_CAPABILITY,
   PROJECT_QUEUE_READINESS_CHECK_CAPABILITY,
@@ -575,6 +576,7 @@ const BASE_CAPABILITIES: string[] = [
   SESSION_CONVERSATION_CONTEXT_CAPABILITY,
   SESSION_CONTENT_SEARCH_CAPABILITY,
   SESSION_CREATION_PROVENANCE_CAPABILITY,
+  SESSION_LABELS_CAPABILITY,
   PROJECT_FILE_COMPLETION_CAPABILITY,
   ATTACHMENT_ONLY_SESSION_MESSAGES_CAPABILITY,
   CACHE_MISS_BILLING_EXPECTED_EXPIRY_CAPABILITY,
@@ -629,6 +631,7 @@ const BASE_CAPABILITIES: string[] = [
   SERVER_CAPABILITIES.fileFolderListing.name,
   SERVER_CAPABILITIES.projectAppStartCommand.name,
   SERVER_CAPABILITIES.projectAppDirectServing.name,
+  SERVER_CAPABILITIES.codexCyberAccessDaybreakAuto.name,
   SERVER_CAPABILITIES.sessionRelationships.name,
   PROJECT_QUEUE_ATTACHMENT_EDITING_CAPABILITY,
   PROJECT_QUEUE_READINESS_CHECK_CAPABILITY,
@@ -790,7 +793,12 @@ export function getServerCapabilities(options?: VersionRouteOptions): string[] {
     capabilities.push(SERVER_CAPABILITIES.agentAuthRouterServiceTiers.name);
     capabilities.push(SERVER_CAPABILITIES.agentAuthRouterRecovery.name);
     capabilities.push(SERVER_CAPABILITIES.agentAuthRouterHosted.name);
+    capabilities.push(SERVER_CAPABILITIES.agentAuthRouterMulti.name);
+    capabilities.push(SERVER_CAPABILITIES.agentAuthRouterDashboard.name);
     capabilities.push(SERVER_CAPABILITIES.agentAuthRouterAntigravity.name);
+    capabilities.push(
+      SERVER_CAPABILITIES.agentAuthRouterAntigravitySessionSwitch.name,
+    );
     capabilities.push(SERVER_CAPABILITIES.agentAuthRouterPools.name);
     capabilities.push(SERVER_CAPABILITIES.agentAuthRouterOwnedPools.name);
     capabilities.push(SERVER_CAPABILITIES.agentAuthRouterMostRemaining.name);

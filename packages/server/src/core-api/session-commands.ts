@@ -8,6 +8,7 @@ import type {
   ApiReceipt,
   CreateSessionRequest,
   InputRequest,
+  ResumeSessionRequest,
   ApiCreator,
 } from "./command-contracts.js";
 import type {
@@ -23,8 +24,93 @@ import {
   ProviderStartupUnavailable,
 } from "../supervisor/provider-launch-admission.js";
 import { CoreApiError } from "./errors.js";
+import type { SwitchRouterAccountRequest } from "./router-account-switch-contracts.js";
+import { SessionRouterSwitchError } from "../services/session-router-account-switch.js";
+import type { SessionRouterAccountTarget } from "../services/session-router-account-target.js";
+import {
+  RouterSwitchShutdownFailed,
+  RouterUnavailable,
+} from "../services/agent-auth-router-control.js";
+import type { RouterBindingRef } from "../services/AgentAuthRouter.js";
+import { routerTargetFailureCode } from "../services/router-target-resolution.js";
+
+function routerAccountSwitchFailure(
+  error: unknown,
+): NonNullable<ApiReceipt["failure"]> {
+  if (error instanceof SessionRouterSwitchError)
+    return { code: error.code, message: error.message };
+  if (error instanceof RouterSwitchShutdownFailed)
+    return {
+      code: "switch_shutdown_failed",
+      message:
+        "The account switched, but the old provider process did not stop. Terminate the session before sending.",
+    };
+  const unresolved = routerTargetFailureCode(error);
+  if (unresolved && error instanceof Error)
+    return { code: unresolved, message: error.message };
+  if (error instanceof RouterUnavailable) {
+    if (error.loginRequired)
+      return {
+        code: "login_required",
+        message:
+          "Sign in to the target account in Agent Auth Router, then retry.",
+      };
+    if (error.code === "unsupported")
+      return {
+        code: "unsupported",
+        message:
+          "The connected router does not support this switch. Check its version and provider settings.",
+      };
+    if (error.code === "account-unavailable")
+      return {
+        code: "account_unavailable",
+        message:
+          "The target router account is disabled, removed, or no longer granted.",
+      };
+    if (
+      error.status >= 500 ||
+      error.code === "unavailable" ||
+      error.code === "revoked" ||
+      error.code === "unsafe-socket"
+    )
+      return {
+        code: "router_unavailable",
+        message:
+          "Check the Agent Auth Router connection in Settings → Providers.",
+      };
+    return {
+      code: "router_refused",
+      message:
+        "The router refused the account switch. Check the target account and session model.",
+    };
+  }
+  return {
+    code: "switch_failed",
+    message:
+      "The account switch could not be confirmed. Inspect the current pin and provider state.",
+  };
+}
+
+export interface NativeResumeRequest {
+  project: ApiProject;
+  session: ApiSession;
+  request: ResumeSessionRequest;
+  receipt: ApiReceipt;
+  configuredProviders: readonly string[];
+  attachments?: readonly ApiAttachment[];
+  authorize: () => void;
+  started: (sessionId: string) => void;
+  consumed: () => void;
+  ended: () => void;
+  failed: (
+    reason: unknown,
+    failure?: NonNullable<ApiReceipt["failure"]>,
+  ) => void;
+}
 
 export interface SessionCommandOwner {
+  checkResume?(sessionId: string): void;
+  resume?(input: NativeResumeRequest): Promise<{ queueId: string } | undefined>;
   requests?(sessionId: string): PendingRequests;
   prepareControl?(
     sessionId: string,
@@ -32,6 +118,10 @@ export interface SessionCommandOwner {
     pendingRequestId?: string,
     response?: "approve" | "deny",
   ): () => Promise<Record<string, unknown>>;
+  prepareRouterAccountSwitch?(
+    sessionId: string,
+    target: SessionRouterAccountTarget,
+  ): () => Promise<{ routerBinding: RouterBindingRef | null }>;
   recover?(
     receipt: ApiReceipt,
     consumed?: () => void,
@@ -258,6 +348,140 @@ export class SessionCommands {
     this.active.add(work);
     return receipt;
   }
+  replayResume(
+    sessionId: string,
+    request: ResumeSessionRequest,
+    launch?: ApiLaunchContext,
+    authenticated?: ApiCreator,
+    checkPayload = true,
+  ) {
+    return this.store.lookup(
+      {
+        requestId: request.requestId,
+        kind: "resumeSession",
+        projectId: "",
+        sessionId,
+        creator: this.creator(launch, authenticated),
+        payload: request,
+      },
+      checkPayload,
+    );
+  }
+
+  checkResume(sessionId: string) {
+    if (!this.owner.resume || !this.owner.checkResume)
+      throw new CoreApiError(
+        "controller_unavailable",
+        "Session resume is unavailable",
+        503,
+      );
+    this.owner.checkResume(sessionId);
+  }
+
+  resume(
+    session: ApiSession,
+    project: ApiProject,
+    request: ResumeSessionRequest,
+    configuredProviders: readonly string[],
+    launch: ApiLaunchContext | undefined,
+    authenticated: ApiCreator | undefined,
+    authorize: () => void,
+    attachments?: readonly ApiAttachment[],
+  ) {
+    const authorizeResume = () => {
+      if (this.disposed || !this.enabled())
+        throw new CoreApiError(
+          "forbidden",
+          "Session resume authority is no longer active",
+          403,
+        );
+      authorize();
+    };
+    authorizeResume();
+    const replay = this.replayResume(
+      session.id,
+      request,
+      launch,
+      authenticated,
+    );
+    if (replay) return replay;
+    this.checkResume(session.id);
+
+    const { receipt } = this.store.reserve({
+      requestId: request.requestId,
+      kind: "resumeSession",
+      projectId: session.projectId,
+      sessionId: session.id,
+      creator: this.creator(launch, authenticated),
+      destinationServerId: this.serverId,
+      payload: request,
+    });
+    if (this.active.size >= 16)
+      return this.store.update(receipt.id, {
+        state: "failed",
+        failure: {
+          code: "command_capacity",
+          message:
+            "Native launch admission is busy. This request was not dispatched.",
+        },
+      })!;
+
+    const failed: NativeResumeRequest["failed"] = (reason, failure) => {
+      if (this.disposed) return;
+      const current = this.store.get(receipt.id);
+      if (current?.state !== "dispatching" && current?.state !== "queued")
+        return;
+      if (failure) {
+        this.store.update(receipt.id, { state: "failed", failure });
+      } else {
+        this.onLaunchFailure(receipt.id, reason);
+        this.store.update(receipt.id, {
+          state: "uncertain",
+          delivery: "uncertain",
+          failure: {
+            code: "launch_uncertain",
+            message:
+              "Resume did not establish a launch outcome. Inspect the session before retrying.",
+          },
+        });
+      }
+    };
+    const work = Promise.resolve()
+      .then(() =>
+        this.owner.resume!({
+          project,
+          session,
+          request,
+          receipt,
+          configuredProviders,
+          attachments,
+          authorize: authorizeResume,
+          started: (sessionId) => {
+            if (!this.disposed)
+              this.store.update(receipt.id, { state: "accepted", sessionId });
+          },
+          consumed: () => this.consumed(receipt.id),
+          ended: () => this.ended(receipt.id),
+          failed,
+        }),
+      )
+      .then((result) => {
+        if (
+          !this.disposed &&
+          result &&
+          this.store.get(receipt.id)?.state === "dispatching"
+        )
+          this.store.update(receipt.id, {
+            state: "queued",
+            queueId: result.queueId,
+          });
+      }, failed)
+      .catch(this.onError)
+      .finally(() => this.active.delete(work));
+    this.active.add(work);
+    return receipt;
+  }
+
   private consumed(id: string) {
     if (this.disposed) return;
     try {
@@ -468,20 +692,94 @@ export class SessionCommands {
     launch?: ApiLaunchContext,
     authenticated?: ApiCreator,
   ) {
+    return this.dispatchControl(
+      {
+        requestId: request.requestId,
+        kind: operation,
+        projectId: session.projectId,
+        sessionId: session.id,
+        creator: this.creator(launch, authenticated),
+        payload: { ...request, pendingRequestId },
+      },
+      () => {
+        if (!this.owner.prepareControl)
+          throw new CoreApiError(
+            "session_not_running",
+            "Session controls are unavailable",
+            409,
+          );
+        // Capture the incumbent before the reservation; retries never acquire another owner.
+        return this.owner.prepareControl(
+          session.id,
+          operation,
+          pendingRequestId,
+          request.response,
+        );
+      },
+      (error) => ({
+        code: error instanceof CoreApiError ? error.code : "control_failed",
+        message:
+          error instanceof CoreApiError
+            ? error.message
+            : "Provider control failed; inspect session state",
+      }),
+      operation === "cancelInput" && pendingRequestId
+        ? () => this.inputCancelled(session.id, pendingRequestId)
+        : undefined,
+    );
+  }
+
+  switchRouterAccount(
+    session: ApiSession,
+    request: SwitchRouterAccountRequest,
+    launch?: ApiLaunchContext,
+    authenticated?: ApiCreator,
+  ) {
+    return this.dispatchControl(
+      {
+        requestId: request.requestId,
+        kind: "switchRouterAccount",
+        projectId: session.projectId,
+        sessionId: session.id,
+        creator: this.creator(launch, authenticated),
+        payload: request,
+      },
+      () => {
+        if (!this.owner.prepareRouterAccountSwitch)
+          throw new CoreApiError(
+            "router_unavailable",
+            "Session account switching is unavailable",
+            503,
+          );
+        return this.owner.prepareRouterAccountSwitch(
+          session.id,
+          "direct" in request
+            ? null
+            : {
+                ...(request.routerId !== undefined
+                  ? { routerId: request.routerId }
+                  : {}),
+                poolId: request.routerPoolId,
+                accountId: request.routerAccountId,
+              },
+        );
+      },
+      routerAccountSwitchFailure,
+    );
+  }
+
+  private dispatchControl(
+    input: Parameters<ApiReceiptStore["lookup"]>[0],
+    prepare: () => () => Promise<Record<string, unknown>>,
+    failure: (error: unknown) => NonNullable<ApiReceipt["failure"]>,
+    onAccepted?: () => void,
+  ) {
     if (this.disposed || !this.enabled())
       throw new CoreApiError(
         "forbidden",
         "Session control authority is no longer active",
         403,
       );
-    const input = {
-      requestId: request.requestId,
-      kind: operation,
-      projectId: session.projectId,
-      sessionId: session.id,
-      creator: this.creator(launch, authenticated),
-      payload: { ...request, pendingRequestId },
-    };
     const replay = this.store.lookup(input);
     if (replay) return replay;
     if (this.active.size >= 16)
@@ -490,19 +788,7 @@ export class SessionCommands {
         "Session controls are busy",
         503,
       );
-    if (!this.owner.prepareControl)
-      throw new CoreApiError(
-        "session_not_running",
-        "Session controls are unavailable",
-        409,
-      );
-    // Capture the incumbent before the reservation; retries never acquire another owner.
-    const execute = this.owner.prepareControl(
-      session.id,
-      operation,
-      pendingRequestId,
-      request.response,
-    );
+    const execute = prepare();
     const reserved = this.store.reserve({
       ...input,
       destinationServerId: this.serverId,
@@ -516,21 +802,13 @@ export class SessionCommands {
             state: "accepted",
             result,
           });
-          if (operation === "cancelInput" && pendingRequestId)
-            this.inputCancelled(session.id, pendingRequestId);
+          onAccepted?.();
         },
         (error) => {
           if (!this.disposed)
             this.store.update(reserved.receipt.id, {
               state: "failed",
-              failure: {
-                code:
-                  error instanceof CoreApiError ? error.code : "control_failed",
-                message:
-                  error instanceof CoreApiError
-                    ? error.message
-                    : "Provider control failed; inspect session state",
-              },
+              failure: failure(error),
             });
         },
       )
@@ -553,13 +831,19 @@ export class SessionCommands {
     const receipt = this.store.get(id);
     if (
       !receipt ||
+      (receipt.kind === "resumeSession" &&
+        ["failed", "dispatching", "queued"].includes(receipt.state)) ||
       this.disposed ||
       (receipt.state !== "uncertain" &&
         receipt.delivery !== "uncertain" &&
         receipt.delivery !== "unknown")
     )
       return receipt;
-    if (!["createSession", "prompt", "input"].includes(receipt.kind))
+    if (
+      !["createSession", "resumeSession", "prompt", "input"].includes(
+        receipt.kind,
+      )
+    )
       return receipt;
     // A consumed /compact command is not compaction; only its observed
     // outcome is evidence.

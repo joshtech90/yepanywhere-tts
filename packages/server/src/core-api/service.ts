@@ -1,3 +1,6 @@
+import { SessionMetadataRequests } from "./session-metadata-requests.js";
+import type { SessionMetadataPatch } from "./session-metadata-contracts.js";
+import { switchRouterAccountRequest } from "./router-account-switch-contracts.js";
 import type { ApiHttpRequest } from "./http-contracts.js";
 import { backingStoreSchema, type ApiBackingStore } from "./backing-store.js";
 import { respondRequest, controlRequest } from "./session-control-contracts.js";
@@ -21,8 +24,11 @@ import {
   createSessionRequest,
   inputRequest,
   requestIdSchema,
+  resumeSessionRequest,
 } from "./command-contracts.js";
 import type { SessionCommands } from "./session-commands.js";
+import { scheduleOperationIds, type ScheduleApi } from "./schedule-handlers.js";
+import type { ScheduleOperation } from "./schedule-contracts.js";
 import {
   conversationQuery,
   followQuery,
@@ -75,7 +81,13 @@ export interface CoreApiSources {
   /** Cheap local display facts; does not discover providers or probe peers. */
   serverMetadata?(): ApiServerMetadata;
   commands?: SessionCommands;
+  /** Attached by the profile's schedule runtime once it owns the store. */
+  schedules?: ScheduleApi;
   managementEnabled?: () => boolean;
+  updateSessionMetadata?(
+    sessionId: string,
+    patch: SessionMetadataPatch,
+  ): Promise<void>;
   projects(
     signal?: AbortSignal,
   ): Promise<{ items: ApiProject[]; catalog?: CatalogState }>;
@@ -123,6 +135,8 @@ const describePrincipal = (principal: ApiPrincipal) =>
 
 /** Local contract dispatcher, without provider-registry or discovery ownership. */
 export class CoreApi {
+  private readonly metadataRequests = new SessionMetadataRequests();
+
   constructor(
     readonly serverId: string,
     private readonly sources: CoreApiSources,
@@ -143,6 +157,7 @@ export class CoreApi {
       receiptId?: string;
       pendingRequestId?: string;
       inputId?: string;
+      scheduleId?: string;
       http?: ApiHttpRequest;
       unknownRoute?: boolean;
       body?: unknown;
@@ -163,6 +178,8 @@ export class CoreApi {
       launch?: ApiLaunchContext;
       /** Independent owner proof from the host, never a public request field. */
       ownerAuthenticated?: true;
+      /** Internal scheduled-command policy, checked again at native admission. */
+      authorizeCommand?: (projectId: string) => void;
     } = {},
   ): Promise<unknown> {
     if (input.unknownRoute)
@@ -218,14 +235,16 @@ export class CoreApi {
             if (signal.aborted) abort();
           })
         : undefined;
+    const messageCommand =
+      operation === "createInput" || operation === "resumeSession";
     try {
       const pending = this.dispatch(operation, caller, input);
       const result = await (cancelled
         ? Promise.race([pending, cancelled])
         : pending);
-      if (operation === "createSession" || operation === "createInput")
+      if (operation === "createSession" || messageCommand)
         await this.assertReceipt(caller, result as ApiReceipt, input.signal);
-      return operation === "createInput"
+      return messageCommand
         ? { ...(result as ApiReceipt), requestedSessionId: input.sessionId }
         : result;
     } catch (error) {
@@ -233,27 +252,41 @@ export class CoreApi {
       // when reserve/lookup discovered it after an asynchronous catalog read.
       if (
         caller.kind === "peer" &&
-        (operation === "createSession" || operation === "createInput") &&
+        (operation === "createSession" || messageCommand) &&
         error instanceof CoreApiError &&
         error.code === "request_id_conflict"
       ) {
         const commands = this.sources.commands!;
         const creator = peerCreator(caller);
-        const receipt =
-          operation === "createSession"
-            ? commands.replayCreate(
-                createSessionRequest.parse(input.body),
-                input.launch,
-                creator,
-                false,
-              )
-            : commands.replayInput(
-                input.sessionId!,
-                inputRequest.parse(input.body),
-                input.launch,
-                creator,
-                false,
-              );
+        let receipt: ApiReceipt | undefined;
+        switch (operation) {
+          case "createSession":
+            receipt = commands.replayCreate(
+              createSessionRequest.parse(input.body),
+              input.launch,
+              creator,
+              false,
+            );
+            break;
+          case "createInput":
+            receipt = commands.replayInput(
+              input.sessionId!,
+              inputRequest.parse(input.body),
+              input.launch,
+              creator,
+              false,
+            );
+            break;
+          case "resumeSession":
+            receipt = commands.replayResume(
+              input.sessionId!,
+              resumeSessionRequest.parse(input.body),
+              input.launch,
+              creator,
+              false,
+            );
+            break;
+        }
         await this.assertReceipt(caller, receipt, input.signal);
       }
       throw error;
@@ -280,6 +313,42 @@ export class CoreApi {
         404,
       );
     }
+    if (input.query?.label !== undefined && operation !== "sessions")
+      throw new CoreApiError(
+        "invalid_request",
+        "label is only supported for the session catalog",
+        400,
+      );
+    if (scheduleOperationIds.includes(operation)) {
+      if (!this.sources.schedules)
+        throw new CoreApiError(
+          "controller_unavailable",
+          "Schedules are unavailable on this server",
+          503,
+        );
+      return this.sources.schedules.handle(operation as ScheduleOperation, {
+        caller,
+        launch: input.launch,
+        scheduleId: input.scheduleId,
+        query: input.query,
+        body: input.body,
+        signal: input.signal,
+        projectVisible: (projectId) =>
+          caller.kind === "superuser" ||
+          (caller.kind === "peer" && peerProject(caller, projectId)),
+        session: async (sessionId) =>
+          sessionSchema.parse(
+            await this.read("session", caller, {
+              serverId: input.serverId,
+              sessionId,
+              launch: input.launch,
+              signal: input.signal,
+            }),
+          ),
+        projects: (signal) => this.sources.projects(signal),
+        providers: (signal) => this.sources.providers(signal),
+      });
+    }
     if (input.query?.projectId !== undefined && operation !== "sessions") {
       throw new CoreApiError(
         "invalid_request",
@@ -302,7 +371,7 @@ export class CoreApi {
     if (!query.success)
       throw new CoreApiError(
         "invalid_request",
-        "Invalid pagination or project filter",
+        "Invalid pagination, projectId or label",
         400,
       );
     const visible = (projectId: string) =>
@@ -364,9 +433,21 @@ export class CoreApi {
               ? "all-projects"
               : "project-grants",
           operations: operationIds.filter((id) => {
+            if (scheduleOperationIds.includes(id))
+              return Boolean(
+                this.sources.schedules?.authorized(caller, input.launch) &&
+                  (caller.kind !== "peer" ||
+                    (caller.operations.includes(id) &&
+                      ((id !== "createSchedule" && id !== "updateSchedule") ||
+                        caller.operations.includes("session")))),
+              );
             if (caller.kind === "peer")
               return (
                 caller.operations.includes(id) &&
+                ((id !== "switchRouterAccount" &&
+                  id !== "resumeSession" &&
+                  id !== "updateSessionMetadata") ||
+                  caller.operations.includes("session")) &&
                 (readOperationIds.includes(id) ||
                   Boolean(this.sources.commands?.enabled()))
               );
@@ -377,6 +458,7 @@ export class CoreApi {
                 "selection",
                 "relationships",
                 "createSession",
+                "resumeSession",
                 "uploadAttachment",
                 "createInput",
                 "inputs",
@@ -384,6 +466,8 @@ export class CoreApi {
                 "respond",
                 "cancel",
                 "stop",
+                "switchRouterAccount",
+                "updateSessionMetadata",
                 "followReceipt",
               ].includes(id)
             )
@@ -400,8 +484,12 @@ export class CoreApi {
         return {
           revision: API_REVISION,
           stability: "unstable",
-          operations: operationIds,
+          operations: this.sources.schedules
+            ? operationIds
+            : operationIds.filter((id) => !scheduleOperationIds.includes(id)),
           peerRouting: false,
+          sessionLabels: true,
+          sessionLabelFilter: true,
           ...(this.sources.peerAuthentication?.()
             ? { peerAuthentication: "refresh-v1" as const }
             : {}),
@@ -508,6 +596,46 @@ export class CoreApi {
           session,
           parsed.data,
           operation === "cancelInput" ? input.inputId : input.pendingRequestId,
+          input.launch,
+          caller.kind === "peer" ? peerCreator(caller) : undefined,
+        );
+        await this.assertReceipt(caller, receipt, input.signal);
+        return receipt;
+      }
+      case "updateSessionMetadata": {
+        const authorize = () => {
+          input.signal?.throwIfAborted();
+          this.commandAccess(caller, input.launch);
+          assertPeerOperation(caller, operation);
+          assertPeerOperation(caller, "session");
+        };
+        return this.metadataRequests.update({
+          caller,
+          launch: input.launch,
+          sessionId: input.sessionId!,
+          body: input.body,
+          authorize,
+          readSession: (sessionId) =>
+            this.readReadySession(caller, { ...input, sessionId }),
+          writeMetadata: this.sources.updateSessionMetadata,
+        });
+      }
+      case "switchRouterAccount": {
+        const commands = this.commandAccess(caller, input.launch);
+        const parsed = switchRouterAccountRequest.safeParse(input.body);
+        if (!parsed.success)
+          throw new CoreApiError(
+            "invalid_request",
+            "Choose a valid router pool and account, or specify direct: true",
+            400,
+          );
+        const session = await this.readReadySession(caller, input);
+        input.signal?.throwIfAborted();
+        this.commandAccess(caller, input.launch);
+        assertPeerOperation(caller, operation);
+        const receipt = commands.switchRouterAccount(
+          session,
+          parsed.data,
           input.launch,
           caller.kind === "peer" ? peerCreator(caller) : undefined,
         );
@@ -622,6 +750,7 @@ export class CoreApi {
             )
           : undefined;
         input.signal?.throwIfAborted();
+        input.authorizeCommand?.(project.id);
         return commands.create(
           project,
           body.data,
@@ -630,6 +759,7 @@ export class CoreApi {
           async () => {
             this.commandAccess(caller, input.launch);
             assertPeerOperation(caller, operation);
+            input.authorizeCommand?.(project.id);
             if (!visible(project.id))
               throw new CoreApiError(
                 "forbidden",
@@ -637,6 +767,94 @@ export class CoreApi {
                 403,
               );
           },
+          attachments,
+        );
+      }
+      case "resumeSession": {
+        const commands = this.commandAccess(caller, input.launch);
+        const body = resumeSessionRequest.safeParse(input.body);
+        if (!body.success)
+          throw new CoreApiError(
+            "invalid_request",
+            "Invalid session resume request. See the resumeSession schema.",
+            400,
+          );
+        assertPeerOperation(caller, "session");
+        const authenticated =
+          caller.kind === "peer" ? peerCreator(caller) : undefined;
+        const replay = commands.replayResume(
+          input.sessionId!,
+          body.data,
+          input.launch,
+          authenticated,
+        );
+        if (replay) return replay;
+
+        const session = await this.readReadySession(caller, input);
+        const authorize = () => {
+          this.commandAccess(caller, input.launch);
+          if (caller.kind === "peer") {
+            if (caller.assertAuthority) caller.assertAuthority();
+            else caller.assertActive();
+            if (
+              !caller.allProjects &&
+              !caller.projects.includes(session.projectId)
+            )
+              throw new CoreApiError(
+                "forbidden",
+                "Session project authority is no longer active",
+                403,
+              );
+          }
+          const reason = input.signal?.reason;
+          if (reason instanceof CoreApiError && reason.code === "forbidden")
+            throw reason;
+          input.authorizeCommand?.(session.projectId);
+        };
+        input.signal?.throwIfAborted();
+        authorize();
+        const admitted = commands.replayResume(
+          session.id,
+          body.data,
+          input.launch,
+          authenticated,
+        );
+        if (admitted) return admitted;
+        commands.checkResume(session.id);
+        const [projects, providers] = await Promise.all([
+          this.sources.projects(input.signal),
+          this.sources.providers(input.signal),
+        ]);
+        input.signal?.throwIfAborted();
+        authorize();
+        const project = projects.items.find(
+          (project) => project.id === session.projectId,
+        );
+        if (!project)
+          throw new CoreApiError(
+            projects.catalog?.complete === false
+              ? "catalog_not_ready"
+              : "project_not_found",
+            "Session project is not available in this server's catalog",
+            projects.catalog?.complete === false ? 503 : 404,
+          );
+        const attachments = body.data.attachmentIds
+          ? await this.attachmentUploads(commands).resolve(
+              commands.creator(input.launch, authenticated),
+              project.id,
+              body.data.attachmentIds,
+            )
+          : undefined;
+        input.signal?.throwIfAborted();
+        authorize();
+        return commands.resume(
+          session,
+          project,
+          body.data,
+          providers.map((provider) => provider.id),
+          input.launch,
+          authenticated,
+          authorize,
           attachments,
         );
       }
@@ -664,6 +882,7 @@ export class CoreApi {
         const session = await this.readReadySession(caller, input);
         input.signal?.throwIfAborted();
         assertPeerOperation(caller, operation);
+        input.authorizeCommand?.(session.projectId);
         const attachments =
           body.data.type === "prompt" && body.data.attachmentIds
             ? await this.attachmentUploads(commands).resolve(
@@ -681,6 +900,7 @@ export class CoreApi {
           () => {
             this.commandAccess(caller, input.launch);
             assertPeerOperation(caller, operation);
+            input.authorizeCommand?.(session.projectId);
           },
           attachments,
         );
@@ -950,7 +1170,7 @@ export class CoreApi {
             );
         }
         if (operation === "sessions" && this.sources.sessionPage) {
-          const { projectId, cursor, limit: pageSize } = query.data;
+          const { projectId, label, cursor, limit: pageSize } = query.data;
           const offset = Number(cursor ?? 0);
           const limit = Number(pageSize ?? 50);
           const hidden =
@@ -975,7 +1195,7 @@ export class CoreApi {
                 ? { visibleProjects: caller.projects }
                 : {};
           const result = await this.sources.sessionPage(
-            { ...scope, projectId, offset, limit },
+            { ...scope, projectId, label, offset, limit },
             input.signal,
           );
           return {
@@ -1011,9 +1231,10 @@ export class CoreApi {
             await this.sources.backingStore?.(item, input.signal),
           );
         }
+        const { label } = query.data;
         const unique = [
           ...new Map(items.map((item) => [item.id, item])).values(),
-        ];
+        ].filter((item) => label === undefined || item.labels?.includes(label));
         unique.sort(
           (a, b) =>
             (Date.parse(b.updatedAt) || 0) - (Date.parse(a.updatedAt) || 0) ||
@@ -1054,8 +1275,8 @@ export class CoreApi {
   private async readReadySession(
     caller: ApiPrincipal,
     input: NonNullable<Parameters<CoreApi["read"]>[2]>,
-  ): Promise<ApiSession> {
-    const session = sessionSchema.parse(
+  ) {
+    const session = sessionDetailSchema.parse(
       await this.read("session", caller, {
         ...input,
         query: undefined,

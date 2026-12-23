@@ -10,22 +10,20 @@ export class PiProvider implements Provider {
 
   readonly capabilities: ProviderCapabilities = {
     supportsDag: false,
+    usesDurableOrderAnchors: true,
+    usesDurableReplayIdentity: true,
     supportsCloning: false,
-    // pi's live stream echoes the user turn under YA's queue message.uuid, while
-    // the durable PiSessionReader copy carries pi's own JSONL node id — they
-    // never match, so by-id dedup leaves the initial turn double-rendered. Same
-    // shape as OpenCode's user echo; rely on the content+timestamp backstop
-    // until deterministic id alignment lands. See topics/stream-durable-id-dedup.md.
-    needsApproxMessageDedup: true,
+    needsApproxMessageDedup: false,
+    // Pi assigns its own saved user IDs, independently of YA's queue UUIDs.
+    dedupSelfSendUserEchoes: true,
   };
 
   readonly metadata: ProviderMetadata = {
     description:
-      "Mario Zechner's provider-agnostic coding agent, driven headless via `pi --mode rpc`. Bring-your-own keys across many model providers.",
+      "Mario Zechner's provider-agnostic coding agent, driven headless via `pi --mode rpc`. Bring-your-own keys across many model providers, with live model/effort controls, mid-turn steering, permission modes, compaction, and the Yep Anywhere agent API and Machine Control.",
     limitations: [
       "Requires the pi CLI to be installed",
-      "Some provider-specific controls are still rough-draft compared with the pi TUI",
-      "Tools run autonomously — YA permission-mode approval bridge not wired yet",
+      "Local sessions only — remote SSH executors and session sandboxes are not supported",
     ],
     website: "https://github.com/earendil-works/pi",
     cliName: "pi",

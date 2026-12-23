@@ -11,7 +11,8 @@ Revision `2026-11-27.1` adds project-scoped uploads and reusable attachment
 IDs for native creation and prompt input. Revision `2026-12-04.1` adds
 `afterCompaction` to compact input and `continuesWithInstructions` to provider
 compaction descriptors; omitting it now refuses Antigravity compaction with
-instructions. The API remains alpha and deliberately unstable.
+instructions. Revision `2026-12-16.3` adds session label filtering and the
+`updateSessionMetadata` command. The API remains alpha and deliberately unstable.
 
 ## Implemented local read contract
 
@@ -79,9 +80,20 @@ returned predicates/directions or consult the generated query schema.
   detail. Session ordering compares timestamps chronologically across fractional
   precision and timezone offsets, with the session id breaking ties.
 - Collection defaults are 50 items, maximum 100. `cursor` is a nonnegative
-  decimal offset; `projectId` filters sessions. Offset pages are best effort
-  across concurrent catalog changes. The retained SQL query owner applies
-  access, hidden projects, ordering and offset before native row hydration.
+  decimal offset. Before passing `?label=<label>` to
+  `GET /v0/servers/{serverId}/sessions`, require
+  `sessionLabelFilter === true` from the target's `capabilities` response.
+  Older targets, including revision `2026-12-16.2`, can advertise
+  `sessionLabels: true` and silently return an unfiltered list. The filter
+  matches a single canonical label. The target trims and lowercases
+  the value and requires `[a-z0-9][a-z0-9._-]{0,31}`. Empty and invalid labels,
+  or `label` on another operation, return `400 invalid_request`. Combine
+  `label` with `projectId` to require both matches. Peers use their usual
+  `sessions` operation and project grants.
+  Label, project, visibility and hidden-project filters apply before ordering
+  and pagination, including for live sessions awaiting catalog publication.
+  Offset pages are best effort across concurrent catalog and metadata changes.
+  The retained SQL query owner selects the page before native row hydration.
   Offset traversal and keys tied at a timestamp can add work. First build
   and invalidated checkpoints can still require population-sized work.
 - Session detail and every session-scoped read or command find an established
@@ -231,6 +243,7 @@ requests. Examples below are proposed routes, not installed endpoints:
 | `GET /v0/servers/{serverId}/sessions` | Bounded, filtered session catalog |
 | `POST /v0/servers/{serverId}/sessions` | Create a native YA session in a selected workspace |
 | `GET /v0/servers/{serverId}/sessions/{sessionId}` | Session facts and state |
+| `POST /v0/servers/{serverId}/sessions/{sessionId}/metadata` | Update session title, labels or Inbox visibility |
 | `GET /v0/servers/{serverId}/sessions/{sessionId}/requests` | Pending permission/question input |
 | `POST /v0/servers/{serverId}/sessions/{sessionId}/requests/{requestId}/response` | Answer permission input |
 | `POST /v0/servers/{serverId}/sessions/{sessionId}/cancel` | Existing YA interrupt behavior |
@@ -379,11 +392,19 @@ transcript-free bounded following over canonical session detail (`sessionDetailS
 Without `after`, it returns current session detail, an `s1` cursor, and
 `changed=true`. Reissue with `after` and `waitMs` 0–4000 (default 4000) to wait
 for state (`launching`, `in-turn`, `waiting-input`, `background`, `compacting`,
-`idle`, `not-running`), settings, routing, or metadata changes without reading
-transcript files or consuming `ConversationSubscriptions` slots. Volatile
-`updatedAt`-only ticks are excluded from the cursor so file writes during an
-active turn do not wake state waiters spuriously. Initial acquisition has a
-separate four-second deadline (total request lifetime at most eight seconds).
+`idle`, `not-running`), `queuedInputs`, settings, routing, or metadata changes
+without reading transcript files or consuming `ConversationSubscriptions` slots.
+Volatile `updatedAt`-only ticks are excluded from the cursor so file writes
+during an active turn do not wake state waiters spuriously. Initial acquisition
+has a separate four-second deadline (total request lifetime at most eight
+seconds).
+
+In revision `2026-12-14.2`, `sessionDetailSchema` also exposes optional
+`queuedInputs` (count of active queued inputs on the live owner awaiting
+automatic delivery, excluding failed/unconfirmed compaction holds and
+restart-paused items). Waiters can treat `state === "idle"` with
+`queuedInputs > 0` (for example, a `patient` input counting down its quiet
+window or a pre-compaction entry) as pending work rather than settled idle.
 
 `followSession` delegates authorization and launching-session visibility to
 `session`, requires the `session` grant on peers, registers no process viewer
@@ -421,6 +442,105 @@ optional `agent-api-management` capability; older servers hide the command
 setting and receive no unsupported field. This adds no peer grants or remote
 access and retains the existing supported-release/transport horizons.
 
+### Update session metadata
+
+`POST /v0/servers/{serverId}/sessions/{sessionId}/metadata`
+(`updateSessionMetadata`) accepts an `Idempotency-Key` and a strict JSON object
+with at least one of these fields.
+
+- `title` sets a custom title of up to 1000 characters. Null or blank text
+  restores the native title.
+- `labels` replaces all labels. The target trims, lowercases and deduplicates
+  the list in first-seen order. It accepts at most 256 input entries and 16
+  unique labels, using the same syntax as the catalog filter. Null or `[]`
+  clears all labels.
+- `inboxVisibility` accepts `active-only`, `attention-only`, `default` or null.
+  Null and `default` restore the default Inbox visibility.
+
+Fields omitted from the body keep their current values. The target saves
+the patch and attempts to publish the metadata change before returning HTTP
+202 with updated session detail. A notification failure leaves the saved
+update successful. The change is visible to subsequent label-filtered
+lists and can wake an active `followSession` wait.
+
+The target requires enabled session management and operator authority.
+A launch credential also needs explicit management and a bound owning
+session. A peer needs both `updateSessionMetadata` and `session` grants and
+access to the session's project. Missing authority returns `403 forbidden`.
+A management launch still awaiting its own identity returns
+`409 identity_pending`. A target still launching returns
+`409 session_not_ready`. A missing or inaccessible session returns
+`404 session_not_found`, or `503 catalog_not_ready` when the catalog is
+incomplete. An unavailable metadata writer or controller returns
+`503 controller_unavailable`. Invalid input returns `400 invalid_request`.
+
+Retry with the same key, target and body for the original successful detail
+while the target process retains the key. Within the caller's scope, reusing
+the key for a different session or body returns `409 request_id_conflict`.
+The target compares submitted JSON field values before normalization, so
+changes to label case or title whitespace can conflict. If the write fails,
+retry with the same key. If the write succeeds and the detail read fails, a
+retry can recover the detail without applying the patch again. Retries still
+require current authority and access. The target remembers a
+bounded number of requests in memory and forgets them on restart. Use the
+target's `capabilities` and focused schemas for `sessions` and
+`updateSessionMetadata` to discover both operations.
+
+### Switch an existing session's router account
+
+`switchRouterAccount` uses
+`POST /v0/servers/{serverId}/sessions/{sessionId}/router-account` with an
+`Idempotency-Key` header. Send either `{routerId?, routerPoolId, routerAccountId}`
+or `{direct: true}`. An explicit `routerId` pins that router. Omitting it
+selects the one connected router that offers the pool, as described in
+[Agent Auth Router](agent-auth-router.md#multiple-router-connections); an
+ambiguous pool fails the receipt with `router_ambiguous`. Pool IDs
+use lowercase UUID syntax, and account IDs use
+1–128 letters, digits, underscores or hyphens. Both body forms reject extra
+fields. The operation uses the same management authority as `stop`. A peer
+needs both `switchRouterAccount` and `session` and access to the session's
+project. Check the target's `capabilities`, the caller's `access` and the
+focused `/help?operation=switchRouterAccount` and
+`/schema?operation=switchRouterAccount`.
+
+Both running and stopped sessions can switch. The
+[Account tab's switch rules](agent-auth-router.md#pools-and-quota-overview)
+apply, including model, thinking and service-tier compatibility. Claude and
+Codex can move between Direct and AAR. Routed Antigravity can switch between
+AAR accounts because both use the same native store. A successful switch
+saves the pin and stops a running provider, which can interrupt a turn or
+background work. The next resume uses the new pin. Direct on an already
+Direct Claude or Codex session succeeds without stopping it.
+
+Preflight errors return without reserving a receipt. Invalid input returns
+`400 invalid_request`, missing authority returns `403 forbidden`, and
+launching targets return `409 session_not_ready`. A missing session returns
+`404 session_not_found` or `503 catalog_not_ready` while the catalog is
+incomplete. A target without saved switch metadata returns
+`404 session_not_found`. A server without a switch owner returns
+`503 router_unavailable`.
+
+The command returns HTTP 202 with `kind: "switchRouterAccount"`. Follow the
+receipt for `state: "accepted"` and `result.routerBinding` (the public
+binding or null for Direct), or `state: "failed"` and `failure: {code, message}`.
+Provider and execution restrictions settle the receipt as `invalid_provider`,
+`separate_stores`, `session_reconnecting` or `unsupported`. Router failures
+can report `router_unavailable`, `router_refused`, `account_unavailable`,
+`login_required` or `unsupported`. Without `routerId`, a pool offered by
+several connected routers fails with `router_ambiguous`, a pool offered by
+none with `router_selection_not_found`, and a pool not found while another
+router could not be checked with `router_unavailable`; each message names
+the routers. Refusal to allocate the new pin preserves
+the old pin. `switch_shutdown_failed` means the new pin was already saved
+when stopping the old process failed. For `switch_failed`, inspect the
+current pin and provider state. Outcome details contain only public metadata
+and safe messages.
+
+The same authorized request key and body return the existing receipt without
+dispatching a second switch while the receipt is retained. A different target
+using the same key returns `409 request_id_conflict`. As with other controls,
+receipts are bounded and a server restart clears them.
+
 ### Creation and retry receipts
 
 The [YA-owned creation owner](session-identity.md#selected-ownership-boundary)
@@ -445,6 +565,27 @@ Optional `apiClient` names the calling program, and optional
 `bootInstructions` replaces the operator's user-level instructions and user
 skills for Claude and Codex; both are fixed for the session's life. Their
 contract is [session boot instructions](session-boot-instructions.md).
+
+Optional `labels` and `inboxVisibility` are saved with the session before
+provider launch. Labels are strings trimmed and lowercased, must match
+`^[a-z0-9][a-z0-9._-]{0,31}$`, and are deduplicated in first-occurrence order
+with a limit of 16 unique labels. Visibility accepts `default`,
+`active-only`, and `attention-only`. Invalid values return HTTP 400. Omit
+labels or send `[]` for no labels. Omit visibility or send `default` for
+normal [Inbox tiering](inbox.md#session-labels-and-inbox-visibility).
+
+Session list and detail reads return nonempty `labels` and non-default
+`inboxVisibility`. Missing fields mean no labels and default visibility.
+New-session schedule targets accept the same optional fields, and existing
+schedules retain their behavior. Resumes preserve the saved fields. Forks and
+clones start without inherited fields.
+
+Check `GET /v0/servers/{serverId}/capabilities` for `sessionLabels: true` on
+the target before sending either field in a create request or schedule
+target. Omit both fields when the target omits the flag, since older targets
+validate request fields strictly. This contract is also advertised in
+`/api/version` as `session-labels` (capability ID 167, introduced in 0.15.2).
+
 Blank creation, remote executors, worktree/cloning policy, managed delegation,
 terminal execution and provider upgrades are outside this slice. Global agent
 context and native launch ownership/admission remain shared with existing YA
@@ -573,8 +714,8 @@ An upload requires the existing management opt-in and access to the target
 project. A peer also needs `uploadAttachment` in its directional grant.
 An attachment ID belongs to its target profile and project and to the
 authenticated owner, owning agent session, or incoming peer credential
-and source-attested session that uploaded it. Each use checks the existing
-create/send authority. Missing, expired, or out-of-scope IDs return the same
+and source-attested session that uploaded it. Each use checks the corresponding
+create, resume or input authority. Missing, expired, or out-of-scope IDs return the same
 `404 attachment_not_found`. The upload API returns no filesystem path.
 
 Pass up to 64 distinct IDs in `attachmentIds` on creation or prompt input.
@@ -593,6 +734,51 @@ v0 request and peer frame limits remain in force. Each chunk is individually
 authorized at the target. Upload chunks have target retry state and do not
 occupy the native command receipt or outbound ledgers on current servers.
 Check the target's `uploadAttachment` capability before sending a chunk.
+
+### Resume a stopped session
+
+`POST /v0/servers/{serverId}/sessions/{sessionId}/resume` (`resumeSession`)
+requires [session command authority](#session-command-authority). Peer
+credentials require both `resumeSession` and `session` grants, access to the
+current project, and explicit acknowledgement of server-account execution
+authority at enrollment. Capabilities list implementation support and access
+lists the caller's operations.
+
+Send an 8–128 character `Idempotency-Key` and strict JSON
+`{prompt,attachmentIds?}`. The prompt may contain up to 100,000 characters.
+Blank text requires at least one completed attachment ID from the caller's
+target project. Unknown fields, including provider, model, routing and
+sandbox overrides, return `400 invalid_request` before admission.
+
+Resume launches in the session's project with its saved provider, model,
+thinking, effort, permission mode, sandbox and current router pin, including a
+pin just changed with `switchRouterAccount`. Admission returns HTTP 202 with a
+`resumeSession` receipt containing the project ID, canonical session ID and
+requested URL session ID. Retry the same body and key for the existing
+receipt even after the session starts. A changed body with the same key
+returns `409 request_id_conflict`. Receipt and retry identity last for the
+server process.
+
+A running session or an existing queued resume returns
+`409 session_already_running` without a receipt. Use `createInput` to send a
+follow-up to a running session. Against a stopped session, `createInput`
+returns `409 session_not_running`. A launching target or a terminated process
+whose provider shutdown is still unverified returns `409 session_not_ready`. A missing target returns `404 session_not_found` or
+`503 catalog_not_ready` while the catalog is incomplete.
+
+Follow the receipt while worker capacity is unavailable and after dispatch.
+If another activation wins after admission, the resume receipt fails with
+`session_already_running`. Known launch refusals, including a deleted project
+directory, retired or unconfigured provider, removed SSH executor, router
+refusal before provider start or memory limit, settle as `failed`. A
+`session_not_ready` refusal discovered after admission also settles as
+`failed`. When startup confirmation fails or the router pin changes after
+provider start, the receipt can settle as `uncertain` with
+`failure.code: launch_uncertain`. YA keeps the session's attachment files
+and can reconcile the receipt from later provider evidence. Keep the original
+key when checking an uncertain launch to avoid delivering the prompt twice.
+`delivery: consumed` means the provider consumed the resume prompt. Read the
+session conversation for the reply.
 
 ### Attributed queued input and consumption
 
@@ -729,6 +915,92 @@ command-owner shutdown and finite wait completion release demand. Observer
 notification occurs after the durable transaction commits; no event log or every
 intermediate transition is promised. Existing command work outlives the reader.
 
+## Schedules
+
+Implemented in revision `2026-12-14.3`: durable, user-requested future and
+recurring work on the target server, stored in the profile's discovery SQLite
+database and fired by one in-process runner that holds a single timer for the
+soonest deadline.
+
+| Operation | Method and path under `/v0/servers/{serverId}` |
+| --- | --- |
+| `schedules` | `GET /schedules?projectId=&state=&limit=&cursor=` |
+| `createSchedule` | `POST /schedules` |
+| `schedule` | `GET /schedules/{scheduleId}` |
+| `updateSchedule` | `POST /schedules/{scheduleId}/update` |
+| `pauseSchedule` | `POST /schedules/{scheduleId}/pause` |
+| `resumeSchedule` | `POST /schedules/{scheduleId}/resume` |
+| `deleteSchedule` | `POST /schedules/{scheduleId}/delete` |
+| `runSchedule` | `POST /schedules/{scheduleId}/run` |
+| `scheduleRuns` | `GET /schedules/{scheduleId}/runs?limit=&cursor=` |
+
+- **Authority.** Every schedule operation, reads included, requires
+  `agentApiManagementEnabled` and `agentApiSchedulingEnabled` (default true,
+  so effective only once management is on) plus the same principal gate as
+  `createSession`: limited users, read-only launch leases and launches
+  without management return 403; an unbound management launch returns
+  `409 identity_pending`. `/access` lists schedule operations only while that
+  holds; `/capabilities` lists them whenever the server runs schedules.
+  Settings `GET`/`PUT /api/settings` read and change
+  `agentApiSchedulingEnabled` independently.
+- **Guardrails.** `name` and `reason` are required; `reason` records the
+  user's explicit request. Every mutating operation's help repeats the
+  guardrail that agents create or change schedules only when the user asks for
+  scheduled, future or recurring execution, never for polling, retries or
+  watchdogs. At most 50 schedules may be active (`409 schedule_limit_reached`).
+- **One-shot** (`when.kind="once"`): RFC 3339 `at` with an explicit offset,
+  not in the past at creation. If the runner cannot fire it within 60 seconds
+  of `at` (server offline or delayed), the run is recorded `missed`
+  (`errorCode=missed_deadline`) and the schedule completes; it never runs
+  late. Resuming a paused one-shot more than 60 seconds past `at` records the
+  missed run and returns `state=completed` in the same response.
+- **Recurring** (`when.kind="cron"`): a 5-field expression evaluated in an
+  IANA time zone, at least 5 minutes between fires. Request validation uses
+  the runner's own parser and cadence check, so a schedule the API accepts is
+  one the runner can evaluate. Ticks missed while offline or paused are not
+  backfilled: one stale deadline is recorded `missed` and the next run is the
+  next future tick. A tick while the previous run's launch is still pending or
+  its session's native owner is not idle is recorded `skipped_overlap`.
+- **Dispatch.** Runs execute as the local operator through the same v0 paths
+  a caller would use. `new_session` calls `createSession` with the stored
+  launch fields, `apiClient` defaulting to `schedule`, and retry key
+  `schedule-run-{runId}`; the run records its `receiptId` and, once the
+  receipt names it, `targetSessionId`. A launch can return with a receipt
+  before its session is known. Follow the receipt for later binding while it
+  is retained. `existing_session` calls `createInput`
+  with `type=prompt`, `delivery=deferred` and the same key form: an idle
+  session receives it at once, a busy one at its next turn boundary. A session
+  without a running native owner records a failed run
+  (`errorCode=session_not_running`); schedules never resume or restart it.
+  A dispatch while scheduling or management is off records a failed run with
+  `errorCode=forbidden`. `dispatched` means admitted, not completed.
+  `runSchedule` dispatches once now (`trigger=manual`) without changing
+  state or `nextRunAt`. Each schedule keeps its 100 most recent finished
+  runs.
+- **Project.** `projectId` is the `new_session` project or, for
+  `existing_session`, the session's project resolved when the schedule is
+  created or retargeted; unknown projects, providers and sessions are refused
+  before anything is stored. If an existing session changes projects or the
+  schedule has no recorded project, dispatch fails with `errorCode=forbidden`
+  until the schedule is retargeted.
+- **Retries.** Mutations need `Idempotency-Key`. Repeating a key with the same
+  body returns the first outcome (the same schedule, or the same manual run);
+  a different body returns `409 request_id_conflict`. Keys are remembered in
+  memory for the server process (up to 256, with pending requests retained
+  until they settle), like receipts.
+- **Lists.** `schedules` orders newest `createdAt` first, then id, with
+  offset cursors and exact `projectId`/`state` filters. Pages can contain fewer
+  items than requested to fit the transport. Continue with `nextCursor`.
+- **Peers.** Schedule operations forward to a paired peer like other
+  server-addressed operations and run on that target. The target requires the
+  peer grant to include the operation (and `session` for create and update),
+  scopes all operations to the grant's projects, and stores
+  `createdBySessionId=null` for peer callers. Project-scoped peers see run
+  history for the schedule's current project. Runs whose project was never
+  recorded require all-projects access. Peers can supply boot instructions
+  as text. Local boot instruction paths require a local caller. A missing
+  operation grant returns 403 and a revoked credential 401.
+
 ## Local agent runtime factory
 
 Implemented independently of provider/UI integration, 2026-10-30. A provider
@@ -754,8 +1026,15 @@ cannot change that binding. The agent schema describes mandatory bearer auth.
 Own-context/help/schema and local server facts do not require a catalog
 controller. Catalog reads return `503 controller_unavailable` while detached,
 at the bounded catalog concurrency ceiling, or when their attachment becomes
-stale. Detach/replacement promptly cancels HTTP waiters and aborts source work
-where supported; both stale errors and successes are rejected. Each attachment
+stale. A controller may instead accept opaque v0 HTTP (see
+[local agent bootstrap](#local-agent-bootstrap)); while one is attached and
+below the ceiling, it answers every `/v0` GET/POST, including `/v0/me`,
+help and schema. At the ceiling, own-context GETs such as `/v0/me` fall back
+to the adapter's local routes; other requests, including every POST, return
+`503 controller_unavailable` without reading a body. Each request stays bound
+to the attachment that admitted it, so neither a slow body nor a local route
+can carry it to a replacement controller. Detach/replacement promptly cancels
+HTTP waiters and aborts source work where supported; both stale errors and successes are rejected. Each attachment
 has its own generation even when it reuses the same CoreApi object. Source
 owners may retain independently shared work. Six real-transport regressions
 cover identity, auth, lease lifecycle and controller handoff races. The bundled
@@ -826,9 +1105,39 @@ that cannot parse its worker's request can only be a different version of the
 same code, since the worker validated it first; it answers
 `503 controller_unavailable` naming the version mismatch and the restart that
 resolves it, never a `400` that blames the caller. The authenticated
-worker socket dispatches only bounded catalog reads; stale replies and stalled
-reads are cancelled. An older source host without revocation support must be
-restarted before launching with this option. In-process desktop/Windows paths
+worker socket dispatches only bounded catalog requests; stale replies and
+stalled requests are cancelled.
+
+A hosted worker survives Safe Restart, so its startup-time routes and schemas
+can be older than the server that reattaches. A controller that advertises
+`agentApiHttp` on attach therefore receives each `/v0` GET/POST as an opaque
+`{method, path, contentType, body, key}` request with the launch the worker
+authenticated, and answers through its own current v0 routes with an opaque
+`{status, headers, body}` reply. Agents see the attached server's current
+help, schema, response fields and routes unmodified, including routes the
+worker's own code predates. The worker keeps the listener, bearer leases and
+revocation, Origin/Host rejection, the 256 KiB request body limit, the
+concurrency ceiling and detached own-context fallback. A request routed to
+`/v0` after percent-decoding is forwarded only when its undecoded path is also
+under `/v0`; an encoded prefix such as `/%76%30/schema`, or malformed
+percent-encoding, returns `400 invalid_request` rather than reaching the
+worker's local routes. The controller rejects any forwarded path outside
+`/v0` or containing whitespace, control characters, backslashes, fragments or
+dot segments the same way. The body is read once, bounded and decoded as UTF-8
+text as the server's own v0 routes read it, and handed to the controller's
+routes as that text; its `Content-Type` is forwarded only when the agent sent
+one. Upload chunks are base64 inside JSON. The controller accepts peer
+authority from the stamped launch only when its own grant still matches,
+keeps a non-peer launch to its own profile (`404 server_not_found`), and
+bounds the reply at 2 MiB. Replies keep `X-YA-Receipt`, `Content-Type`, other
+end-to-end headers and `Connection: close`; the worker sets
+`Cache-Control: no-store` and drops hop-by-hop headers, including any field a
+`Connection` header names. A controller that did not advertise `agentApiHttp` (an
+older server) still receives per-operation catalog reads, revalidated against
+the worker's startup schemas, and a newer server still serves those reads for
+workers that predate opaque forwarding. In-process launches already run the
+current routes and use catalog reads. An older source host without
+revocation support must be restarted before launching with this option. In-process desktop/Windows paths
 do not enable the source provider host.
 
 The desktop application still starts bundled Bun on loopback HTTP and loads its
@@ -1235,10 +1544,14 @@ to discovery implicitly.
   `operation` is the case-sensitive operation id, not a path alias. The full
   `/v0/schema` remains available; focused selectors serve exactly one operation.
 - `GET /v0/servers/{serverId}/selection?provider=claude|codex` reads AAR launch
-  choices on demand. The default `routing=aar` reports granted pools and their
-  ids, names, account membership, revision and default policy; enabled account
-  descriptors and their model catalogs; router policies; and tier-selection
-  support. `routing=direct` explicitly reads the configured provider catalog
+  choices on demand. The default `routing=aar` lists routers and their
+  availability, `defaultRouterId`, and the granted pools and account catalogs
+  for each reachable router. Pool and account rows include their `routerId`,
+  and pool rows also include `routerLabel`. Use `?routerId=…` to filter to one
+  connected router. An unknown router returns `available=false` and an empty
+  router list. Top-level policy and feature flags describe the requested
+  router, or the reachable default or first reachable router for an unfiltered
+  read. `routing=direct` rejects `routerId` and reads the configured provider catalog
   and its available provenance. Model rows preserve reported effort, thinking,
   fast/auto support and service-tier ids/labels. Omitted controls are unknown,
   not a promise of support. This query does not allocate or launch inference.
@@ -1248,12 +1561,21 @@ to discovery implicitly.
   new identity, credential, administration authority or grant type is added.
   All results are allow-listed projections: socket paths, authentication data,
   pin ids, quota payloads and arbitrary upstream fields are excluded.
-  A disconnected/unconfigured catalog yields `available=false`; discovery
-  errors yield `503 selection_unavailable`, never a direct-login fallback.
+  AAR discovery reports router failures on their own rows and keeps reachable
+  choices available. If no matching router offers the catalog, AAR discovery
+  returns `available=false`.
   Observations may be stale and launch rechecks eligibility and router grants.
-- Creation additionally accepts `routerPoolId`, `routerAccountId`,
-  `routerPolicy` and the app's explicit Claude connector choice. Policy needs a
-  pool; manual selection needs an account. Explicit selection also needs a
+- Creation accepts optional `routerId` with `routerPoolId` or
+  `routerAccountId`. An explicit `routerId` pins that router. Omission uses
+  the only connected router, or the one connected router that offers the pool
+  or bare account
+  ([resolution rules](agent-auth-router.md#multiple-router-connections)).
+  An unresolved selection fails the receipt before any allocation with
+  `router_ambiguous` (several routers offer it; specify `routerId`),
+  `router_selection_not_found`, or `router_unavailable` (a connected router
+  could not be checked), and a message naming the routers.
+  Creation also accepts `routerPolicy` and the explicit Claude
+  connector choice. Policy needs a pool, and manual selection needs an account. Explicit selection also needs a
   model id from that selection's catalog, since the router has no default
   model; without one the receipt fails with `admission_rejected` and a message
   saying to name a model. A project whose directory no longer exists on the
@@ -1261,8 +1583,8 @@ to discovery implicitly.
   project while its transcripts remain. Explicit selection takes precedence
   over caller inheritance and may deliberately select another provider's
   routed pool or account. Without explicit selection, a local routed caller
-  retains its pool/policy or explicit account on the same provider, with its
-  model when omitted. A provider mismatch fails with `admission_rejected` and
+  retains its router and pool/policy or explicit account on the same provider,
+  with its model when omitted. A provider mismatch fails with `admission_rejected` and
   tells the caller how to choose routing for the requested provider. Launches
   without a local router binding use Direct when no routing is specified. V0
   creation ignores the UI's last-used pool. Thinking, tier and permission mode
@@ -1493,6 +1815,5 @@ cancellation or failure hold, and never used Codex's native compaction RPC.
 
 ### Remaining decisions
 
-Stopped sessions keep `409 session_not_running` unless a later decision allows
-patient input with explicit resume. Pending text follows peer conversation
-access; a bounded preview was not needed for operator callers.
+Pending text follows peer conversation access. A bounded preview remains a
+possible follow-up.

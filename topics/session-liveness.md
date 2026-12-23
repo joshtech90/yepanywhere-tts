@@ -118,11 +118,26 @@ and why Codex background terminals do not retain a session.
   reports the turn active ({age} ago)" only when an active provider probe ran
   after that output. The 30-second threshold is deliberately shorter than the
   five-minute long-silence status: a silent tool-call generation runs for
-  minutes, and phrases during it read as progress.
+  minutes, and phrases during it read as progress. When the turn start is
+  unavailable, the transcript uses the local start of processing. Visible
+  stream deltas and live assistant snapshots refresh the client's output
+  timestamp while preserving provider-reported waits and retention. The
+  composer's provider-wait bar shares the threshold and output evidence in
+  `lib/sessionQuietStatus.ts`.
+  See [provider waits](provider-wait-and-background-work.md#contracts).
 - A provider-reported interrupt is terminal liveness evidence for the affected
   turn, not silence and not progress. YA must render it explicitly and reconcile
   pending tool rows, queued-message state, and ownership rather than leaving an
   old spinner to imply work may still be continuing.
+- Codex live and saved interruptions with the same native turn ID share one
+  transcript row. YA names the control (Esc or Stop button) when the client
+  reported it for that turn. A YA interrupt request without a known control
+  gets a generic YA label. Provider interruptions without a matching request
+  keep their own explanation. Session metadata preserves the source across
+  reloads without changing Codex history. Older events without a turn ID
+  stay separate because timing alone cannot identify a turn.
+- Escape in the composer leaves the turn running during IME composition or
+  when another handler has already consumed the key.
 - Background or detached tool handles count as useful session context only
   when YA can tie them to a currently awaited foreground tool result. Detached
   jobs alone are not liveness evidence for the agent turn.

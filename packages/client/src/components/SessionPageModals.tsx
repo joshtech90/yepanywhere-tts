@@ -4,6 +4,7 @@ import { getThinkingSetting } from "../hooks/useModelSettings";
 import { useI18n } from "../i18n";
 import { toBrowserAppHref } from "../lib/appHref";
 import { createSessionNavigationState } from "../lib/sessionNavigationState";
+import { canSwitchSessionRouterAccount } from "../lib/sessionRouterAccountSwitch";
 import { LongContextEffortWarningModal } from "./LongContextEffortWarningModal";
 import { SessionRouterAccountPane } from "./SessionRouterAccountPane";
 import type { SessionModelPanelTab } from "./ModelSwitchModal";
@@ -14,6 +15,7 @@ import { ProjectSessionDefaultsModal } from "./ProjectSessionDefaultsModal";
 import { RestartSessionModal } from "./RestartSessionModal";
 import { SessionRecapModal } from "./SessionRecapModal";
 import { SERVER_CAPABILITIES, serverHasCapability } from "@yep-anywhere/shared";
+import { canReadSessionRelationships } from "../hooks/useSessionRelationships";
 import type { useActingPrincipal } from "../hooks/useActingPrincipal";
 import type { useLongContextEffortGuard } from "../hooks/useLongContextEffortGuard";
 import type { useProject, useProjects } from "../hooks/useProjects";
@@ -142,6 +144,8 @@ export function SessionPageModals({
 }: SessionPageModalsProps) {
   const { t } = useI18n();
   const { showToast } = useToastContext();
+  const savedModelSettings =
+    savedLaunchSettings ?? session?.effectiveModelSettings;
   return (
     <>
       {showProjectSettingsModal && supportsProjectSettings && (
@@ -211,22 +215,19 @@ export function SessionPageModals({
                 binding={session.routerBinding}
                 provider={effectiveProvider}
                 launch={{
-                  models: [liveBadgeModel, savedLaunchSettings?.requestedModel],
-                  thinking: savedLaunchSettings?.thinking,
-                  effort: savedLaunchSettings?.effort,
+                  models: [liveBadgeModel, savedModelSettings?.requestedModel],
+                  thinking: savedModelSettings?.thinking,
+                  effort: savedModelSettings?.effort,
                   serviceTier: savedLaunchSettings?.serviceTier,
                 }}
                 canSwitch={
-                  (effectiveProvider === "claude" ||
-                    effectiveProvider === "codex") &&
                   creationPrincipalResolved &&
                   creationPrincipal.username === null &&
-                  serverHasCapability(
+                  canSwitchSessionRouterAccount(
                     versionInfo,
-                    SERVER_CAPABILITIES.agentAuthRouterSessionSwitch,
-                  ) &&
-                  !session.executor &&
-                  session.sandboxLevel !== "project-write"
+                    effectiveProvider,
+                    session,
+                  )
                 }
                 onSwitched={() => {
                   draftControlsRef.current?.flushDraft();
@@ -240,11 +241,10 @@ export function SessionPageModals({
               <ProcessInfoBody
                 onRelationshipNavigate={() => setShowModelSwitchModal(false)}
                 relationshipProjectId={
-                  creationPrincipalResolved &&
-                  creationPrincipal.superuser &&
-                  serverHasCapability(
+                  canReadSessionRelationships(
+                    creationPrincipalResolved,
+                    creationPrincipal,
                     versionInfo,
-                    SERVER_CAPABILITIES.sessionRelationships,
                   )
                     ? projectId
                     : undefined

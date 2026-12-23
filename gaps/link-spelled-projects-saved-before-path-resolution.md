@@ -42,6 +42,25 @@ disposable probe, not a retained test):
   now pins the consistent records of a session started under the rule, so
   nothing pins this older case any more.
 
+## Fixed 2026-12-11: `agy` sessions under a link's spelling
+
+A server launched from `~/ya`, a link to its checkout, handed `PWD` to its
+children, so `agy` recorded the link beside the real folder for every
+session YA started there; and `agy`'s own terminal UI run from a linked
+directory records the link alone. Both produced a link-spelled project card
+beside the real folder's, and typing `~/ya` in the New Session project field
+selected that card by exact path. The server now drops `PWD`, the reader
+binds the cwd YA supplied, and a discovered Antigravity session is filed
+under, and once moved to, the folder its recorded path names
+([project paths](../topics/project-paths.md#what-a-provider-is-told)).
+
+The provider's own record could not be rewritten instead: `agy` keeps the
+link in its summaries row (`workspace_uris` and the `raw_summary` protobuf),
+in the conversation database and in `jetbox_summaries_proto.pb`.
+
+Not covered: a code name or recents entry left for the link's project id
+stays in `project-metadata.json` and `recents.json`, unused.
+
 ## Left alone on purpose
 
 - **Limited users** keep the selected path for projects they own and

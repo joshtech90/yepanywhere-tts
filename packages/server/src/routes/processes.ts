@@ -51,7 +51,10 @@ export interface ProcessesDeps {
   ) => { reader: ISessionReader; sessionDir: string };
   sessionIndexService?: SessionIndexService;
   sessionMetadataService?: SessionMetadataService;
-  agentAuthRouter?: Pick<AgentAuthRouter, "supportsServiceTierSelection">;
+  agentAuthRouter?: Pick<
+    AgentAuthRouter,
+    "supportsServiceTierSelectionForSession"
+  >;
   getClearloopBadge?: ClearloopBadgeResolver;
   /**
    * Exempt an explicitly killed session from YA-owned auto-resume. Invoked
@@ -306,7 +309,11 @@ export function createProcessesRoutes(deps: ProcessesDeps): Hono {
   routes.post("/:processId/interrupt", async (c) => {
     const processId = c.req.param("processId");
 
-    const result = await deps.supervisor.interruptProcess(processId);
+    const source = c.req.query("source");
+    const result = await deps.supervisor.interruptProcess(
+      processId,
+      source === "esc" || source === "button" ? source : "ya",
+    );
     if (!result.success && !result.supported) {
       // Process not found or doesn't support interrupt
       if (
@@ -478,14 +485,15 @@ export function createProcessesRoutes(deps: ProcessesDeps): Hono {
       return c.json({ error: "Process not found" }, 404);
     }
 
-    const routed = Boolean(
-      deps.sessionMetadataService?.getMetadata(process.sessionId)
-        ?.routerBinding,
-    );
+    const routerBinding = deps.sessionMetadataService?.getMetadata(
+      process.sessionId,
+    )?.routerBinding;
     const [models, serviceTierSelection] = await Promise.all([
       process.supportedModels(),
-      routed
-        ? (deps.agentAuthRouter?.supportsServiceTierSelection() ?? false)
+      routerBinding
+        ? (deps.agentAuthRouter?.supportsServiceTierSelectionForSession(
+            process.sessionId,
+          ) ?? false)
         : undefined,
     ]);
     if (models !== null) {

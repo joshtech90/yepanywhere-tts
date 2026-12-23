@@ -15,6 +15,8 @@ import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { toUrlProjectId } from "@yep-anywhere/shared";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { AntigravityBackground } from "../../src/sdk/providers/antigravity-background.js";
+import { AntigravitySubagentTracker } from "../../src/sdk/providers/antigravity-subagent-tracker.js";
 import { AntigravitySessionCatalogAdapter } from "../../src/sessions/catalog-adapters/antigravity-catalog-adapter.js";
 import { createCollectionCatalogAdapters } from "../../src/sessions/catalog-adapters/collection-catalog-adapters.js";
 import { readAntigravityMetadata } from "../../src/sessions/antigravity-metadata.js";
@@ -28,6 +30,7 @@ import {
 import { ChildActivityOverlay } from "../../src/sessions/child-source-activity.js";
 import { RetainedSessionCollections } from "../../src/services/RetainedSessionCollections.js";
 import { DiscoverySqliteService } from "../../src/storage/discovery-sqlite.js";
+import { ProviderSqliteWorkerHost } from "../../src/storage/provider-sqlite-worker-host.js";
 import { loadSqliteDriver } from "../../src/storage/sqlite.js";
 import { EventBus } from "../../src/watcher/EventBus.js";
 import { FileWatcher } from "../../src/watcher/FileWatcher.js";
@@ -86,11 +89,19 @@ async function createSummariesFixture(options: { oldSchema?: boolean } = {}) {
   const projectUri = JSON.stringify([pathToFileURL(project).href]);
   const reader = new AntigravitySummariesReader(dbPath);
   cleanup.push(async () => {
-    reader.close();
+    await reader.close();
     db.close();
     await rm(root, { recursive: true, force: true });
   });
+  const snapshot = async (
+    ...args: Parameters<typeof reader.readRelationshipSnapshotAsync>
+  ) => {
+    const result = await reader.readRelationshipSnapshotAsync(...args);
+    if (!result) throw new Error("Unexpected scope mismatch");
+    return result;
+  };
   return {
+    snapshot,
     root,
     project,
     projectUri,
@@ -102,11 +113,92 @@ async function createSummariesFixture(options: { oldSchema?: boolean } = {}) {
   };
 }
 
-describe("AntigravitySummariesReader & top-level child exclusion", () => {
-  it("parses space-separated timestamps, ignores year-0001 sentinels, and picks the last workspace URI", async () => {
+describe("Antigravity tracker reconciliation", () => {
+  async function trackingFixture() {
     const f = await createSummariesFixture();
-    const resolvedPath = join(f.root, "resolved-dir");
-    const givenPath = join(f.root, "given-dir");
+    f.db.exec(`
+      INSERT INTO conversation_summaries
+        (conversation_id, workspace_uris, parent_conversation_id, status, last_modified_time)
+      VALUES
+        ('${PARENT_ID}', '[]', '', 'CASCADE_RUN_STATUS_IDLE', '2099-01-01 00:00:00+00:00'),
+        ('${CHILD_ID}', '[]', '${PARENT_ID}', 'CASCADE_RUN_STATUS_RUNNING', '');
+    `);
+    const background = new AntigravityBackground();
+    background.trackRoot();
+    background.observe({ sessionUpdate: "agent_message_chunk" }, false);
+    const notifications: boolean[] = [];
+    const tracker = new AntigravitySubagentTracker({
+      sessionId: PARENT_ID,
+      storageScope: f.conversationsDir,
+      signal: new AbortController().signal,
+      background,
+      isInTurn: () => false,
+      publish: () => {},
+      onProviderRetentionChange: () =>
+        notifications.push(background.hasUnsettledRoot()),
+    });
+    cleanup.push(async () => tracker.close());
+    return { tracker, background, notifications };
+  }
+
+  it("publishes silent discovery and preserves root settlement across a mid-query launch", async () => {
+    const { tracker, background, notifications } = await trackingFixture();
+    const statuses = vi.spyOn(background, "reconcileSubagents");
+    const activeIds = background.activeSubagentIds.bind(background);
+    vi.spyOn(background, "activeSubagentIds").mockImplementationOnce(() => {
+      // Run between submitting the status query and receiving its answer.
+      queueMicrotask(() => {
+        background.trackSubagent(FOURTH_ID, "New launch", undefined, false);
+        void tracker.reconcile({ inTurn: false, root: false });
+      });
+      return activeIds();
+    });
+    await tracker.reconcile({ silent: true, root: true });
+    expect(background.activeSubagentIds()).toEqual([CHILD_ID, FOURTH_ID]);
+    // Discovery must notify while the root is still pending, then the retry settles it.
+    expect(notifications).toEqual([true, false]);
+    // The passive update requested a non-silent retry.
+    expect(statuses).toHaveBeenCalledWith(
+      expect.any(Map),
+      expect.objectContaining({ notify: true }),
+    );
+  });
+
+  it("coalesces silent root polls behind a child-only refresh", async () => {
+    const { tracker, background, notifications } = await trackingFixture();
+    const passes = vi.spyOn(background, "hasActiveSubagents");
+    const first = tracker.reconcile({ root: false });
+    for (let i = 0; i < 5; i++)
+      void tracker.reconcile({ silent: true, root: true });
+    await first;
+    expect(background.hasUnsettledRoot()).toBe(false);
+    expect(notifications).toEqual([false]);
+    expect(passes).toHaveBeenCalledTimes(2);
+  });
+
+  it("discards queued root checks after a failed refresh or close", async () => {
+    const { tracker, background, notifications } = await trackingFixture();
+    vi.spyOn(background, "hasActiveSubagents").mockImplementationOnce(() => {
+      throw new Error("interrupted refresh");
+    });
+    const failed = tracker.reconcile();
+    void tracker.reconcile({ root: true });
+    await expect(failed).rejects.toThrow("interrupted refresh");
+    await tracker.reconcile();
+    expect(background.hasUnsettledRoot()).toBe(true);
+    const pending = tracker.reconcile();
+    void tracker.reconcile({ root: true });
+    tracker.close();
+    await pending;
+    expect(notifications).toEqual([]);
+  });
+});
+
+describe("AntigravitySummariesReader & top-level child exclusion", () => {
+  it("parses space-separated timestamps, ignores year-0001 sentinels, and picks the first workspace URI", async () => {
+    const f = await createSummariesFixture();
+    const suppliedPath = join(f.root, "supplied-dir");
+    const processPath = join(f.root, "process-dir");
     expect(parseAntigravitySummaryTime("0001-01-01 00:00:00+00:00")).toBe(
       undefined,
     );
@@ -117,11 +209,11 @@ describe("AntigravitySummariesReader & top-level child exclusion", () => {
     expect(
       parseAntigravityWorkspaceUri(
         JSON.stringify([
-          pathToFileURL(resolvedPath).href,
-          pathToFileURL(givenPath).href,
+          pathToFileURL(suppliedPath).href,
+          pathToFileURL(processPath).href,
         ]),
       ),
-    ).toBe(givenPath);
+    ).toBe(suppliedPath);
   });
 
   it("sees post-open WAL commits, WAL schema upgrades, relatedIds ancestors, and atomic DB replacement", async () => {
@@ -136,21 +228,10 @@ describe("AntigravitySummariesReader & top-level child exclusion", () => {
     }
 
     // Open and warm the reader BEFORE the WAL schema upgrade and child writes.
-    expect(f.reader.readRow(PARENT_ID)?.title).toBe("Parent Session");
-    expect(f.reader.readRow(PARENT_ID)?.isChild).toBe(false);
-    expect(f.reader.readChildStatuses([CHILD_ID])?.size).toBe(0);
-    expect(f.reader.readRelationshipSnapshot([PARENT_ID]).hasParentIds).toBe(
-      false,
-    );
-    // While the database files stand unchanged, the same question is answered
-    // without another read transaction; the commits below must end that.
-    const traversal = vi.spyOn(
-      f.reader as unknown as { traverseRelationships(): unknown },
-      "traverseRelationships",
-    );
-    expect(f.reader.readRelationshipSnapshot([PARENT_ID]).rows).toHaveLength(1);
-    expect(traversal).not.toHaveBeenCalled();
-
+    expect((await f.reader.readRow(PARENT_ID))?.title).toBe("Parent Session");
+    expect((await f.reader.readRow(PARENT_ID))?.isChild).toBe(false);
+    expect((await f.reader.readChildStatuses([CHILD_ID]))?.size).toBe(0);
+    expect((await f.snapshot([PARENT_ID])).hasParentIds).toBe(false);
     // Commit a WAL-only schema upgrade and insert descendants on the live writer.
     f.db.exec(`
       ALTER TABLE conversation_summaries ADD COLUMN agent_name TEXT NOT NULL DEFAULT '';
@@ -194,11 +275,13 @@ describe("AntigravitySummariesReader & top-level child exclusion", () => {
     }
 
     // Reused handle must observe both the WAL schema upgrade and the new rows.
-    const childRow = f.reader.readRow(CHILD_ID);
+    const childRow = await f.reader.readRow(CHILD_ID);
     expect(childRow?.parentConversationId).toBe(PARENT_ID);
     expect(childRow?.isChild).toBe(true);
     expect(childRow?.agentName).toBe("research");
-    expect(f.reader.readChildStatuses([CHILD_ID])?.get(CHILD_ID)).toEqual({
+    expect(
+      (await f.reader.readChildStatuses([CHILD_ID]))?.get(CHILD_ID),
+    ).toEqual({
       conversationId: CHILD_ID,
       parentConversationId: PARENT_ID,
       status: "CASCADE_RUN_STATUS_RUNNING",
@@ -207,7 +290,7 @@ describe("AntigravitySummariesReader & top-level child exclusion", () => {
     });
 
     // Ancestor traversal via relatedIds reaches PARENT_ID from GRANDCHILD_ID.
-    const ancestorSnap = f.reader.readRelationshipSnapshot([], [GRANDCHILD_ID]);
+    const ancestorSnap = await f.snapshot([], [GRANDCHILD_ID]);
     expect(ancestorSnap.hasParentIds).toBe(true);
     expect(ancestorSnap.truncated).toBe(false);
     expect(ancestorSnap.rows.map((r) => r.conversation_id).sort()).toEqual(
@@ -216,10 +299,10 @@ describe("AntigravitySummariesReader & top-level child exclusion", () => {
 
     // Repeated calls reuse prepared statements without exceeding statement ceilings.
     for (let i = 0; i < 40; i++) {
-      expect(f.reader.readRow(CHILD_ID)?.parentConversationId).toBe(PARENT_ID);
-      expect(f.reader.readRelationshipSnapshot([PARENT_ID]).rows).toHaveLength(
-        3,
+      expect((await f.reader.readRow(CHILD_ID))?.parentConversationId).toBe(
+        PARENT_ID,
       );
+      expect((await f.snapshot([PARENT_ID])).rows).toHaveLength(3);
     }
 
     // Atomic replacement of conversation_summaries.db forces handle reopen.
@@ -245,8 +328,102 @@ describe("AntigravitySummariesReader & top-level child exclusion", () => {
     await rename(replacementPath, f.dbPath);
     await rm(`${f.dbPath}-wal`, { force: true });
     await rm(`${f.dbPath}-shm`, { force: true });
-    expect(f.reader.readRow(FOURTH_ID)?.title).toBe("Replaced Title");
-    expect(f.reader.readRow(CHILD_ID)).toBeUndefined();
+    expect((await f.reader.readRow(FOURTH_ID))?.title).toBe("Replaced Title");
+    expect(await f.reader.readRow(CHILD_ID)).toBeUndefined();
+  });
+
+  it("never reuses a completed scan across connection or worker lifetimes", async () => {
+    const f = await createSummariesFixture();
+    const host = new ProviderSqliteWorkerHost();
+    cleanup.push(() => host.close());
+    const reader = new AntigravitySummariesReader(f.dbPath, {
+      workerHost: host,
+    });
+    const initial = await reader.readActiveDirectChildren(PARENT_ID);
+    expect(initial).toBeDefined();
+    const scan = () =>
+      reader.readActiveDirectChildren(PARENT_ID, {
+        knownCompletedVersion: initial?.versionKey,
+      });
+    expect((await scan())?.skippedUnchanged).toBe(true);
+    await host.closePath(f.dbPath);
+    const reopened = await scan();
+    expect(reopened?.children).toEqual([]);
+    expect(reopened?.skippedUnchanged).toBeUndefined();
+    expect(reopened?.versionKey).not.toBe(initial?.versionKey);
+    // The next worker starts its connection counter at the same value as the first.
+    await host.close();
+    const recycled = await scan();
+    expect(recycled?.children).toEqual([]);
+    expect(recycled?.skippedUnchanged).toBeUndefined();
+    expect(recycled?.versionKey).not.toBe(initial?.versionKey);
+    expect(host.getStats().workersStarted).toBe(2);
+  });
+
+  it("evicts cached summaries handles after a failed store validation", async () => {
+    const f = await createSummariesFixture();
+    f.db.exec("PRAGMA journal_mode=DELETE");
+    const first = await f.reader.readActiveDirectChildren(PARENT_ID);
+    expect(first).toBeDefined();
+    // A transient invalid sidecar leaves the database and its stamp untouched.
+    const sidecar = `${f.dbPath}-shm`;
+    await mkdir(sidecar);
+    expect(await f.reader.readActiveDirectChildren(PARENT_ID)).toBeUndefined();
+    await rm(sidecar, { recursive: true });
+    const recovered = await f.reader.readActiveDirectChildren(PARENT_ID, {
+      knownCompletedVersion: first?.versionKey,
+    });
+    expect(recovered?.children).toEqual([]);
+    expect(recovered?.skippedUnchanged).toBeUndefined();
+    expect(recovered?.versionKey).not.toBe(first?.versionKey);
+  });
+
+  it("discards an active-child query that completes after reader close", async () => {
+    const { reader } = await createSummariesFixture();
+    const pending = reader.readActiveDirectChildren(PARENT_ID);
+    await reader.close();
+    expect(await pending).toBeUndefined();
+  });
+
+  it("reuses unchanged lineage and rolls back a failed commit before retrying", async () => {
+    const f = await createSummariesFixture();
+    const worker = new URL(
+      "../../src/storage/provider-sqlite-worker.mjs",
+      import.meta.url,
+    );
+    // The second transaction fails. An unchanged repeat must hit the cache,
+    // leaving the fault armed until a new question reaches SQLite.
+    const script = `
+      import { DatabaseSync } from "node:sqlite";
+      import ${JSON.stringify(worker.href)};
+      const exec = DatabaseSync.prototype.exec;
+      let commits = 0;
+      DatabaseSync.prototype.exec = function(sql) {
+        if (sql === "COMMIT" && ++commits === 2) throw new Error("simulated commit failure");
+        return exec.call(this, sql);
+      };
+    `;
+    const host = new ProviderSqliteWorkerHost({
+      workerUrl: new URL(`data:text/javascript,${encodeURIComponent(script)}`),
+    });
+    const reader = new AntigravitySummariesReader(f.dbPath, {
+      workerHost: host,
+    });
+    try {
+      const first = await reader.readRelationshipSnapshotAsync([PARENT_ID]);
+      expect(await reader.readRelationshipSnapshotAsync([PARENT_ID])).toEqual(
+        first,
+      );
+      await expect(
+        reader.readRelationshipSnapshotAsync([CHILD_ID]),
+      ).rejects.toThrow("simulated commit failure");
+      expect(
+        await reader.readRelationshipSnapshotAsync([CHILD_ID]),
+      ).toMatchObject({ rows: [] });
+    } finally {
+      await reader.close();
+      await host.close();
+    }
   });
 
   it("bounds lineage snapshots accurately for exact-fit, deep chains, and wide trees", async () => {
@@ -286,17 +463,14 @@ describe("AntigravitySummariesReader & top-level child exclusion", () => {
     }
 
     // Passing a previously known child in relatedIds must still expand new descendants.
-    const withRelated = f.reader.readRelationshipSnapshot(
-      [PARENT_ID],
-      [CHILD_ID],
-    );
+    const withRelated = await f.snapshot([PARENT_ID], [CHILD_ID]);
     expect(withRelated.truncated).toBe(false);
     expect(withRelated.rows.map((r) => r.conversation_id).sort()).toEqual(
       [PARENT_ID, CHILD_ID, GRANDCHILD_ID, FOURTH_ID].sort(),
     );
 
     // Exact-fit 4-row tree must NOT report truncation (both unindexed and indexed).
-    const exactFit = f.reader.readRelationshipSnapshot([PARENT_ID], [], {
+    const exactFit = await f.snapshot([PARENT_ID], [], {
       maxRows: 4,
     });
     expect(exactFit.truncated).toBe(false);
@@ -342,7 +516,7 @@ describe("AntigravitySummariesReader & top-level child exclusion", () => {
     } finally {
       rootInsert.finalize();
     }
-    const scanCapped = f.reader.readRelationshipSnapshot([PARENT_ID], [], {
+    const scanCapped = await f.snapshot([PARENT_ID], [], {
       maxRows: 10,
       maxScanRows: 10,
     });
@@ -357,11 +531,10 @@ describe("AntigravitySummariesReader & top-level child exclusion", () => {
     f.db.exec(
       "CREATE INDEX idx_parent_conv ON conversation_summaries(parent_conversation_id)",
     );
-    const indexedWithRelated = f.reader.readRelationshipSnapshot(
-      [PARENT_ID],
-      [CHILD_ID],
-      { maxRows: 5, maxScanRows: 10 },
-    );
+    const indexedWithRelated = await f.snapshot([PARENT_ID], [CHILD_ID], {
+      maxRows: 5,
+      maxScanRows: 10,
+    });
     expect(indexedWithRelated.truncated).toBe(false);
     expect(
       indexedWithRelated.rows.map((r) => r.conversation_id).sort(),
@@ -428,11 +601,10 @@ describe("AntigravitySummariesReader & top-level child exclusion", () => {
       idOnlyStmt.finalize();
       fullColsStmt.finalize();
     }
-    const analyzedFallback = f.reader.readRelationshipSnapshot(
-      [PARENT_ID],
-      [],
-      { maxRows: 10, maxScanRows: 10 },
-    );
+    const analyzedFallback = await f.snapshot([PARENT_ID], [], {
+      maxRows: 10,
+      maxScanRows: 10,
+    });
     expect(analyzedFallback.truncated).toBe(true);
     expect(
       analyzedFallback.rows.some((r) => r.conversation_id === "late-child"),
@@ -448,43 +620,22 @@ describe("AntigravitySummariesReader & top-level child exclusion", () => {
       "CREATE INDEX idx_parent_conv ON conversation_summaries(parent_conversation_id)",
     );
 
-    // A failed COMMIT propagates and rolls back/recovers so the next read still succeeds.
-    const internalDb = (
-      f.reader as unknown as { db?: { exec(sql: string): void } }
-    ).db;
-    expect(internalDb).toBeDefined();
-    const originalExec = internalDb!.exec.bind(internalDb);
-    const execSpy = vi
-      .spyOn(internalDb!, "exec")
-      .mockImplementation((sql: string) => {
-        if (sql === "COMMIT") throw new Error("simulated commit failure");
-        return originalExec(sql);
-      });
-    try {
-      expect(() => f.reader.readRelationshipSnapshot([PARENT_ID])).toThrow(
-        "simulated commit failure",
-      );
-    } finally {
-      execSpy.mockRestore();
-    }
-    expect(f.reader.readRelationshipSnapshot([PARENT_ID]).rows).toHaveLength(4);
+    expect((await f.snapshot([PARENT_ID])).rows).toHaveLength(4);
 
-    const rowLimited = f.reader.readRelationshipSnapshot([PARENT_ID], [], {
+    const rowLimited = await f.snapshot([PARENT_ID], [], {
       maxRows: 2,
     });
     expect(rowLimited.truncated).toBe(true);
     expect(rowLimited.rows).toHaveLength(2);
 
-    const depthLimited = f.reader.readRelationshipSnapshot([PARENT_ID], [], {
+    const depthLimited = await f.snapshot([PARENT_ID], [], {
       maxDepth: 1,
     });
     expect(depthLimited.truncated).toBe(true);
 
-    const seedLimited = f.reader.readRelationshipSnapshot(
-      [PARENT_ID, CHILD_ID],
-      [],
-      { maxSeeds: 1 },
-    );
+    const seedLimited = await f.snapshot([PARENT_ID, CHILD_ID], [], {
+      maxSeeds: 1,
+    });
     expect(seedLimited.truncated).toBe(true);
 
     // Complete 17-edge chain must NOT report truncation under default maxDepth=32.
@@ -520,11 +671,11 @@ describe("AntigravitySummariesReader & top-level child exclusion", () => {
     } finally {
       chainInsert.finalize();
     }
-    const chainSnap = f.reader.readRelationshipSnapshot(["chain-00"]);
+    const chainSnap = await f.snapshot(["chain-00"]);
     expect(chainSnap.truncated).toBe(false);
     expect(chainSnap.rows).toHaveLength(18);
 
-    const wideSnap = f.reader.readRelationshipSnapshot(["wide-root"], [], {
+    const wideSnap = await f.snapshot(["wide-root"], [], {
       maxRows: 4,
     });
     expect(wideSnap.truncated).toBe(true);
@@ -533,8 +684,10 @@ describe("AntigravitySummariesReader & top-level child exclusion", () => {
     const missing = new AntigravitySummariesReader(
       join(f.root, "missing", "conversation_summaries.db"),
     );
-    expect(() => missing.readRelationshipSnapshot([PARENT_ID])).toThrow();
-    expect(missing.readRow(PARENT_ID)).toBeUndefined();
+    await expect(
+      missing.readRelationshipSnapshotAsync([PARENT_ID]),
+    ).rejects.toThrow();
+    expect(await missing.readRow(PARENT_ID)).toBeUndefined();
     missing.close();
   });
 
@@ -570,10 +723,8 @@ describe("AntigravitySummariesReader & top-level child exclusion", () => {
 
     // A point-read failure on a capped cache miss must propagate, never default to root.
     const pointSpy = vi
-      .spyOn(AntigravitySummariesReader.prototype, "readRowStrict")
-      .mockImplementationOnce(() => {
-        throw new Error("simulated sqlite point-read failure");
-      });
+      .spyOn(AntigravitySummariesReader.prototype, "readRowStrictAsync")
+      .mockRejectedValueOnce(new Error("simulated sqlite point-read failure"));
     try {
       await expect(
         readAntigravityMetadata(f.conversationsDir, CHILD_ID, {

@@ -71,12 +71,28 @@ defaults to Off, so an agent or installed skill named `/done` continues to
 receive the user's text. Opting into Hidden enables YA's local command without
 adding chrome; visible narrowing tiers also show its toolbar button.
 
+Sidebar nesting for API-created sessions (**Nest created sessions under their
+creator** in Appearance, `UI_KEYS.sidebarNestCreatedSessionsEnabled`) also
+follows this rule: it ships default-off so first-time users see flat top-level
+sidebar sections unchanged, and opting in nests `created_session` children one
+level beneath their visible creator alongside native provider subagents
+([session-relationships](session-relationships.md#sidebar-nesting-for-created-sessions)).
+
 A configurable, visible resource-protection limit may default safer than the
 first-party harness only when invisible nested fan-out can cause unpredictable
 token or quota burn, the provider default remains an explicit choice, and the
 Maintainer has authorized the exact exception.
 
 ## Known Exceptions
+
+**The unified above-composer Subagents rail** is always on, authorized by the
+maintainer on 2026-12-18 after mockup approval. Sessions with native provider
+children or v0-created sessions show their active and finished work in one
+collapsed rail. Sessions without subagents have zero rail chrome. A pending
+composer approval or question takes precedence. The rail links to existing
+session views and sends no provider input. The
+[composer rail contract](provider-child-sessions.md#unified-composer-rail)
+covers visibility, ordering and return navigation.
 
 **Orderly reload queue continuity** is always on, authorized by the maintainer
 on 2026-11-14 after comparing restart behaviors. A successful user-requested
@@ -121,7 +137,21 @@ YA's own Active-row dot, which had no first-party equivalent, so it no longer
 claims generation while a turn waits on a command or background work holds an
 ended turn: a ring and a short pill replace the dot, and background-held
 sessions move into a Background tier shown only while it has rows. Queue and
-idle behavior are unchanged.
+idle behavior are unchanged. The session page's **composer provider-wait
+bar** reuses that mark and pill above the composer and is always on,
+requested by the maintainer on 2026-12-16. It appears only after 30 seconds
+without output while recorded work or a pending tool holds the session, the
+threshold the transcript uses to state the silence during a turn. The work
+list expands when the user activates the row.
+
+The Inbox **Show hidden** toggle ([inbox](inbox.md#session-labels-in-the-client))
+is default-visible on servers with session labels, requested by the
+maintainer on 2026-12-16 with the client labels slice. Inbox visibility is set
+deliberately, often by automation, so a user needs a discoverable way to see
+sessions it hides. It is off by default and changes only which rows Inbox
+requests. Label pills and the Labels filter appear only once labels or a
+non-default visibility exist, and the editor is a row-menu item; unlabeled
+default sessions look unchanged.
 
 The File Viewer's **clickable path segments**
 ([media routing](media-rendering-and-routing.md#resource-actions-and-file-presentation-choice))

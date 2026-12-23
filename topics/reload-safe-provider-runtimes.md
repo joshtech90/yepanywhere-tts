@@ -110,6 +110,21 @@ foreground host. Orderly-restart recovery launches a new worker using current
 code and the predecessor's exact provider/project/options recipe; it does not
 preserve the old worker process.
 
+In a source checkout, changes to the running dev wrapper or shared provider
+host and their loaded helpers require a manual restart. When the server reload
+banner is already visible, it adds a runtime notice while leaving Reload and
+Reload When Safe available under their usual rules. On phones the expanded
+banner leaves space for navigation and inputs below it. Runtime-only edits leave
+the banner closed. Development Settings keeps the notice under **Restart
+Server** across Hono reloads, until the affected runtime is current again.
+Restart `pnpm dev` or the YA launcher for wrapper changes and wrapper-owned
+hosts. For a separately owned host, restart `pnpm provider-host` and restart the
+launcher as well if the wrapper changed. Provider worker and adapter changes
+outside the host's own imports do not trigger this notice. During a transient
+checkout read failure, YA keeps the last notice until the sources can be read
+again. A host-only notice clears when the old host exits, even if it leaves
+its descriptor behind. The dev status endpoint serves the cached notice.
+
 ## Baseline Ownership And Failure Path
 
 Without the reload-safe launch path, one server process owns all of the state
@@ -1175,6 +1190,46 @@ the reload returns to scheduled. A transient handoff failure with no
 remaining work blockers retries with bounded backoff. A successful check
 closes admission and starts graceful reload cleanup. The wrapper replaces
 that generation after it receives the backend's approval.
+
+Before accepting an immediate reload or asking Hono to authorize a safe
+reload, the source wrapper checks that the workspace's core dependency
+specifiers and lockfile entries match the installed pnpm metadata. The core
+set is the root, server, shared, and client importers, along with the lockfile's
+overrides and patches. Full `pnpm install` and filtered `pnpm setup:core`
+installs are both supported. Missing install metadata blocks reload. The
+wrapper never installs dependencies during reload.
+
+For a false positive, set `YEP_DEV_RELOAD_SKIP_PREFLIGHT=1` in the wrapper's
+environment or add it to the checkout's `.env` while the wrapper is running.
+The override bypasses the dependency and backend import checks. Client build
+preparation and active-work checks still apply. Remove the `.env` setting to
+restore the checks. An explicit process environment value takes precedence.
+
+The wrapper also parses the backend entry point and its workspace import
+graph without executing the application. Bare dependencies and subpath
+exports must resolve with the development Node conditions, including the
+workspace `source` condition. A failed dependency check, backend preflight,
+or built-client preparation keeps Hono, Vite where present, and the provider
+host serving. Both `POST /api/server/restart` and maintenance `POST /reload`
+respond with HTTP 409 and `ok: false`, a
+machine-readable `code`, an `error`, and a recovery `hint`. The banner disables
+the reload button while the request is pending and shows a refusal until the
+relevant source or install changes. A safe reload that fails preflight returns
+to scheduled and can proceed after the relevant source or install changes.
+
+In manual reload mode, `GET /api/dev/status` reports an optional
+`dependencyDrift` object with affected inputs and recovery instructions.
+`GET /api/dev/safe-restart` includes a `stale-dependencies` blocker while
+the install is out of date. Lockfile and core manifest changes mark the
+backend dirty. Filesystem events report the current dependency state to
+connected tabs when an install replaces the installed lockfile. On Windows,
+the watcher uses pnpm's `.modules.yaml` to observe installs without holding a
+handle on the virtual store. The reload
+banner and Development settings disable immediate restart while dependencies
+are stale and re-enable it without requiring a browser refresh. While the
+backend is blocked, Ctrl+Shift+R reloads a pending frontend or falls through
+to the browser. The status and restart routes check current files on demand. Older clients can ignore
+the new response fields, and older servers can omit them.
 
 Immediate reload requests through the authenticated API or wrapper
 `SIGHUP` can interrupt backend-local work. Shutdown logs identify affected

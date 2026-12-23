@@ -15,6 +15,11 @@
       "import": "./dist/index.js",
       "types": "./dist/index.d.ts"
     },
+    "./safe-restart": {
+      "source": "./src/safe-restart.ts",
+      "import": "./dist/safe-restart.js",
+      "types": "./dist/safe-restart.d.ts"
+    },
     "./server-runtime": {
       "source": "./src/server-runtime.ts",
       "import": "./dist/server-runtime.js",
@@ -29,6 +34,11 @@
       "source": "./src/own-model-only.ts",
       "import": "./dist/own-model-only.js",
       "types": "./dist/own-model-only.d.ts"
+    },
+    "./agent-auth-router": {
+      "source": "./src/agent-auth-router.ts",
+      "import": "./dist/agent-auth-router.js",
+      "types": "./dist/agent-auth-router.d.ts"
     },
     "./agent-api-bootstrap": {
       "source": "./src/agent-api-bootstrap.ts",
@@ -84,6 +94,11 @@
       "source": "./src/provider-cli-installations.ts",
       "import": "./dist/provider-cli-installations.js",
       "types": "./dist/provider-cli-installations.d.ts"
+    },
+    "./pi-schema": {
+      "source": "./src/pi-schema/index.ts",
+      "import": "./dist/pi-schema/index.js",
+      "types": "./dist/pi-schema/index.d.ts"
     },
     "./project-service": {
       "source": "./src/project-service.ts",

@@ -1,15 +1,15 @@
 {
   "$comment": "Line budgets for production source files over the threshold fixed in scripts/check-source-file-budgets.mjs. Owned by topics/typescript-module-boundary-refactor.md#growth-guard. Lower with `pnpm source:budgets --record`; never raise without maintainer approval and a raise record.",
-  "updated": "2026-12-12",
+  "updated": "2026-12-19",
   "files": {
     "packages/client/src/api/client.ts": {
       "maxLines": 1848
     },
     "packages/client/src/components/blocks/ToolCallRow.tsx": {
-      "maxLines": 1684
+      "maxLines": 1645
     },
     "packages/client/src/components/FileViewer.tsx": {
-      "maxLines": 2461
+      "maxLines": 2440
     },
     "packages/client/src/components/LocalMediaModal.tsx": {
       "maxLines": 1899
@@ -37,13 +37,13 @@
       "maxLines": 1562
     },
     "packages/client/src/hooks/useSession.ts": {
-      "maxLines": 2756
+      "maxLines": 2783
     },
     "packages/client/src/hooks/useSessionMessages.ts": {
       "maxLines": 1735
     },
     "packages/client/src/lib/clientSummaryState.ts": {
-      "maxLines": 2053
+      "maxLines": 1892
     },
     "packages/client/src/lib/connection/RelayProtocol.ts": {
       "maxLines": 1620
@@ -55,7 +55,7 @@
       "maxLines": 1729
     },
     "packages/client/src/lib/speechProviders/YaServerProvider.ts": {
-      "maxLines": 1940
+      "maxLines": 1883
     },
     "packages/client/src/pages/GitStatusDiffPreview.tsx": {
       "maxLines": 1642
@@ -64,10 +64,10 @@
       "maxLines": 3575
     },
     "packages/client/src/pages/settings/AppearanceSettings.tsx": {
-      "maxLines": 1740
+      "maxLines": 1730
     },
     "packages/server/src/app.ts": {
-      "maxLines": 4340
+      "maxLines": 4339
     },
     "packages/server/src/augments/safe-markdown.ts": {
       "maxLines": 1922
@@ -94,7 +94,7 @@
       "maxLines": 3066
     },
     "packages/server/src/sdk/providers/claude.ts": {
-      "maxLines": 2431
+      "maxLines": 2428
     },
     "packages/server/src/sdk/providers/codex-oss.ts": {
       "maxLines": 1553
@@ -105,14 +105,11 @@
     "packages/server/src/sdk/providers/opencode.ts": {
       "maxLines": 1933
     },
-    "packages/server/src/sdk/providers/pi.ts": {
-      "maxLines": 1518
-    },
     "packages/server/src/sdk/providers/provider-runtime-host.ts": {
       "maxLines": 1922
     },
     "packages/server/src/server-main.ts": {
-      "maxLines": 1729
+      "maxLines": 1741
     },
     "packages/server/src/services/ProjectQueueService.ts": {
       "maxLines": 1532
@@ -121,10 +118,10 @@
       "maxLines": 1753
     },
     "packages/server/src/sessions/codex-reader.ts": {
-      "maxLines": 3682
+      "maxLines": 3714
     },
     "packages/server/src/sessions/normalization.ts": {
-      "maxLines": 2287
+      "maxLines": 2283
     },
     "packages/server/src/sessions/opencode-reader.ts": {
       "maxLines": 1877
@@ -133,7 +130,7 @@
       "maxLines": 6244
     },
     "packages/server/src/supervisor/Supervisor.ts": {
-      "maxLines": 6846
+      "maxLines": 6697
     },
     "packages/shared/src/index.ts": {
       "maxLines": 1905,

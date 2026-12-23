@@ -61,7 +61,7 @@ const RECENT_BEHIND_LATEST_MS = 5 * 60 * 1000;
  * expanded outline on every tick for no added meaning.
  */
 export function providerChildActivityLevels(
-  children: readonly ProviderChildSessionSummary[],
+  children: readonly Pick<ProviderChildSessionSummary, "id" | "updatedAt">[],
 ): Map<string, ProviderChildActivityLevel> {
   const levels = new Map<string, ProviderChildActivityLevel>();
   let latestMs = Number.NEGATIVE_INFINITY;
@@ -90,6 +90,12 @@ export function providerChildActivityLevels(
   return levels;
 }
 
+export function providerChildActivityDeadline(
+  child: ProviderChildSessionSummary,
+): number {
+  return Date.parse(child.updatedAt) + RECENTLY_ACTIVE_MS;
+}
+
 export function countRecentlyActiveProviderChildren(
   children: readonly ProviderChildSessionSummary[],
   processState: string | null | undefined,
@@ -98,8 +104,7 @@ export function countRecentlyActiveProviderChildren(
   if (processState !== "in-turn") {
     return 0;
   }
-  return children.filter((child) => {
-    const ms = Date.parse(child.updatedAt);
-    return !Number.isNaN(ms) && nowMs - ms < RECENTLY_ACTIVE_MS;
-  }).length;
+  return children.filter(
+    (child) => nowMs < providerChildActivityDeadline(child),
+  ).length;
 }

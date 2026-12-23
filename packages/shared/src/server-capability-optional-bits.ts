@@ -97,10 +97,25 @@ export const OPTIONAL_SERVER_CAPABILITY_BIT_ALLOCATIONS = {
     index: CAPABILITY_ID_ALLOCATIONS.agentAuthRouterPools.id,
     introducedIn: "0.9.4",
   },
+  agentAuthRouterDashboard: {
+    name: "agent-auth-router-dashboard",
+    index: CAPABILITY_ID_ALLOCATIONS.agentAuthRouterDashboard.id,
+    introducedIn: "0.15.2",
+  },
+  agentAuthRouterMulti: {
+    name: "agent-auth-router-multi",
+    index: CAPABILITY_ID_ALLOCATIONS.agentAuthRouterMulti.id,
+    introducedIn: "0.15.2",
+  },
   agentAuthRouterHosted: {
     name: "agent-auth-router-hosted",
     index: CAPABILITY_ID_ALLOCATIONS.agentAuthRouterHosted.id,
     introducedIn: "0.12.1",
+  },
+  agentAuthRouterAntigravitySessionSwitch: {
+    name: "agent-auth-router-antigravity-session-switch",
+    index: CAPABILITY_ID_ALLOCATIONS.agentAuthRouterAntigravitySessionSwitch.id,
+    introducedIn: "0.15.2",
   },
   agentAuthRouterAntigravity: {
     name: "agent-auth-router-antigravity",

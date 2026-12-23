@@ -1265,8 +1265,9 @@ varies by half with host load, so builds are compared interleaved or by
 counts. It removes seven of twelve write transactions per write from the
 list pipeline with no measured CPU change, and records four candidates that
 need a decision: statement reuse under the 64-statement ceiling, WAL for the
-discovery database (about 6% in an experiment), the
-[stall recorder's idle cost](../../gaps/stall-recorder-idle-cost-and-rotation-stall.md),
+discovery database (about 6% in an experiment), the stall recorder's idle cost
+(resolved by lazy
+[event-loop stall profiles](../../topics/server-performance-observability.md#event-loop-stall-profiles)),
 and a project refetch on every Codex write. The session viewer now uses its
 existing project collection. The [streaming comparison](../../gaps/active-session-tab-background-cost.md#codex-project-detail-during-streaming--2026-11-26)
 observed zero duplicate detail GETs. [Session-scoped issue reads](../../gaps/active-session-tab-background-cost.md#session-header-issue-reads-during-inbox-navigation--2026-11-26)
@@ -1304,6 +1305,16 @@ complete read. All Sessions text indexing is a separate downstream project
 and does not gate this work.
 
 This maintenance work does not displace release delivery or concurrent design work.
+
+Update 2026-12-18: [Performance Contract](../../topics/performance-contract.md)
+supersedes [Plan 190](../tactical/190-active-session-cost-at-scale.md#targets)'s
+four CPU-per-write micro-targets with asymptotic flatness plus user-visible
+budgets, and defines Tier-1 (Claude, Codex, Antigravity) vs. Tier-2
+non-toxicity provider contracts. It also updates the reader priority order
+above by deferring restart/handoff source loading and opt-in speech vocabulary
+outside the done bar while tracking the Claude index tip, safe bounded resume
+guard, Layers 1–3 lock-in, and script cleanup in
+[Plan 204](../tactical/204-performance-lock-in-and-cleanup.md).
 
 ## Design language unification
 
@@ -1540,7 +1551,7 @@ displace release delivery.
 | Authentication and delegated access | [Limited users](../../topics/limited-users.md) delivers local accounts and project grants. [Principals and grants](../../topics/principals-and-grants.md) coordinates the broader proposed invitation/account and issuer boundaries; it does not approve a universal grant protocol. The [2026-10-31 authentication sketch](../../topics/principals-and-grants.md#replaceable-authentication-and-a-basic-local-configuration) supports a basic local username/password configuration, optional OIDC and managed providers around common YA identity/enrollment/grant services; no central service is required. [Session notes and discussion](../../topics/session-notes-and-discussion.md) and [participatory Live Share](../../topics/relay-origin-and-share-gating.sketches.md#participatory-live-share) propose human-only notes/chat, owner-reviewed suggestions, and later explicit session-input grants. These remain later directions, not a newly ranked implementation queue. |
 | Related work across repositories | [Issues & PRs](../../topics/issue-session-associations.md) now has experimental, default-off automatic ticket/URL and Slack thread discovery from viewed sessions and a configurable recent-session window, durable evidence, search and correction controls. Conservative URL/known-prefix matching, durable Jira project learning, and session-grouped browsing are implemented and locally validated. SQLite migrations and compatibility gating are implemented. Multi-server issue grouping enters the simple-client demo above. GitHub items show their last-read open/draft/merged/closed state, with independent read-only checks, configurable gh/account use, durable merge facts and an expandable extension Merged PRs section ([plan 153](../tactical/153-durable-github-status-and-extension-groups.md)). Refresh remains demand-driven. Workstream/branch inference, Jira status and tracker synchronization remain deferred. |
 | Parallel work within one repository | YA-managed workstreams/lane checkout creation is removed under [core house cleaning](../../topics/core-house-cleaning.md). Do not continue its unfinished scheduler, sync or landing plan. Ordinary user-created Git worktrees and Source Control are distinct retained concerns. |
-| Scheduling | [Yacron](../../topics/yacron.md) and its [open gap](../../gaps/sketches/yacron-scheduler.md) remain deferred proposals, not prerequisites for house cleaning or the local core. Synthetic heartbeat and related graehl-led automatic-input policies are explicitly deferred for this pass in the [cleanup table](../../topics/core-house-cleaning.md); preserve their current behavior. |
+| Scheduling | Headless [v0 Schedules](../../topics/http-api-v0.md#schedules) supersede the [Yacron](../../topics/yacron.md) scheduler proposal; a management UI remains an [open gap](../../gaps/sketches/yacron-scheduler.md) and is not a prerequisite for house cleaning or the local core. Synthetic heartbeat and related graehl-led automatic-input policies are explicitly deferred for this pass in the [cleanup table](../../topics/core-house-cleaning.md); preserve their current behavior. |
 | Agent command runtime | Opt-in [`ya-agent self`](../../topics/agent-self.md) implements ownership and model/effort evidence reporting. Use operator-managed global instructions initially; defer automatic advertisement, private input, broader session access, and scheduling integration. |
 | Node 22 and built-in SQLite | Follow the approved [runtime cutover plan](../tactical/123-node-22-builtin-sqlite-cutover.md): raise the server runtime floor now, retain older-server hosted frontend support with advisory runtime warnings, and gate new SQLite-backed features by their exact capabilities before considering any separate frontend cutoff. Since 2026-10-11 SQLite is required: session metadata lives there and a server that cannot open it does not start ([plan 150](../tactical/150-ya-owned-session-ids.md) stage 1). Provider summary indexes now also use the required database, with lazy JSON import and indexed selected-session reads ([validation contract](../../topics/session-index-validation.md)); fresh child discovery and rich-content augmentation remain separate detail-route latency work. New Claude sessions keep YA's id from creation, and clones of router-pinned sessions keep their account. On 2026-11-01 the maintainer reopened [durable new-session identity/startup ownership](../../topics/session-identity.md); the scoped identity/read/observation foundation is implemented under [plan 171](../tactical/171-durable-session-identity-and-creation.md), and the subsequent startup/caller consolidation is implemented. New forks/clones save their public id before effects; the full workspace/lineage redesign remains deferred. |
 | Source workflow depth and traceability | Build on [Source Control](../../topics/source-control.md), [review handoff](../../topics/source-review-to-session.md), and [commit/session attribution](../../gaps/sketches/committed-change-session-attribution.md). Additional Git or terminal controls need a concrete user workflow. |

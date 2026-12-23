@@ -1,7 +1,8 @@
 import { hostedRouterApi } from "../api/hostedRouter";
+import { MultiRouterSettings } from "./MultiRouterSettings";
 import { HostedRouterControls } from "./HostedRouterControls";
 import { SegmentedControl } from "./ui/SegmentedControl";
-import { AgentAuthRouterPools } from "./AgentAuthRouterPools";
+import { RouterDashboardShortcut } from "./RouterDashboardShortcut";
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   SERVER_CAPABILITIES,
@@ -30,8 +31,24 @@ export function AgentAuthRouterSettings() {
   return <RouterSettingsForSource key={source} />;
 }
 function RouterSettingsForSource() {
-  const { t } = useI18n();
   const { version } = useVersion();
+  const supportsMulti = serverHasCapability(
+    version,
+    SERVER_CAPABILITIES.agentAuthRouterMulti.name,
+  );
+  return supportsMulti ? (
+    <MultiRouterSettings />
+  ) : (
+    <SingleRouterSettings version={version} />
+  );
+}
+
+function SingleRouterSettings({
+  version,
+}: {
+  version: ReturnType<typeof useVersion>["version"];
+}) {
+  const { t } = useI18n();
   const supportsHosted = serverHasCapability(
     version,
     SERVER_CAPABILITIES.agentAuthRouterHosted.name,
@@ -56,8 +73,6 @@ function RouterSettingsForSource() {
   );
   const [path, setPath] = useState("");
   const [editingSocket, setEditingSocket] = useState(false);
-  // Bumped by each completed status read so the pool overview rereads too.
-  const [checks, setChecks] = useState(0);
   const [accounts, setAccounts] = useState<Account[]>([]);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(true);
@@ -89,7 +104,6 @@ function RouterSettingsForSource() {
         }
       }
       setLoaded(true);
-      setChecks((n) => n + 1);
     },
     [supportsRecovery],
   );
@@ -208,6 +222,7 @@ function RouterSettingsForSource() {
       ]}
       busy={busy}
     >
+      <RouterDashboardShortcut />
       <div className={styles.status} role="status">
         <strong>
           {!loaded
@@ -380,9 +395,6 @@ function RouterSettingsForSource() {
       )}
       {canReadAccounts && accounts.length === 0 && loaded && (
         <p>{t("routerNoAccounts")}</p>
-      )}
-      {supportsPools && canReadAccounts && (
-        <AgentAuthRouterPools reloadToken={checks} />
       )}
       {!supportsPools &&
         accounts.map((account) => (

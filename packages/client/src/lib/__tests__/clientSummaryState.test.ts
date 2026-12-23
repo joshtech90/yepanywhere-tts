@@ -58,6 +58,7 @@ import {
   selectStarredSessionRecords,
   selectStarredSessionRecordsFromRecords,
 } from "../clientSummaryQueries";
+import { sessionCollectionEntities } from "../clientSummaryCollections";
 import { sessionCollectionRecordToGlobalSessionItem } from "../sessionCollectionRecords";
 
 const PROJECT_ID = "project-1" as UrlProjectId;
@@ -2781,4 +2782,193 @@ it("publishes project display-only changes and clears omitted fields without act
     );
     expect(selectProjectCollectionRecord(unchanged, "display")).toBe(current);
   }
+});
+
+it("carries labels and Inbox visibility, clearing them on null events and whole rows", () => {
+  const inbox = (item: InboxItem) => ({
+    needsAttention: [],
+    active: [item],
+    recentActivity: [],
+    unread8h: [],
+    unread24h: [],
+  });
+  const row = (state: ReturnType<typeof createEmptyClientSummaryState>) =>
+    selectInboxResponse(state).active[0];
+  let state = applyInboxCollectionSnapshot(
+    createEmptyClientSummaryState(),
+    inbox(
+      inboxItem("worker", {
+        labels: ["implementor"],
+        inboxVisibility: "active-only",
+      }),
+    ),
+    NOW,
+  );
+  expect(row(state)).toMatchObject({
+    labels: ["implementor"],
+    inboxVisibility: "active-only",
+  });
+
+  // An older event cannot undo a newer row; a newer null clears.
+  const stale = applySessionCollectionMetadataChanged(
+    state,
+    {
+      type: "session-metadata-changed",
+      sessionId: "worker",
+      labels: null,
+      timestamp: RECENT,
+    },
+    NOW - 1,
+  );
+  expect(row(stale)?.labels).toEqual(["implementor"]);
+  state = applySessionCollectionMetadataChanged(
+    state,
+    {
+      type: "session-metadata-changed",
+      sessionId: "worker",
+      labels: null,
+      inboxVisibility: "attention-only",
+      timestamp: RECENT,
+    },
+    NOW + 1,
+  );
+  expect(row(state)?.labels).toBeUndefined();
+  expect(row(state)?.inboxVisibility).toBe("attention-only");
+
+  // Rows omit cleared fields, so a newer whole row without them clears.
+  state = applySessionCollectionMetadataChanged(
+    state,
+    {
+      type: "session-metadata-changed",
+      sessionId: "worker",
+      labels: ["reviewer"],
+      timestamp: RECENT,
+    },
+    NOW + 2,
+  );
+  expect(row(state)?.labels).toEqual(["reviewer"]);
+  state = applyInboxCollectionSnapshot(
+    state,
+    inbox(inboxItem("worker")),
+    NOW + 3,
+  );
+  expect(row(state)?.labels).toBeUndefined();
+  expect(row(state)?.inboxVisibility).toBeUndefined();
+});
+
+it("does not let an older Inbox read settling after a clear restore labels or visibility", () => {
+  const inbox = (item: InboxItem) => ({
+    needsAttention: [],
+    active: [item],
+    recentActivity: [],
+    unread8h: [],
+    unread24h: [],
+  });
+  const labeled = inboxItem("worker", {
+    labels: ["implementor"],
+    inboxVisibility: "active-only",
+  });
+  let state = applyInboxCollectionSnapshot(
+    createEmptyClientSummaryState(),
+    inbox(labeled),
+    NOW,
+  );
+  // The user clears both; the echo is newer than any read in flight.
+  state = applySessionCollectionMetadataChanged(
+    state,
+    {
+      type: "session-metadata-changed",
+      sessionId: "worker",
+      labels: null,
+      inboxVisibility: null,
+      timestamp: RECENT,
+    },
+    NOW + 2,
+  );
+  // A read admitted before the clear settles afterwards, still labeled.
+  state = applyInboxCollectionSnapshot(state, inbox(labeled), NOW + 1);
+  const row = selectInboxResponse(state).active[0];
+  expect(row?.labels).toBeUndefined();
+  expect(row?.inboxVisibility).toBeUndefined();
+  expect(state.sessions.entities.get("worker")).toMatchObject({
+    labels: [],
+    inboxVisibility: "default",
+  });
+});
+
+it("keeps a durable creator through omitting rows, remaps and list projection", () => {
+  const query = { scope: "global-sessions" as const, limit: 50 };
+  const snapshot = (
+    state: ReturnType<typeof createEmptyClientSummaryState>,
+    sessions: GlobalSessionItem[],
+    observedAt: number,
+  ) =>
+    applyGlobalSessionsCollectionSnapshot(
+      state,
+      { query, sessions, hasMore: false },
+      observedAt,
+    );
+  const remap = (
+    state: ReturnType<typeof createEmptyClientSummaryState>,
+    oldSessionId: string,
+    newSessionId: string,
+  ) =>
+    applySessionCollectionIdRemapped(state, {
+      type: "session-id-remapped",
+      oldSessionId,
+      newSessionId,
+      projectId: PROJECT_ID,
+      processId: "process-1",
+      provider: "claude",
+      timestamp: RECENT,
+    });
+  let state = snapshot(
+    createEmptyClientSummaryState(),
+    [
+      globalSession("temporary-parent"),
+      globalSession("temporary-child", {
+        createdBySessionId: "temporary-parent",
+      }),
+    ],
+    100,
+  );
+  const beforeRemap = state.sessions.entities;
+  // A fresher projection without the operator-only field is not a clear.
+  state = snapshot(
+    state,
+    [globalSession("temporary-parent"), globalSession("temporary-child")],
+    200,
+  );
+  // The creator follows its own remap, and the child's record survives its
+  // remap onto a canonical row that never observed the creator.
+  state = remap(state, "temporary-parent", "canonical-parent");
+  state = snapshot(state, [globalSession("canonical-child")], 300);
+  state = remap(state, "temporary-child", "canonical-child");
+
+  expect(
+    sessionCollectionEntities.createdBy(beforeRemap, "temporary-parent"),
+  ).toEqual(new Set(["temporary-child"]));
+  expect(
+    sessionCollectionEntities.createdBy(
+      state.sessions.entities,
+      "temporary-parent",
+    ),
+  ).toBeUndefined();
+  expect(
+    sessionCollectionEntities.createdBy(
+      state.sessions.entities,
+      "canonical-parent",
+    ),
+  ).toEqual(new Set(["canonical-child"]));
+
+  const record = selectSessionCollectionRecord(state, "canonical-child");
+  expect(record?.createdBySessionId).toBe("canonical-parent");
+  expect(sessionCollectionRecordToGlobalSessionItem(record!)).toMatchObject({
+    id: "canonical-child",
+    createdBySessionId: "canonical-parent",
+  });
+  expect(
+    selectSessionCollectionRecord(state, "canonical-parent")
+      ?.createdBySessionId,
+  ).toBeUndefined();
 });

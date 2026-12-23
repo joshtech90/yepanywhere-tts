@@ -164,7 +164,9 @@ describe("isolated v0 application and HTTP reads", () => {
         operation.id === "followReceipt" ||
         operation.id === "receipt" ||
         operation.id === "relationships" ||
-        operation.id === "inputs"
+        operation.id === "inputs" ||
+        // Schedules need their runtime; test/core-api/schedules.test.ts.
+        operation.path.includes("/schedules")
       )
         continue;
       const path = `/v0${operation.path.replace(":serverId", "A").replace(":sessionId", "b")}`;
@@ -206,7 +208,11 @@ describe("isolated v0 application and HTTP reads", () => {
   });
 
   it("executes the served guide's examples with discovered ids and follows its pagination contract", async () => {
-    const { app } = fixture("A");
+    const { app } = fixture("A", alice, [
+      row("a", "visible"),
+      { ...row("b", "visible"), labels: ["triage"] },
+      { ...row("c", "visible"), labels: ["triage", "review"] },
+    ]);
     const root = await (await app.request("/v0")).json();
     const helpResponse = await app.request(root.help);
     expect(helpResponse.headers.get("content-type")).toContain("text/markdown");

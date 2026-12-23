@@ -4,6 +4,7 @@ import { COCKPIT_VISUALIZATION_HINT } from "@yep-anywhere/shared/agent-context";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
+import { protectTableMathPipes } from "../../src/augments/table-math-pipes.js";
 import {
   isLocalFilePath,
   localMediaApiUrl,
@@ -355,6 +356,35 @@ x \\] + y
   });
 });
 
+describe("renderSafeMarkdown — pipes inside table math", () => {
+  const cells = (html: string) => html.match(/<td/g)?.length ?? 0;
+
+  it("keeps a bracket formula with pipes in one cell", () => {
+    const html = renderSafeMarkdown(
+      "| a | b |\n|---|---|\n| \\(|x| + \\|y\\|\\) | \\(a \\mid b\\) |\n",
+    );
+    expect(cells(html)).toBe(2);
+    expect(html.match(/class="katex"/g)).toHaveLength(2);
+    expect(html).not.toContain("\\(");
+  });
+
+  it("rewrites only bracket math on table rows", () => {
+    const unchanged = [
+      "Norm \\(|x|\\) in prose.\n",
+      "| Hours | Fast ($) | Slow ($) |\n|---|---|---|\n| 1 | 2 | 3 |\n",
+      "| a |\n|---|\n| [\\(Devlin et al.,](#r) [2019\\)](#r) |\n",
+      "```\n| \\(|z|\\) |\n|---|\n```\n",
+      "> ```\n> | \\(|z|\\) |\n> |---|\n> ```\n",
+    ];
+    for (const text of unchanged) {
+      expect(protectTableMathPipes(text)).toBe(text);
+    }
+    expect(
+      protectTableMathPipes("> | a |\n> |---|\n> | `\\(|x|\\)` \\(|y|\\) |\n"),
+    ).toBe("> | a |\n> |---|\n> | `\\(|x|\\)` \\(\\vert y\\vert \\) |\n");
+  });
+});
+
 describe("renderSafeMarkdown — Unicode scripts", () => {
   it("redraws script runs while keeping the authored glyphs", () => {
     const html = renderSafeMarkdown("compare ∫₁^∞ x⁻ˢ dx");
@@ -573,6 +603,8 @@ describe("renderSafeMarkdown — visualize artifacts", () => {
     expect(html).toContain(
       'panel [comparison] #1 &amp; "notes".html</a> after.',
     );
+    // Cockpit offers its inline preview only for links carrying this marker.
+    expect(html).toContain('data-ya-visualization="true"');
     expect(html).not.toContain("visualize");
     expect(html).not.toContain("<em>");
     expect(renderSafeMarkdown(marker("C:\\reports\\panel.html"))).toContain(
@@ -638,7 +670,9 @@ describe("renderSafeMarkdown — visualize artifacts", () => {
           publicShare: true,
         },
       }),
-    ).not.toContain("/api/local-file");
+    ).toBe(
+      '<p><span class="ya-directive-chip">Visualization · report.html</span></p>',
+    );
   });
 });
 

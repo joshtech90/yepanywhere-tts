@@ -25,6 +25,7 @@ import {
   type ProviderName,
   type NonHumanUserTurn,
   type SessionCreationProvenance,
+  type SessionInboxVisibility,
 } from "@yep-anywhere/shared";
 import { Hono } from "hono";
 import { type Principal, PRINCIPAL_VARIABLE } from "../auth/principal.js";
@@ -48,6 +49,11 @@ import type { ProjectScanner } from "../projects/scanner.js";
 import type { CodexSessionReader } from "../sessions/codex-reader.js";
 import type { GeminiSessionReader } from "../sessions/gemini-reader.js";
 import { attachProviderChildSessions } from "../sessions/provider-child-sessions.js";
+import { principalFor } from "../auth/limitedLaunchPolicy.js";
+import {
+  readsCreatedSessionParents,
+  withCreatedSessionParents,
+} from "../sessions/created-session-parent-read.js";
 import { listSessionsAcrossProviders } from "../sessions/provider-resolution.js";
 import { providerResolutionDeps } from "./session-provider-resolution.js";
 import type { GrokSessionReader } from "../sessions/grok-reader.js";
@@ -155,7 +161,11 @@ export interface GlobalSessionItem {
   parentSessionKind?: "btw-aside";
   /** Source session whose provider transcript was cloned or forked. */
   forkedFromSessionId?: string;
+  /** Unique local `created_session` creator; operator-only, see AppSessionSummary. */
+  createdBySessionId?: string;
   creationProvenance?: SessionCreationProvenance;
+  labels?: string[];
+  inboxVisibility?: SessionInboxVisibility;
   creation?: SessionSummary["creation"];
   /** Initial prompt text accepted by YA for new-session recovery/copy. */
   initialPrompt?: string;
@@ -344,6 +354,18 @@ export function createGlobalSessionsRoutes(deps: GlobalSessionsDeps): Hono {
   const routes = new Hono();
   routes.use("*", sessionListTiming("sessions"));
   routes.route("/", createSessionContentSearchRoutes(deps));
+  // Identical retained list reads share one result object, so callers of the
+  // same answer also share its serialization.
+  const serializedResults = new WeakMap<object, string>();
+  const sharedJsonBody = (result: object): string => {
+    let body = serializedResults.get(result);
+    if (body === undefined) {
+      body = JSON.stringify(result);
+      serializedResults.set(result, body);
+    }
+    return body;
+  };
+  const JSON_HEADERS = { "Content-Type": "application/json" };
   let cachedStats: { value: GlobalSessionStats; timestamp: number } | null =
     null;
   let statsDirty = true;
@@ -600,9 +622,10 @@ export function createGlobalSessionsRoutes(deps: GlobalSessionsDeps): Hono {
       limits,
       accessibleProjectIdsForRequest(c),
       deps.providerChildRelationships,
+      readsCreatedSessionParents(principalFor(c)),
     );
     const serialize = performance.now();
-    const response = c.json(snapshot);
+    const response = c.body(sharedJsonBody(snapshot), 200, JSON_HEADERS);
     response.headers.set(
       "Server-Timing",
       [
@@ -639,20 +662,25 @@ export function createGlobalSessionsRoutes(deps: GlobalSessionsDeps): Hono {
     // post-walk value would certify rows the response does not contain.
     const generation = collectionGeneration.current;
     if (c.req.query("summaryMode") === "retained" && deps.retainedCollections) {
-      return c.json(
-        await retainedSessionQuery(deps.retainedCollections, deps).page(
-          {
-            filterProjectId,
-            searchQuery,
-            afterCursor,
-            includeArchived,
-            starredOnly,
-            categorizedOnly,
-            limit,
-            accessibleProjectIds,
-          },
-          deps.providerChildRelationships,
+      return c.body(
+        sharedJsonBody(
+          await retainedSessionQuery(deps.retainedCollections, deps).page(
+            {
+              filterProjectId,
+              searchQuery,
+              afterCursor,
+              includeArchived,
+              starredOnly,
+              categorizedOnly,
+              limit,
+              accessibleProjectIds,
+            },
+            deps.providerChildRelationships,
+            readsCreatedSessionParents(principalFor(c)),
+          ),
         ),
+        200,
+        JSON_HEADERS,
       );
     }
 
@@ -675,20 +703,27 @@ export function createGlobalSessionsRoutes(deps: GlobalSessionsDeps): Hono {
       return c.json(unchanged);
     }
 
-    return c.json(
-      await readCollection({
-        filterProjectId,
-        searchQuery,
-        afterCursor,
-        includeArchived,
-        starredOnly,
-        categorizedOnly,
-        includeStats,
-        limit,
-        accessibleProjectIds,
-        generation,
-      }),
-    );
+    const walked = await readCollection({
+      filterProjectId,
+      searchQuery,
+      afterCursor,
+      includeArchived,
+      starredOnly,
+      categorizedOnly,
+      includeStats,
+      limit,
+      accessibleProjectIds,
+      generation,
+    });
+    // The shared walk is principal-neutral; creators attach per request.
+    return c.json({
+      ...walked,
+      sessions: withCreatedSessionParents(
+        walked.sessions,
+        deps.providerChildRelationships,
+        principalFor(c),
+      ),
+    });
   });
 
   /**
@@ -875,6 +910,8 @@ export function createGlobalSessionsRoutes(deps: GlobalSessionsDeps): Hono {
           parentSessionKind,
           forkedFromSessionId,
           creationProvenance: metadata?.creationProvenance,
+          labels: metadata?.labels,
+          inboxVisibility: metadata?.inboxVisibility,
           clearloop: deps.getClearloopBadge?.(overlaidSession.id),
           initialPrompt: initialPrompt ?? undefined,
           executor,

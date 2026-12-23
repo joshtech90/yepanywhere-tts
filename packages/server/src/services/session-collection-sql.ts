@@ -13,7 +13,7 @@ import type {
 } from "../routes/global-sessions.js";
 import type {
   SqliteDatabase,
-  SqliteStatement,
+  SqliteCachedStatement,
   SqliteValue,
 } from "../storage/sqlite.js";
 
@@ -54,14 +54,14 @@ export interface CollectionSource {
 let nextOwner = 0;
 
 /** Rebuildable SQL working index. Its tables and statements die with the owner.
- * Only the fixed SQL vocabulary/boolean query shapes are prepared (LRU 8).
+ * Only the fixed SQL vocabulary/boolean query shapes are prepared, through
+ * the connection's statement cache.
  * Heavy row/search JSON is outside covering page indexes and decoded on-page.
  */
 export class SessionCollectionSql {
   readonly cards: ProjectCardCounts;
   readonly api: SessionApiCollection;
   readonly prefix = `collection_query_${++nextOwner}`;
-  private readonly statements = new Map<string, SqliteStatement>();
   constructor(readonly db: SqliteDatabase) {
     const p = this.prefix;
     this.cards = db.transaction(() => {
@@ -71,7 +71,8 @@ export class SessionCollectionSql {
       categorized INTEGER NOT NULL, unread INTEGER NOT NULL, attention INTEGER NOT NULL,
       active INTEGER NOT NULL, live INTEGER NOT NULL, provider TEXT NOT NULL,
       executor TEXT NOT NULL, ordinal INTEGER NOT NULL, native_key TEXT,
-      parent_json TEXT, name_json TEXT NOT NULL, option_visible INTEGER NOT NULL, search_json TEXT NOT NULL, item TEXT NOT NULL);
+      parent_json TEXT, name_json TEXT NOT NULL, option_visible INTEGER NOT NULL, search_json TEXT NOT NULL, item TEXT NOT NULL,
+      inbox_visibility TEXT NOT NULL);
       CREATE TEMP TABLE ${p}_options(project_id TEXT PRIMARY KEY,name_json TEXT NOT NULL);
       CREATE TEMP TABLE ${p}_projects(project_id TEXT PRIMARY KEY,project_path TEXT NOT NULL);
       CREATE TEMP TABLE ${p}_counts (project_id TEXT, provider TEXT, executor TEXT,
@@ -83,7 +84,7 @@ export class SessionCollectionSql {
       CREATE INDEX ${p}_source_project ON ${p}_sources(project_id,ordinal DESC);
       CREATE INDEX ${p}_unstable ON ${p}_sources(unstable);
       CREATE TEMP TABLE ${p}_dirty (id TEXT PRIMARY KEY);
-      CREATE TEMP TABLE ${p}_api (id TEXT PRIMARY KEY,project_id TEXT,native_key TEXT,creator TEXT,updated_ms REAL NOT NULL);
+      CREATE TEMP TABLE ${p}_api (id TEXT PRIMARY KEY,project_id TEXT,native_key TEXT,creator TEXT,updated_ms REAL NOT NULL,labels_json TEXT);
       CREATE INDEX ${p}_api_time ON ${p}_api(updated_ms DESC,id) WHERE project_id IS NOT NULL;
       CREATE INDEX ${p}_api_project ON ${p}_api(project_id,updated_ms DESC,id) WHERE project_id IS NOT NULL;
       CREATE INDEX ${p}_api_creator ON ${p}_api(creator,updated_ms DESC,id) WHERE project_id IS NOT NULL;
@@ -145,19 +146,8 @@ export class SessionCollectionSql {
     });
     this.building = false;
   }
-  private prepare(sql: string): SqliteStatement {
-    let statement = this.statements.get(sql);
-    if (statement) this.statements.delete(sql);
-    else {
-      if (this.statements.size >= 8) {
-        const [key, oldest] = this.statements.entries().next().value!;
-        oldest.finalize();
-        this.statements.delete(key);
-      }
-      statement = this.db.prepare(sql);
-    }
-    this.statements.set(sql, statement);
-    return statement;
+  private prepare(sql: string): SqliteCachedStatement {
+    return this.db.cached(sql);
   }
   source(key: string) {
     return this.prepare(
@@ -285,6 +275,48 @@ export class SessionCollectionSql {
   remove(id: string) {
     this.prepare(`DELETE FROM ${this.prefix}_rows WHERE id=?`).run(id);
   }
+  matchesRow(
+    id: string,
+    item: GlobalSessionItem | undefined,
+    nativeKey: string | null,
+    ordinal: number,
+    automatic: boolean,
+    live: boolean,
+    cutoff?: number,
+    parentJson: string | null = null,
+    attention?: boolean,
+  ): boolean {
+    if (this.building) return false;
+    const stored = this.prepare(
+      `SELECT item,archived,automatic,attention,live,native_key,ordinal,parent_json FROM ${this.prefix}_rows WHERE id=?`,
+    ).get<{
+      item: string;
+      archived: number;
+      automatic: number;
+      attention: number;
+      live: number;
+      native_key: string | null;
+      ordinal: number;
+      parent_json: string | null;
+    }>(id);
+    if (!item) return !stored;
+    if (!stored) return false;
+    const ms = Date.parse(item.updatedAt);
+    const archived = automatic
+      ? cutoff !== undefined && Number.isFinite(ms) && ms < cutoff
+      : Boolean(item.isArchived);
+    return (
+      stored.archived === Number(archived) &&
+      stored.automatic === Number(automatic) &&
+      stored.attention ===
+        Number(attention ?? Boolean(item.pendingInputType)) &&
+      stored.live === Number(live) &&
+      stored.native_key === nativeKey &&
+      stored.ordinal === ordinal &&
+      stored.parent_json === parentJson &&
+      stored.item === JSON.stringify(item)
+    );
+  }
   put(
     item: GlobalSessionItem,
     nativeKey: string | null,
@@ -306,36 +338,10 @@ export class SessionCollectionSql {
       live: Number(live),
     };
     const json = JSON.stringify(item);
-    if (!this.building) {
-      // Every read projects each live session again, and most projections
-      // equal the stored row. Every other column derives from `item`, so an
-      // equal row is left alone: replacing it would fire the count, option
-      // and durable-mirror triggers to arrive at the same state.
-      const stored = this.prepare(
-        `SELECT item,archived,automatic,attention,live,native_key,ordinal,parent_json FROM ${this.prefix}_rows WHERE id=?`,
-      ).get<
-        typeof flags &
-          Pick<
-            CollectionStoredRow,
-            "item" | "native_key" | "ordinal" | "parent_json"
-          >
-      >(item.id);
-      if (
-        stored &&
-        stored.item === json &&
-        stored.archived === flags.archived &&
-        stored.automatic === flags.automatic &&
-        stored.attention === flags.attention &&
-        stored.live === flags.live &&
-        stored.native_key === nativeKey &&
-        stored.ordinal === ordinal &&
-        stored.parent_json === parentJson
-      )
-        return;
-      if (stored) this.remove(item.id);
-    }
+    // Callers write only rows `matchesRow` reported as changed.
+    if (!this.building) this.remove(item.id);
     this.prepare(
-      `INSERT INTO ${this.prefix}_rows VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+      `INSERT INTO ${this.prefix}_rows VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
     ).run(
       item.id,
       item.projectId,
@@ -368,10 +374,15 @@ export class SessionCollectionSql {
         ].map((s) => (typeof s === "string" ? s.toLowerCase() : null)),
       ),
       json,
+      item.inboxVisibility ?? "default",
     );
   }
   /** Time changes only rows crossing an archive boundary, never a timer per row. */
-  async expire(cutoff: number | undefined, signal: AbortSignal) {
+  async expire(
+    cutoff: number | undefined,
+    signal: AbortSignal,
+  ): Promise<boolean> {
+    let changed = false;
     for (const archived of [0, 1]) {
       const op = archived ? " >=" : " <";
       for (;;) {
@@ -383,6 +394,7 @@ export class SessionCollectionSql {
           ...(cutoff === undefined ? [] : [cutoff]),
         );
         if (!rows.length) break;
+        changed = true;
         // Hydration overlays the flag. Heavy response/search JSON never moves.
         this.db.transaction(() =>
           this.prepare(
@@ -392,6 +404,7 @@ export class SessionCollectionSql {
         await new Promise<void>((resolve) => setImmediate(resolve));
       }
     }
+    return changed;
   }
   stats(accessible?: readonly string[]): GlobalSessionStats {
     // Grouped in SQL: the table holds a row per project, and every list read
@@ -600,8 +613,6 @@ export class SessionCollectionSql {
       this.prepare(`DELETE FROM ${this.prefix}_${table}`).run();
   }
   dispose() {
-    for (const statement of this.statements.values()) statement.finalize();
-    this.statements.clear();
     for (const suffix of [
       "rows",
       "sources",

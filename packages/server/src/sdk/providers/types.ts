@@ -327,6 +327,13 @@ export interface StartSessionOptions {
   };
   /** Controller-owned catalog dispatcher, removed at the worker boundary. */
   onAgentApiRead?: import("../../core-api/service.js").ApiReadPort;
+  /**
+   * Worker-owned opaque v0 forwarder to the attached controller; undefined
+   * while that controller only accepts legacy catalog reads.
+   */
+  onAgentApiHttp?: () =>
+    | import("../../agent-api/http-forwarding.js").AgentApiHttpForward
+    | undefined;
   /** Spawn-only connection credential. Never publish into a Bash bridge file. */
   agentApiEnvironment?: Record<string, string>;
   /** Public bootstrap fragment, independently refreshed on Codex resume. */
@@ -638,7 +645,7 @@ export interface AgentSession {
    * The query will stop processing the current turn and return control.
    * Only supported by Claude SDK 0.2.7+.
    */
-  interrupt?: () => Promise<undefined | boolean>;
+  interrupt?: (source?: string) => Promise<undefined | boolean>;
   /**
    * Get the list of available models from the SDK.
    * Only supported by Claude SDK 0.2.7+.

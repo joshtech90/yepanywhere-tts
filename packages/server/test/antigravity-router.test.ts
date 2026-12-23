@@ -15,7 +15,7 @@ import {
 import http from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { createAgentAuthRouterRoutes } from "../src/routes/agent-auth-router.js";
 import { AntigravityProvider } from "../src/sdk/providers/antigravity.js";
 import { prepareAntigravityRoutedProfile } from "../src/sdk/providers/antigravity-routed-profile.js";
@@ -29,11 +29,16 @@ import { AntigravitySessionReader } from "../src/sessions/antigravity-reader.js"
 import { antigravitySessionWatcherSpec } from "../src/sessions/antigravity-summaries.js";
 import type { SessionCatalogRow } from "../src/sessions/catalog-types.js";
 import { nativeCatalogAdapters } from "../src/sessions/catalog-adapters/native-catalog-registry.js";
+import { SessionActivationCoordinator } from "../src/supervisor/SessionActivationCoordinator.js";
 import { EventBus } from "../src/watcher/EventBus.js";
 import { ProviderSessionWatcherRegistry } from "../src/watcher/ProviderSessionWatcherRegistry.js";
 import { parseNativeSessionId, toUrlProjectId } from "@yep-anywhere/shared";
 import { routerFixtureFor } from "./utils/agent-auth-router-fixture.js";
 import { writeAntigravitySummaries } from "./utils/antigravity-store.js";
+import {
+  closeTestDiscoveryDatabases,
+  createTestSessionMetadataService,
+} from "./utils/session-metadata-database.js";
 
 const cleanups: (() => Promise<void>)[] = [];
 const fixture = routerFixtureFor(cleanups);
@@ -43,6 +48,7 @@ afterEach(async () => {
   delete process.env.ANTIGRAVITY_ACP_PATH;
   delete process.env.CLOUD_CODE_URL;
   delete process.env.GEMINI_HOME;
+  closeTestDiscoveryDatabases();
   while (cleanups.length) {
     await cleanups.pop()!();
   }
@@ -394,7 +400,7 @@ describe.skipIf(process.platform === "win32")("AAR Unix control", () => {
     ).rejects.toThrow(/Update AAR to route Antigravity/i);
   });
 
-  it("allocates Antigravity pool bindings with profileDir, keeps token out of metadata, fails closed on revocation, and refuses switch", async () => {
+  it("allocates Antigravity pool bindings with profileDir, keeps token out of metadata, and fails closed on revocation", async () => {
     const f = await fixture(true, true, true, true);
     f.antigravityAccount(true);
     f.name("Personal AGY", "AGY Pool");
@@ -433,21 +439,6 @@ describe.skipIf(process.platform === "win32")("AAR Unix control", () => {
     expect(stored?.routerBinding?.accountId).toBe("account");
     expect(JSON.stringify(stored)).not.toContain(launch!.token);
 
-    // Mid-session switch stays refused for Antigravity in v1.
-    const routes = createAgentAuthRouterRoutes(f.connector, () => ({
-      getProcessForSession: () => undefined,
-      abortSessionWithVerification: async () => null,
-    }));
-    const switchRes = await routes.request(
-      "/agent-auth-router/sessions/sess-agy-1/switch",
-      {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ direct: true }),
-      },
-    );
-    expect(switchRes.status).toBe(409);
-
     // The router owner turns the experimental provider off: a resume says
     // so, and the pin is there when it is turned back on.
     f.turnProviderOff();
@@ -469,6 +460,282 @@ describe.skipIf(process.platform === "win32")("AAR Unix control", () => {
     ).rejects.toBeInstanceOf(RouterUnavailable);
   });
 });
+
+const SWITCH_POOL = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa";
+const SWITCH_TARGET = {
+  routerPoolId: SWITCH_POOL,
+  routerAccountId: "account-b",
+};
+const THINKING_MODEL = {
+  id: "fixture-model",
+  name: "Fixture",
+  supportsEffort: true,
+  supportedReasoningEfforts: [{ reasoningEffort: "high" }],
+};
+
+async function setupAntigravitySwitch(
+  savedEffort: "high" | null | "legacy-metadata" = "high",
+) {
+  const f = await fixture(true);
+  f.antigravityAccount();
+  f.secondAccount([THINKING_MODEL]);
+  await f.connector.connect(f.socketPath);
+  const launch = await f.connector.launch(
+    "routed",
+    "antigravity",
+    "fixture-model",
+    undefined,
+    SWITCH_POOL,
+  );
+  assert(launch);
+  if (savedEffort === "legacy-metadata") {
+    await f.metadata.setRequestedModel("routed", "fixture-model-high");
+  } else {
+    await f.metadata.recordEffectiveLaunchSettings("routed", {
+      permissionMode: "default",
+      requestedModel:
+        savedEffort === null ? "fixture-model-high" : "fixture-model-low",
+      thinking: { type: "adaptive" },
+      effort: savedEffort,
+      serviceTier: null,
+    });
+  }
+  const before = f.metadata.getMetadata("routed");
+  assert(before?.routerBinding);
+  const stopped = vi.fn(async (_sessionId: string) => null);
+  const routes = createAgentAuthRouterRoutes(f.connector, () => ({
+    getProcessForSession: () =>
+      savedEffort === "high"
+        ? ({ provider: "antigravity" } as never)
+        : undefined,
+    abortSessionWithVerification: stopped,
+  }));
+  const switchTo = (sessionId: string, body: object) =>
+    routes.request(`/agent-auth-router/sessions/${sessionId}/switch`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(body),
+    });
+  f.requests.length = 0;
+  const writes = () =>
+    f.requests.filter((request) =>
+      [
+        "/v1/pools/prepare",
+        "/v1/bindings/commit",
+        "/v1/bindings/cancel",
+      ].includes(request.path),
+    );
+  return { f, before, launch, stopped, switchTo, writes };
+}
+
+describe.skipIf(process.platform === "win32")(
+  "Antigravity account switching",
+  () => {
+    it("commits and saves a fresh pin before stopping the process, then retires the old pin", async () => {
+      const { f, before, launch, stopped, switchTo, writes } =
+        await setupAntigravitySwitch();
+      stopped.mockImplementation(async () => {
+        expect(f.metadata.getMetadata("routed")?.routerBinding).toMatchObject({
+          provider: "antigravity",
+          accountId: "account-b",
+          poolId: SWITCH_POOL,
+        });
+        expect(writes().map((request) => request.path)).toEqual([
+          "/v1/pools/prepare",
+          "/v1/bindings/commit",
+        ]);
+        return null;
+      });
+
+      const response = await switchTo("routed", SWITCH_TARGET);
+      expect(response.status).toBe(200);
+      const { routerBinding } = await response.json();
+      expect(routerBinding.id).not.toBe(before.routerBinding?.id);
+      expect(f.metadata.getMetadata("routed")).toMatchObject({
+        routerBinding,
+        effectiveLaunchSettings: {
+          requestedModel: "fixture-model",
+          effort: "high",
+        },
+      });
+      expect(stopped).toHaveBeenCalledExactlyOnceWith("routed");
+      expect(writes()).toMatchObject([
+        {
+          path: "/v1/pools/prepare",
+          body: {
+            id: routerBinding.id,
+            model: "fixture-model",
+            thinking: "on:high",
+            provider: "antigravity",
+            policy: "manual",
+            accountId: "account-b",
+          },
+        },
+        { path: "/v1/bindings/commit", body: { id: routerBinding.id } },
+        { path: "/v1/bindings/cancel", body: { id: before.routerBinding?.id } },
+      ]);
+      const resumed = await f.connector.launch(
+        "routed",
+        "antigravity",
+        "fixture-model",
+        undefined,
+        undefined,
+        undefined,
+        { effort: "high" },
+      );
+      expect(resumed).toMatchObject({
+        bindingId: routerBinding.id,
+        accountId: "account-b",
+        profileDir: launch.profileDir,
+      });
+      expect(resumed?.token).not.toBe(launch.token);
+    });
+
+    it.each([null, "legacy-metadata"] as const)(
+      "keeps embedded effort on switch when the saved effort is %s",
+      async (savedEffort) => {
+        const { f, before, stopped, switchTo, writes } =
+          await setupAntigravitySwitch(savedEffort);
+        for (const unsupported of [
+          { ...THINKING_MODEL, supportsEffort: false },
+          {
+            ...THINKING_MODEL,
+            supportedReasoningEfforts: [{ reasoningEffort: "low" }],
+          },
+        ]) {
+          f.secondAccount([unsupported]);
+          const refused = await switchTo("routed", SWITCH_TARGET);
+          expect(refused.status).toBe(409);
+          expect(await refused.json()).toMatchObject({
+            error: expect.stringContaining(
+              "does not support the selected model and thinking level",
+            ),
+          });
+          const refusedId = writes()[0]?.body.id;
+          expect(refusedId).not.toBe(before.routerBinding?.id);
+          expect(writes()).toMatchObject([
+            { path: "/v1/pools/prepare", body: { thinking: "on:high" } },
+            { path: "/v1/bindings/cancel", body: { id: refusedId } },
+          ]);
+          expect(f.metadata.getMetadata("routed")).toEqual(before);
+          expect(stopped).not.toHaveBeenCalled();
+          f.requests.length = 0;
+        }
+        f.secondAccount([THINKING_MODEL]);
+        expect((await switchTo("routed", SWITCH_TARGET)).status).toBe(200);
+        expect(writes()[0]).toMatchObject({
+          path: "/v1/pools/prepare",
+          body: { model: "fixture-model", thinking: "on:high" },
+        });
+        const reopened = createTestSessionMetadataService(f.root);
+        await reopened.initialize();
+        const saved = reopened.getMetadata("routed");
+        expect(saved?.requestedModel).toBe("fixture-model");
+        if (savedEffort === "legacy-metadata") {
+          expect(saved?.requestedEffort).toBe("high");
+          expect(saved?.effectiveLaunchSettings).toBeUndefined();
+        } else {
+          expect(saved?.effectiveLaunchSettings).toMatchObject({
+            requestedModel: "fixture-model",
+            effort: "high",
+          });
+        }
+        const activation = new SessionActivationCoordinator({
+          sessionMetadataService: reopened,
+          defaultPermissionMode: "default",
+          getProcess: () => undefined,
+          getProcessForSession: () => undefined,
+          unregisterProcess: () => {},
+          assertProviderOwnershipSettled: () => {},
+          assertSessionSandboxSettings: () => {},
+          restartProcess: async () => null,
+        });
+        expect(
+          await activation.snapshotLaunchSettings(
+            toUrlProjectId(f.root),
+            "routed",
+            "antigravity",
+          ),
+        ).toMatchObject({ requestedModel: "fixture-model", effort: "high" });
+      },
+    );
+
+    it("refuses both directions between Direct and AAR at the route and service", async () => {
+      const { f, before, stopped, switchTo, writes } =
+        await setupAntigravitySwitch();
+      await f.metadata.setRequestedModel("direct", "fixture-model");
+      const direct = f.metadata.getMetadata("direct");
+      for (const [sessionId, body] of [
+        ["routed", { direct: true }],
+        ["direct", SWITCH_TARGET],
+      ] as const) {
+        const response = await switchTo(sessionId, body);
+        expect(response.status).toBe(409);
+        expect(await response.json()).toMatchObject({
+          error: expect.stringContaining("separate native stores"),
+        });
+        await expect(
+          f.connector.switchBinding(
+            sessionId,
+            sessionId === "routed"
+              ? null
+              : { poolId: SWITCH_POOL, accountId: "account-b" },
+            { provider: "antigravity", models: ["fixture-model"] },
+            () => stopped(sessionId),
+          ),
+        ).rejects.toThrow("separate native stores");
+      }
+      expect(f.metadata.getMetadata("routed")).toEqual(before);
+      expect(f.metadata.getMetadata("direct")).toEqual(direct);
+      expect(stopped).not.toHaveBeenCalled();
+      expect(writes()).toEqual([]);
+    });
+
+    it("refuses an older AAR without Antigravity control before allocating", async () => {
+      const { f, before, stopped, switchTo, writes } =
+        await setupAntigravitySwitch();
+      f.antigravityAccount(false);
+      const response = await switchTo("routed", SWITCH_TARGET);
+      expect(response.status).toBe(409);
+      expect(await response.json()).toMatchObject({
+        error: "Update AAR to route Antigravity sessions.",
+      });
+      expect(f.metadata.getMetadata("routed")).toEqual(before);
+      expect(stopped).not.toHaveBeenCalled();
+      expect(writes()).toEqual([]);
+    });
+
+    it("refuses a missing model and cancels a prepared pin when the model lacks the saved effort", async () => {
+      const { f, before, stopped, switchTo, writes } =
+        await setupAntigravitySwitch();
+      f.secondAccount([]);
+      const missingModel = await switchTo("routed", SWITCH_TARGET);
+      expect(missingModel.status).toBe(409);
+      expect(await missingModel.json()).toMatchObject({
+        error: expect.stringContaining("does not serve this session's model"),
+      });
+      expect(writes()).toEqual([]);
+
+      f.secondAccount([{ ...THINKING_MODEL, supportsEffort: false }]);
+      const missingEffort = await switchTo("routed", SWITCH_TARGET);
+      expect(missingEffort.status).toBe(409);
+      expect(await missingEffort.json()).toMatchObject({
+        error: expect.stringContaining(
+          "does not support the selected model and thinking level",
+        ),
+      });
+      const refusedId = writes()[0]?.body.id;
+      expect(refusedId).toBeTypeOf("string");
+      expect(refusedId).not.toBe(before.routerBinding?.id);
+      expect(writes()).toMatchObject([
+        { path: "/v1/pools/prepare", body: { id: refusedId } },
+        { path: "/v1/bindings/cancel", body: { id: refusedId } },
+      ]);
+      expect(f.metadata.getMetadata("routed")).toEqual(before);
+      expect(stopped).not.toHaveBeenCalled();
+    });
+  },
+);
 
 describe("Antigravity dual-store native history and routed provider launch", () => {
   it("lists and reads both direct and routed Antigravity stores concurrently without conflict", async () => {

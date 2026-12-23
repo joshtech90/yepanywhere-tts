@@ -1,5 +1,4 @@
 import { isSessionUnreadEvent } from "@yep-anywhere/shared";
-import type { SessionClearloopBadge } from "@yep-anywhere/shared";
 import type {
   AgentActivity,
   PendingInputType,
@@ -36,7 +35,9 @@ import {
   type ClientSummaryState,
   type GlobalSessionsCollectionSnapshot,
   type InboxCollectionSnapshot,
+  inboxCollectionSlice,
   inboxRowDetails,
+  type InboxSnapshotView,
   acceptInboxRows,
   type ProjectCollectionRecord,
   type ProjectCollectionSnapshot,
@@ -51,7 +52,9 @@ import {
   type SessionCollectionQueryDescriptor,
   type SessionCollectionRecord,
   isNamedSidebarRecord,
+  remapInboxTiers,
   resolveSessionCollectionId,
+  sessionCollectionEntities,
 } from "./clientSummaryCollections";
 import {
   inboxTierIdsEqual,
@@ -67,24 +70,23 @@ import {
   createGlobalSessionsQueryKey,
   isActiveActivity,
 } from "./clientSummaryQueries";
+import {
+  canApplyObservedField,
+  isFreshObservation,
+  type SessionCollectionObservation,
+  sessionRelationMetadataFields,
+  wholeRowSessionLabelFields,
+  withMetadataFields,
+} from "./clientSummaryMetadataMerge";
 import { createEmptyInboxTierRecord, INBOX_TIERS } from "./inboxTiers";
 import {
   mergeRemappedSessionRecords,
   NO_OBSERVATION,
+  resolveSessionRecordReferences,
 } from "./sessionRecordRemapMerge";
 
 const CREATED_SESSION_QUERY_MEMBERSHIP_TTL_MS = 60_000;
 const MAX_SESSION_ID_ALIASES = 256;
-
-// Each session reducer entry point names whether it is applying a fuller row
-// snapshot or a partial observation. The merge rules currently resolve
-// conflicts by field-group freshness and allow older observations to backfill
-// empty fields; the explicit source/kind keeps that distinction auditable.
-interface SessionCollectionObservation {
-  observedAt: number;
-  kind: SessionCollectionObservationKind;
-  source: SessionCollectionObservationSource;
-}
 
 export function createEmptyClientSummaryState(): ClientSummaryState {
   return {
@@ -134,17 +136,10 @@ function resolveRecordIds(
   record: SessionCollectionRecord,
 ): SessionCollectionRecord {
   const id = resolveSessionCollectionId(state, record.id);
-  const parentSessionId = record.parentSessionId
-    ? resolveSessionCollectionId(state, record.parentSessionId)
-    : record.parentSessionId;
-  const forkedFromSessionId = record.forkedFromSessionId
-    ? resolveSessionCollectionId(state, record.forkedFromSessionId)
-    : record.forkedFromSessionId;
-  return id === record.id &&
-    parentSessionId === record.parentSessionId &&
-    forkedFromSessionId === record.forkedFromSessionId
-    ? record
-    : { ...record, id, parentSessionId, forkedFromSessionId };
+  const resolved = resolveSessionRecordReferences(record, (sessionId) =>
+    resolveSessionCollectionId(state, sessionId),
+  );
+  return id === record.id ? resolved : { ...resolved, id };
 }
 
 function putRecord(
@@ -152,8 +147,8 @@ function putRecord(
   record: SessionCollectionRecord,
 ): ClientSummaryState {
   const normalizedRecord = resolveRecordIds(state, record);
-  const entities = new Map(state.sessions.entities);
-  entities.set(normalizedRecord.id, normalizedRecord);
+  const entities = sessionCollectionEntities.copy(state.sessions.entities);
+  sessionCollectionEntities.set(entities, normalizedRecord);
   return {
     ...state,
     sessions: {
@@ -850,6 +845,7 @@ function upsertInboxItemRecord(
       creationProvenance: item.creationProvenance,
       nonHumanUserTurn: item.nonHumanUserTurn,
       isStarred: item.isStarred,
+      ...wholeRowSessionLabelFields(item),
     },
     observation,
   );
@@ -875,10 +871,13 @@ function putInboxSnapshot(
   state: ClientSummaryState,
   snapshot: InboxCollectionSnapshot,
   requestStartedAt: number,
+  view: InboxSnapshotView,
 ): ClientSummaryState {
+  const slice = view === "includeHidden" ? "hiddenInbox" : "inbox";
+  const previous = inboxCollectionSlice(state, view);
   if (
-    state.inbox.requestStartedAt !== undefined &&
-    requestStartedAt < state.inbox.requestStartedAt
+    previous.requestStartedAt !== undefined &&
+    requestStartedAt < previous.requestStartedAt
   ) {
     return state;
   }
@@ -904,15 +903,16 @@ function putInboxSnapshot(
     }
   }
 
-  const stableTiers = inboxTierIdsEqual(next.inbox.tiers, tiers)
-    ? next.inbox.tiers
+  const current = inboxCollectionSlice(next, view);
+  const stableTiers = inboxTierIdsEqual(current.tiers, tiers)
+    ? current.tiers
     : tiers;
 
   return {
     ...next,
-    inbox: {
-      ...next.inbox,
-      ...acceptInboxRows(next.inbox, stableTiers, rowDetails, snapshot.catalog),
+    [slice]: {
+      ...current,
+      ...acceptInboxRows(current, stableTiers, rowDetails, snapshot.catalog),
       catalog: snapshot.catalog,
       requestStartedAt,
       fetchedAt: Date.now(),
@@ -934,21 +934,6 @@ function createSessionCollectionObservation(
   source: SessionCollectionObservationSource,
 ): SessionCollectionObservation {
   return { observedAt, kind, source };
-}
-
-function isFreshObservation(
-  observation: SessionCollectionObservation,
-  recordObservedAt: number | undefined,
-): boolean {
-  return observation.observedAt >= (recordObservedAt ?? NO_OBSERVATION);
-}
-
-function canApplyObservedField<T>(
-  currentValue: T | undefined,
-  nextValue: T | undefined,
-  isFresh: boolean,
-): nextValue is T {
-  return nextValue !== undefined && (isFresh || currentValue === undefined);
 }
 
 function withContentFields(
@@ -1038,131 +1023,6 @@ function withContentFields(
       ? { asyncQuestions: fields.asyncQuestions }
       : {}),
     ...(isFresh ? { contentObservedAt: observation.observedAt } : {}),
-    observedAt: Math.max(record.observedAt, observation.observedAt),
-  };
-}
-
-function withMetadataFields(
-  record: SessionCollectionRecord,
-  fields: {
-    customTitle?: string;
-    nonHumanUserTurn?: GlobalSessionItem["nonHumanUserTurn"];
-    isArchived?: boolean;
-    isStarred?: boolean;
-    sidebarCategory?: string | null;
-    createdByUser?: string;
-    apiClient?: string;
-    autoResumeDisabled?: boolean;
-    parentSessionId?: string | null;
-    parentSessionKind?: "btw-aside" | null;
-    forkedFromSessionId?: string | null;
-    creationProvenance?: GlobalSessionItem["creationProvenance"];
-    clearloop?: SessionClearloopBadge | null;
-    executor?: string;
-  },
-  observation: SessionCollectionObservation,
-): SessionCollectionRecord {
-  if (Object.values(fields).every((value) => value === undefined)) {
-    return record;
-  }
-  const isFresh = isFreshObservation(observation, record.metadataObservedAt);
-
-  return {
-    ...record,
-    ...(canApplyObservedField(record.customTitle, fields.customTitle, isFresh)
-      ? { customTitle: fields.customTitle }
-      : {}),
-    ...(canApplyObservedField(
-      record.nonHumanUserTurn,
-      fields.nonHumanUserTurn,
-      isFresh,
-    )
-      ? { nonHumanUserTurn: fields.nonHumanUserTurn }
-      : {}),
-    ...(canApplyObservedField(record.isArchived, fields.isArchived, isFresh)
-      ? { isArchived: fields.isArchived }
-      : {}),
-    ...(canApplyObservedField(record.isStarred, fields.isStarred, isFresh)
-      ? { isStarred: fields.isStarred }
-      : {}),
-    ...(fields.sidebarCategory === null
-      ? isFresh
-        ? { sidebarCategory: undefined }
-        : {}
-      : canApplyObservedField(
-            record.sidebarCategory,
-            fields.sidebarCategory,
-            isFresh,
-          )
-        ? { sidebarCategory: fields.sidebarCategory }
-        : {}),
-    ...(canApplyObservedField(
-      record.createdByUser,
-      fields.createdByUser,
-      isFresh,
-    )
-      ? { createdByUser: fields.createdByUser }
-      : {}),
-    // Fixed at creation, so any observation that carries it is current.
-    ...(fields.apiClient ? { apiClient: fields.apiClient } : {}),
-    ...(canApplyObservedField(
-      record.autoResumeDisabled,
-      fields.autoResumeDisabled,
-      isFresh,
-    )
-      ? { autoResumeDisabled: fields.autoResumeDisabled }
-      : {}),
-    ...(fields.parentSessionId === null
-      ? isFresh
-        ? { parentSessionId: undefined }
-        : {}
-      : canApplyObservedField(
-            record.parentSessionId,
-            fields.parentSessionId,
-            isFresh,
-          )
-        ? { parentSessionId: fields.parentSessionId }
-        : {}),
-    ...(fields.parentSessionKind === null
-      ? isFresh
-        ? { parentSessionKind: undefined }
-        : {}
-      : canApplyObservedField(
-            record.parentSessionKind,
-            fields.parentSessionKind,
-            isFresh,
-          )
-        ? { parentSessionKind: fields.parentSessionKind }
-        : {}),
-    ...(fields.forkedFromSessionId === null
-      ? isFresh
-        ? { forkedFromSessionId: undefined }
-        : {}
-      : canApplyObservedField(
-            record.forkedFromSessionId,
-            fields.forkedFromSessionId,
-            isFresh,
-          )
-        ? { forkedFromSessionId: fields.forkedFromSessionId }
-        : {}),
-    ...(canApplyObservedField(
-      record.creationProvenance,
-      fields.creationProvenance,
-      isFresh,
-    )
-      ? { creationProvenance: fields.creationProvenance }
-      : {}),
-    ...(fields.clearloop === null
-      ? isFresh
-        ? { clearloop: undefined }
-        : {}
-      : canApplyObservedField(record.clearloop, fields.clearloop, isFresh)
-        ? { clearloop: fields.clearloop }
-        : {}),
-    ...(canApplyObservedField(record.executor, fields.executor, isFresh)
-      ? { executor: fields.executor }
-      : {}),
-    ...(isFresh ? { metadataObservedAt: observation.observedAt } : {}),
     observedAt: Math.max(record.observedAt, observation.observedAt),
   };
 }
@@ -1334,11 +1194,10 @@ function snapshotRecord(
       apiClient: row.apiClient,
       clearloop: row.clearloop,
       autoResumeDisabled: row.autoResumeDisabled,
-      parentSessionId: row.parentSessionId,
-      parentSessionKind: row.parentSessionKind,
-      forkedFromSessionId: row.forkedFromSessionId,
+      ...sessionRelationMetadataFields(row),
       creationProvenance: row.creationProvenance,
       executor: row.executor,
+      ...wholeRowSessionLabelFields(row),
     },
     observation,
   );
@@ -1520,6 +1379,7 @@ export function applySessionCollectionTitleSnapshot(
       customTitle: session.customTitle,
       creationProvenance: session.creationProvenance,
       nonHumanUserTurn: session.nonHumanUserTurn,
+      createdBySessionId: session.createdBySessionId,
     },
     observation,
   );
@@ -1546,11 +1406,11 @@ export function applyGlobalSessionsCollectionSnapshot(
   // One entity-map copy per snapshot: copying per row made a catalog-sized
   // snapshot quadratic, a main-thread stall that delayed typed input. Rows
   // still read the working map, so a repeated id merges as it did row by row.
-  const entities = new Map(state.sessions.entities);
+  const entities = sessionCollectionEntities.copy(state.sessions.entities);
   const next = { ...state, sessions: { ...state.sessions, entities } };
   for (const row of snapshot.sessions) {
     const record = snapshotRecord(next, row, observation);
-    entities.set(record.id, record);
+    sessionCollectionEntities.set(entities, record);
   }
   return upsertQuery(next, snapshot, requestStartedAt);
 }
@@ -1616,8 +1476,9 @@ export function applyInboxCollectionSnapshot(
   state: ClientSummaryState,
   snapshot: InboxCollectionSnapshot,
   requestStartedAt = Date.now(),
+  view: InboxSnapshotView = "default",
 ): ClientSummaryState {
-  return putInboxSnapshot(state, snapshot, requestStartedAt);
+  return putInboxSnapshot(state, snapshot, requestStartedAt, view);
 }
 
 export function applySessionCollectionIdRemapped(
@@ -1657,7 +1518,7 @@ export function applySessionCollectionIdRemapped(
     },
   };
 
-  const entities = new Map(next.sessions.entities);
+  const entities = sessionCollectionEntities.copy(next.sessions.entities);
   let provisionalRecord: SessionCollectionRecord | undefined;
   for (const [sessionId, record] of entities) {
     if (
@@ -1669,7 +1530,7 @@ export function applySessionCollectionIdRemapped(
         record,
         newSessionId,
       );
-      entities.delete(sessionId);
+      sessionCollectionEntities.delete(entities, sessionId);
     }
   }
   const mergedRecord = mergeRemappedSessionRecords(
@@ -1678,25 +1539,13 @@ export function applySessionCollectionIdRemapped(
     newSessionId,
   );
   if (mergedRecord) {
-    entities.set(newSessionId, mergedRecord);
+    sessionCollectionEntities.set(entities, mergedRecord);
   }
-  for (const [sessionId, record] of entities) {
-    const parentSessionId = record.parentSessionId
-      ? resolveSessionCollectionId(next, record.parentSessionId)
-      : undefined;
-    const forkedFromSessionId = record.forkedFromSessionId
-      ? resolveSessionCollectionId(next, record.forkedFromSessionId)
-      : undefined;
-    if (
-      parentSessionId !== record.parentSessionId ||
-      forkedFromSessionId !== record.forkedFromSessionId
-    ) {
-      entities.set(sessionId, {
-        ...record,
-        parentSessionId,
-        forkedFromSessionId,
-      });
-    }
+  for (const record of entities.values()) {
+    const resolved = resolveSessionRecordReferences(record, (referenceId) =>
+      resolveSessionCollectionId(next, referenceId),
+    );
+    if (resolved !== record) sessionCollectionEntities.set(entities, resolved);
   }
 
   const queries = new Map(next.sessions.queries);
@@ -1717,20 +1566,6 @@ export function applySessionCollectionIdRemapped(
       queries,
     },
   };
-
-  const tiers = createEmptyInboxTierRecord<string[]>(() => []);
-  const seenInboxSessionIds = new Set<string>();
-  for (const tier of INBOX_TIERS) {
-    for (const sessionId of uniqueResolvedSessionIds(
-      next,
-      next.inbox.tiers[tier],
-    )) {
-      if (!seenInboxSessionIds.has(sessionId)) {
-        seenInboxSessionIds.add(sessionId);
-        tiers[tier].push(sessionId);
-      }
-    }
-  }
 
   const byProject = new Map(next.projectQueues.byProject);
   for (const [projectId, record] of byProject) {
@@ -1780,10 +1615,15 @@ export function applySessionCollectionIdRemapped(
       globalItems,
       recoveredSessionQueues,
     },
-    inbox: {
-      ...next.inbox,
-      tiers,
-    },
+    inbox: { ...next.inbox, tiers: remapInboxTiers(next, next.inbox.tiers) },
+    ...(next.hiddenInbox
+      ? {
+          hiddenInbox: {
+            ...next.hiddenInbox,
+            tiers: remapInboxTiers(next, next.hiddenInbox.tiers),
+          },
+        }
+      : {}),
     localDecorations: {
       ...next.localDecorations,
       draftSessionIds: new Set(
@@ -1886,10 +1726,9 @@ export function applySessionCollectionCreated(
       isArchived: session.isArchived,
       isStarred: session.isStarred,
       clearloop: session.clearloop,
-      parentSessionId: session.parentSessionId,
-      parentSessionKind: session.parentSessionKind,
-      forkedFromSessionId: session.forkedFromSessionId,
+      ...sessionRelationMetadataFields(session),
       creationProvenance: session.creationProvenance,
+      ...wholeRowSessionLabelFields(session),
     },
     observation,
   );
@@ -1965,11 +1804,11 @@ export function applySessionCollectionMetadataChanged(
       isArchived: event.archived,
       isStarred: event.starred,
       sidebarCategory: event.sidebarCategory,
-      parentSessionId: event.parentSessionId,
-      parentSessionKind: event.parentSessionKind,
-      forkedFromSessionId: event.forkedFromSessionId,
+      ...sessionRelationMetadataFields(event),
       creationProvenance: event.creationProvenance,
       clearloop: event.clearloop,
+      labels: event.labels,
+      inboxVisibility: event.inboxVisibility,
     },
     observation,
   );

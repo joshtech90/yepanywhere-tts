@@ -8,12 +8,19 @@ import {
   waitFor,
   within,
 } from "@testing-library/react";
+import {
+  CAPABILITY_ID_ENCODING_VERSION,
+  encodeCapabilityIds,
+  SERVER_CAPABILITIES,
+} from "@yep-anywhere/shared";
+import { canSwitchSessionRouterAccount } from "../../lib/sessionRouterAccountSwitch";
 import type { ReactNode } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { SessionRouterAccountPane } from "../SessionRouterAccountPane";
 import { SessionRouterAccountChip } from "../SessionRouterAccountChip";
 
 const OTHER_POOL = "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb";
+const NO_EFFORT_POOL = "cccccccc-cccc-cccc-cccc-cccccccccccc";
 const OPUS = {
   id: "claude-opus-5-5",
   name: "Opus 5.5",
@@ -24,11 +31,13 @@ const OPUS = {
     { reasoningEffort: "max", description: "Max" },
   ],
 };
+const NEON = { ...OPUS, id: "gemini-4-neon", name: "Gemini 4 Neon" };
 const HAIKU = { ...OPUS, id: "claude-haiku-5-5", name: "Haiku 5.5" };
 const POOL = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa";
-const { mockSwitch, mockShowToast } = vi.hoisted(() => ({
+const { mockSwitch, mockShowToast, state } = vi.hoisted(() => ({
   mockSwitch: vi.fn(),
   mockShowToast: vi.fn(),
+  state: { multi: false, defaultEmpty: false },
 }));
 
 vi.mock("../../api/client", () => ({
@@ -40,47 +49,87 @@ vi.mock("../../contexts/ToastContext", () => ({
   useToastContext: () => ({ showToast: mockShowToast }),
 }));
 vi.mock("../../hooks/useRouterDiscovery", () => ({
-  useRouterDiscovery: (_provider: string, enabled: boolean) => ({
-    loaded: enabled,
-    error: false,
-    data: enabled
-      ? {
-          pools: [
-            {
-              id: POOL,
-              name: "Work",
-              provider: "claude",
-              accountIds: ["a", "b", "c"],
-            },
-            {
-              id: OTHER_POOL,
-              name: "Personal",
-              provider: "claude",
-              accountIds: ["b"],
-            },
-          ],
-          accounts: ["a", "b", "c"].map((id) => ({
-            id,
-            displayName: `Account ${id}`,
-            provider: "claude",
-            enabled: true,
-            models: [id === "c" ? HAIKU : OPUS],
-            windows:
-              id === "b"
-                ? [
-                    {
-                      bucket: "five_hour",
-                      scope: "all",
-                      remainingPercent: 40,
-                      resetsAt: null,
-                      windowMinutes: 300,
-                    },
-                  ]
-                : [],
-          })),
-        }
-      : null,
-  }),
+  useRouterDiscovery: (provider: string, enabled: boolean) => {
+    const data = {
+      pools: [
+        {
+          id: POOL,
+          name: "Work",
+          provider: provider === "antigravity" ? "antigravity" : "claude",
+          accountIds: ["a", "b", "c"],
+        },
+        {
+          id: OTHER_POOL,
+          name: "Personal",
+          provider: provider === "antigravity" ? "antigravity" : "claude",
+          accountIds: ["b"],
+        },
+        ...(provider === "antigravity"
+          ? [
+              {
+                id: NO_EFFORT_POOL,
+                name: "No effort",
+                provider,
+                accountIds: ["c"],
+              },
+            ]
+          : []),
+      ],
+      accounts: ["a", "b", "c"].map((id) => ({
+        id,
+        displayName: `Account ${id}`,
+        provider: provider === "antigravity" ? "antigravity" : "claude",
+        enabled: true,
+        models:
+          provider === "antigravity"
+            ? [{ ...NEON, supportsEffort: id !== "c" }]
+            : [id === "c" ? HAIKU : OPUS],
+        windows:
+          id === "b"
+            ? [
+                {
+                  bucket: "five_hour",
+                  scope: "all",
+                  remainingPercent: 40,
+                  resetsAt: null,
+                  windowMinutes: 300,
+                },
+              ]
+            : [],
+      })),
+    };
+    const router = {
+      overview: data,
+      kind: "local",
+      isDefault: true,
+      label: "Original router",
+    };
+    return {
+      loaded: enabled,
+      error: false,
+      failedRouters: [],
+      supportsMulti: state.multi,
+      routers: !enabled
+        ? []
+        : state.multi
+          ? [
+              {
+                ...router,
+                routerId: "r",
+                connectionId: "first",
+                overview: state.defaultEmpty ? null : data,
+              },
+              {
+                ...router,
+                routerId: "another",
+                connectionId: "second",
+                label: "Other router",
+                isDefault: false,
+              },
+            ]
+          : [{ ...router, routerId: "", connectionId: "" }],
+    };
+  },
 }));
 vi.mock("../../hooks/useActingPrincipal", () => ({
   useActingPrincipal: () => ({ principal: { username: null } }),
@@ -140,6 +189,8 @@ const launch = {
 afterEach(() => {
   cleanup();
   vi.resetAllMocks();
+  state.multi = false;
+  state.defaultEmpty = false;
 });
 
 const binding = {
@@ -299,7 +350,91 @@ describe("Session router account controls", () => {
     expect(mockSwitch).toHaveBeenCalledWith("s", null);
   });
 
-  it("offers Direct only when a router pool serves the provider", async () => {
+  it("offers only router accounts for a routed Antigravity session", async () => {
+    mockSwitch.mockResolvedValue({ routerBinding: { accountId: "b" } });
+    const onSwitched = vi.fn();
+    render(
+      <SessionRouterAccountPane
+        sessionId="agy"
+        binding={{ ...binding, provider: "antigravity" }}
+        provider="antigravity"
+        launch={{ ...launch, models: ["gemini-4-neon-high"], effort: null }}
+        canSwitch
+        onSwitched={onSwitched}
+      />,
+    );
+    expect(screen.queryByText("sessionAccountDirectLogin")).toBeNull();
+    expect(chosen("routerAccount")).toBe("a");
+    const incompatible = screen.getByRole("button", { name: /^Account c/ });
+    expect(incompatible.hasAttribute("disabled")).toBe(true);
+    expect(incompatible.title).toBe("routerReasonEffortUnsupported");
+    const incompatiblePool = dropdown("sessionAccountPool").getByRole(
+      "button",
+      {
+        name: "No effort",
+      },
+    );
+    expect(incompatiblePool.hasAttribute("disabled")).toBe(true);
+    expect(incompatiblePool.title).toBe("routerReasonNoAccountSupportsEffort");
+    pick("sessionAccountPool", "Personal");
+    expect(item("sessionAccountApply").hasAttribute("disabled")).toBe(true);
+    pick("routerAccount", /^Account b/);
+    fireEvent.click(item("sessionAccountApply"));
+    expect(mockSwitch).toHaveBeenCalledExactlyOnceWith("agy", {
+      routerPoolId: OTHER_POOL,
+      routerAccountId: "b",
+    });
+    await waitFor(() => expect(onSwitched).toHaveBeenCalledTimes(1));
+  });
+
+  it("keeps the routed Antigravity binding read-only without the switch capability", () => {
+    render(
+      <SessionRouterAccountPane
+        sessionId="agy"
+        binding={{ ...binding, provider: "antigravity" }}
+        provider="antigravity"
+        launch={{ models: ["gemini-4-neon"] }}
+        canSwitch={false}
+        onSwitched={vi.fn()}
+      />,
+    );
+    expect(screen.getByText("sessionAccountCurrent")).toBeTruthy();
+    expect(screen.getByText("sessionAccountReadOnly")).toBeTruthy();
+    expect(screen.queryByTestId("filter-sessionAccountPool")).toBeNull();
+    expect(screen.queryByRole("button")).toBeNull();
+  });
+
+  it.each([
+    ["antigravity", true, true, true],
+    ["antigravity", true, false, false],
+    ["antigravity", false, true, false],
+    ["claude", true, false, true],
+    ["claude", false, false, true],
+    ["codex", true, false, true],
+    ["codex", false, false, true],
+  ] as const)(
+    "gates %s switching with routed=%s and capability 166=%s",
+    (provider, routed, antigravitySwitch, expected) => {
+      const version = {
+        capabilityEncoding: CAPABILITY_ID_ENCODING_VERSION,
+        capabilityBits: encodeCapabilityIds([
+          SERVER_CAPABILITIES.agentAuthRouterSessionSwitch.id,
+          ...(antigravitySwitch
+            ? [SERVER_CAPABILITIES.agentAuthRouterAntigravitySessionSwitch.id]
+            : []),
+        ]),
+      };
+      expect(
+        canSwitchSessionRouterAccount(version, provider, {
+          routerBinding: routed ? { ...binding, provider } : undefined,
+        }),
+      ).toBe(expected);
+    },
+  );
+
+  it("offers Direct whenever a pool on any connected router serves the provider", async () => {
+    state.multi = true;
+    state.defaultEmpty = true;
     const { rerender } = render(
       <SessionRouterAccountChip
         binding={undefined}
@@ -336,5 +471,36 @@ describe("Session router account controls", () => {
     fireEvent.click(screen.getByRole("button"));
     expect(onDetails).toHaveBeenCalled();
     expect(screen.queryByRole("menu")).toBeNull();
+  });
+});
+
+it("applies a cross-router switch even when both pool and account ids match", async () => {
+  state.multi = true;
+  mockSwitch.mockResolvedValue({ routerBinding: null });
+  const onSwitched = vi.fn();
+  render(
+    <SessionRouterAccountPane
+      sessionId="s"
+      binding={binding}
+      provider="claude"
+      launch={launch}
+      canSwitch
+      onSwitched={onSwitched}
+    />,
+  );
+  const apply = item("sessionAccountApply");
+  expect(apply).toHaveProperty("disabled", true);
+  const sameNamedPools = dropdown("sessionAccountPool").getAllByRole("button", {
+    name: "Work",
+  });
+  fireEvent.click(sameNamedPools[1]!);
+  pick("routerAccount", /^Account a/);
+  expect(apply).toHaveProperty("disabled", false);
+  fireEvent.click(apply);
+  await waitFor(() => expect(onSwitched).toHaveBeenCalledOnce());
+  expect(mockSwitch).toHaveBeenCalledWith("s", {
+    routerId: "another",
+    routerPoolId: POOL,
+    routerAccountId: "a",
   });
 });

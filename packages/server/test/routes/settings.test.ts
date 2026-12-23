@@ -2248,6 +2248,7 @@ describe("Settings Routes", () => {
             sandboxLevel: "project-write",
             sandboxNetworkFirewall: false,
             providers: {
+              antigravity: { model: "gemini", routerId: "drop-without-pool" },
               claude: {
                 model: "opus",
                 routerPoolId: "work",
@@ -2261,6 +2262,7 @@ describe("Settings Routes", () => {
                 serviceTier: "priority",
                 routerPoolId: "work",
                 routerAccountId: "account-1",
+                routerId: "work-router",
                 routerPolicy: "weekly-pace",
                 thinkingMode: "auto",
                 effortLevel: "xhigh",
@@ -2281,6 +2283,7 @@ describe("Settings Routes", () => {
           sandboxLevel: "project-write",
           sandboxNetworkFirewall: false,
           providers: {
+            antigravity: { model: "gemini" },
             claude: {
               model: "opus",
               routerPoolId: "work",
@@ -2294,6 +2297,7 @@ describe("Settings Routes", () => {
               serviceTier: "priority",
               routerPoolId: "work",
               routerAccountId: "account-1",
+              routerId: "work-router",
               routerPolicy: "weekly-pace",
               thinkingMode: "auto",
               effortLevel: "xhigh",

@@ -496,7 +496,9 @@ reverse navigation is immediately visible without scrolling past long titles or
 runtime metadata. It adds metadata inside that
 deliberately opened view, with no new default-visible header control or provider
 behavior. Opening the session, sidebar navigation, transcript rendering and
-the model tab issue no relationship request. Older servers and restricted
+the model tab do not acquire the Session Info page. The
+[composer rail and creator return link](provider-child-sessions.md#unified-composer-rail)
+can independently acquire a bounded page filtered to creator relationships. Older servers and restricted
 principals omit this section without an alternate loader or unsupported request;
 ordinary session viewing and independently existing child features continue.
 
@@ -564,6 +566,66 @@ registered reader. Codex uses this to persist known launch ids from ordinary
 transcript/mapping reads while structural acquisition remains header-only.
 Per-child structural versions avoid rewriting unrelated siblings for an anchor
 change; activity alone changes neither evidence nor metadata events.
+
+### Creator ids on session summaries
+
+Session summaries can carry an optional `createdBySessionId`. It lets the
+sidebar and session page nest or list API-created sessions without one
+relationship request per row. Retained global session pages, sidebar snapshots,
+the non-retained global list fallback, session detail and `/metadata` all
+supply it. It is the canonical YA id of the session's creator. That creator
+must be a session on this same server, joined by an accepted incoming
+`created_session` edge with active `local-authenticated` evidence. A peer's
+session id is never presented in the local namespace. When two or more
+creators qualify, the field is withheld rather than guessed. Self-edges and
+non-YA ids never qualify.
+
+The field follows the operator boundary above. Only a superuser principal
+receives it. Limited users, public-share captures and older servers omit it,
+so absence means unknown, not "no creator". Each list page reads its
+creators in one batch, as SQL only. That batch uses the store's lazy bulk
+incoming-page and evidence statements, over up to 64 anchors per read. It adds
+no provider reads, identity adoption or receipts. A failed read omits the field
+and does not fail the summary. The value is not stored in retained collection
+rows; it is attached per request. Common admission commits the creator edge in
+the same transaction as the creation itself, so the first summary read after
+creation already includes it. Every bus event dirties live collection views,
+so no new invalidation event exists for this field.
+
+Clients treat the creator as immutable creation metadata. A row or event that
+omits the field never clears a known value, and the value follows session-id
+remaps like the parent and fork references do. API-created sessions nested by
+this field remain independent YA sessions. They do not become read-only
+provider children.
+
+### Sidebar nesting for created sessions
+
+Sidebar nesting for API-created (`created_session`) children is an opt-in
+browser-local Appearance setting (**Nest created sessions under their creator**,
+`UI_KEYS.sidebarNestCreatedSessionsEnabled`, default off; see
+[vanilla defaults](vanilla-defaults.md)). When off, sidebar sections behave
+unchanged.
+
+When enabled:
+
+- Each non-starred session whose `createdBySessionId` points to a visible
+  session in the sidebar nests one level beneath its nearest top-level ancestor
+  and is omitted from its top-level section (such as Last 24 Hours, `api:*`, or
+  Older).
+- Starred sessions remain visible in Starred and are never hidden, while still
+  accepting non-starred children created from them.
+- Reflexive edges (`id === createdBySessionId`), missing parents, and cycles
+  never hide sessions: every cycle participant stays top-level, and deeper
+  acyclic chains flatten to one level beneath their visible top-level ancestor.
+- Nested v0 children and native `providerChildren` share one disclosure chevron
+  (collapsed by default) and one unified outline beneath the parent row. While
+  collapsed, the parent row shows a compact trailing status pill when any child
+  is active or waiting for input, or a muted total count when all children are
+  idle. Opening a nested v0 child or native `/agents/:agentId` child route
+  auto-expands its parent row and highlights the active child row.
+- Nested v0 children sort active-first (approval/question, then in-turn or
+  waiting phase, then unread, then idle, newest `updatedAt` first within each
+  tier) and link directly to their independent YA session routes.
 
 ### Authorization
 

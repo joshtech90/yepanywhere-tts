@@ -3,17 +3,10 @@ import type { FileAccessInfo, FileAccessSettings } from "./fileAccess";
 import type {
   AgentAuthRouterOverview,
   AgentAuthRouterPoolInput,
-} from "@yep-anywhere/shared";
-import type {
-  SessionClearloopBadge,
   AgentAuthRouterStatus,
   AgentAuthRouterRecovery,
-} from "@yep-anywhere/shared";
-import type {
-  AppSessionSummary,
   RetainedSessionCollectionState,
   ProjectCaption,
-  AgentActivity,
   AgentContextHints,
   AutoSessionTitleSettings,
   CockpitProjectFavorite,
@@ -42,7 +35,6 @@ import type {
   HostIdentity,
   ModelInfo,
   NewSessionDefaults,
-  PendingInputType,
   ProjectQueueItemSummary,
   ProjectQueueListResponse,
   ProjectQueuePromoteNowRequest,
@@ -56,7 +48,6 @@ import type {
   PromptCacheKeepaliveSettings,
   LongContextEffortWarningSettings,
   ProviderLoginFlow,
-  ProviderChildSessionSummary,
   ProviderName,
   ProviderSubscriptionUsage,
   RecapMode,
@@ -90,11 +81,10 @@ import type {
   InputRequest,
   PermissionMode,
   Project,
-  SessionStatus,
 } from "../types";
 import { authApi } from "./authClient";
 import type { CodexUpdateStatus } from "./codexUpdateStatus";
-import type { InboxResponse } from "./inbox";
+import { getInboxRequest } from "./inbox";
 import { usersApi } from "./usersClient";
 import { browserProfilesApi } from "./browserProfilesClient";
 import { fileApi } from "./fileClient";
@@ -112,6 +102,7 @@ import { createDevicesApi } from "./devicesClient";
 import { createDirectoriesApi } from "./directoriesClient";
 import { createSessionApi } from "./sessionClient";
 import { createTtsApi } from "./ttsClient";
+import { agentAuthRouterConnectionApi } from "./hostedRouter";
 
 /** Pagination metadata for compact-boundary-based session loading */
 export interface PaginationInfo {
@@ -128,60 +119,8 @@ export interface PaginationInfo {
 
 export type { InboxItem, InboxResponse } from "./inbox";
 
-/** An item in the global sessions list. */
-export interface GlobalSessionItem
-  extends Pick<AppSessionSummary, "nativeSessionId" | "nativeSessionFamily"> {
-  creationProvenance?: SessionCreationProvenance;
-  nonHumanUserTurn?: AppSessionSummary["nonHumanUserTurn"];
-  asyncQuestions?: AppSessionSummary["asyncQuestions"];
-  id: string;
-  title?: string | null;
-  fullTitle?: string | null;
-  createdAt?: string;
-  updatedAt: string;
-  messageCount?: number;
-  provider: ProviderName;
-  /** Last active model for this session (from JSONL), for list/badge display. */
-  model?: string;
-  projectId: string;
-  projectName: string;
-  ownership: SessionStatus;
-  pendingInputType?: PendingInputType;
-  activity?: AgentActivity;
-  hasUnread?: boolean;
-  customTitle?: string;
-  isArchived?: boolean;
-  isStarred?: boolean;
-  /** User-named sidebar category; absent when the session has none. */
-  sidebarCategory?: string;
-  /** Limited user who started the session; absent means the superuser. */
-  createdByUser?: string;
-  /** API program that created the session; it lists under its own section. */
-  apiClient?: string;
-  /** True when an explicit manual termination disabled resume. */
-  autoResumeDisabled?: boolean;
-  /** Interactive Mother session for a YA-owned `/btw` aside. */
-  parentSessionId?: string;
-  parentSessionKind?: "btw-aside";
-  /** Source session whose provider transcript was cloned or forked. */
-  forkedFromSessionId?: string;
-  /** Iterations a running `/clearloop` still has to do; absent when none runs. */
-  clearloop?: SessionClearloopBadge;
-  /** Initial prompt text accepted by YA for new-session recovery/copy. */
-  initialPrompt?: string;
-  /** SSH host alias for remote execution (undefined = local) */
-  executor?: string;
-  /** Capped excerpt of the most recent regular agent turn (hover card). */
-  lastAgentText?: string;
-  /**
-   * When someone last wrote into this session. Sidebar chronology is stated in
-   * the reader's own turns, and taking it from the server means a browser that
-   * has never opened the session still places it where the others do.
-   */
-  lastHumanTurnAt?: string;
-  /** Provider-launched child work nested under this parent. Absent on older servers. */
-  providerChildren?: ProviderChildSessionSummary[];
-}
+import type { GlobalSessionItem } from "./globalSessionItem";
+export type { GlobalSessionItem } from "./globalSessionItem";
 
 /** Stats about all sessions (computed during full scan on server) */
 export interface GlobalSessionStats {
@@ -261,6 +200,8 @@ export function isUnchangedGlobalSessionsResponse(
 }
 
 export interface SessionOptions {
+  /** The router for a routed launch; omitted to use the server default. */
+  routerId?: string;
   routerAccountId?: string;
   routerPoolId?: string;
   routerPolicy?: string;
@@ -363,6 +304,7 @@ export const api = {
   ...createTtsApi(fetchJSON),
 
   ...createSessionApi(fetchJSON),
+  ...agentAuthRouterConnectionApi,
   routerSelection: (provider: string) =>
     fetchJSON<AgentAuthRouterOverview | null>("/agent-auth-router/selection", {
       method: "POST",
@@ -1170,9 +1112,9 @@ export const api = {
       { method: "POST" },
     ),
 
-  interruptProcess: (processId: string) =>
+  interruptProcess: (processId: string, source?: "esc" | "button") =>
     fetchJSON<{ interrupted: boolean; supported: boolean; aborted?: boolean }>(
-      `/processes/${processId}/interrupt`,
+      `/processes/${processId}/interrupt${source ? `?source=${source}` : ""}`,
       { method: "POST" },
     ),
 
@@ -1375,14 +1317,7 @@ export const api = {
   ...reviewApi,
 
   // Inbox API
-  getInbox: (projectId?: string, summaryMode?: "retained") => {
-    const params = new URLSearchParams();
-    if (projectId) params.set("projectId", projectId);
-    if (summaryMode) params.set("summaryMode", summaryMode);
-    return fetchJSON<InboxResponse>(
-      params.size ? `/inbox?${params}` : "/inbox",
-    );
-  },
+  getInbox: getInboxRequest,
 
   // Global Sessions API
   getGlobalSessions: getGlobalSessionsRequest,

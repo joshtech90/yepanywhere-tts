@@ -47,6 +47,7 @@ export interface ProcessInfo {
   permissionMode?: string;
   /** Provider running this process (claude, codex, gemini, etc.) */
   provider?: ProviderName;
+  model?: string;
   /** Context window usage from the last assistant message */
   contextUsage?: ContextUsage;
   /** Provider/session progress evidence, separate from transport liveness. */
@@ -68,12 +69,14 @@ interface ProcessesResponse {
 
 interface ProcessSnapshot {
   processes: readonly ProcessInfo[];
+  liveBySessionId: ReadonlyMap<string, ProcessInfo>;
   terminatedProcesses: readonly ProcessInfo[];
   requestStartedAt?: number;
 }
 
 const EMPTY_PROCESS_SNAPSHOT: ProcessSnapshot = {
   processes: [],
+  liveBySessionId: new Map(),
   terminatedProcesses: [],
 };
 
@@ -89,6 +92,10 @@ const PROCESS_LIST_REVALIDATE_EVENTS = [
   "session-metadata-changed",
   "provider-runtime-status-changed",
 ] as const;
+
+function indexLiveProcesses(processes: readonly ProcessInfo[]) {
+  return new Map(processes.map((process) => [process.sessionId, process]));
+}
 
 const processSnapshotsBySource = new Map<
   ClientSummarySourceKey,
@@ -130,6 +137,7 @@ function acceptProcessSnapshot(
 
   processSnapshotsBySource.set(sourceKey, {
     processes: response.processes,
+    liveBySessionId: indexLiveProcesses(response.processes),
     terminatedProcesses: response.terminatedProcesses ?? [],
     requestStartedAt,
   });
@@ -169,6 +177,7 @@ function patchProcessSnapshotTitle(
   processSnapshotsBySource.set(sourceKey, {
     ...current,
     processes,
+    liveBySessionId: indexLiveProcesses(processes),
     terminatedProcesses,
   });
   emitProcessSnapshotChange();
@@ -190,20 +199,16 @@ export function resetProcessesForTests(): void {
   processSnapshotListeners.clear();
 }
 
-/**
- * Hook to fetch process information.
- * Returns active and terminated processes for the Agents page.
- */
-export function useProcesses() {
-  const runtime = useCurrentSourceRuntime();
+function useProcessListQuery(
+  runtime: ReturnType<typeof useCurrentSourceRuntime>,
+  hasData: boolean,
+) {
   const sourceKey = runtime.sourceKey;
   const sourceSummary = runtime.summary;
   const remoteConnection = useOptionalRemoteConnection();
   const ready =
     !isRemoteClient() ||
     (remoteConnection !== null && remoteConnection.connection !== null);
-  const snapshot = useProcessSnapshot(sourceKey);
-  const hasData = snapshot.requestStartedAt !== undefined;
 
   const applySnapshot = useCallback(
     (
@@ -271,6 +276,49 @@ export function useProcesses() {
     });
   }, [refetch]);
 
+  return { loading, error, refetch };
+}
+
+/** Read only the live process fields a mounted surface actually displays. */
+export function useSelectedProcesses<T>(
+  select: (
+    processes: ReadonlyMap<string, ProcessInfo>,
+    requestStartedAt: number | undefined,
+  ) => T,
+  isEqual: (a: T, b: T) => boolean,
+): T {
+  const runtime = useCurrentSourceRuntime();
+  const { sourceKey } = runtime;
+  useProcessListQuery(
+    runtime,
+    getProcessSnapshot(sourceKey).requestStartedAt !== undefined,
+  );
+
+  const read = useMemo(() => {
+    let previous: { source: ProcessSnapshot; value: T } | undefined;
+    return () => {
+      const source = getProcessSnapshot(sourceKey);
+      if (previous?.source === source) return previous.value;
+      const selected = select(source.liveBySessionId, source.requestStartedAt);
+      const value =
+        previous && isEqual(previous.value, selected)
+          ? previous.value
+          : selected;
+      previous = { source, value };
+      return value;
+    };
+  }, [sourceKey, select, isEqual]);
+  return useSyncExternalStore(subscribeProcessSnapshots, read, read);
+}
+
+/** Returns active and terminated processes for the Agents page. */
+export function useProcesses() {
+  const runtime = useCurrentSourceRuntime();
+  const snapshot = useProcessSnapshot(runtime.sourceKey);
+  const { loading, error, refetch } = useProcessListQuery(
+    runtime,
+    snapshot.requestStartedAt !== undefined,
+  );
   const processes = snapshot.processes;
   const terminatedProcesses = snapshot.terminatedProcesses;
 

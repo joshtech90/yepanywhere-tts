@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import type { SlashCommand } from "@yep-anywhere/shared";
+import { isRecord, type SlashCommand } from "@yep-anywhere/shared";
 import {
   type AntigravityAskQuestionOutcome,
   type AntigravityNormalizedAskQuestionInput,
@@ -7,6 +7,11 @@ import {
   normalizeAntigravityAskQuestionInput,
   parseAntigravityAskQuestionAnswers,
 } from "../../sessions/antigravity-ask-question.js";
+import {
+  normalizeAntigravityCommandResult,
+  normalizeAntigravityToolCall,
+  unwrapAntigravityToolOutput,
+} from "../../sessions/antigravity-log-projection.js";
 import {
   type AntigravitySubagentCall,
   formatSpawnAgentResult,
@@ -41,6 +46,37 @@ function trimOldest<V>(map: Map<string, V>): void {
   while (map.size > LIVE_CALLS) map.delete(map.keys().next().value!);
 }
 
+function inferAntigravityNativeToolName(
+  update: AntigravityUpdate,
+  rawInput: Record<string, unknown>,
+): string | undefined {
+  if (typeof update.name === "string" && update.name.trim().length > 0) {
+    return update.name.trim();
+  }
+  if (typeof rawInput.CommandLine === "string") return "run_command";
+  if (typeof rawInput.Path === "string") {
+    if (typeof rawInput.Target === "string") return "edit_file";
+    if (typeof rawInput.Content === "string") return "write_file";
+    if (
+      update.kind === "read" ||
+      (typeof update.title === "string" && update.title.startsWith("File "))
+    ) {
+      return "read_file";
+    }
+  }
+  if (typeof rawInput.query === "string" && update.kind === "search") {
+    return "search_web";
+  }
+  if (
+    typeof rawInput.Recipient === "string" &&
+    typeof rawInput.Message === "string"
+  ) {
+    return "send_message";
+  }
+  if (Array.isArray(rawInput.steps)) return "update_steps";
+  return undefined;
+}
+
 /**
  * One live turn's ACP updates as normalized messages. It keeps none: its
  * owner's projection holds what readers serve (bounded there), so only the
@@ -64,6 +100,7 @@ export class AntigravityTranscript {
     string,
     AntigravityNormalizedAskQuestionInput
   >();
+  private commandCalls = new Set<string>();
   private hasTrailingAssistantText = false;
 
   /** Message IDs are `<prefix>:<n>`, numbered in arrival order. */
@@ -249,8 +286,30 @@ export class AntigravityTranscript {
         const subagentInput = isSubagent
           ? normalizeInvokeSubagentInput(update.rawInput)
           : undefined;
+        const rawInputRecord = isRecord(update.rawInput)
+          ? update.rawInput
+          : undefined;
+        const nativeName =
+          !isSubagent && !askQuestionInput && rawInputRecord
+            ? inferAntigravityNativeToolName(update, rawInputRecord)
+            : undefined;
+        const normalizedTool =
+          nativeName && rawInputRecord
+            ? normalizeAntigravityToolCall(nativeName, rawInputRecord)
+            : undefined;
+        const toolName = isSubagent
+          ? "spawn_agent"
+          : askQuestionInput
+            ? "AskUserQuestion"
+            : normalizedTool
+              ? normalizedTool.name
+              : update.title || "Antigravity tool";
         const normalizedInput =
-          subagentInput ?? askQuestionInput ?? update.rawInput ?? {};
+          subagentInput ??
+          askQuestionInput ??
+          normalizedTool?.input ??
+          update.rawInput ??
+          {};
         if (subagentInput) {
           this.subagents.set(id, {
             toolUseId: id,
@@ -269,6 +328,12 @@ export class AntigravityTranscript {
           this.askQuestions.set(id, askQuestionInput);
           trimOldest(this.askQuestions);
         }
+        if (toolName === "Bash") {
+          this.commandCalls.add(id);
+          while (this.commandCalls.size > LIVE_CALLS) {
+            this.commandCalls.delete(this.commandCalls.values().next().value!);
+          }
+        }
         message = {
           type: "assistant",
           uuid: `${id}:call`,
@@ -280,11 +345,7 @@ export class AntigravityTranscript {
               {
                 type: "tool_use",
                 id,
-                name: isSubagent
-                  ? "spawn_agent"
-                  : askQuestionInput
-                    ? "AskUserQuestion"
-                    : update.title || "Antigravity tool",
+                name: toolName,
                 input: normalizedInput,
               },
             ],
@@ -300,8 +361,12 @@ export class AntigravityTranscript {
     }
     if (update.status !== "completed" && update.status !== "failed") return out;
     const output = update.rawOutput ?? update.content ?? "";
-    const rawContent =
-      typeof output === "string" ? output : JSON.stringify(output);
+    const isCommand = this.commandCalls.has(id);
+    const rawContent = isCommand
+      ? unwrapAntigravityToolOutput(output)
+      : typeof output === "string"
+        ? output
+        : JSON.stringify(output);
     const subagent = this.subagents.get(id);
     if (subagent) {
       subagent.completed = update.status === "completed";
@@ -325,7 +390,9 @@ export class AntigravityTranscript {
                 content,
               ),
           }
-        : undefined;
+        : isCommand
+          ? normalizeAntigravityCommandResult(output)
+          : undefined;
     const message: SDKMessage = {
       type: "user",
       uuid: `${id}:result`,

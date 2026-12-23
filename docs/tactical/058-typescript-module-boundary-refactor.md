@@ -363,6 +363,7 @@ of their planned slices.
 | 3.10 | Done 2026-07-07 | `api/client.ts` Push Notifications domain client | Continue extracting non-session endpoint clusters that stay behind the stable facade. | Moved push public-key, subscribe/unsubscribe, subscriptions, test, delete, and notification-settings wrappers into `pushClient.ts`; kept the exported `api` facade stable. `getConnections` stayed in `api/client.ts` because it is connected-device state, not a push route. |
 | 3.11 | Done 2026-07-07 | `api/client.ts` File/Diff domain client | Continue extracting non-session endpoint clusters that stay behind the stable facade. | Moved file fetch, raw file URL, and diff context expansion wrappers into `fileClient.ts`; kept the exported `api` facade stable. |
 | 3.12 | In progress 2026-11-30 | `api/client.ts` additional domain clients | Continue extracting non-session endpoint clusters that stay behind the stable facade. | Extracted `ttsClient.ts`, `directoriesClient.ts`, and `devicesClient.ts` behind `api` (`client.ts` 1,910 -> 1,848); settings/public-share clusters remain. |
+| 3.13 | Done 2026-12-14 | Codex Markdown directive seam | Move the existing Visualize renderer out of safe Markdown ahead of additional directive support. | Preserve the inline rule order and record the lower source budget. |
 
 Phase 3 scope note:
 - Further `useSessionMessages` / `SessionDetailCoordinator` orchestration is
@@ -446,6 +447,7 @@ heartbeat behavior.
 | 5.4 | Deferred | `Supervisor.ts` recap/compaction helpers | Extract pure compaction threshold, heartbeat candidate, and recap helper functions opportunistically. | Do not alter worker pool, preemption, liveness, or heartbeat scheduling. |
 | 5.4a | Done 2026-11-21 | Supervisor launch model validation | Move Claude Gateway catalog validation to `providerLaunchModel.ts`. | Retains the new-session-only gateway check; no routing change in the move. |
 | 5.4b | Done 2026-11-30 | Supervisor compact-threshold helpers | Move `crossesCompactThreshold`, `resolveNativeCompactTokenLimit`, `resolveLaunchCompactPercentOverride`, and `shouldYaOrchestrateCompactThreshold` to `compactThreshold.ts`. | Pure helpers (`Supervisor.ts` 6,875 -> 6,797); `test/supervisor/compactThreshold.test.ts` repointed directly to `compactThreshold.ts`. |
+| 5.4b | Done 2026-12-16 | Worker launch dispatch | Move cold worker admission and queue dispatch into `session-worker-launches.ts`. | Supervisor supplies the existing worker-pool, activation, and launch dependencies. |
 
 ## Phase 6: Tests And Fixtures Organization
 
@@ -493,6 +495,18 @@ Follow-ups recorded:
 ```
 
 ## Landing Notes
+
+### Slice 3.13 — Codex Visualize Markdown marker (2026-12-14)
+
+The inline text wrapper and Visualize renderer move to
+`codex-directives.ts`, with active render options and the local file link
+renderer supplied by the caller. The Windows drive-path predicate moves to
+`markdown-destination-path.ts`. The install order stays the same and the
+`safe-markdown.ts` budget drops from 1,948 to 1,887 lines.
+
+The focused safe Markdown suite (110 tests), root lint and root typecheck
+passed. The directive feature commit will run the full unit gate and focused
+browser coverage for the combined series.
 
 ### Slice 2.53 — Quote-selection root attribute (2026-12-10)
 

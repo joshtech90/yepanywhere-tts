@@ -1,5 +1,8 @@
 import type { GlobalSessionItem } from "../api/client";
-import type { SessionCollectionRecord } from "./clientSummaryCollections";
+import {
+  presentSessionLabelFields,
+  type SessionCollectionRecord,
+} from "./clientSummaryCollections";
 
 export function sessionCollectionRecordToGlobalSessionItem(
   record: SessionCollectionRecord,
@@ -36,7 +39,9 @@ export function sessionCollectionRecordToGlobalSessionItem(
     parentSessionId: record.parentSessionId,
     parentSessionKind: record.parentSessionKind,
     forkedFromSessionId: record.forkedFromSessionId,
+    createdBySessionId: record.createdBySessionId,
     creationProvenance: record.creationProvenance,
+    ...presentSessionLabelFields(record),
     clearloop: record.clearloop,
     initialPrompt: record.initialPrompt,
     executor: record.executor,

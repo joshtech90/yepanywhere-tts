@@ -18,6 +18,36 @@ export interface CapabilityIdAllocation {
  * before the general 0.7.1 ID contract.
  */
 export const CAPABILITY_ID_ALLOCATIONS = {
+  agentAuthRouterDashboard: {
+    id: 169,
+    direction: "server",
+    name: "agent-auth-router-dashboard",
+    introducedIn: "0.15.2",
+  },
+  agentAuthRouterMulti: {
+    id: 168,
+    direction: "server",
+    name: "agent-auth-router-multi",
+    introducedIn: "0.15.2",
+  },
+  sessionLabels: {
+    id: 167,
+    direction: "server",
+    name: "session-labels",
+    introducedIn: "0.15.2",
+  },
+  agentAuthRouterAntigravitySessionSwitch: {
+    id: 166,
+    direction: "server",
+    name: "agent-auth-router-antigravity-session-switch",
+    introducedIn: "0.15.2",
+  },
+  codexCyberAccessDaybreakAuto: {
+    id: 165,
+    direction: "server",
+    name: "codex-cyber-access-daybreak-auto",
+    introducedIn: "0.15.2",
+  },
   projectAppDirectServing: {
     id: 164,
     direction: "server",

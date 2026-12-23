@@ -1,3 +1,7 @@
+import type {
+  DevDependencyDrift,
+  DevManualRestartChangedEvent,
+} from "@yep-anywhere/shared/safe-restart";
 /**
  * Simple in-memory pub/sub event bus for file change and session status events.
  */
@@ -15,6 +19,7 @@ import type {
   ProjectQueueChangedEvent,
   ProjectsChangedEvent,
   SessionCreationProvenance,
+  SessionInboxVisibility,
   SessionCreationStatus,
   ProviderRuntimeStatus,
   PromptSuggestionMode,
@@ -83,6 +88,7 @@ export interface SourceChangeEvent {
   type: "source-change";
   target: "backend" | "frontend";
   files: string[];
+  dependencyDrift?: DevDependencyDrift | null;
   timestamp: string;
 }
 
@@ -224,6 +230,10 @@ export interface SessionMetadataChangedEvent {
   starred?: boolean;
   /** Updated sidebar category (if changed); null when removed. */
   sidebarCategory?: string | null;
+  /** Null clears the labels. */
+  labels?: string[] | null;
+  /** Null restores default Inbox visibility. */
+  inboxVisibility?: SessionInboxVisibility | null;
   /** Updated interactive Mother link for a YA-owned `/btw` aside. */
   parentSessionId?: string | null;
   /** Explicit meaning of parentSessionId. */
@@ -377,6 +387,7 @@ export type BusEvent =
   | SessionStatusEvent
   | SessionCreatedEvent
   | SourceChangeEvent
+  | DevManualRestartChangedEvent
   | BackendReloadedEvent
   | SessionSeenEvent
   | ProcessStateEvent

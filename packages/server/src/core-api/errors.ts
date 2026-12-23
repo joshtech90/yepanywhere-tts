@@ -12,6 +12,7 @@ const statuses = {
   peer_response_too_large: 502,
   forbidden: 403,
   session_not_running: 409,
+  session_already_running: 409,
   session_not_ready: 409,
   identity_pending: 409,
   project_not_found: 404,
@@ -29,12 +30,17 @@ const statuses = {
   controller_unavailable: 503,
   conversation_unavailable: 503,
   selection_unavailable: 503,
+  router_unavailable: 503,
   relationships_unavailable: 503,
   anchor_unavailable: 404,
   compaction_unsupported: 409,
   compaction_continuation_unsupported: 409,
   input_not_pending: 409,
   input_not_cancellable: 409,
+  schedule_not_found: 404,
+  schedule_limit_reached: 409,
+  schedule_completed: 409,
+  schedule_revision_conflict: 409,
 } as const;
 export class CoreApiError extends Error {
   constructor(

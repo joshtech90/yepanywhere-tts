@@ -1,6 +1,12 @@
 // @vitest-environment jsdom
 
-import { fireEvent, render, screen } from "@testing-library/react";
+import {
+  act,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { I18nProvider } from "../../i18n";
 import { ReloadBanner, ReloadBannerStack } from "../ReloadBanner";
@@ -44,26 +50,96 @@ describe("ReloadBanner", () => {
     vi.restoreAllMocks();
   });
 
-  it("reloads and consumes the notice in one action", () => {
-    const onReload = vi.fn();
+  it("reloads and consumes the notice in one action", async () => {
+    const onReload = vi.fn(async () => true);
     const onDismiss = vi.fn();
     renderBanner({
       unsafeToRestart: true,
       interruptibleSessionCount: 1,
+      manualRestartNotice: { components: ["wrapper"], ownership: "wrapper" },
       onReload,
       onDismiss,
     });
 
+    expect(screen.getByRole("status").textContent).toContain(
+      "Dev wrapper changed. Restart manually.",
+    );
     fireEvent.click(screen.getByRole("button", { name: "Reload Now" }));
 
     expect(onReload).toHaveBeenCalledTimes(1);
-    expect(onDismiss).toHaveBeenCalledTimes(1);
+    await waitFor(() => expect(onDismiss).toHaveBeenCalledTimes(1));
+  });
+
+  it("disables the reload button until the backend acknowledges or rejects it", async () => {
+    let resolveReload!: (accepted: boolean) => void;
+    const reply = new Promise<boolean>((resolve) => {
+      resolveReload = resolve;
+    });
+    const onReload = vi.fn(() => reply);
+    const onDismiss = vi.fn();
+    renderBanner({ onReload, onDismiss });
+    const button = screen.getByRole<HTMLButtonElement>("button", {
+      name: "Reload Server",
+    });
+    fireEvent.click(button);
+    expect(button.disabled).toBe(true);
+    expect(button.getAttribute("aria-busy")).toBe("true");
+    fireEvent.click(button);
+    expect(onReload).toHaveBeenCalledTimes(1);
+
+    await act(async () => resolveReload(false));
+    expect(button.disabled).toBe(false);
+    expect(onDismiss).not.toHaveBeenCalled();
+  });
+
+  it("displays install instructions and disables backend reload during drift", () => {
+    const onReload = vi.fn();
+    renderBanner({ onReload, reloadBlocked: true });
+
+    const button = screen.getByRole<HTMLButtonElement>("button", {
+      name: "Reload Server",
+    });
+    expect(button.disabled).toBe(true);
+    expect(screen.getByText(/Run pnpm install.*pnpm setup:core/)).toBeTruthy();
+    fireEvent.click(button);
+    expect(onReload).not.toHaveBeenCalled();
+  });
+
+  it("keeps the notice on rejection and displays the wrapper's error and hint", async () => {
+    const onDismiss = vi.fn();
+    const onReload = vi.fn(async () => false);
+    const view = renderBanner({ onDismiss, onReload });
+    fireEvent.click(screen.getByRole("button", { name: "Reload Server" }));
+    await waitFor(() => expect(onReload).toHaveBeenCalledTimes(1));
+    view.rerender(
+      <I18nProvider>
+        <ReloadBanner
+          target="backend"
+          onDismiss={onDismiss}
+          onReload={onReload}
+          reloadFailure={{
+            ok: false,
+            code: "backend-preflight-failed",
+            error: "Cannot resolve SDK export.",
+            hint: "Fix the backend source, then reload.",
+          }}
+        />
+      </I18nProvider>,
+    );
+    expect(screen.getByRole("status").textContent).toContain(
+      "Cannot resolve SDK export. Fix the backend source, then reload.",
+    );
+    expect(onDismiss).not.toHaveBeenCalled();
   });
 
   it("schedules a safe reload and consumes the notice", () => {
     const onRestartWhenSafe = vi.fn();
     const onDismiss = vi.fn();
     renderBanner({
+      manualRestartNotice: {
+        components: ["provider-host"],
+        ownership: "external",
+      },
       unsafeToRestart: true,
       interruptibleSessionCount: 1,
       onRestartWhenSafe,
@@ -95,8 +171,8 @@ describe("ReloadBanner", () => {
     );
   });
 
-  it("reloads immediately for safe backend reloads", () => {
-    const onReload = vi.fn();
+  it("reloads immediately for safe backend reloads", async () => {
+    const onReload = vi.fn(async () => true);
     const onDismiss = vi.fn();
     renderBanner({
       onRestartWhenSafe: vi.fn(),
@@ -107,7 +183,7 @@ describe("ReloadBanner", () => {
     fireEvent.click(screen.getByRole("button", { name: "Reload Server" }));
 
     expect(onReload).toHaveBeenCalledTimes(1);
-    expect(onDismiss).toHaveBeenCalledTimes(1);
+    await waitFor(() => expect(onDismiss).toHaveBeenCalledTimes(1));
     expect(
       screen.queryByRole("button", { name: "Reload When Safe" }),
     ).toBeNull();
@@ -166,15 +242,17 @@ describe("ReloadBanner", () => {
     ).toBeTruthy();
   });
 
-  it("does not show reload when safe for frontend reloads", () => {
+  it("omits backend guidance and safe reload on a frontend banner", () => {
     renderBanner({
       target: "frontend",
+      manualRestartNotice: { components: ["wrapper"], ownership: "wrapper" },
       onRestartWhenSafe: vi.fn(),
     });
 
     expect(
       screen.queryByRole("button", { name: "Reload When Safe" }),
     ).toBeNull();
+    expect(screen.queryByText(/Restart manually/)).toBeNull();
   });
 
   it("uses a compact message and a clear dismiss control", () => {
@@ -182,6 +260,7 @@ describe("ReloadBanner", () => {
     renderBanner({ onDismiss });
 
     expect(screen.getByText("Server changed")).toBeTruthy();
+    expect(screen.queryByText(/Restart manually/)).toBeNull();
     // A safe reload is the plain warning.
     expect(
       screen.getByRole("status").className.includes(bannerStyles.warning!),
@@ -275,6 +354,27 @@ describe("ReloadBanner", () => {
         ?.style.getPropertyValue("--reload-banner-stack-lift"),
     ).toBe("158px");
     unmount();
+  });
+
+  it("reserves space on mobile only while the expanded notice is showing", () => {
+    vi.spyOn(window, "innerWidth", "get").mockReturnValue(375);
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue(
+      rect(8, 8, 359, 82),
+    );
+    const viewportStyle = document.documentElement.style;
+    const view = (expanded: boolean) => (
+      <ReloadBannerStack reserveMobileSpace={expanded}>
+        <div>Reload notice</div>
+      </ReloadBannerStack>
+    );
+    const { rerender } = render(view(true));
+    expect(viewportStyle.getPropertyValue("--reload-banner-mobile-inset")).toBe(
+      "98px",
+    );
+    rerender(view(false));
+    expect(viewportStyle.getPropertyValue("--reload-banner-mobile-inset")).toBe(
+      "",
+    );
   });
 
   it("lifts above a session composer when the corner would cover a control", () => {

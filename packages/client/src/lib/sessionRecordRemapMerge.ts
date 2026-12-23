@@ -34,7 +34,10 @@ const REMAP_MERGE_GROUPS = {
     "parentSessionId",
     "parentSessionKind",
     "forkedFromSessionId",
+    "createdBySessionId",
     "creationProvenance",
+    "labels",
+    "inboxVisibility",
     "clearloop",
     "executor",
   ],
@@ -67,6 +70,31 @@ const _remapMergeCoversAllRecordFields: [RemapUnmergedField] extends [never]
   ? true
   : { missingFromRemapMergeGroups: RemapUnmergedField } = true;
 void _remapMergeCoversAllRecordFields;
+
+/** Fields naming another session, which follow that session's id remaps. */
+const SESSION_REFERENCE_FIELDS = [
+  "parentSessionId",
+  "forkedFromSessionId",
+  "createdBySessionId",
+] as const satisfies readonly (keyof SessionCollectionRecord)[];
+
+/**
+ * Resolve every related-session reference through `resolve`, returning the
+ * same record when none changes so unchanged rows keep their identity.
+ */
+export function resolveSessionRecordReferences(
+  record: SessionCollectionRecord,
+  resolve: (sessionId: string) => string,
+): SessionCollectionRecord {
+  let resolved = record;
+  for (const field of SESSION_REFERENCE_FIELDS) {
+    const value = record[field];
+    if (!value) continue;
+    const next = resolve(value);
+    if (next !== value) resolved = { ...resolved, [field]: next };
+  }
+  return resolved;
+}
 
 /**
  * Merge a provisional session record into the canonical one it was remapped

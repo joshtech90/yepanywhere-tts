@@ -49,6 +49,10 @@
   align-self: center;
 }
 
+.banner:has(.manualRestart) > :last-child {
+  flex-shrink: 0;
+}
+
 .content {
   display: inline-flex;
   align-items: center;
@@ -56,6 +60,17 @@
   gap: var(--space-2);
   min-width: 0;
   max-width: 100%;
+}
+
+.problem {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.manualRestart {
+  display: block;
+  margin-top: var(--space-1);
+  font-weight: 500;
 }
 
 .message {

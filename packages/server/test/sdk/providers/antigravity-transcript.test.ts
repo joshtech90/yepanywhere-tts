@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { isAppMessage } from "@yep-anywhere/shared";
+import { initialAcliFormat, isAppMessage } from "@yep-anywhere/shared";
 import {
   AntigravityTranscript,
   antigravityCommandsChanged,
@@ -80,5 +80,87 @@ describe("AntigravityTranscript", () => {
     expect(next).toHaveLength(1);
     expect(next[0]?.uuid).not.toBe(settled?.uuid);
     expect(next[0]?.message?.content).toBe("Next reply");
+  });
+
+  it("normalizes live ACP run_command and read_file tool_call updates instead of leaking raw titles into toolName", () => {
+    const transcript = new AntigravityTranscript("session-1", "live");
+    const longCommand = `python3 - <<'PY'\n${"x".repeat(3000)}\nPY`;
+
+    const bashMessages = transcript.accept({
+      sessionUpdate: "tool_call",
+      toolCallId: "call_bash_1",
+      kind: "execute",
+      title: longCommand,
+      rawInput: {
+        CommandLine: longCommand,
+        WaitMsBeforeAsync: 5000,
+        toolSummary: "Run provenance audit",
+      },
+    });
+    expect(bashMessages).toHaveLength(1);
+    const bashContent = bashMessages[0]?.message?.content;
+    expect(Array.isArray(bashContent)).toBe(true);
+    expect(Array.isArray(bashContent) ? bashContent[0] : undefined).toEqual({
+      type: "tool_use",
+      id: "call_bash_1",
+      name: "Bash",
+      input: {
+        command: longCommand,
+        description: "Run provenance audit",
+      },
+    });
+
+    const readMessages = transcript.accept({
+      sessionUpdate: "tool_call",
+      toolCallId: "call_read_1",
+      kind: "read",
+      title: "File GLOSSARY.agents.md",
+      rawInput: { Path: "/repo/GLOSSARY.agents.md", StartLine: 1, EndLine: 20 },
+    });
+    expect(readMessages).toHaveLength(1);
+    const readContent = readMessages[0]?.message?.content;
+    expect(Array.isArray(readContent) ? readContent[0] : undefined).toEqual({
+      type: "tool_use",
+      id: "call_read_1",
+      name: "Read",
+      input: { file_path: "/repo/GLOSSARY.agents.md", offset: 1, limit: 20 },
+    });
+  });
+
+  it("unwraps live ACP run_command { output } envelopes into Bash toolUseResult for downstream commentary", () => {
+    const transcript = new AntigravityTranscript("session-1", "live");
+    transcript.accept({
+      sessionUpdate: "tool_call",
+      toolCallId: "call_gate_1",
+      kind: "execute",
+      title: "gate push --dry-run",
+      rawInput: {
+        CommandLine: "gate push --dry-run",
+        toolSummary: "Dry-run gate push",
+      },
+    });
+    const acliBody =
+      '# acli: 1 +commentary\r\n{"ok":true,"_acli":{"commentary":[{"text":"**Gate OK**"}]}}\r\n';
+    const results = transcript.accept({
+      sessionUpdate: "tool_call_update",
+      toolCallId: "call_gate_1",
+      status: "completed",
+      rawOutput: {
+        output: `Command exited with code 0.\n\nCommand output:\n${acliBody}`,
+      },
+    });
+    expect(results).toHaveLength(1);
+    const resultMsg = results[0];
+    expect(resultMsg?.toolUseResult).toEqual({
+      stdout: acliBody,
+      stderr: "",
+      interrupted: false,
+      isImage: false,
+      exitCode: 0,
+    });
+    const structured = resultMsg?.toolUseResult as
+      | { stdout?: string }
+      | undefined;
+    expect(initialAcliFormat(structured?.stdout ?? "", true)).toBe("json");
   });
 });

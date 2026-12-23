@@ -9,6 +9,7 @@ import {
   type ProviderName,
   type RecapMode,
   type SessionSandboxLevel,
+  type SessionInboxVisibility,
   type ThinkingConfig,
   type UrlProjectId,
 } from "@yep-anywhere/shared";
@@ -38,6 +39,7 @@ export interface ModelSettings {
     StartSessionOptions,
     "gatewayProviderKey" | "gatewayServiceId" | "gatewayModelIsNative"
   >;
+  routerId?: string;
   routerAccountId?: string;
   routerPoolId?: string;
   routerPolicy?: string;
@@ -119,6 +121,8 @@ export interface ModelSettings {
   sandboxStateKey?: string;
   /** API program creating a new session; a saved value wins at later launches. */
   apiClient?: string;
+  labels?: string[];
+  inboxVisibility?: SessionInboxVisibility;
   /** A new session's replacement user-level instructions; saved ones win later. */
   bootInstructions?: BootInstructions;
 }
@@ -355,6 +359,10 @@ export class SessionActivationCoordinator {
     }
   }
 
+  hasActivation(sessionId: string): boolean {
+    return Boolean(this.sessions.get(sessionId)?.activation);
+  }
+
   async waitForActivation(sessionId: string): Promise<boolean> {
     const activation = this.sessions.get(sessionId)?.activation;
     if (!activation) return false;
@@ -423,6 +431,7 @@ export class SessionActivationCoordinator {
       modelSettings?.providerName,
     );
     const explicitProvider = modelSettings?.providerName;
+    const saved = metadata?.getMetadata?.(sessionId);
     const durable = metadata?.getEffectiveLaunchSettings(sessionId);
     const savedProvider =
       binding?.provider ??
@@ -508,7 +517,7 @@ export class SessionActivationCoordinator {
       : recovered?.thinking;
     const inheritedEffort = durable
       ? (durable.effort ?? undefined)
-      : recovered?.effort;
+      : (saved?.requestedEffort ?? recovered?.effort);
     const thinkingWasRequested = modelSettings?.thinking !== undefined;
 
     return {
@@ -521,15 +530,18 @@ export class SessionActivationCoordinator {
       modelSettings: {
         ...modelSettings,
         permissions:
-          modelSettings?.permissions ??
-          metadata?.getMetadata?.(sessionId)?.permissionRules ??
-          undefined,
+          modelSettings?.permissions ?? saved?.permissionRules ?? undefined,
         providerName,
         gatewayResume: {
           gatewayProviderKey,
           gatewayServiceId,
           gatewayModelIsNative: nativeGatewayModel !== undefined,
         },
+        recapMode: modelSettings?.recapMode ?? saved?.recapMode,
+        recapAfterSeconds:
+          modelSettings?.recapAfterSeconds ?? saved?.recapAfterSeconds,
+        promptSuggestionMode:
+          modelSettings?.promptSuggestionMode ?? saved?.promptSuggestionMode,
         requestedModel: requestedModel ?? undefined,
         model:
           nativeGatewayModel ??

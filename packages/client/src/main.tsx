@@ -140,6 +140,11 @@ const ProjectsPage = lazy(() =>
     default: ProjectsPage,
   })),
 );
+const RouterDashboardPage = lazy(() =>
+  import("./pages/RouterDashboardPage").then(({ RouterDashboardPage }) => ({
+    default: RouterDashboardPage,
+  })),
+);
 const SessionPage = lazy(() =>
   import("./pages/SessionPage").then(({ SessionPage }) => ({
     default: SessionPage,
@@ -386,6 +391,10 @@ if (import.meta.env.DEV && window.location.port === String(__VITE_DEV_PORT__)) {
                     <Route
                       path="/agents"
                       element={routeModule(<AgentsPage />)}
+                    />
+                    <Route
+                      path="/routers"
+                      element={routeModule(<RouterDashboardPage />)}
                     />
                     <Route
                       path="/issues"

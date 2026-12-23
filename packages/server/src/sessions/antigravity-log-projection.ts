@@ -120,6 +120,7 @@ export type AntigravityLogRecord = {
       type: "GENERIC";
       status: AntigravityResultStatus;
       content: string;
+      exitCode?: number;
     }
   /**
    * A line whose step is readable but whose record is not. It keeps the
@@ -201,6 +202,7 @@ const SHAPES = new Map<string, Shape>([
         "thinking",
         "tool_calls",
         "error",
+        "error_code",
         ...TOKEN_KEYS,
       ],
     },
@@ -211,7 +213,7 @@ const SHAPES = new Map<string, Shape>([
       source: "MODEL",
       statuses: ["DONE", "ERROR", "RUNNING", "CANCELED"],
       required: "content",
-      keys: ["error", "media", "exit_code"],
+      keys: ["error", "error_code", "media", "exit_code"],
     },
   ],
   [
@@ -233,7 +235,7 @@ const SHAPES = new Map<string, Shape>([
       source: "SYSTEM",
       statuses: ["DONE"],
       required: "error",
-      keys: ["content"],
+      keys: ["content", "error_code"],
     },
   ],
 ]);
@@ -247,6 +249,13 @@ const SYSTEM_CLOSE = "\n</SYSTEM_MESSAGE>";
 const CANCELED_CONTENT = "Step was canceled";
 /** `agy`'s inbox delivery, as a wake and a notice begin. */
 const INBOX_MESSAGE = "[Message] ";
+/** Background task launch line emitted by Antigravity `run_command` when async. */
+const BACKGROUND_TASK_ID_RE =
+  /Tool is running as a background task with task id:\s*(\S+)/;
+/** Inbox notification emitted when a background task is canceled or fails. */
+const BACKGROUND_TASK_TERMINAL_ERROR_RE =
+  /^Task id "([^"]+)" (?:was canceled|failed) with result:/;
+
 /** The time lines `agy` puts before a tool's output; the step has its time. */
 const RESULT_TIMES =
   /^(?:(?:Created|Completed) At: \d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?(?:Z|[+-]\d\d:\d\d)\n)+/;
@@ -328,7 +337,7 @@ function parseRecord(line: string): AntigravityLogRecord | { unknown: string } {
     if (
       (STRING_KEYS.has(key) && typeof value !== "string") ||
       (TOKEN_KEYS.includes(key) && typeof value !== "number") ||
-      (key === "exit_code" &&
+      ((key === "exit_code" || key === "error_code") &&
         (typeof value !== "number" || !Number.isSafeInteger(value))) ||
       (key === "media" && !Array.isArray(value)) ||
       (key === "tool_calls" && !Array.isArray(value))
@@ -375,13 +384,16 @@ function parseRecord(line: string): AntigravityLogRecord | { unknown: string } {
         ...stepUsage(field),
       };
     }
-    case "GENERIC":
+    case "GENERIC": {
+      const exitCode = field("exit_code");
       return {
         ...base,
         type: "GENERIC",
         status: status as AntigravityResultStatus,
         content: text("content")!,
+        ...(typeof exitCode === "number" ? { exitCode } : {}),
       };
+    }
     case "SYSTEM_MESSAGE": {
       const content = text("content")!;
       if (
@@ -442,10 +454,11 @@ export interface AntigravityLogHead {
 
 /**
  * Optional `error` and `exit_code` members follow `status` in either order,
- * then `created_at`. A long error can push the timestamp past the head.
+ * then `created_at`; `error_code` (1.6.1) directly follows `error`. A long
+ * error can push the timestamp past the head.
  */
 const HEAD =
-  /^\{"step_index":(0|[1-9]\d{0,15}),"source":"([A-Z_]{1,32})","type":"([A-Z_]{1,32})","status":"([A-Z_]{1,32})"(?=[,}])(?:,"exit_code":(-?(?:0|[1-9]\d{0,15}))(?=[,}]))?(?:,"error":"((?:[^"\\]|\\.){0,256})"(?:,"exit_code":(-?(?:0|[1-9]\d{0,15}))(?=[,}]))?)?(?:,"created_at":"([^"\\]{1,64})"(?=[,}]))?/;
+  /^\{"step_index":(0|[1-9]\d{0,15}),"source":"([A-Z_]{1,32})","type":"([A-Z_]{1,32})","status":"([A-Z_]{1,32})"(?=[,}])(?:,"exit_code":(-?(?:0|[1-9]\d{0,15}))(?=[,}]))?(?:,"error":"((?:[^"\\]|\\.){0,256})"(?:,"error_code":(-?(?:0|[1-9]\d{0,15}))(?=[,}]))?(?:,"exit_code":(-?(?:0|[1-9]\d{0,15}))(?=[,}]))?)?(?:,"created_at":"([^"\\]{1,64})"(?=[,}]))?/;
 
 /** A record's leading fields, or undefined when they are not in that form. */
 export function parseAntigravityLogHead(
@@ -461,6 +474,7 @@ export function parseAntigravityLogHead(
     status,
     exitBefore,
     errorText,
+    errorCode,
     exitAfter,
     createdAt,
   ] = match;
@@ -475,6 +489,10 @@ export function parseAntigravityLogHead(
     !Number.isSafeInteger(step) ||
     (exitBefore !== undefined && exitAfter !== undefined) ||
     prefix.startsWith(',"exit_code":', match[0].length) ||
+    prefix.startsWith(',"error_code":', match[0].length) ||
+    (errorCode !== undefined &&
+      (!shape.keys.includes("error_code") ||
+        !Number.isSafeInteger(Number(errorCode)))) ||
     (exitCode !== undefined &&
       (!shape.keys.includes("exit_code") ||
         !Number.isSafeInteger(Number(exitCode))))
@@ -502,7 +520,7 @@ export function parseAntigravityLogHead(
  * they are in the observed order. Only `step_index` is required.
  */
 const UNREADABLE_HEAD =
-  /^\{"step_index":(0|[1-9]\d{0,15}),(?:"source":"[^"\\]{0,64}",)?(?:"type":"([^"\\]{0,64})"[,}])?(?:"status":"[^"\\]{0,64}"[,}])?(?:"exit_code":-?(?:0|[1-9]\d{0,15})[,}])?(?:"error":"(?:[^"\\]|\\.){0,256}"[,}](?:"exit_code":-?(?:0|[1-9]\d{0,15})[,}])?)?(?:"created_at":"([^"\\]{1,64})"[,}])?/;
+  /^\{"step_index":(0|[1-9]\d{0,15}),(?:"source":"[^"\\]{0,64}",)?(?:"type":"([^"\\]{0,64})"[,}])?(?:"status":"[^"\\]{0,64}"[,}])?(?:"exit_code":-?(?:0|[1-9]\d{0,15})[,}])?(?:"error":"(?:[^"\\]|\\.){0,256}"[,}](?:"error_code":-?(?:0|[1-9]\d{0,15})[,}])?(?:"exit_code":-?(?:0|[1-9]\d{0,15})[,}])?)?(?:"created_at":"([^"\\]{1,64})"[,}])?/;
 
 /**
  * An unreadable line as a record that holds its place, from its first bytes
@@ -621,6 +639,8 @@ interface OpenGroup {
   seen: boolean[];
   /** Normalized `ask_question` inputs by call index, preserved across window splits. */
   askQuestions?: Array<AntigravityNormalizedAskQuestionInput | undefined>;
+  /** Whether each call index is a `run_command` (normalized to `Bash`), preserved across window splits. */
+  commandCalls?: boolean[];
   /** The calls' messages, when this window projected the planner record. */
   calls?: Message[];
 }
@@ -647,6 +667,7 @@ export class AntigravityLogProjection {
   records = 0;
   private previous?: number;
   private group?: OpenGroup;
+  private readonly backgroundTaskResults = new Map<string, Message>();
   /** A projected planner error, dropped if the next record repeats it. */
   private plannerError?: { message: Message; text: string };
   private failure?: string;
@@ -810,6 +831,7 @@ export class AntigravityLogProjection {
           record.status === "ERROR" ||
           record.status === "CANCELED";
         const askQuestion = !isError ? owner.askQuestions?.[index] : undefined;
+        const isCommand = owner.commandCalls?.[index] === true;
         const toolUseResult = askQuestion
           ? {
               questions: askQuestion.questions,
@@ -818,8 +840,12 @@ export class AntigravityLogProjection {
                 content,
               ),
             }
-          : undefined;
-        this.push({
+          : isCommand &&
+              record.type === "GENERIC" &&
+              record.status !== "RUNNING"
+            ? normalizeAntigravityCommandResult(content, record.exitCode)
+            : undefined;
+        const resultMessage = this.push({
           type: "user",
           uuid: `${id}:result`,
           timestamp: record.createdAt,
@@ -836,6 +862,12 @@ export class AntigravityLogProjection {
           },
           ...(toolUseResult ? { toolUseResult } : {}),
         });
+        if (record.type === "GENERIC" && record.status === "RUNNING") {
+          const taskMatch = BACKGROUND_TASK_ID_RE.exec(content);
+          if (taskMatch?.[1]) {
+            this.backgroundTaskResults.set(taskMatch[1], resultMessage);
+          }
+        }
       }
       if (owner.seen.every(Boolean)) this.group = undefined;
       return true;
@@ -873,10 +905,14 @@ export class AntigravityLogProjection {
             )
           : undefined,
       );
+      const commandCalls = record.calls.map(
+        (call) => call.name === "run_command",
+      );
       this.group = {
         step,
         seen: record.calls.map(() => false),
         ...(askQuestions.some(Boolean) ? { askQuestions } : {}),
+        ...(commandCalls.some(Boolean) ? { commandCalls } : {}),
         ...(record.error || record.canceled ? { failed: true as const } : {}),
         ...(project ? { calls: [] } : {}),
       };
@@ -983,10 +1019,29 @@ export class AntigravityLogProjection {
         // inbox delivery, such as a task's wake, explains the reply after it.
         if (!record.oversized && !record.content.startsWith(INBOX_MESSAGE))
           return;
-        const preview = summarizeFirstLine(
-          extractAntigravityInboxContent(record.content),
-          120,
-        );
+        const inboxBody = extractAntigravityInboxContent(record.content);
+        const terminalErrorMatch = inboxBody
+          ? BACKGROUND_TASK_TERMINAL_ERROR_RE.exec(inboxBody)
+          : null;
+        if (terminalErrorMatch?.[1]) {
+          const taskResult = this.backgroundTaskResults.get(
+            terminalErrorMatch[1],
+          );
+          const blocks = taskResult?.message?.content;
+          if (
+            Array.isArray(blocks) &&
+            blocks[0] &&
+            typeof blocks[0] === "object" &&
+            (blocks[0] as { type?: unknown }).type === "tool_result"
+          ) {
+            const block = blocks[0] as { content?: string; is_error?: boolean };
+            block.is_error = true;
+            if (typeof block.content === "string") {
+              block.content = `${block.content}\n\n${inboxBody}`;
+            }
+          }
+        }
+        const preview = summarizeFirstLine(inboxBody, 120);
         this.push({
           type: "system",
           subtype: "informational",
@@ -1074,6 +1129,61 @@ function asPositiveInt(value: unknown): number | undefined {
   return typeof value === "number" && Number.isInteger(value) && value > 0
     ? value
     : undefined;
+}
+
+const ANTIGRAVITY_COMMAND_EXIT_RE =
+  /(?:^|\n)Command exited with code (-?\d+)\./;
+const ANTIGRAVITY_COMMAND_OUTPUT_RE = /(?:^|\n)Command output:\r?\n([\s\S]*)$/;
+
+export interface AntigravityCommandToolResult {
+  stdout: string;
+  stderr: string;
+  interrupted: boolean;
+  isImage: boolean;
+  exitCode?: number;
+}
+
+/**
+ * Unwrap Antigravity's `run_command` text or ACP `{ output }` envelope into the
+ * canonical Bash `toolUseResult` surface (`topics/provider-output-contract.md`).
+ * Keeps providers free of commentary logic while letting downstream renderers
+ * (Bash metadata, ACLI commentary, workflow tags) read clean `stdout`.
+ */
+export function unwrapAntigravityToolOutput(raw: unknown): string {
+  if (typeof raw === "string") return raw;
+  if (
+    raw &&
+    typeof raw === "object" &&
+    !Array.isArray(raw) &&
+    typeof (raw as { output?: unknown }).output === "string"
+  ) {
+    return (raw as { output: string }).output;
+  }
+  return raw === undefined || raw === null ? "" : JSON.stringify(raw);
+}
+
+export function normalizeAntigravityCommandResult(
+  raw: unknown,
+  explicitExitCode?: number,
+): AntigravityCommandToolResult | undefined {
+  const text = unwrapAntigravityToolOutput(raw);
+  const exitMatch = ANTIGRAVITY_COMMAND_EXIT_RE.exec(text);
+  const outputMatch = ANTIGRAVITY_COMMAND_OUTPUT_RE.exec(text);
+  const parsedExit = exitMatch?.[1]
+    ? Number.parseInt(exitMatch[1], 10)
+    : undefined;
+  const exitCode = explicitExitCode ?? parsedExit;
+  if (!exitMatch && !outputMatch && exitCode === undefined) {
+    return undefined;
+  }
+  const stdout = outputMatch?.[1] ?? "";
+  return {
+    stdout,
+    stderr: "",
+    interrupted: false,
+    isImage: false,
+    ...(exitCode !== undefined ? { exitCode } : {}),
+  };
 }
 
 export function normalizeAntigravityLogToolCall(

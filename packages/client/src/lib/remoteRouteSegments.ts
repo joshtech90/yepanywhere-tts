@@ -9,6 +9,7 @@ const DIRECT_APP_ROUTE_SEGMENTS = new Set([
   "issues",
   "new-session",
   "projects",
+  "routers",
   "sessions",
   "settings",
 ]);

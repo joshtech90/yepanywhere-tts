@@ -1,5 +1,9 @@
 // @vitest-environment jsdom
 
+import type {
+  DevDependencyDrift,
+  DevManualRestartNotice,
+} from "@yep-anywhere/shared/safe-restart";
 import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { fetchJSON } from "../../api/client";
@@ -380,6 +384,135 @@ describe("useReloadNotifications request shape", () => {
     return mockFetchJSON.mock.calls.map((call) => String(call[0]));
   }
 
+  it("shares a 409 and clears dependency gating on an install event without refetching", async () => {
+    backendDirty = true;
+    const failure = {
+      ok: false,
+      code: "stale-dependencies",
+      error: "Development dependencies are stale or missing.",
+      hint: "Run pnpm install, then reload.",
+    };
+    let dependencyDrift: DevDependencyDrift | undefined;
+    const existingMock = mockFetchJSON.getMockImplementation()!;
+    mockFetchJSON.mockImplementation(async (url, options) => {
+      if (url === "/dev/status" && dependencyDrift) {
+        return {
+          noBackendReload: true,
+          noFrontendReload: false,
+          backendDirty,
+          dependencyDrift,
+        } as never;
+      }
+      if (url === "/server/restart") {
+        dependencyDrift = {
+          issues: [{ kind: "overrides", path: "pnpm-lock.yaml" }],
+          error: failure.error,
+          hint: failure.hint,
+        };
+        throw Object.assign(new Error(failure.error), {
+          status: 409,
+          reloadFailure: failure,
+        });
+      }
+      return existingMock(url, options);
+    });
+    const shell = renderHook(() => useReloadNotifications());
+    const settings = renderHook(() => useReloadNotifications());
+    await waitFor(() =>
+      expect(shell.result.current.pendingReloads.backend).toBe(true),
+    );
+    await act(async () => {
+      await settings.result.current.reloadBackend();
+    });
+    expect(shell.result.current.reloadFailure).toEqual(failure);
+    expect(shell.result.current.pendingReloads.backend).toBe(true);
+    expect(shell.result.current.reloadBlocked).toBe(true);
+    await act(async () => {
+      await shell.result.current.reloadBackend();
+    });
+    expect(
+      urlsRequested().filter((url) => url === "/server/restart"),
+    ).toHaveLength(1);
+
+    const shortcut = new KeyboardEvent("keydown", {
+      key: "R",
+      ctrlKey: true,
+      shiftKey: true,
+      cancelable: true,
+    });
+    act(() => {
+      window.dispatchEvent(shortcut);
+    });
+    expect(shortcut.defaultPrevented).toBe(false);
+
+    await waitFor(() =>
+      expect(
+        urlsRequested().filter((url) => url === "/dev/status"),
+      ).toHaveLength(2),
+    );
+    act(() => {
+      activityBus.emitLocal("source-change", {
+        type: "source-change",
+        target: "backend",
+        files: ["node_modules/.pnpm/lock.yaml"],
+        dependencyDrift: null,
+        timestamp: new Date().toISOString(),
+      });
+    });
+    expect(shell.result.current.reloadBlocked).toBe(false);
+    expect(shell.result.current.reloadFailure).toBeUndefined();
+    expect(shell.result.current.pendingReloads.backend).toBe(true);
+    expect(urlsRequested().filter((url) => url === "/dev/status")).toHaveLength(
+      2,
+    );
+  });
+
+  it.each(["backend", "frontend"] as const)(
+    "clears a preflight refusal from every consumer when %s source changes",
+    async (target) => {
+      backendDirty = true;
+      const failure = {
+        ok: false,
+        code: "backend-preflight-failed",
+        error: 'Cannot resolve "sdk/unstable".',
+        hint: "Fix the source and try again.",
+      };
+      const existingMock = mockFetchJSON.getMockImplementation()!;
+      mockFetchJSON.mockImplementation(async (url, options) => {
+        if (url === "/server/restart") {
+          throw Object.assign(new Error(failure.error), {
+            status: 409,
+            reloadFailure: failure,
+          });
+        }
+        return existingMock(url, options);
+      });
+      const shell = renderHook(() => useReloadNotifications());
+      const settings = renderHook(() => useReloadNotifications());
+      await waitFor(() =>
+        expect(shell.result.current.pendingReloads.backend).toBe(true),
+      );
+
+      await act(async () => {
+        await settings.result.current.reloadBackend();
+      });
+      expect(shell.result.current.reloadFailure).toEqual(failure);
+      expect(settings.result.current.reloadFailure).toEqual(failure);
+
+      act(() => {
+        activityBus.emitLocal("source-change", {
+          type: "source-change",
+          target,
+          files: ["fixed.ts"],
+          timestamp: new Date().toISOString(),
+        });
+      });
+      expect(shell.result.current.reloadFailure).toBeUndefined();
+      expect(settings.result.current.reloadFailure).toBeUndefined();
+      expect(shell.result.current.pendingReloads.backend).toBe(true);
+    },
+  );
+
   it("reads dev status once on mount, not once per consumer path", async () => {
     const { result } = renderHook(() => useReloadNotifications());
     await waitFor(() => expect(result.current.isManualReloadMode).toBe(true));
@@ -393,6 +526,71 @@ describe("useReloadNotifications request shape", () => {
       (url) => url === "/dev/status",
     );
     expect(devStatusReads).toHaveLength(1);
+  });
+
+  it("keeps runtime staleness across a Hono reload and orders it ahead of a stale status reply", async () => {
+    const response = deferred<unknown>();
+    const fetchDefault = mockFetchJSON.getMockImplementation()!;
+    mockFetchJSON.mockImplementation((url, options) =>
+      url === "/dev/status"
+        ? (response.promise as never)
+        : fetchDefault(url, options),
+    );
+    const shell = renderHook(() => useReloadNotifications());
+    await waitFor(() =>
+      expect(mockFetchJSON).toHaveBeenCalledWith("/dev/status"),
+    );
+    const manualRestartNotice: DevManualRestartNotice = {
+      components: ["provider-host"],
+      ownership: "external",
+    };
+    await act(async () => {
+      activityBus.emitLocal("dev-manual-restart-changed", {
+        type: "dev-manual-restart-changed",
+        manualRestartNotice,
+        timestamp: new Date().toISOString(),
+      });
+    });
+    await act(async () => {
+      response.resolve({ noBackendReload: true, backendDirty: false });
+    });
+    await waitFor(() =>
+      expect(shell.result.current.backendReloadSafetyKnown).toBe(true),
+    );
+    const settings = renderHook(() => useReloadNotifications());
+    expect(shell.result.current.manualRestartNotice).toEqual(
+      manualRestartNotice,
+    );
+    expect(settings.result.current.manualRestartNotice).toEqual(
+      manualRestartNotice,
+    );
+    expect(shell.result.current.pendingReloads.backend).toBe(false);
+    expect(shell.result.current.reloadBlocked).toBe(false);
+
+    await act(async () => {
+      activityBus.emitLocal("source-change", {
+        type: "source-change",
+        target: "backend",
+        files: ["server.ts"],
+        timestamp: new Date().toISOString(),
+      });
+    });
+    expect(shell.result.current.pendingReloads.backend).toBe(true);
+    await act(async () => {
+      activityBus.emitLocal("backend-reloaded", undefined);
+    });
+    expect(shell.result.current.pendingReloads.backend).toBe(false);
+    expect(settings.result.current.manualRestartNotice).toEqual(
+      manualRestartNotice,
+    );
+    await act(async () => {
+      activityBus.emitLocal("dev-manual-restart-changed", {
+        type: "dev-manual-restart-changed",
+        manualRestartNotice: null,
+        timestamp: new Date().toISOString(),
+      });
+    });
+    expect(settings.result.current.manualRestartNotice).toBeUndefined();
   });
 
   it("serves later mounted consumers from the app shell's acquisition", async () => {

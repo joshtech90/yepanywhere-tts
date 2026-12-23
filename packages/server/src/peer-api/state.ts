@@ -60,7 +60,7 @@ const legacyControlBaseline = [
   "relationships",
   "followReceipt",
 ];
-const ops = z.array(z.string().min(1).max(128)).min(1).max(32);
+const ops = z.array(z.string().min(1).max(128)).min(1).max(64);
 const publicUuid = z.string().uuid();
 const expiration = z.number().int().positive().max(Number.MAX_SAFE_INTEGER);
 const generation = z.number().int().min(1).max(2_147_483_647);
@@ -563,6 +563,12 @@ function adoptTrustedControl(state: PeerAccessState) {
   };
 }
 
+export function grantsServerAccountExecution(operation: string) {
+  return ["createSession", "resumeSession", "prompt", "createInput"].includes(
+    operation,
+  );
+}
+
 export function peerGrantOperations(operations: readonly string[]) {
   const result = [
     ...new Set<string>(["server", "access", "capabilities", ...operations]),
@@ -580,11 +586,16 @@ export function peerGrantOperations(operations: readonly string[]) {
         "respond",
         "cancel",
         "stop",
+        "switchRouterAccount",
+        "updateSessionMetadata",
+        "resumeSession",
         "createSession",
         "prompt",
         "createInput",
         "inputs",
         "cancelInput",
+        "createSchedule",
+        "updateSchedule",
       ].includes(op),
     ) &&
     !result.includes("session")
@@ -841,9 +852,7 @@ export class PeerAccessStore {
       );
     const operations = peerGrantOperations(requested);
     if (
-      operations.some((op) =>
-        ["createSession", "prompt", "createInput"].includes(op),
-      ) &&
+      operations.some(grantsServerAccountExecution) &&
       input.acknowledgeExecutionAuthority !== "server-account"
     )
       throw new CoreApiError(

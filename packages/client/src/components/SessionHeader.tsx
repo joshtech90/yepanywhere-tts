@@ -1,5 +1,5 @@
-import launcherStyles from "./SidebarLauncher.module.css";
 import { useI18n } from "../i18n";
+import { canSwitchSessionRouterAccount } from "../lib/sessionRouterAccountSwitch";
 import { SessionCapabilityRestrictionBadge } from "./CapabilityRestrictionBadge";
 import { ClearloopRemainingBadge } from "./ClearloopRemainingBadge";
 import { ClientLogRecordingBadge } from "./ClientLogRecordingBadge";
@@ -8,7 +8,6 @@ import { HostIdentityMarker } from "./HostIdentityMarker";
 import type { SessionModelPanelTab } from "./ModelSwitchModal";
 import { ProjectAppIcon } from "./ProjectAppIcon";
 import { ProviderBadge } from "./ProviderBadge";
-import { ProviderChildSessionControl } from "./ProviderChildSessionControl";
 import { RecentSessionsDropdown } from "./RecentSessionsDropdown";
 import sessionHeaderStyles from "./SessionHeader.module.css";
 import { SessionIssuesLink } from "./SessionIssuesLink";
@@ -20,6 +19,8 @@ import {
 import { SessionRenameEditor } from "./SessionRenameEditor";
 import { SessionRouterAccountChip } from "./SessionRouterAccountChip";
 import { SessionAppAction } from "./SessionRightPane";
+import { SessionCreatorBar } from "./SessionCreatorBar";
+import { SidebarLauncher } from "./SidebarLauncher";
 import { Badge } from "./ui/Badge";
 import { ButtonBase, IconButton } from "./ui/Button";
 import { Menu, MenuGroup, MenuItem } from "./ui/Menu";
@@ -166,7 +167,6 @@ export interface SessionHeaderProps {
   openSessionInfo: () => void;
   openSidebar: ReturnType<typeof useNavigationLayout>["openSidebar"];
   pendingElsewhereDismissed: boolean;
-  processState: ReturnType<typeof useSession>["processState"];
   project: ReturnType<typeof useProject>["project"];
   projectAppEnabled: boolean;
   projectAppOpen: boolean;
@@ -307,7 +307,6 @@ export function SessionHeader({
   openSessionInfo,
   openSidebar,
   pendingElsewhereDismissed,
-  processState,
   project,
   projectAppEnabled,
   projectAppOpen,
@@ -358,24 +357,6 @@ export function SessionHeader({
   versionInfo,
 }: SessionHeaderProps) {
   const { t } = useI18n();
-  // Sidebar icon component
-  const SidebarIcon = () => (
-    <svg
-      width="20"
-      height="20"
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="2"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      aria-hidden="true"
-    >
-      <rect x="3" y="3" width="18" height="18" rx="2" />
-      <line x1="9" y1="3" x2="9" y2="21" />
-    </svg>
-  );
-
   return (
     <header
       ref={headerRef}
@@ -402,15 +383,11 @@ export function SessionHeader({
           {/* Sidebar opener for the overlay sidebar only. On desktop the
             sidebar owns its own toggle, expanded or collapsed. */}
           {!isWideScreen && (
-            <IconButton
-              className={launcherStyles.sidebarToggle}
-              data-sidebar-toggle
-              size="large"
-              onClick={openSidebar}
+            <SidebarLauncher
               label={t("sessionOpenSidebar")}
-            >
-              <SidebarIcon />
-            </IconButton>
+              newSessionLabel={t("sidebarNewSession")}
+              onActivate={openSidebar}
+            />
           )}
           <HostIdentityMarker />
           <SessionAppAction
@@ -710,16 +687,11 @@ export function SessionHeader({
                   <SessionRouterAccountChip
                     binding={session?.routerBinding}
                     provider={effectiveProvider ?? null}
-                    canSwitch={
-                      serverHasCapability(
-                        versionInfo,
-                        SERVER_CAPABILITIES.agentAuthRouterSessionSwitch.name,
-                      ) &&
-                      (effectiveProvider === "claude" ||
-                        effectiveProvider === "codex") &&
-                      !session?.executor &&
-                      session?.sandboxLevel !== "project-write"
-                    }
+                    canSwitch={canSwitchSessionRouterAccount(
+                      versionInfo,
+                      effectiveProvider,
+                      session,
+                    )}
                     className={sessionHeaderStyles.routerAccount}
                     onDetails={() => {
                       setModelPanelInitialTab("account");
@@ -855,13 +827,6 @@ export function SessionHeader({
               <path d="M12.5 3.5a5.5 5.5 0 0 1 0 9" />
             </svg>
           </IconButton>
-          <ProviderChildSessionControl
-            projectId={projectId}
-            sessionId={actualSessionId}
-            basePath={basePath}
-            childrenFromSession={session?.providerChildren}
-            processState={processState}
-          />
           <ClientLogRecordingBadge inline />
           <SessionPublicShareControls
             indicatorVisible={!hideHeaderSecondary}
@@ -1032,6 +997,14 @@ export function SessionHeader({
           )}
         </div>
       </div>
+      {session?.createdBySessionId && (
+        <SessionCreatorBar
+          basePath={basePath}
+          projectId={projectId}
+          sessionId={actualSessionId}
+          creatorId={session.createdBySessionId}
+        />
+      )}
     </header>
   );
 }

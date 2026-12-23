@@ -2,6 +2,7 @@ import { chmod, mkdtemp, rm } from "node:fs/promises";
 import http from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import type { ModelInfo } from "@yep-anywhere/shared";
 import { AgentAuthRouter } from "../../src/services/AgentAuthRouter.js";
 import type { SessionMetadataService } from "../../src/metadata/SessionMetadataService.js";
 import { createTestSessionMetadataService } from "./session-metadata-database.js";
@@ -35,11 +36,19 @@ export async function agentAuthRouterFixture(
   let routerId = "fixture-router",
     revoked = false,
     failCommit = false,
+    refusePairing = false,
     failCancel = false,
     rejectPrepare: string | false = false,
     enabled = true,
     accountName: string | undefined,
+    secondAccountModels: ModelInfo[] | undefined,
     poolName: string | undefined,
+    /** Pool ids this router offers; prepare refuses others. Unset offers any. */
+    offeredPools: string[] | undefined,
+    offline = false,
+    stalled: Promise<unknown> | undefined,
+    protocol = 1,
+    directAccess = true,
     overviewAccounts: unknown[] = [],
     cliModels = false,
     serviceTiers = false,
@@ -59,7 +68,10 @@ export async function agentAuthRouterFixture(
         }
       | undefined;
   /** What a described binding response reports, by binding id. */
-  const bound = new Map<string, { provider: unknown; state: string }>();
+  const bound = new Map<
+    string,
+    { accountId: string; provider: unknown; state: string }
+  >();
   const binding = (id: string, phase: "prepare" | "commit") => {
     if (!described) return {};
     const fields = described[phase];
@@ -73,6 +85,11 @@ export async function agentAuthRouterFixture(
     };
   };
   const server = http.createServer(async (req, res) => {
+    if (offline) {
+      req.socket.destroy();
+      return;
+    }
+    if (stalled) await stalled;
     const chunks = [];
     for await (const chunk of req) chunks.push(chunk);
     const body = JSON.parse(Buffer.concat(chunks).toString() || "{}");
@@ -85,7 +102,7 @@ export async function agentAuthRouterFixture(
     if (req.url === "/v1/info")
       return res.end(
         JSON.stringify({
-          protocol: 1,
+          protocol,
           routerId,
           inferenceOrigin: "http://127.0.0.1:8417",
           capabilities: [
@@ -114,6 +131,10 @@ export async function agentAuthRouterFixture(
     if (revoked) {
       res.statusCode = 401;
       return res.end("{}");
+    }
+    if (req.url === "/v1/pair" && refusePairing) {
+      res.statusCode = 409;
+      return res.end(JSON.stringify({ error: "Pairing refused" }));
     }
     if (req.url === "/v1/catalog" && loginLapsed) {
       res.statusCode = 409;
@@ -157,6 +178,14 @@ export async function agentAuthRouterFixture(
         }),
       );
     }
+    if (
+      req.url === "/v1/pools/prepare" &&
+      offeredPools &&
+      !offeredPools.includes(body.poolId)
+    ) {
+      res.statusCode = 404;
+      return res.end(JSON.stringify({ error: "pool not found" }));
+    }
     if (req.url === "/v1/pools/prepare" && rejectPrepare !== false) {
       res.statusCode = 409;
       return res.end(JSON.stringify({ error: rejectPrepare }));
@@ -164,6 +193,10 @@ export async function agentAuthRouterFixture(
     if (req.url?.endsWith("/prepare"))
       bound.set(body.id, {
         provider: body.provider,
+        accountId:
+          secondAccountModels && body.accountId === "account-b"
+            ? "account-b"
+            : "account",
         state: bound.get(body.id)?.state ?? "prepared",
       });
     if (req.url === "/v1/bindings/commit") {
@@ -175,9 +208,12 @@ export async function agentAuthRouterFixture(
       return res.end(
         JSON.stringify({
           ...binding(body.id, "prepare"),
-          accountId: "account",
+          accountId: bound.get(body.id)?.accountId,
           poolId: body.poolId,
-          policy: "round-robin",
+          policy:
+            secondAccountModels && body.accountId === "account-b"
+              ? "manual"
+              : "round-robin",
           reason: "Round robin among eligible accounts",
           observedAt: "2026-10-03T08:00:00Z",
         }),
@@ -190,9 +226,14 @@ export async function agentAuthRouterFixture(
       return res.end(
         JSON.stringify({
           accounts: overviewAccounts,
-          pools: poolName
-            ? [{ id: "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa", name: poolName }]
-            : [],
+          pools: (
+            offeredPools ??
+            (poolName ? ["aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"] : [])
+          ).map((id) => ({
+            id,
+            name: poolName ?? "Pool",
+            provider: accountProvider,
+          })),
           observedAt: "2026-10-03T08:00:00Z",
           quotaFreshSeconds: 120,
           ...(policyList
@@ -222,32 +263,47 @@ export async function agentAuthRouterFixture(
           : req.url === "/v1/bindings/commit"
             ? binding(body.id, "commit")
             : {}),
-        models: [
-          {
-            id: "fixture-model",
-            name: "Fixture",
-            ...(serviceTiers
-              ? {
-                  serviceTiers: [
-                    { id: "priority", name: "Fast", description: "" },
+        models:
+          body.accountId === "account-b" && secondAccountModels
+            ? secondAccountModels
+            : [
+                {
+                  id: "fixture-model",
+                  name: "Fixture",
+                  ...(serviceTiers
+                    ? {
+                        serviceTiers: [
+                          { id: "priority", name: "Fast", description: "" },
+                        ],
+                      }
+                    : {}),
+                  supportsEffort: true,
+                  supportedReasoningEfforts: [
+                    { reasoningEffort: "high", description: "High" },
+                    { reasoningEffort: "ultra", description: "Maximum" },
                   ],
-                }
-              : {}),
-            supportsEffort: true,
-            supportedReasoningEfforts: [
-              { reasoningEffort: "high", description: "High" },
-              { reasoningEffort: "ultra", description: "Maximum" },
-            ],
-          },
-        ],
+                },
+              ],
         accounts: [
           {
             id: "account",
             provider: accountProvider,
             enabled,
             renewal: "manual",
+            ...(directAccess ? {} : { directAccountAccess: false }),
             ...(accountName ? { displayName: accountName } : {}),
           },
+          ...(secondAccountModels
+            ? [
+                {
+                  id: "account-b",
+                  displayName: "Account B",
+                  provider: accountProvider,
+                  enabled: true,
+                  renewal: "manual",
+                },
+              ]
+            : []),
         ],
       }),
     );
@@ -270,6 +326,9 @@ export async function agentAuthRouterFixture(
     requests,
     metadata,
     connector,
+    refusePairing: (refused: boolean) => {
+      refusePairing = refused;
+    },
     serviceTiers: (supported = true) => {
       serviceTiers = supported;
     },
@@ -282,8 +341,28 @@ export async function agentAuthRouterFixture(
     sessionSizes: () => {
       sessionSizes = true;
     },
-    identity: () => {
-      routerId = "replacement";
+    identity: (id = "replacement") => {
+      routerId = id;
+    },
+    /** List exactly these pools in discovery and refuse to prepare others. */
+    offerPools: (ids: string[]) => {
+      offeredPools = ids;
+    },
+    /** Drop every request, as an unreachable router would. */
+    offline: (unreachable = true) => {
+      offline = unreachable;
+    },
+    /** Hold every request until `until` settles; undefined answers again. */
+    stall: (until: Promise<unknown> | undefined) => {
+      stalled = until;
+    },
+    /** Report an unsupported control protocol from `/v1/info`. */
+    breakProtocol: () => {
+      protocol = 2;
+    },
+    /** List `account` as reachable only through a pool. */
+    poolOnlyAccount: (poolOnly = true) => {
+      directAccess = !poolOnly;
     },
     rejectPoolPrepare: (
       reason = "no eligible pool account; refresh usage or choose Manual",
@@ -314,6 +393,9 @@ export async function agentAuthRouterFixture(
     antigravityAccount: (controlSupported = true) => {
       accountProvider = "antigravity";
       antigravityControl = controlSupported;
+    },
+    secondAccount: (models: ModelInfo[]) => {
+      secondAccountModels = models;
     },
     gatewayTokenHeader: (supported = true) => {
       gatewayTokenHeader = supported;

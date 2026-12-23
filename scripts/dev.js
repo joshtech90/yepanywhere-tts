@@ -21,6 +21,7 @@ import { rm } from "node:fs/promises";
 import { createServer as createNetServer } from "node:net";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { promisify } from "node:util";
 import {
   createDevInstanceProvenance,
   devBindKey,
@@ -40,6 +41,12 @@ import {
 } from "./provider-process-identity.mjs";
 import { exitIfUnsafeHome } from "./safe-home.js";
 import { prepareBuiltClient } from "./dev-built-client.mjs";
+import { readDevRuntimeSource } from "./dev-runtime-source.mjs";
+import {
+  checkDevDependencyDrift,
+  shouldSkipDevReloadPreflight,
+  skipDevReloadPreflightEnv,
+} from "./dev-reload-dependencies.mjs";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const rootDir = join(__dirname, "..");
@@ -110,7 +117,8 @@ function loadEnvFile() {
     }
 
     // Only set if not already in environment (CLI overrides .env)
-    if (!(key in process.env)) {
+    // Reload reads its override again so edits can take effect on this wrapper.
+    if (key !== skipDevReloadPreflightEnv && !(key in process.env)) {
       process.env[key] = value;
     }
   }
@@ -191,9 +199,12 @@ const env = {
   NO_BACKEND_RELOAD: backendWatch ? "" : "true",
   NO_FRONTEND_RELOAD: noFrontendReload ? "true" : "",
   YEP_PROVIDER_HOST_ENABLED: String(providerHostPolicyEnabled),
+  YEP_DEV_WRAPPER_IDENTITY: readDevRuntimeSource(rootDir, "wrapper")
+    .dependencySha256,
   // Pass vite port to both server and client for consistency
   VITE_PORT: String(vitePort),
 };
+delete env.YEP_DEV_WRAPPER_PROVIDER_HOST_OWNERSHIP;
 // Runtime control credentials are added later and are not client build inputs.
 const clientBuildEnv = { ...env };
 
@@ -225,7 +236,9 @@ const expectedProviderHostIdentity = providerHostPaths
 const wrapperToken = randomBytes(32).toString("base64url");
 
 let wrapperState = "starting";
-let forceReloadAfterPreparation;
+let providerHostOwnership = "none";
+let immediateReload;
+let forceReloadAfterPreparation = false;
 let serverChild = null;
 let clientChild = null;
 let extensionChild = null;
@@ -446,8 +459,9 @@ function spawnManaged(command, childArgs, options) {
   });
 }
 
-function configureProviderHostEnvironment(connection) {
+function configureProviderHostEnvironment(connection, ownership = "external") {
   if (!providerHostPaths) return;
+  providerHostOwnership = ownership;
   env.YEP_PROVIDER_RUNTIME_DIR = providerHostPaths.runtimeDir;
   env.YEP_PROVIDER_RUNTIME_SOCKET = connection.descriptor.controlSocketPath;
   env.YEP_PROVIDER_RUNTIME_TOKEN = connection.token;
@@ -576,7 +590,7 @@ async function startProviderRuntimeHost() {
       `Provider runtime host did not publish a usable descriptor (${discovery.state})`,
     );
   }
-  configureProviderHostEnvironment(discovery);
+  configureProviderHostEnvironment(discovery, "wrapper");
 
   host.on("message", (message) => {
     if (message?.type === "runtimeLaunched") {
@@ -668,11 +682,13 @@ async function stopProviderRuntimeHost() {
 }
 
 async function startWrapperControlServer() {
-  const server = createNetServer((socket) => {
+  const server = createNetServer({ allowHalfOpen: true }, (socket) => {
     wrapperControlSockets.add(socket);
     socket.setEncoding("utf8");
     let buffer = "";
     let approveSafeReload;
+    let waitingForSafeReload = false;
+    let waitingForImmediateReload = false;
     let safeReloadDeclined = false;
     socket.on("data", (chunk) => {
       buffer += chunk;
@@ -776,17 +792,23 @@ async function startWrapperControlServer() {
             );
             return;
           }
+          waitingForSafeReload = true;
           void requestServerReload("safe API request", () => {
-            if (socket.destroyed || serverChild !== server) return false;
+            if (
+              socket.destroyed ||
+              socket.readableEnded ||
+              serverChild !== server
+            )
+              return false;
             return new Promise((resolve) => {
               approveSafeReload = resolve;
               socket.write(`${JSON.stringify({ ok: true })}\n`);
             });
-          }).then((started) => {
-            if (!started && !socket.destroyed) {
+          }).then((result) => {
+            if (!result.ok && !socket.destroyed) {
               const response = safeReloadDeclined
                 ? { ok: true, declined: true }
-                : { ok: false, error: "safe reload was not committed" };
+                : result;
               socket.end(`${JSON.stringify(response)}\n`);
             }
           });
@@ -798,17 +820,15 @@ async function startWrapperControlServer() {
           );
           return;
         }
-        if (wrapperState === "shutting-down") {
-          socket.end(
-            `${JSON.stringify({ ok: false, error: "wrapper is shutting down" })}\n`,
-          );
-          return;
-        }
-        socket.end(`${JSON.stringify({ ok: true, state: wrapperState })}\n`);
-        setTimeout(() => {
-          void requestServerReload("API request");
-        }, 100);
+        waitingForImmediateReload = true;
+        void requestImmediateReload("API request").then((result) => {
+          if (!socket.destroyed) socket.end(`${JSON.stringify(result)}\n`);
+        });
       }
+    });
+    socket.on("end", () => {
+      if (waitingForSafeReload) approveSafeReload?.(false);
+      if (!waitingForImmediateReload) socket.end();
     });
     socket.on("close", () => {
       approveSafeReload?.(false);
@@ -842,75 +862,136 @@ async function closeWrapperControlServer() {
   await new Promise((resolve) => server.close(() => resolve()));
 }
 
+function reloadFailure(code, error, hint) {
+  return { ok: false, code, error, hint };
+}
+
+async function preflightBackend() {
+  if (shouldSkipDevReloadPreflight(rootDir)) return;
+  try {
+    await promisify(execFile)(
+      process.execPath,
+      [
+        "--conditions=source",
+        "--experimental-import-meta-resolve",
+        join(__dirname, "dev-reload-preflight.mjs"),
+        rootDir,
+      ],
+      { cwd: rootDir, timeout: 10_000 },
+    );
+  } catch (error) {
+    return reloadFailure(
+      "backend-preflight-failed",
+      error.stderr?.trim().split("\n")[0] ||
+        "Backend preflight could not finish.",
+      "Fix the backend source or install dependencies, then reload.",
+    );
+  }
+}
+
+function requestImmediateReload(source) {
+  if (wrapperState === "preparing-safe-reload" && source === "SIGHUP") {
+    forceReloadAfterPreparation = true;
+  }
+  immediateReload ??= requestServerReload(source).finally(() => {
+    immediateReload = undefined;
+  });
+  return immediateReload;
+}
+
 async function requestServerReload(source, authorizeSafeReload) {
-  if (wrapperState === "shutting-down") return false;
-  if (wrapperState === "preparing-safe-reload" && !authorizeSafeReload) {
-    forceReloadAfterPreparation ??= source;
-    return false;
-  }
-  if (
-    wrapperState === "reloading" ||
-    wrapperState === "preparing-safe-reload"
-  ) {
-    console.log(`[Reload] Coalesced ${source}`);
-    return false;
-  }
+  if (wrapperState === "reloading" && !authorizeSafeReload) return { ok: true };
+  const unavailable = () => {
+    const hint =
+      wrapperState === "starting"
+        ? "Wait for the development server to start, then try again."
+        : wrapperState === "shutting-down"
+          ? "Start the development wrapper again after it shuts down."
+          : wrapperState === "running"
+            ? "Wait for the backend to recover, then try again."
+            : "Wait for the current reload to finish, then try again.";
+    return reloadFailure(
+      "reload-unavailable",
+      "The development wrapper cannot start another reload right now.",
+      hint,
+    );
+  };
+  if (wrapperState !== "running") return unavailable();
+
   const server = serverChild;
   if (!server || server.exitCode !== null || server.signalCode !== null) {
-    console.error(`[Reload] ${source} arrived without a live server`);
-    return false;
+    return unavailable();
   }
+
   const preparingState = authorizeSafeReload
     ? "preparing-safe-reload"
-    : "reloading";
+    : "preparing-reload";
   wrapperState = preparingState;
+  const stillPreparing = () =>
+    wrapperState === preparingState && serverChild === server;
   function abandonPreparation() {
-    if (wrapperState !== preparingState || serverChild !== server) return;
+    if (!stillPreparing()) return;
     wrapperState = "running";
     const forced = forceReloadAfterPreparation;
-    forceReloadAfterPreparation = undefined;
-    if (forced) void requestServerReload(forced);
+    forceReloadAfterPreparation = false;
+    if (forced) void requestImmediateReload("SIGHUP");
   }
+  function rejectPreparation(failure) {
+    console.error(`[Reload] ${failure.error} ${failure.hint}`);
+    abandonPreparation();
+    return failure;
+  }
+
+  function staleDependencies() {
+    if (shouldSkipDevReloadPreflight(rootDir)) return;
+    const drift = checkDevDependencyDrift(rootDir);
+    return (
+      drift && reloadFailure("stale-dependencies", drift.error, drift.hint)
+    );
+  }
+  const drift = staleDependencies();
+  if (drift) return rejectPreparation(drift);
   if (builtClient) {
     try {
       clientBuildPromise = buildClient();
       await clientBuildPromise;
     } catch (error) {
-      console.error(
-        `[Reload] Client build failed; keeping the running backend: ${errorMessage(error)}`,
+      return rejectPreparation(
+        reloadFailure(
+          "client-build-failed",
+          `Client build failed: ${errorMessage(error)}`,
+          "Fix the client build and try reload again.",
+        ),
       );
-      abandonPreparation();
-      return false;
     }
-    if (wrapperState !== preparingState || serverChild !== server) return false;
+    if (!stillPreparing()) return unavailable();
   }
+  const failure = await preflightBackend();
+  if (failure) return rejectPreparation(failure);
+  if (!stillPreparing()) return unavailable();
+  const latestDrift = staleDependencies();
+  if (latestDrift) return rejectPreparation(latestDrift);
   if (authorizeSafeReload && !(await authorizeSafeReload())) {
     abandonPreparation();
-    return false;
+    return { ok: false, error: "safe reload was not committed" };
   }
-  if (wrapperState !== preparingState || serverChild !== server) return false;
+  if (!stillPreparing()) return unavailable();
   wrapperState = "reloading";
-  forceReloadAfterPreparation = undefined;
+  forceReloadAfterPreparation = false;
   console.log(
     `[Reload] Replacing ${builtClient ? "backend" : "backend and Vite"} after ${source}...`,
   );
-  if (!authorizeSafeReload && !isWindows) {
-    if (
-      !backendWatch &&
-      Number.isInteger(server?.backendPid) &&
-      server.backendPid > 1 &&
-      processTargetAlive(server.backendPid)
-    ) {
-      signalRuntimeProcessGroup(server.backendPid, "SIGHUP");
-    } else {
-      signalManagedChild(server, "SIGHUP");
-    }
-  }
   void completeServerReload(server, Boolean(authorizeSafeReload));
-  return true;
+  return { ok: true };
 }
 
 async function completeServerReload(server, backendStopping = false) {
+  if (!backendStopping) {
+    // Allow the incumbent to send its HTTP restart response before signaling it.
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    if (wrapperState !== "reloading") return;
+    if (!isWindows) signalManagedChild(server, "SIGHUP");
+  }
   const client = clientChild;
   try {
     if (isWindows && !backendStopping) {
@@ -1029,7 +1110,7 @@ process.on("SIGTERM", () => {
 });
 if (!isWindows) {
   process.on("SIGHUP", () => {
-    void requestServerReload("SIGHUP");
+    void requestImmediateReload("SIGHUP");
   });
 }
 
@@ -1052,6 +1133,7 @@ function startServer() {
         ...(builtClient
           ? { NODE_ENV: "production", CLIENT_DIST_PATH: clientBuild.directory }
           : {}),
+        YEP_DEV_WRAPPER_PROVIDER_HOST_OWNERSHIP: providerHostOwnership,
         YEP_SERVER_GENERATION: generation,
       },
       stdio: "inherit",
@@ -1068,9 +1150,12 @@ function startServer() {
     if (wrapperState === "shutting-down" || wrapperState === "reloading") {
       return;
     }
-    if (wrapperState === "preparing-safe-reload") {
+    if (
+      wrapperState === "preparing-safe-reload" ||
+      wrapperState === "preparing-reload"
+    ) {
       wrapperState = "running";
-      forceReloadAfterPreparation = undefined;
+      forceReloadAfterPreparation = false;
     }
     void recoverUnexpectedServer(server, code, signal);
   });

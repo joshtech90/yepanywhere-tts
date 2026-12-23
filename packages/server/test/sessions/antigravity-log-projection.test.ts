@@ -2,6 +2,7 @@ import { createReadStream } from "node:fs";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { initialAcliFormat } from "@yep-anywhere/shared";
 import { describe, expect, it } from "vitest";
 import {
   AntigravityLogProjection,
@@ -378,6 +379,28 @@ describe("Antigravity log projection", () => {
       ],
     },
     {
+      name: "a cancel on 1.6.1: partial text ERROR with its error_code",
+      records: [
+        user(0, "C"),
+        planner(
+          1,
+          {
+            content: "PARTIAL ",
+            error: "context canceled by user",
+            error_code: 2,
+          },
+          "ERROR",
+        ),
+        user(2, "D"),
+      ],
+      expected: [
+        "step-0 user C",
+        "step-1:text assistant PARTIAL ",
+        "step-1:error error context canceled by user",
+        "step-2 user D",
+      ],
+    },
+    {
       name: "a cancel on 1.5.28: partial thinking/text/calls CANCELED, then next turn",
       records: [
         user(0, "C"),
@@ -601,6 +624,30 @@ describe("Antigravity log projection", () => {
       `${fields},"created_at":`,
     );
     expect(parseAntigravityLogHead(line)).toBeUndefined();
+  });
+
+  it("reads the timestamp after an error code (1.6.1)", () => {
+    const head = `{"step_index":1,"source":"MODEL","type":"PLANNER_RESPONSE","status":"ERROR","error":"context canceled by user","error_code":2,"created_at":"${at}",`;
+    expect(parseAntigravityLogHead(head)).toMatchObject({
+      type: "PLANNER_RESPONSE",
+      createdAt: at,
+      error: "context canceled by user",
+    });
+    expect(antigravityUnreadableRecord(head, "invalid body")).toMatchObject({
+      createdAt: at,
+    });
+    for (const fields of [
+      '"error":"x","error_code":1.5',
+      '"error":"x","error_code":2,"error_code":3',
+    ])
+      expect(
+        parseAntigravityLogHead(
+          head.replace(
+            '"error":"context canceled by user","error_code":2',
+            fields,
+          ),
+        ),
+      ).toBeUndefined();
   });
 
   it("rejects an exit code in a non-GENERIC head", () => {
@@ -1057,6 +1104,88 @@ describe("Antigravity log projection", () => {
         "Keep duplicated?": ["Mirror", "Custom note"],
       },
     });
+    expectEverySplitMatches(records.map(recordOf), whole.messages);
+  });
+
+  it("marks a backgrounded run_command tool_result as error when a later SYSTEM_MESSAGE cancels the task", async () => {
+    const records = [
+      user(0, "audit rules"),
+      planner(1, {
+        tool_calls: [
+          {
+            name: "run_command",
+            args: {
+              CommandLine: "python3 slow.py",
+              toolSummary: "Slow audit",
+            },
+          },
+        ],
+      }),
+      {
+        step_index: 2,
+        source: "MODEL",
+        type: "GENERIC",
+        status: "RUNNING",
+        created_at: at,
+        content: `Created At: ${at}\nTool is running as a background task with task id: ${ID}/task-2`,
+      },
+      system(3, "SYSTEM_MESSAGE", {
+        content: wrap(
+          `[Message] timestamp=${at} sender=${ID}/task-2 priority=MESSAGE_PRIORITY_LOW content=Task id "${ID}/task-2" was canceled with result:\nTool execution was canceled`,
+        ),
+      }),
+    ];
+    const whole = await project(records);
+    expect(whole.status).toBe("known");
+    if (whole.status !== "known") return;
+    const resultMsg = whole.messages.find(
+      (m) => m.uuid === `${ID}:step-1:tool-0:result`,
+    );
+    const block = Array.isArray(resultMsg?.message?.content)
+      ? (resultMsg.message.content[0] as {
+          is_error?: boolean;
+          content?: string;
+        })
+      : undefined;
+    expect(block?.is_error).toBe(true);
+    expect(block?.content).toContain("Tool execution was canceled");
+  });
+
+  it("normalizes persisted run_command envelopes into Bash toolUseResult with unwrapped stdout and exitCode", async () => {
+    const acliBody =
+      '# acli: 1 +commentary\r\n{"ok":true,"_acli":{"commentary":[{"text":"**Gate OK**"}]}}\r\n';
+    const records = [
+      user(0, "run gate"),
+      planner(1, {
+        tool_calls: [
+          {
+            name: "run_command",
+            args: { CommandLine: "gate push --dry-run" },
+          },
+        ],
+      }),
+      {
+        ...result(2, "DONE", { exit_code: 0 }),
+        content: `Created At: ${at}\nCompleted At: ${at}\nCommand exited with code 0.\n\nCommand output:\n${acliBody}`,
+      },
+    ];
+    const whole = await project(records);
+    expect(whole.status).toBe("known");
+    if (whole.status !== "known") return;
+    const resultMsg = whole.messages.find(
+      (m) => m.uuid === `${ID}:step-1:tool-0:result`,
+    );
+    expect(resultMsg?.toolUseResult).toEqual({
+      stdout: acliBody,
+      stderr: "",
+      interrupted: false,
+      isImage: false,
+      exitCode: 0,
+    });
+    const structured = resultMsg?.toolUseResult as
+      | { stdout?: string }
+      | undefined;
+    expect(initialAcliFormat(structured?.stdout ?? "", true)).toBe("json");
     expectEverySplitMatches(records.map(recordOf), whole.messages);
   });
 });

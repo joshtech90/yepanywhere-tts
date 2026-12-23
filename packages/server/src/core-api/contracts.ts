@@ -1,3 +1,4 @@
+import { switchRouterAccountBody } from "./router-account-switch-contracts.js";
 import {
   controlRequest,
   respondRequest,
@@ -14,6 +15,7 @@ import { relatedQuery } from "./relationship-graph-contracts.js";
 import {
   createSessionRequest,
   inputBody,
+  resumeSessionBody,
   receiptSchema,
   relationshipsSchema,
 } from "./command-contracts.js";
@@ -23,7 +25,14 @@ import {
   attachmentUploadProgress,
 } from "./attachment-contracts.js";
 import { pendingInputsSchema } from "./input-contracts.js";
+import {
+  scheduleHelpSection,
+  scheduleOperationDocumentation,
+  scheduleOperationQueries,
+  scheduleOperations,
+} from "./schedule-contracts.js";
 import { z } from "zod";
+import { SESSION_INBOX_VISIBILITIES } from "@yep-anywhere/shared";
 import { backingStoreSchema } from "./backing-store.js";
 import {
   conversationQuery,
@@ -31,8 +40,12 @@ import {
   followQuery,
   followSchema,
 } from "./conversation.js";
+import {
+  sessionLabel,
+  updateSessionMetadataBody,
+} from "./session-metadata-contracts.js";
 
-export const API_REVISION = "2026-12-14.1";
+export const API_REVISION = "2026-12-16.3";
 export const paginationQuery = z.object({
   cursor: z
     .string()
@@ -57,6 +70,11 @@ export const pageQuery = paginationQuery.extend({
     .optional()
     .describe(
       "Exact project id from the target server's projects collection. Supported only on session lists.",
+    ),
+  label: sessionLabel
+    .optional()
+    .describe(
+      "Exact session label after trimming and lowercasing. Requires capabilities.sessionLabelFilter === true. Use 1–32 letters, digits, '.', '_' or '-', starting with a letter or digit. Supported only on session lists.",
     ),
 });
 export type PageQuery = z.infer<typeof pageQuery>;
@@ -187,6 +205,16 @@ export const sessionSchema = z.object({
     .string()
     .optional()
     .describe("The apiClient named when this session was created, if any."),
+  labels: z
+    .array(z.string())
+    .optional()
+    .describe("Canonical session labels. Omitted when there are no labels."),
+  inboxVisibility: z
+    .enum(SESSION_INBOX_VISIBILITIES)
+    .optional()
+    .describe(
+      "Session Inbox visibility override. Omitted when using default visibility. active-only allows Needs Attention and Active. attention-only allows Needs Attention.",
+    ),
   state: z
     .string()
     .describe(
@@ -199,6 +227,7 @@ export const sessionDetailSchema = sessionSchema.extend({
   // Optional so existing configured peers can still return their older summary.
   settings: sessionInspectionSchema.shape.settings.optional(),
   routing: sessionInspectionSchema.shape.routing.optional(),
+  queuedInputs: sessionInspectionSchema.shape.queuedInputs,
   backingStore: backingStoreSchema
     .optional()
     .describe(
@@ -256,6 +285,16 @@ export const capabilitiesSchema = z.object({
   operations: z.array(z.string()),
   peerRouting: z.boolean(),
   peerAuthentication: z.literal("refresh-v1").optional(),
+  sessionLabels: z
+    .literal(true)
+    .optional()
+    .describe(
+      "Supports labels and inboxVisibility on session creation and reads.",
+    ),
+  sessionLabelFilter: z
+    .boolean()
+    .optional()
+    .describe("Require true before passing the label query to sessions."),
 });
 export const accessSchema = z.object({
   principal: principalSchema,
@@ -378,6 +417,13 @@ export const operations = [
     response: sessionDetailSchema,
   },
   {
+    id: "updateSessionMetadata",
+    path: "/servers/:serverId/sessions/:sessionId/metadata",
+    method: "POST",
+    request: updateSessionMetadataBody,
+    response: sessionDetailSchema,
+  },
+  {
     id: "followSession",
     path: "/servers/:serverId/sessions/:sessionId/follow",
     response: sessionFollowSchema,
@@ -468,6 +514,21 @@ export const operations = [
     request: controlRequest.omit({ requestId: true }),
     response: receiptSchema,
   },
+  {
+    id: "switchRouterAccount",
+    path: "/servers/:serverId/sessions/:sessionId/router-account",
+    method: "POST",
+    request: switchRouterAccountBody,
+    response: receiptSchema,
+  },
+  {
+    id: "resumeSession",
+    path: "/servers/:serverId/sessions/:sessionId/resume",
+    method: "POST",
+    request: resumeSessionBody,
+    response: receiptSchema,
+  },
+  ...scheduleOperations,
 ] as const;
 export type Operation = (typeof operations)[number]["id"];
 export const operationIds = operations.map((operation) => operation.id);
@@ -522,6 +583,24 @@ export const operationDocumentation: Record<
       "Requires management authority. POST {} with Idempotency-Key. Uses verified YA shutdown; session metadata stays readable. Identical retries never stop a later resumed process. Inspect receipt state/result/failure rather than assuming success from admission.",
     example: "/v0/servers/{serverId}/sessions/{sessionId}/stop",
   },
+  resumeSession: {
+    summary: "Resume a stopped session with a prompt",
+    description:
+      "Requires management authority. Peers need resumeSession and session grants with server-account execution acknowledgement. POST strict JSON {prompt,attachmentIds?} with Idempotency-Key. Blank text requires completed project-scoped attachments. Uses the saved provider, settings, sandbox and current router pin. Live or queued sessions return 409 session_already_running. Returns a 202 receipt for a stopped session. Repeat the identical key and body to recover its receipt even after the session starts. A changed payload with the same key returns 409 request_id_conflict. Follow the receipt for launch and consumption and the conversation for the reply.",
+    example: "/v0/servers/{serverId}/sessions/{sessionId}/resume",
+  },
+  updateSessionMetadata: {
+    summary: "Set or clear session metadata",
+    description:
+      "Requires management authority, and for peers both updateSessionMetadata and session grants plus project access. POST strict JSON with at least one of title, labels or inboxVisibility and an Idempotency-Key. Omitted fields stay as they are. Null clears a field. Blank titles, [] labels, and default visibility also clear their overrides. Returns 202 with updated session detail after saving. Retry the same key and body for the original detail while the target process retains the key. The target compares body field values before normalization. A different body or session under the same key returns 409 request_id_conflict. A launching session returns 409 session_not_ready. A catalog miss returns 404 session_not_found or 503 catalog_not_ready. An unavailable metadata writer or controller returns 503 controller_unavailable.",
+    example: "/v0/servers/{serverId}/sessions/{sessionId}/metadata",
+  },
+  switchRouterAccount: {
+    summary: "Switch an existing session's router account",
+    description:
+      "Requires management authority and, for peers, both switchRouterAccount and session grants. POST strict JSON {routerId?,routerPoolId,routerAccountId} or {direct:true} with Idempotency-Key. Works on established running or stopped sessions. It stops a running provider, which can interrupt active work. The next resume uses the new pin. Claude and Codex can switch to Direct. Routed Antigravity can switch between router accounts only. Preflight returns 400 invalid_request for invalid input, 403 forbidden for missing authority, 404 session_not_found for a missing session or saved metadata, 409 session_not_ready for a launching target, 503 catalog_not_ready for an incomplete catalog miss, or 503 router_unavailable if the switch owner is unavailable. An explicit routerId pins that router. Without it, the pool resolves to the one connected router that offers it; a pool on several routers fails the receipt with router_ambiguous, a pool on none with router_selection_not_found, or router_unavailable when another connected router could not be checked. Router and provider refusals after admission settle the 202 receipt as failed with a safe code and message. An accepted receipt reports result.routerBinding (public pin or null for Direct). Repeat the same key and body for the same receipt. A different target with that key returns 409 request_id_conflict.",
+    example: "/v0/servers/{serverId}/sessions/{sessionId}/router-account",
+  },
   describe: {
     summary: "Discover this API",
     description:
@@ -567,7 +646,7 @@ export const operationDocumentation: Record<
   capabilities: {
     summary: "Discover implemented operations",
     description:
-      "Read target implementation support, independently of caller/resource authorization. peerRouting indicates whether this caller can use the access server's configured peer adapter; it never implies onward access through a target. Provider steering flags describe createInput delivery=steer, not a separate endpoint.",
+      "Read target implementation support, independently of caller/resource authorization. peerRouting indicates whether this caller can use the access server's configured peer adapter; it never implies onward access through a target. Provider steering flags describe createInput delivery=steer, not a separate endpoint. Require sessionLabelFilter === true before sending label to the target sessions list. Older targets may ignore label.",
     example: "/v0/servers/{serverId}/capabilities",
   },
   projects: {
@@ -585,19 +664,20 @@ export const operationDocumentation: Record<
   sessions: {
     summary: "Find session summaries",
     description:
-      "List retained summaries, optionally filtered by exact projectId. Newest updatedAt first, then id. Resource grants, creator access and hidden projects apply before pagination. Ambiguous cross-project ids are omitted. This does not return messages or completion results.",
-    example: "/v0/servers/{serverId}/sessions?projectId={projectId}&limit=1",
+      "Filter summaries by projectId and exact label (trimmed and lowercased). Require capabilities.sessionLabelFilter === true before passing ?label=. Older targets may ignore it. Grants, creator access and hidden projects apply before pagination. Newest updatedAt first, then id. Ambiguous cross-project ids are omitted.",
+    example:
+      "/v0/servers/{serverId}/sessions?projectId={projectId}&label=triage&limit=1",
   },
   uploadAttachment: {
     summary: "Stage a file in a project for a v0 prompt",
     description:
-      "Requires management and project access on the target. POST JSON {name,mimeType?,size,sha256,data} with ?offset=0 and an Idempotency-Key. data is the next standard base64 chunk, up to 128 KiB decoded. size and sha256 describe the entire file. Keep the key and metadata fixed, use nextOffset for each following chunk, and retry a lost response with the identical chunk and offset. attachmentId is null until the target verifies all bytes. A completed ID is reusable by the same caller in the same target project for one hour. An incomplete upload expires after 15 minutes idle and is discarded on controller restart. Maximum file size is 64 MiB or the server's lower upload limit. Send completed IDs in attachmentIds on createSession or createInput.",
+      "Requires management and project access on the target. POST JSON {name,mimeType?,size,sha256,data} with ?offset=0 and an Idempotency-Key. data is the next standard base64 chunk, up to 128 KiB decoded. size and sha256 describe the entire file. Keep the key and metadata fixed, use nextOffset for each following chunk, and retry a lost response with the identical chunk and offset. attachmentId is null until the target verifies all bytes. A completed ID is reusable by the same caller in the same target project for one hour. An incomplete upload expires after 15 minutes idle and is discarded on controller restart. Maximum file size is 64 MiB or the server's lower upload limit. Send completed IDs in attachmentIds on createSession, resumeSession or createInput.",
     example: "/v0/servers/{serverId}/projects/{projectId}/attachments?offset=0",
   },
   createInput: {
     summary: "Queue a prompt or compaction on an active session",
     description:
-      'Requires explicit management authority like createSession. Supply Idempotency-Key and POST strict JSON {type:"prompt",text,attachmentIds?,delivery?} or {type:"compact",instructions?,afterCompaction?,delivery?}. Input enters YA\'s provider-agnostic queue, the same one the composer uses. delivery: deferred (default, next turn boundary, even while background tasks run), patient (verified idle plus a short quiet interval; survives restart paused) or steer (prompts only: joins the active turn where supported). Compaction follows the same deferred/patient boundaries. An idle session receives deferred and steer input at once. Attachments append server-owned file references. Claude Code runs a leading native slash command itself, but only type=compact is tracked as compaction. Compaction is a distinct queue entry: later input waits until it succeeds, and a failure holds later input until the compaction is cancelled. Compact afterCompaction (default stop) states what follows compaction. To compact yourself and continue where providers reports compaction.continuesWithInstructions (Antigravity), queue one deferred compact whose instructions are the continuation, with afterCompaction:"continue", and no separate prompt; elsewhere queue a deferred compact, then the continuation prompt. Then end your turn; compaction starts when your turn ends, even while your background tasks run. Unsupported compaction returns 409 compaction_unsupported; an afterCompaction the harness cannot honour returns 409 compaction_continuation_unsupported naming what to send. Only the incumbent active native owner receives input; stopped sessions return 409 session_not_running, with no automatic resume, model/mode change or restart. The 202 receipt id is also the input id. Follow it: input.status reports queued/released/cancelled/paused, delivery=consumed means the provider consumed the input, and compact receipts report completion compacted/failed/unconfirmed. Prompt completion stays unknown; read the conversation for the reply.',
+      'Requires explicit management authority like createSession. Supply Idempotency-Key and POST strict JSON {type:"prompt",text,attachmentIds?,delivery?} or {type:"compact",instructions?,afterCompaction?,delivery?}. Input enters YA\'s provider-agnostic queue, the same one the composer uses. delivery: deferred (default, next turn boundary, even while background tasks run), patient (verified idle plus a short quiet interval; survives restart paused) or steer (prompts only: joins the active turn where supported). Compaction follows the same deferred/patient boundaries. An idle session receives deferred and steer input at once. Attachments append server-owned file references. Claude Code runs a leading native slash command itself, but only type=compact is tracked as compaction. Compaction is a distinct queue entry: later input waits until it succeeds, and a failure holds later input until the compaction is cancelled. Compact afterCompaction (default stop) states what follows compaction. To compact yourself and continue where providers reports compaction.continuesWithInstructions (Antigravity), queue one deferred compact whose instructions are the continuation, with afterCompaction:"continue", and no separate prompt; elsewhere queue a deferred compact, then the continuation prompt. Then end your turn; compaction starts when your turn ends, even while your background tasks run. Unsupported compaction returns 409 compaction_unsupported; an afterCompaction the harness cannot honour returns 409 compaction_continuation_unsupported naming what to send. Only the incumbent active native owner receives input; stopped sessions return 409 session_not_running. Use resumeSession to resume explicitly. Input does not change the model or mode. The 202 receipt id is also the input id. Follow it: input.status reports queued/released/cancelled/paused, delivery=consumed means the provider consumed the input, and compact receipts report completion compacted/failed/unconfirmed. Prompt completion stays unknown; read the conversation for the reply.',
     example: "/v0/servers/{serverId}/sessions/{sessionId}/inputs",
   },
   inputs: {
@@ -622,13 +702,13 @@ export const operationDocumentation: Record<
   selection: {
     summary: "Discover model and AAR launch choices",
     description:
-      "Operator or explicitly granted peer read. Query provider=claude|codex|antigravity and routing=aar|direct (default aar). Returns granted pools, accounts, policies and model thinking/effort/service-tier choices, or the direct provider catalog. Discovery is on demand, never allocates an account or launches a turn. available=false means no available catalog; router failures return 503 selection_unavailable, never direct fallback. Missing model controls mean unknown, not supported. Pool eligibility is rechecked at launch. No administration or credentials are exposed.",
+      "Operator or granted peer read. Query provider=claude|codex|antigravity and routing=aar|direct (default aar). Optional routerId filters AAR discovery. AAR lists the default, each router's availability, and reachable pools and accounts tagged by router. Direct lists the provider catalog. Discovery allocates no account. Launch rechecks eligibility.",
     example: "/v0/servers/self/selection?provider=codex",
   },
   createSession: {
     summary: "Create a native session with retry identity",
     description:
-      'Requires explicit default-off session-command enablement and operator authority; launch credentials also require management=true and a bound owning session. POST JSON {projectId,provider,prompt,attachmentIds?,model?,thinking?,permissionMode?,serviceTier?,routing?,routerPoolId?,routerAccountId?,routerPolicy?,routerSessionSize?}. Supply a unique 8–128 character Idempotency-Key header. Example: {"projectId":"<projectId>","provider":"codex","prompt":"Review the change and report findings","routing":"direct","thinking":"on:high","permissionMode":"default"}. Returns 202 with a receipt before native launch completes. Reuse the identical request/key after response loss; conflicting payloads return409. Receipts and retry keys last for the server process: after a YA restart the receipt id returns 404 and the same key is a new request, so check existing sessions before retrying. Never resend an uncertain request with a new key unless intentionally accepting duplicate work. Requires an existing project and a configured local Claude, Codex or Antigravity harness. Use selection to discover model and router ids (including Antigravity native model IDs and supported thinking levels for both routing=aar and routing=direct). Set routing to "direct" to use the direct login for the requested provider on the target server. Direct cannot be combined with any router fields. An explicit pool or account requires a model from its catalog. With neither choice, a local routed caller on the same provider inherits its pool or account and its model when omitted. A provider mismatch needs an explicit choice. Native admission owns capacity; no checkout/delegation policy is added.',
+      'Requires explicit default-off session-command enablement and operator authority; launch credentials also require management=true and a bound owning session. POST JSON {projectId,provider,prompt,attachmentIds?,model?,thinking?,permissionMode?,serviceTier?,routing?,routerId?,routerPoolId?,routerAccountId?,routerPolicy?,routerSessionSize?,labels?,inboxVisibility?}. Check sessionLabels on the target capabilities endpoint before sending labels or inboxVisibility. Labels are trimmed, lowercased, deduplicated and limited to 16 unique slugs. Inbox visibility is default, active-only or attention-only. Supply a unique 8–128 character Idempotency-Key header. Example: {"projectId":"<projectId>","provider":"codex","prompt":"Review the change and report findings","routing":"direct","thinking":"on:high","permissionMode":"default"}. Returns 202 with a receipt before native launch completes. Reuse the identical request/key after response loss; conflicting payloads return409. Receipts and retry keys last for the server process: after a YA restart the receipt id returns 404 and the same key is a new request, so check existing sessions before retrying. Never resend an uncertain request with a new key unless intentionally accepting duplicate work. Requires an existing project and a configured local Claude, Codex or Antigravity harness. Use selection to discover model and router ids (including Antigravity native model IDs and supported thinking levels for both routing=aar and routing=direct). Set routing to "direct" to use the direct login for the requested provider on the target server. Direct cannot be combined with any router fields. An explicit pool or account requires a model from its catalog. An explicit routerId pins that router. Without it, launch uses the only connected router, or the one connected router that offers the pool (or bare account); a selection offered by several routers fails asking for routerId, and an account id resolves only when every connected router is reachable. With neither choice, a local routed caller on the same provider inherits its router, pool or account, and model when omitted. A provider mismatch needs an explicit choice. Native admission owns capacity; no checkout/delegation policy is added.',
     example: "/v0/servers/{serverId}/sessions",
   },
   receipt: {
@@ -667,17 +747,18 @@ export const operationDocumentation: Record<
   followSession: {
     summary: "Follow one session state over bounded HTTP",
     description:
-      "Observe canonical YA session detail and state transitions without reading transcript history. Without after, returns current session detail and an s1 cursor. Reissue with after and waitMs 0–4000 (default 4000) to wait for state, settings, routing or metadata changes; volatile updatedAt-only ticks do not wake the wait. Initial acquisition has a separate four-second deadline; total request lifetime is at most eight seconds. Unchanged waits return changed=false, session=null. Works while state=launching as well as during in-turn, waiting-input, background, compacting, idle and not-running. Session state is an observation, not proof of turn completion; read /conversation to inspect actual output.",
+      "Observe canonical YA session detail and state transitions without reading transcript history. Without after, returns current session detail and an s1 cursor. Reissue with after and waitMs 0–4000 (default 4000) to wait for state, queuedInputs, settings, routing or metadata changes; volatile updatedAt-only ticks do not wake the wait. Initial acquisition has a separate four-second deadline; total request lifetime is at most eight seconds. Unchanged waits return changed=false, session=null. Works while state=launching as well as during in-turn, waiting-input, background, compacting, idle and not-running. Session state is an observation, not proof of turn completion; read /conversation to inspect actual output.",
     example: "/v0/servers/{serverId}/sessions/{sessionId}/follow?waitMs=4000",
   },
+  ...scheduleOperationDocumentation,
 };
 
 export const errorDescriptions = {
   400: "invalid_request: malformed pagination/conversation window or unsupported query parameters.",
   401: "Authentication missing, invalid or expired. Host authentication may return its existing error format.",
   403: "Request denied by host, origin, custom-header or principal policy. The hosting security layer may use its existing error format.",
-  404: "Unknown resource/server, or session absent/inaccessible/ambiguous in a complete catalog; anchor_unavailable means choose another history window explicitly. No target fallback.",
-  409: "request_id_conflict: retry key names a different payload; identity_pending: owning session is not bound yet; session_not_ready: the target session is launching, follow the creation receipt; session_not_running: input requires the incumbent active owner; compaction_unsupported: this session cannot queue compaction; compaction_continuation_unsupported: afterCompaction does not match the harness; input_not_pending/input_not_cancellable: the queued input can no longer be removed.",
+  404: "Unknown resource/server, schedule_not_found, or session absent/inaccessible/ambiguous in a complete catalog; anchor_unavailable means choose another history window explicitly. No target fallback.",
+  409: "request_id_conflict: retry key names a different payload; identity_pending: owning session is not bound yet; schedule_limit_reached: 50 schedules are already active; schedule_completed: set a future time before resuming a completed one-shot; schedule_revision_conflict: the schedule changed during this edit, so read it and retry; session_not_ready: target is launching (follow its creation receipt) or the previous provider shutdown is unverified; session_not_running: use resumeSession for a stopped session; session_already_running: resume requires a stopped session without a queued resume; compaction_unsupported: this session cannot queue compaction; compaction_continuation_unsupported: afterCompaction does not match the harness; input_not_pending/input_not_cancellable: the queued input can no longer be removed.",
   500: "internal_error: unexpected read failure; private exception details are not returned.",
   503: "catalog_not_ready: session absence is uncertain in an incomplete catalog; controller_unavailable: the catalog owner is detached/reloading. Retry reads later; neither means the session was deleted. conversation_unavailable means history could not be acquired or projected, including unsupported/unreadable sources or the acquisition deadline. Usable size-limited windows return partial coverage instead; do not infer successful completion.",
 };
@@ -704,11 +785,11 @@ export function apiHelp(selected?: Operation, targetServerId?: string) {
     "",
     `Revision: ${API_REVISION}. Unstable: routes, fields and behavior may change.`,
     "",
-    "Inspect authorized projects, provider harnesses, sessions and compact conversations. Session creation requires a separate explicit management grant and default-off setting; read-only launch credentials never gain writes. The same authority controls queued prompts and compaction. Pending input can be listed and removed. For peers, inspect servers, access and capabilities.peerRouting. Pending permission requests can be inspected and answered; cancel interrupts and may hard-abort, and stop verifies provider shutdown. Configuration changes, arbitrary command execution and terminals remain unimplemented. Do not infer support from older /api routes or provider capability flags.",
+    "Inspect projects, providers, sessions and compact conversations. Session creation, queued input, permission responses and session controls require default-off management enablement and explicit management for launch credentials. Use read-only launch credentials for inspection. For peers, inspect servers, access and capabilities.peerRouting. Use this API's discovery to verify operation support.",
     "",
     "## Connect and discover",
     "",
-    "Use your supplied connection and authentication. Normal server access follows the host's operator cookie/token or authenticated transport policy; desktop sessions use their own cookie bootstrap. When the ordinary host has authentication disabled or unconfigured without a desktop auth floor, it may admit requests as the operator without a credential. When authentication is required, supply the host credential. Follow the host's custom-header requirement when using its ordinary TCP API. A dedicated agent adapter always requires its supplied launch bearer, including help/schema. If supplied, AGENT_YA_V0_SOCKET selects Unix HTTP; otherwise use the supplied loopback AGENT_YA_V0_URL on Windows. Never guess a port, profile or credential. Only qualified launches advertise this connection.",
+    "Use the supplied connection and authentication. The ordinary TCP API follows the host's operator authentication and custom-header policy. A desktop session uses its own cookie bootstrap. An auth-disabled host without a desktop auth floor may admit credentialless operator requests. The dedicated agent adapter always requires its launch bearer, including for help and schema. Use AGENT_YA_V0_SOCKET for Unix HTTP or the supplied loopback AGENT_YA_V0_URL on Windows. Never guess a port, profile or credential.",
     "",
     "Read GET /v0 for serverId, GET /v0/me for caller identity, and GET /v0/schema for exact parameter and response schemas. Copy ids from responses, not names or local paths. URL-encode path ids and query values. A session belongs to a server; projects and paths are not global across hosts.",
     "",
@@ -737,21 +818,29 @@ export function apiHelp(selected?: Operation, targetServerId?: string) {
       const doc = operationDocumentation[id as Operation];
       return [`GET ${doc.example}`, doc.description, ""];
     }),
-    "Replace {serverId} with self for local operations or an id from GET /v0/servers for a peer, {projectId} with an authorized project's id and {sessionId} with a session list item's id. Examples are request paths, not commands that guess your credentials.",
+    "Use the projectId and sessionId from the target's authorized collections.",
     "",
-    "Collections return {items, nextCursor, catalog?}. Follow non-null nextCursor using cursor; keep your projectId/limit filter. Limit defaults to 50, maximum 100. Cursors are offsets, not snapshots: concurrent changes can shift pages. Grants filter before paging. catalog.complete=false means missing entries are uncertain; refreshing reports shared background observation, not work your request must poll forever.",
+    "Collections return {items, nextCursor, catalog?}. Follow non-null nextCursor using cursor with the same filters and limit. Limit defaults to 50, maximum 100. Cursors are offsets, not snapshots: concurrent changes can shift pages. Grants filter before paging. catalog.complete=false means missing entries are uncertain; refreshing reports shared background observation, not work your request must poll forever.",
     "",
     "## Create, send and verify",
     "",
     "Stage files with uploadAttachment, then pass the returned IDs in attachmentIds. For a file-only turn, use empty prompt/text. See focused uploadAttachment help for chunking.",
     "",
-    "After inspecting the chosen server's access/capabilities, GET /v0/servers/{serverId}/projects for projectId and /providers for configured harness ids. POST /v0/servers/{serverId}/sessions with JSON {projectId,provider,prompt,attachmentIds?,permissionMode?,model?,thinking?,serviceTier?,routing?,routerPoolId?,routerAccountId?,routerPolicy?}. Claude, Codex and Antigravity can be started with routing=aar or routing=direct. Supply Idempotency-Key as an 8–128 character header; reuse identical key/body after response loss. permissionMode defaults to default. Claude, Codex, or Antigravity thinking accepts off, auto or on:low/on:medium/on:high/on:xhigh/on:max (on Antigravity, off maps to the model's lowest offered thinking level). Query selection?provider=claude|codex|antigravity for AAR pools and their catalogs, or add routing=direct for the host provider catalog.",
+    "POST /v0/servers/{serverId}/sessions with JSON {projectId,provider,prompt} and any options listed in createSession help. Supply an 8–128 character Idempotency-Key and reuse the same key and body after response loss. Query selection?provider=claude|codex|antigravity for router pools and models, or add routing=direct for the direct catalog.",
     "",
-    'Set "routing":"direct" in the create body to use the direct login for the requested provider on the target server. Omit router fields for Direct. A local routed caller inherits routing on the same provider unless it selects Direct or supplies a pool or account and model. A provider switch from a routed caller needs one of those explicit choices.',
+    'Use "routing":"direct" for the provider login on the target server. With a pool or account, optional routerId pins a router. Omit it to use the connected router that offers the selection; an ambiguous selection fails asking for routerId. A local routed caller otherwise inherits its selection on the same provider. For another provider, choose Direct or a pool/account and model.',
     "",
     "Creation returns 202 with a receipt {id,sessionId,state,delivery,completion,...} that lasts until the server restarts. A receipt can name a reserved sessionId during dispatching or queued. Session detail can report state=launching during that window. GET /v0/servers/{serverId}/receipts/{receiptId}/follow?waitMs=4000 to observe admission. Reissue with after={cursor}; changed replies replace the receipt. Once accepted, read /sessions/{sessionId} (or /sessions/{sessionId}/follow for state-only waits) for effective settings, routing and state. Read /sessions/{sessionId}/conversation or /conversation/follow for the actual answer.",
     "",
     'POST /v0/servers/{serverId}/sessions/{sessionId}/inputs with Idempotency-Key and JSON {type:"prompt",text,attachmentIds?,delivery?:"deferred"|"patient"|"steer"} or {type:"compact",instructions?,afterCompaction?,delivery?:"deferred"|"patient"}. Input uses YA\'s queue on an active owner and changes no settings. Repeat the identical key/body to recover the same receipt. GET the same path for pending input, and POST .../inputs/{inputId}/cancel to remove one. Follow the receipt for input.status, delivery=consumed and compaction completion, and the conversation for the reply. To compact yourself and continue, queue a deferred compact, then your continuation prompt, then end your turn; compaction starts at turn end even while background tasks run. Antigravity: continuation as compact instructions, afterCompaction:"continue". GET /sessions/{sessionId}/relationships under the same server prefix for trusted creator session/server and initiated receipts. Prompt completion remains unknown; inspect the requested result in the conversation.',
+    "",
+    "## Resume a stopped session",
+    "",
+    `POST ${operationDocumentation.resumeSession.example} with Idempotency-Key and JSON {prompt,attachmentIds?}. Resume inherits saved settings and the current router pin. Use createInput for a running session.`,
+    "",
+    "## Switch an existing session's router account",
+    "",
+    `POST ${operationDocumentation.switchRouterAccount.example} with Idempotency-Key. Send {routerId?,routerPoolId,routerAccountId} or {direct:true}. Omit routerId to use the connected router that offers the pool. A changed pin stops a running provider. Follow the receipt for the new pin or failure.`,
     "",
     "## Errors and observation",
     "",
@@ -762,6 +851,8 @@ export function apiHelp(selected?: Operation, targetServerId?: string) {
     "V0 handler errors use {error: {code, message}}. Earlier host authentication/policy errors can use existing JSON/text formats. Responses are no-store. Session state is an observation, not proof of turn completion. Read operations start no provider, independent scanner or retry loop. Explicitly authorized commands use native ownership and retry receipts that last for the server process; a restart forgets them.",
     "",
     "Use the operation index links for focused semantics, examples and schemas; selection is an observation and launch rechecks eligibility.",
+    "",
+    scheduleHelpSection(),
   ].join("\n");
 }
 
@@ -867,6 +958,18 @@ export function apiSchema(launchBound = false, selected?: Operation) {
                       }),
                     )
                   : []),
+                ...(operation.id === "schedules" ||
+                operation.id === "scheduleRuns"
+                  ? Object.entries(
+                      scheduleOperationQueries[operation.id].shape,
+                    ).map(([name, schema]) => ({
+                      name,
+                      in: "query",
+                      required: false,
+                      description: schema.description,
+                      schema: z.toJSONSchema(schema),
+                    }))
+                  : []),
                 ...(operation.id === "followSession"
                   ? Object.entries(sessionFollowQuery.shape).map(
                       ([name, schema]) => ({
@@ -916,9 +1019,11 @@ export function apiSchema(launchBound = false, selected?: Operation) {
                         ? "Public server id from GET /v0/servers, or self for the receiving access server. Unknown targets fail without local fallback."
                         : match[1] === "inputId"
                           ? "Pending input id from this session's inputs list."
-                          : match[1] === "projectId"
-                            ? "Canonical project id from this target's projects collection."
-                            : "Canonical YA session id from this target's session collection.",
+                          : match[1] === "scheduleId"
+                            ? "Schedule id from this target's schedules collection."
+                            : match[1] === "projectId"
+                              ? "Canonical project id from this target's projects collection."
+                              : "Canonical YA session id from this target's session collection.",
                     schema: { type: "string", minLength: 1 },
                   }),
                 ),

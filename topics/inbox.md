@@ -100,6 +100,145 @@ The tier order is:
 Each tier is sorted by `updatedAt` descending and capped at 20 items. Archived
 sessions are skipped before tiering.
 
+### Session labels and Inbox visibility
+
+The `session-labels` capability (ID 167, introduced in 0.15.2) adds optional
+`labels` and `inboxVisibility` to session rows and details, including Inbox.
+Missing labels mean an empty list. Missing visibility means `default`.
+
+- `default` allows every tier when the session qualifies.
+- `active-only` allows Needs Attention and Active, including existing-session
+  Project Queue work.
+- `attention-only` allows Needs Attention. Pending tool approvals and user
+  questions qualify for that tier at every visibility.
+
+Both retained and unretained Inbox reads apply visibility before the
+20-item tier caps. `GET /api/inbox?includeHidden=1` (also `true`) uses the usual
+tier rules regardless of visibility. Retained Inbox subscriptions accept the
+same parameter. Archive exclusion, project scoping and tier caps still apply.
+Visibility affects Inbox membership. Labels are metadata and have no effect on
+tiering.
+
+`PUT /api/sessions/:sessionId/metadata` replaces either supplied field and
+preserves omitted fields. Labels are trimmed, lowercased, and deduplicated in
+first-occurrence order. Each label must match `^[a-z0-9][a-z0-9._-]{0,31}$`,
+and at most 16 unique labels are allowed. Invalid values return HTTP 400.
+Send `labels: []` or `null` to clear labels, and `inboxVisibility: "default"`
+or `null` to restore default visibility. The `session-metadata-changed` event
+reports normalized values for supplied fields and `null` for a clear. Rows
+omit cleared fields. Resumes keep saved values, and forks and clones start
+without inherited labels or visibility.
+
+On servers without capability 167, use the existing Inbox query and omit both
+fields from writes. Session rows from those servers use the same defaults as
+older records on servers that support the capability.
+
+### Session labels in the client
+
+Card rows on single-host and merged Multi-Host Inbox show labels as subdued
+small pills in the bottom metadata line: at most three, then a `+N` pill whose
+tooltip lists every label. A non-default visibility adds a muted **Active only**
+or **Attention only** pill with an explanatory tooltip. The pills stay on the
+single stable-height metadata line and truncate rather than wrap. A session
+with no labels and default visibility renders no additional element.
+
+With the capability, Inbox adds two controls beside **Started via**:
+
+- A multi-select **Labels** filter appears once a loaded row has a label or a
+  label selection is active. It offers **All labels** (clears), **Unlabeled**
+  and each distinct label on loaded rows; selected labels remain offered after
+  their rows leave. An empty selection shows every session. Otherwise a session
+  matches when it has any selected label, or when it has none and **Unlabeled**
+  is selected. Labels combine with project and Started via filters, and filtered
+  empty results say **No matching sessions**.
+- A **Show hidden** toggle adds a second query beside the default Inbox. It
+  reads with `includeHidden=1` and subscribes to the retained collection with
+  that exact query, under its own query key, so hidden completed sessions
+  appear in their ordinary tiers. The default query and subscription keep
+  running the whole time, because Multi-Host Inbox borrows the current host's
+  default Inbox and the sidebar counts read it. Turning the toggle off stops
+  the hidden query; a hidden read still in flight is discarded. Hidden-mode
+  tier membership is stored apart from the default membership, which never
+  contains hidden rows; session records stay shared. With the toggle off, no
+  extra request or subscription runs.
+
+The label selection and Show hidden choice are remembered in localStorage per
+server source, like Started via. Merged Multi-Host Inbox remembers its own
+Started via, Labels and Show hidden choices under a separate multi-host scope,
+so neither Inbox's Show hidden turns the other on or off. Each filter
+appears while any checked host advertises its capability, as read from that
+host's own `/version`. That read is repeated for each connection: when a pooled
+runtime reconnects or is replaced, the host counts as advertising nothing until
+the new connection's read answers, so a downgraded host never receives label
+fields. A reconnect counts even when the transport drops and returns before
+the page renders in between. No read is made while the host's transport is
+down, even if its listed status has not caught up. The read happens when the
+transport is ready again. Rows from older hosts have no provenance or labels, so
+they match **Unknown / external** and **Unlabeled**.
+
+Merged Multi-Host Inbox's **Show hidden** toggle appears beside Labels under
+the same condition, and applies only while it is shown. When on, each live host
+whose current connection advertises the capability, including the route's
+current host, keeps its own `includeHidden=1` Inbox live beside its default
+Inbox, with the same query and retained collection subscription as single-host
+Show hidden. The two toggles share that subscription when both are on for one
+host; turning either off leaves the other's running. The current host's
+single-host Show hidden setting has no effect here. Older hosts, and hosts
+whose connection is still unconfirmed or reconnecting, are never sent
+`includeHidden`. They keep contributing their default rows. A host's hidden
+reads and subscription belong to the connection whose `/version` confirmed
+the capability: when that transport stops being ready, an in-flight hidden
+read is aborted and the hidden query leaves the collection subscription
+before a replacement connection can carry it. Hidden reads resume
+automatically once the new connection's own `/version` confirms the
+capability, and stay off if it does not.
+
+Every host's default Inbox query and subscription stay retained throughout,
+and its membership and counts stay separate from the hidden membership,
+which they never include. Sidebar counts and the single-host Inbox are
+therefore unaffected. A host carries all of its retained collection queries
+on one multiplexed stream, so adding or removing the hidden query
+re-subscribes that stream. The default query's membership is kept
+across that change, not reset.
+
+Merged rows, host chip counts, offered labels and the Labels filter all use
+each host's displayed membership. A host shows its default rows until its
+current hold has a fresh hidden membership. That happens when its own hidden
+read or streamed update lands, or when the hidden query is already live
+through another reader's stream. Freshness never depends on comparing
+timestamps. Loading therefore never empties the Inbox, and a hidden
+membership left from an earlier toggle or reader is never shown, even if it
+was written in the same millisecond. A hidden read is discarded in favor of
+the streamed membership if it lands while the hidden query is live. It is
+also discarded if the stream published a hidden update after the read
+started, to this hold or to the route's own hidden query, even if the stream
+has since been rebuilt. Turning the toggle off, or a host leaving or
+reconnecting, stops that host's hidden reads and subscription at once. A
+hidden read still in flight is then discarded. A host whose hidden read fails
+keeps showing its default rows.
+
+The row `⋯` menu adds **Labels & Inbox...** where the row's own host
+advertises the capability. Its dialog normalizes typed labels as the server
+does, rejects invalid labels and more than 16 before sending, suggests labels
+already in use plus `implementor`, `reviewer` and `supervisor`, and chooses
+**Default (all tiers)**, **Hide when done (active only)** or **Attention only**.
+Saving sends only the fields that changed since the dialog opened, so a label
+edit cannot overwrite a concurrent visibility change, and an unchanged dialog
+closes without a request. An empty list and `default` clear the fields. Saving
+then refetches because visibility can change Inbox membership. Each save
+writes to, and records its result in, the host it started on: merged rows use
+their own host, and a single-host save keeps its source even if the route
+switches source before the write settles.
+
+The client store keeps a cleared label list as `[]` and a cleared visibility
+as `default`, not as absent. A read that started before the clear but settles
+after it is older than the clear, so it cannot restore the old values.
+
+Without the capability, the client shows no pills, Labels filter, Show hidden
+toggle or menu item. It sends neither `includeHidden` nor label fields and
+applies no remembered label selection, leaving that remembered selection
+unchanged for when the server is upgraded.
+
 **Retained tier selection is SQL-owned; time remains per request.** Retained
 Inbox and global lists share the [collection query owner](session-collection-queries.md).
 It updates affected rows, applies project grants before tier limits and decodes

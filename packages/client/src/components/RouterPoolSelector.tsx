@@ -5,14 +5,16 @@ import {
   routerModelSupportsThinking,
   routerModelSupportsServiceTier,
   type AgentAuthRouterOverview,
+  type AgentAuthRouterPool,
   type AgentAuthRouterPoolPolicy,
+  type AgentAuthRouterSelectionEntry,
   type AppSessionSummary,
   type EffortLevel,
   type ModelInfo,
   type ProviderSessionDefaults,
   type ThinkingOption,
 } from "@yep-anywhere/shared";
-import type { ReactNode } from "react";
+import { memo, type ReactNode } from "react";
 import { useI18n } from "../i18n";
 import { FilterDropdown, type FilterOption } from "./FilterDropdown";
 import styles from "./RouterPoolSelector.module.css";
@@ -20,6 +22,7 @@ import { Banner } from "./ui/Banner";
 import { Button } from "./ui/Button";
 export interface RouterSelection {
   sourceKey: string;
+  routerId?: string;
   poolId: string;
   /** A picked account; the router pins it with policy "manual". */
   accountId: string;
@@ -35,31 +38,78 @@ export function preferredRouterSelection(
     ? {
         sourceKey,
         poolId: defaults.routerPoolId,
+        ...(defaults.routerId ? { routerId: defaults.routerId } : {}),
         accountId: defaults.routerAccountId ?? "",
         ...(defaults.routerPolicy ? { policy: defaults.routerPolicy } : {}),
       }
     : null;
 }
 
+type RouterPoolTarget = Pick<RouterSelection, "routerId" | "poolId">;
+
+export function encodeRouterPoolChoice({ routerId, poolId }: RouterPoolTarget) {
+  return routerId ? JSON.stringify([routerId, poolId]) : poolId;
+}
+
+export function routerPoolChoices(
+  routers: readonly AgentAuthRouterSelectionEntry[],
+  provider: string,
+) {
+  const ordered = [...routers].sort(
+    (a, b) => Number(b.isDefault) - Number(a.isDefault),
+  );
+  return ordered.flatMap((router) => {
+    const data = router.overview;
+    if (!data || router.error) return [];
+    const routerId = router.routerId || undefined;
+    return data.pools
+      .filter((pool) => pool.provider === provider)
+      .map((pool, index) => ({
+        pool,
+        data,
+        routerId,
+        key: encodeRouterPoolChoice({ routerId, poolId: pool.id }),
+        groupLabelBefore:
+          routers.length > 1 && index === 0 ? router.label : undefined,
+        triggerLabel:
+          routers.length > 1 ? `${pool.name} · ${router.label}` : undefined,
+      }));
+  });
+}
+
+export function overviewForRouter(
+  routers: readonly AgentAuthRouterSelectionEntry[],
+  routerId: string | undefined,
+) {
+  const router = routers.find((entry) => entry.routerId === (routerId ?? ""));
+  return router && !router.error ? router.overview : null;
+}
+
 /** Restore only currently usable preferences, without changing the saved pick. */
 export function restoreRouterSelection(
   preference: RouterSelection | null,
-  data: AgentAuthRouterOverview | null,
+  routers: readonly AgentAuthRouterSelectionEntry[],
   provider: string | null,
   model: string | null,
   thinking: ThinkingOption,
 ): RouterSelection | null {
-  if (!preference || !data) return null;
-  const pool = data.pools.find(
-    (p) => p.id === preference.poolId && p.provider === provider,
+  if (!preference || !provider) return null;
+  const legacyDiscovery = routers.every(({ routerId }) => !routerId);
+  const choice = routerPoolChoices(routers, provider).find(
+    ({ pool, routerId }) =>
+      pool.id === preference.poolId &&
+      (legacyDiscovery ||
+        !preference.routerId ||
+        routerId === preference.routerId),
   );
-  if (!pool) return null;
+  if (!choice) return null;
+  const { pool, data, routerId } = choice;
   const members = routerPoolMembers(data, pool.id, provider, model, thinking);
   if (!members.length) return null;
+  const restored =
+    preference.routerId === routerId ? preference : { ...preference, routerId };
   if (preference.accountId) {
-    return members.some((a) => a.id === preference.accountId)
-      ? preference
-      : null;
+    return members.some((a) => a.id === preference.accountId) ? restored : null;
   }
   if (
     preference.policy &&
@@ -68,7 +118,7 @@ export function restoreRouterSelection(
     return null;
   return (preference.policy ?? pool.policy) === "manual" && members.length !== 1
     ? null
-    : preference;
+    : restored;
 }
 
 const DIRECT = "";
@@ -137,6 +187,8 @@ export function routerBindingChip(
     label: names.join(" · ") || policy || t("routerChipFallback"),
     tooltip: [
       t("routerChipTooltipTitle"),
+      binding.routerLabel &&
+        t("routerChipTooltipRouter", { router: binding.routerLabel }),
       binding.poolName &&
         t("routerChipTooltipPool", { pool: binding.poolName }),
       t("routerChipTooltipAccount", {
@@ -245,6 +297,7 @@ export function routerPoolMembers(
       routerModelSupportsThinking(
         a.models.find((m) => m.id === concreteModel),
         thinking,
+        a.provider,
       ) &&
       routerModelSupportsServiceTier(
         a.models.find((m) => m.id === concreteModel),
@@ -368,6 +421,62 @@ export function tightestRemaining(
     : remaining;
 }
 
+const LOGIN_EXPIRY_WARN_MS = 3 * 86_400_000;
+
+/**
+ * Non-blocking warning for an upcoming login expiry or early token renewal
+ * failure, giving a heads-up before the account stops working.
+ */
+export function routerAccountLoginWarning(
+  t: Translate,
+  account: Pick<OverviewAccount, "loginExpiresAt" | "renewalWarning">,
+  now = Date.now(),
+): string | null {
+  const loginExpiresAt =
+    typeof account.loginExpiresAt === "string" ? account.loginExpiresAt : null;
+  const loginExpiresAtMs = loginExpiresAt ? Date.parse(loginExpiresAt) : NaN;
+  const hasValidLoginExpiry = Number.isFinite(loginExpiresAtMs);
+
+  const warning = account.renewalWarning;
+  if (
+    warning &&
+    (warning.state === "login_required" ||
+      warning.state === "renewal_failed") &&
+    typeof warning.expiresAt === "string"
+  ) {
+    const renewalExpiresAtMs = Date.parse(warning.expiresAt);
+    if (Number.isFinite(renewalExpiresAtMs)) {
+      const useLoginExpiry =
+        warning.state === "login_required" &&
+        hasValidLoginExpiry &&
+        loginExpiresAtMs < renewalExpiresAtMs;
+      const effectiveMs = useLoginExpiry
+        ? loginExpiresAtMs
+        : renewalExpiresAtMs;
+      const effectiveIso = useLoginExpiry
+        ? (loginExpiresAt as string)
+        : warning.expiresAt;
+      if (effectiveMs <= now) return t("routerReasonLoginExpired");
+      return t(
+        warning.state === "login_required"
+          ? "routerReasonRenewalLoginRequired"
+          : "routerReasonRenewalFailed",
+        { time: formatReset(effectiveIso, now) },
+      );
+    }
+  }
+
+  if (hasValidLoginExpiry) {
+    const remainingMs = loginExpiresAtMs - now;
+    if (remainingMs <= 0) return t("routerReasonLoginExpired");
+    if (remainingMs <= LOGIN_EXPIRY_WARN_MS)
+      return t("routerReasonLoginExpiring", {
+        time: formatReset(loginExpiresAt as string, now),
+      });
+  }
+  return null;
+}
+
 /**
  * Why an account cannot, or may not, serve the selection, derived only from
  * the overview YA already holds. Cached quota and auth states are advice:
@@ -381,6 +490,7 @@ export function routerAccountIssue(
   concreteModel: string | undefined,
   thinking: ThinkingOption,
   serviceTier?: string | null,
+  now = Date.now(),
 ): RouterAccountIssue | null {
   if (!account.enabled)
     return { blocking: true, text: t("routerReasonDisabled") };
@@ -391,7 +501,7 @@ export function routerAccountIssue(
       blocking: true,
       text: t("routerReasonModelUnavailable", { model: modelLabel }),
     };
-  if (!routerModelSupportsThinking(catalogModel, thinking))
+  if (!routerModelSupportsThinking(catalogModel, thinking, account.provider))
     return {
       blocking: true,
       text: t("routerReasonEffortUnsupported", {
@@ -413,6 +523,8 @@ export function routerAccountIssue(
     };
   if (quotaExhausted(account, concreteModel))
     return { blocking: false, text: t("routerReasonExhausted") };
+  const loginWarning = routerAccountLoginWarning(t, account, now);
+  if (loginWarning) return { blocking: false, text: loginWarning };
   return null;
 }
 
@@ -440,7 +552,9 @@ export function poolReason(
       enabled.some((a) => a.models.length > 0)
     ) {
       const anySupportsThinking = enabled.some((a) =>
-        a.models.some((m) => routerModelSupportsThinking(m, thinking)),
+        a.models.some((m) =>
+          routerModelSupportsThinking(m, thinking, a.provider),
+        ),
       );
       if (!anySupportsThinking) {
         return t("routerReasonNoAccountSupportsEffort", {
@@ -463,6 +577,7 @@ export function poolReason(
       routerModelSupportsThinking(
         a.models.find((m) => m.id === concreteModel),
         thinking,
+        a.provider,
       ),
     ) &&
     serviceTier
@@ -759,8 +874,9 @@ export function routerAccountOption(
   };
 }
 
-export function RouterPoolSelector({
-  data,
+export const RouterPoolSelector = memo(function RouterPoolSelector({
+  routers,
+  failedRouters,
   provider,
   model,
   thinking,
@@ -775,7 +891,8 @@ export function RouterPoolSelector({
   showCaption = false,
   serviceTier,
 }: {
-  data: AgentAuthRouterOverview | null;
+  routers: readonly AgentAuthRouterSelectionEntry[];
+  failedRouters: readonly AgentAuthRouterSelectionEntry[];
   provider: string;
   model: string | null;
   thinking: ThinkingOption;
@@ -794,11 +911,19 @@ export function RouterPoolSelector({
   serviceTier?: string | null;
 }) {
   const { t } = useI18n();
-  if (!data && !value && !error && !restorePending) return null;
-  const pools = data?.pools.filter((p) => p.provider === provider) ?? [];
-  // A router granting no pool for this provider leaves only Direct, so the
-  // provider is not routed. A held selection stays visible as unavailable.
-  if (data && !error && !value && !pools.length) return null;
+  const choices = routerPoolChoices(routers, provider);
+  if (
+    !value &&
+    !choices.length &&
+    !error &&
+    !failedRouters.length &&
+    !restorePending
+  )
+    return null;
+  const selectedKey = value ? encodeRouterPoolChoice(value) : DIRECT;
+  const selected = choices.find((choice) => choice.key === selectedKey);
+  const pool = selected?.pool;
+  const data = selected?.data ?? null;
   const members = value?.poolId
     ? routerPoolMembers(
         data,
@@ -809,11 +934,15 @@ export function RouterPoolSelector({
         serviceTier,
       )
     : [];
-  const pool = pools.find((p) => p.id === value?.poolId);
   const unavailable = !!value && (!pool || !members.length);
   const poolLabel = t("routerPool");
   const accountLabel = t("routerAccount");
-  const describePool = (poolId: string) => {
+  const describePool = (
+    data: AgentAuthRouterOverview,
+    pool: AgentAuthRouterPool,
+    key: string,
+  ) => {
+    const poolId = pool.id;
     const accounts = routerPoolAccounts(data, poolId, provider);
     const poolModels = routedModels(data, provider, poolId);
     const concreteModel = resolveRouterModel(
@@ -824,12 +953,14 @@ export function RouterPoolSelector({
     const modelLabel =
       poolModels.find((m) => m.id === concreteModel)?.name ?? model ?? "";
     const fallback =
-      model === "default" && !concreteModel && value?.poolId !== poolId
+      model === "default" && !concreteModel && selectedKey !== key
         ? routerPoolFallbackModel(data, poolId, provider, thinking, serviceTier)
         : undefined;
     return { accounts, concreteModel, modelLabel, fallback };
   };
-  const poolAccounts = pool ? describePool(pool.id) : null;
+  const poolAccounts = selected
+    ? describePool(selected.data, selected.pool, selectedKey)
+    : null;
   // Any pool offers its default, the router's other automatic policies, and
   // each account. The pool's policy is only a default.
   const listed = routerPolicies(data);
@@ -919,13 +1050,17 @@ export function RouterPoolSelector({
         <FilterDropdown<string>
           label={poolLabel}
           options={[
-            routerDirectOption(t, disabled),
+            routerDirectOption(
+              t,
+              disabled,
+              routers.length > 1 ? t("sessionAccountDirectLogin") : undefined,
+            ),
             ...(value?.poolId && !pool
-              ? [routerHeldOption(value.poolId, t("routerPoolUnavailable"))]
+              ? [routerHeldOption(selectedKey, t("routerPoolUnavailable"))]
               : []),
-            ...pools.map((p) => {
+            ...choices.map(({ pool: p, data, key, groupLabelBefore }) => {
               const { accounts, concreteModel, modelLabel, fallback } =
-                describePool(p.id);
+                describePool(data, p, key);
               const compatible =
                 fallback?.members ??
                 routerPoolMembers(
@@ -937,38 +1072,45 @@ export function RouterPoolSelector({
                   serviceTier,
                 );
               const effectiveConcrete = fallback?.model.id ?? concreteModel;
-              return routerPoolOption(t, p, {
-                policyLabel: routerPolicyLabel(data, p.policy),
-                compatible: compatible.length,
-                modelLabel: fallback?.model.name ?? modelLabel,
-                switchesModel: Boolean(fallback),
-                reason: poolReason(
-                  t,
-                  accounts,
-                  model,
-                  modelLabel,
-                  concreteModel,
-                  thinking,
-                  serviceTier,
-                  { canChangeModel: true },
-                ),
-                best: bestRemaining(compatible, () => effectiveConcrete),
-                disabled,
-              });
+              return {
+                ...routerPoolOption(t, p, {
+                  policyLabel: routerPolicyLabel(data, p.policy),
+                  compatible: compatible.length,
+                  modelLabel: fallback?.model.name ?? modelLabel,
+                  switchesModel: Boolean(fallback),
+                  reason: poolReason(
+                    t,
+                    accounts,
+                    model,
+                    modelLabel,
+                    concreteModel,
+                    thinking,
+                    serviceTier,
+                    { canChangeModel: true },
+                  ),
+                  best: bestRemaining(compatible, () => effectiveConcrete),
+                  disabled: disabled || error,
+                }),
+                value: key,
+                groupLabelBefore,
+              };
             }),
           ]}
-          selected={restorePending ? [] : [value?.poolId ?? DIRECT]}
+          selected={restorePending ? [] : [selectedKey]}
+          triggerContent={selected?.triggerLabel}
           placeholder={t("routerChecking")}
-          onChange={([poolId]) => {
-            if (disabled || poolId === undefined) return;
-            const selected = pools.find((p) => p.id === poolId);
-            if (!selected) return onChange(null);
+          onChange={([key]) => {
+            if (disabled || key === undefined) return;
+            if (key === DIRECT) return onChange(null);
+            const choice = choices.find((item) => item.key === key);
+            if (!choice) return;
             const nextSelection = {
               sourceKey,
-              poolId: selected.id,
+              poolId: choice.pool.id,
+              ...(choice.routerId ? { routerId: choice.routerId } : {}),
               accountId: "",
             };
-            const { fallback } = describePool(selected.id);
+            const { fallback } = describePool(choice.data, choice.pool, key);
             if (fallback) {
               onChange(nextSelection, { model: fallback.model.id });
             } else {
@@ -1001,11 +1143,41 @@ export function RouterPoolSelector({
             <span>{t("routerChecking")}</span>
           </div>
         ) : null}
+        {!error && (
+          <RouterDiscoveryWarning failedRouters={failedRouters} retry={retry} />
+        )}
         {showCaption && (
           <p className={styles.caption}>{t("routerPoolCaption")}</p>
         )}
       </RouterDropdownSection>
       {chooseAccount}
     </>
+  );
+});
+
+export function RouterDiscoveryWarning({
+  failedRouters,
+  retry,
+}: {
+  failedRouters: readonly AgentAuthRouterSelectionEntry[];
+  retry: () => void;
+}) {
+  const { t } = useI18n();
+  if (!failedRouters.length) return null;
+  return (
+    <Banner
+      tone="warning"
+      compact
+      className={styles.message}
+      actions={
+        <Button variant="ghost" size="small" onClick={retry}>
+          {t("routerRetry")}
+        </Button>
+      }
+    >
+      {t("routerDiscoveryPartial", {
+        routers: failedRouters.map((router) => router.label).join(", "),
+      })}
+    </Banner>
   );
 }

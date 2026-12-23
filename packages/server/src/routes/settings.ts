@@ -424,6 +424,8 @@ export function createSettingsRoutes(deps: SettingsRoutesDeps) {
         updates.agentApiEnabled = body.agentApiEnabled;
       if (typeof body.agentApiManagementEnabled === "boolean")
         updates.agentApiManagementEnabled = body.agentApiManagementEnabled;
+      if (typeof body.agentApiSchedulingEnabled === "boolean")
+        updates.agentApiSchedulingEnabled = body.agentApiSchedulingEnabled;
       if (typeof body.publicSharesEnabled === "boolean") {
         updates.publicSharesEnabled = body.publicSharesEnabled;
       }

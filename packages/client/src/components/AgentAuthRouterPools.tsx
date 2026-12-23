@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useRef, useState } from "react";
 import {
   SERVER_CAPABILITIES,
   serverHasCapability,
@@ -10,7 +10,10 @@ import { useVersion } from "../hooks/useVersion";
 import { useI18n } from "../i18n";
 import { generateUUID } from "../lib/uuid";
 import styles from "./AgentAuthRouterPools.module.css";
-import { routerPolicyLabel } from "./RouterPoolSelector";
+import {
+  routerAccountLoginWarning,
+  routerPolicyLabel,
+} from "./RouterPoolSelector";
 import { Banner } from "./ui/Banner";
 import { Button } from "./ui/Button";
 import { Checkbox } from "./ui/Checkbox";
@@ -33,6 +36,7 @@ const reasonKeys = {
 } as const;
 
 function useOverview(
+  connectionId: string | undefined,
   reloadToken: number,
   poolId?: string,
   model?: string,
@@ -51,15 +55,16 @@ function useOverview(
       try {
         if (action) await action();
         if (request.current !== id) return;
-        const result = await api.routerOverview(
-          clearSelection
-            ? {}
-            : {
-                poolId: poolId || undefined,
-                model: model || undefined,
-                policy,
-              },
-        );
+        const body = clearSelection
+          ? {}
+          : {
+              poolId: poolId || undefined,
+              model: model || undefined,
+              policy,
+            };
+        const result = await (connectionId
+          ? api.routerConnectionOverview(connectionId, body)
+          : api.routerOverview(body));
         if (request.current === id) {
           setData(result);
           return true;
@@ -71,7 +76,7 @@ function useOverview(
         if (request.current === id) setBusy(false);
       }
     },
-    [poolId, model, policy, t],
+    [connectionId, poolId, model, policy, t],
   );
   // biome-ignore lint/correctness/useExhaustiveDependencies: reloadToken asks for a reread.
   useEffect(() => {
@@ -96,14 +101,18 @@ function useOverview(
     async (accountId: string) => {
       let failure: unknown;
       try {
-        await api.routerRefreshOverview({ accountId });
+        if (connectionId)
+          await api.routerConnectionRefreshOverview(connectionId, {
+            accountId,
+          });
+        else await api.routerRefreshOverview({ accountId });
       } catch (e) {
         failure = e;
       }
       if (!mounted.current) return;
       await run(failure ? () => Promise.reject(failure) : undefined);
     },
-    [run],
+    [connectionId, run],
   );
   return { data, error, busy, run, refreshAccount };
 }
@@ -113,9 +122,11 @@ function useOverview(
  * refresh. A changed `reloadToken` (each router status check) rereads it, so
  * newly granted pools appear without a separate reload.
  */
-export function AgentAuthRouterPools({
+export const AgentAuthRouterPools = memo(function AgentAuthRouterPools({
+  connectionId,
   reloadToken = 0,
 }: {
+  connectionId?: string;
   reloadToken?: number;
 }) {
   const { t } = useI18n();
@@ -126,6 +137,7 @@ export function AgentAuthRouterPools({
   // its own button while the rest of the overview stays usable.
   const [refreshing, setRefreshing] = useState<ReadonlySet<string>>(new Set());
   const { data, error, busy, run, refreshAccount } = useOverview(
+    connectionId,
     reloadToken,
     poolId,
     model,
@@ -342,7 +354,11 @@ export function AgentAuthRouterPools({
               }
               onClick={() => {
                 const saved = { ...draft };
-                void run(() => api.routerSavePool(saved)).then((ok) => {
+                void run(() =>
+                  connectionId
+                    ? api.routerConnectionSavePool(connectionId, saved)
+                    : api.routerSavePool(saved),
+                ).then((ok) => {
                   if (ok) setDraft(null);
                 });
               }}
@@ -358,15 +374,19 @@ export function AgentAuthRouterPools({
                 disabled={busy}
                 onClick={() => {
                   const removed = { id: draft.id, revision: draft.revision };
-                  void run(() => api.routerRemovePool(removed), true).then(
-                    (ok) => {
-                      if (ok) {
-                        setPoolId("");
-                        setModel("");
-                        setDraft(null);
-                      }
-                    },
-                  );
+                  void run(
+                    () =>
+                      connectionId
+                        ? api.routerConnectionRemovePool(connectionId, removed)
+                        : api.routerRemovePool(removed),
+                    true,
+                  ).then((ok) => {
+                    if (ok) {
+                      setPoolId("");
+                      setModel("");
+                      setDraft(null);
+                    }
+                  });
                 }}
               >
                 {t("routerPoolDelete")}
@@ -380,122 +400,133 @@ export function AgentAuthRouterPools({
         <p>{t(canManage ? "routerPoolEmpty" : "routerPoolEmptyGranted")}</p>
       )}
       <div className={styles.grid}>
-        {accounts.map((account) => (
-          <article className={styles.account} key={account.id}>
-            <div className={styles.toolbar}>
-              <strong>{account.id}</strong>
-              <span>{account.provider}</span>
-            </div>
-            <p className={styles.muted}>
-              {t(
-                account.freshness === "fresh"
-                  ? "routerPoolFresh"
-                  : account.freshness === "stale"
-                    ? "routerPoolStale"
-                    : "routerPoolUnknown",
-              )}
-              {account.quota
-                ? ` · ${t("routerUsageObserved", { time: new Date(account.quota.observedAt).toLocaleString() })}`
-                : ""}
-            </p>
-            {decision(account.id) && (
-              <p>
-                {t(
-                  reasonKeys[decision(account.id) as keyof typeof reasonKeys] ??
-                    "routerPoolQuotaUnknown",
-                )}
-              </p>
-            )}
-            {!account.enabled && <p>{t("routerAccountDisabledLabel")}</p>}
-            {account.error && (
-              <p role="status">
-                {t("routerPoolRefreshFailed")}
-                {/* AAR's reason, already scrubbed of secrets and paths. */}
-                <span className={styles.muted}> ({account.error})</span>
-              </p>
-            )}
-            {account.blocked && (
-              <p>
-                {t(
-                  account.blocked === "cooldown"
-                    ? "routerPoolCooldown"
-                    : "routerPoolAuthUnavailable",
-                )}
-              </p>
-            )}
-            {account.windows.map((window) => (
-              <div key={window.bucket} className={styles.window}>
-                <div className={styles.toolbar}>
-                  <span>
-                    {t(
-                      (
-                        {
-                          five_hour: "routerPoolFiveHour",
-                          seven_day: "routerPoolWeekly",
-                          seven_day_opus: "routerPoolWeeklyOpus",
-                          seven_day_sonnet: "routerPoolWeeklySonnet",
-                          seven_day_oauth_apps: "routerPoolWeeklyApps",
-                          "codex:primary": "routerPoolPrimary",
-                          "codex:secondary": "routerPoolSecondary",
-                          "gemini-5h": "routerWindowShortGeminiFiveHour",
-                          "gemini-weekly": "routerWindowShortGeminiWeekly",
-                          "3p-5h": "routerWindowShortThirdPartyFiveHour",
-                          "3p-weekly": "routerWindowShortThirdPartyWeekly",
-                          "gemini-argon-wtu-weekly":
-                            "routerWindowShortArgonWeekly",
-                          "gemini-carbon-wtu-weekly":
-                            "routerWindowShortCarbonWeekly",
-                        } as const
-                      )[window.bucket as "five_hour"] ?? window.bucket,
-                    )}
-                  </span>
-                  <strong>
-                    {window.remainingPercent === null
-                      ? t("routerPoolUnknown")
-                      : t("routerPoolRemaining", {
-                          percent: Math.round(window.remainingPercent),
-                        })}
-                  </strong>
-                </div>
-                {window.remainingPercent !== null && (
-                  <progress
-                    aria-label={`${account.id} ${window.bucket}`}
-                    max={100}
-                    value={Math.min(100, window.remainingPercent!)}
-                  />
-                )}
-                <span className={styles.muted}>
-                  {window.resetsAt
-                    ? t("routerPoolResets", {
-                        time: new Date(window.resetsAt).toLocaleString(),
-                      })
-                    : t("routerPoolResetUnknown")}
-                </span>
+        {accounts.map((account) => {
+          const loginWarning = account.blocked
+            ? null
+            : routerAccountLoginWarning(t, account);
+          return (
+            <article className={styles.account} key={account.id}>
+              <div className={styles.toolbar}>
+                <strong>{account.id}</strong>
+                <span>{account.provider}</span>
               </div>
-            ))}
-            <Button
-              disabled={refreshing.has(account.id) || !account.enabled}
-              onClick={() => {
-                const id = account.id;
-                setRefreshing((s) => new Set(s).add(id));
-                void refreshAccount(id).finally(() =>
-                  setRefreshing((s) => {
-                    const next = new Set(s);
-                    next.delete(id);
-                    return next;
-                  }),
-                );
-              }}
-            >
-              {t(
-                refreshing.has(account.id)
-                  ? "routerRefreshingUsage"
-                  : "routerRefreshUsage",
+              <p className={styles.muted}>
+                {t(
+                  account.freshness === "fresh"
+                    ? "routerPoolFresh"
+                    : account.freshness === "stale"
+                      ? "routerPoolStale"
+                      : "routerPoolUnknown",
+                )}
+                {account.quota
+                  ? ` · ${t("routerUsageObserved", { time: new Date(account.quota.observedAt).toLocaleString() })}`
+                  : ""}
+              </p>
+              {decision(account.id) && (
+                <p>
+                  {t(
+                    reasonKeys[
+                      decision(account.id) as keyof typeof reasonKeys
+                    ] ?? "routerPoolQuotaUnknown",
+                  )}
+                </p>
               )}
-            </Button>
-          </article>
-        ))}
+              {!account.enabled && <p>{t("routerAccountDisabledLabel")}</p>}
+              {account.error && (
+                <p role="status">
+                  {t("routerPoolRefreshFailed")}
+                  {/* AAR's reason, already scrubbed of secrets and paths. */}
+                  <span className={styles.muted}> ({account.error})</span>
+                </p>
+              )}
+              {account.blocked && (
+                <p>
+                  {t(
+                    account.blocked === "cooldown"
+                      ? "routerPoolCooldown"
+                      : "routerPoolAuthUnavailable",
+                  )}
+                </p>
+              )}
+              {loginWarning && (
+                <Banner tone="warning" compact>
+                  {loginWarning}
+                </Banner>
+              )}
+              {account.windows.map((window) => (
+                <div key={window.bucket} className={styles.window}>
+                  <div className={styles.toolbar}>
+                    <span>
+                      {t(
+                        (
+                          {
+                            five_hour: "routerPoolFiveHour",
+                            seven_day: "routerPoolWeekly",
+                            seven_day_opus: "routerPoolWeeklyOpus",
+                            seven_day_sonnet: "routerPoolWeeklySonnet",
+                            seven_day_oauth_apps: "routerPoolWeeklyApps",
+                            "codex:primary": "routerPoolPrimary",
+                            "codex:secondary": "routerPoolSecondary",
+                            "gemini-5h": "routerWindowShortGeminiFiveHour",
+                            "gemini-weekly": "routerWindowShortGeminiWeekly",
+                            "3p-5h": "routerWindowShortThirdPartyFiveHour",
+                            "3p-weekly": "routerWindowShortThirdPartyWeekly",
+                            "gemini-argon-wtu-weekly":
+                              "routerWindowShortArgonWeekly",
+                            "gemini-carbon-wtu-weekly":
+                              "routerWindowShortCarbonWeekly",
+                          } as const
+                        )[window.bucket as "five_hour"] ?? window.bucket,
+                      )}
+                    </span>
+                    <strong>
+                      {window.remainingPercent === null
+                        ? t("routerPoolUnknown")
+                        : t("routerPoolRemaining", {
+                            percent: Math.round(window.remainingPercent),
+                          })}
+                    </strong>
+                  </div>
+                  {window.remainingPercent !== null && (
+                    <progress
+                      aria-label={`${account.id} ${window.bucket}`}
+                      max={100}
+                      value={Math.min(100, window.remainingPercent!)}
+                    />
+                  )}
+                  <span className={styles.muted}>
+                    {window.resetsAt
+                      ? t("routerPoolResets", {
+                          time: new Date(window.resetsAt).toLocaleString(),
+                        })
+                      : t("routerPoolResetUnknown")}
+                  </span>
+                </div>
+              ))}
+              <Button
+                disabled={refreshing.has(account.id) || !account.enabled}
+                onClick={() => {
+                  const id = account.id;
+                  setRefreshing((s) => new Set(s).add(id));
+                  void refreshAccount(id).finally(() =>
+                    setRefreshing((s) => {
+                      const next = new Set(s);
+                      next.delete(id);
+                      return next;
+                    }),
+                  );
+                }}
+              >
+                {t(
+                  refreshing.has(account.id)
+                    ? "routerRefreshingUsage"
+                    : "routerRefreshUsage",
+                )}
+              </Button>
+            </article>
+          );
+        })}
       </div>
     </section>
   );
-}
+});

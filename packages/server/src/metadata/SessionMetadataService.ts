@@ -11,6 +11,7 @@ import { initializeLegacyMetadata } from "./legacy-session-metadata.js";
 import { MetadataWorkingSet } from "./metadata-working-set.js";
 import * as path from "node:path";
 import {
+  type AppSessionSummary,
   type CacheMissBillingRecord,
   type NonHumanUserTurn,
   type DurableRecapMessage,
@@ -18,11 +19,13 @@ import {
   type DurableSyntheticDoneMessage,
   type EffectiveSessionLaunchSettings,
   type PermissionRules,
+  type EffortLevel,
   type ProviderName,
   type PromptSuggestionMode,
   type RecapMode,
   type SessionClearloopJob,
   type SessionCreationProvenance,
+  type SessionInboxVisibility,
   type SessionPendingRewind,
   type SessionRewindRecord,
   type SessionSandboxLevel,
@@ -52,6 +55,8 @@ import {
   SessionMetadataRows,
 } from "./session-metadata-rows.js";
 
+import { withRequestedSessionModel } from "./session-model-metadata.js";
+
 export type { EffectiveSessionLaunchSettings } from "@yep-anywhere/shared";
 
 export type EffectiveSessionLaunchSettingsValue = Omit<
@@ -66,20 +71,7 @@ export interface ForkOrdinalClaim {
 }
 
 export interface SessionMetadata {
-  routerBinding?: {
-    poolId?: string;
-    poolName?: string;
-    accountDisplayName?: string;
-    policy?: string;
-    policyLabel?: string;
-    reason?: string;
-    observedAt?: string;
-    claudeAiConnectors?: boolean;
-    id: string;
-    routerId: string;
-    accountId: string;
-    provider: "claude" | "codex" | "antigravity";
-  };
+  routerBinding?: AppSessionSummary["routerBinding"];
   /** Client-declared UI that first created this YA-owned session. */
   creationProvenance?: SessionCreationProvenance;
   /**
@@ -91,6 +83,8 @@ export interface SessionMetadata {
   createdByUser?: string;
   /** API program that created the session; immutable once saved. */
   apiClient?: string;
+  labels?: string[];
+  inboxVisibility?: SessionInboxVisibility;
   /** Replacement user-level instructions; immutable once saved. */
   bootInstructions?: BootInstructions;
   /** Retain the acknowledged receipt so replay cannot raise it again. */
@@ -128,6 +122,7 @@ export interface SessionMetadata {
   /** Durable YA-owned recap rows merged into the transcript view only. */
   recapMessages?: DurableRecapMessage[];
   localCommandMessages?: DurableLocalCommandMessage[];
+  interruptSources?: Record<string, string>;
   /** Same-session rewinds; the reader groups the rows they dropped. */
   rewindRecords?: SessionRewindRecord[];
   /** A rewind the next provider resume must apply. */
@@ -154,6 +149,7 @@ export interface SessionMetadata {
    * Absent for sessions YA didn't start. See topics/provider-abstraction.md.
    */
   requestedModel?: string;
+  requestedEffort?: EffortLevel;
   /** Last successfully applied per-session process launch settings. */
   effectiveLaunchSettings?: EffectiveSessionLaunchSettings;
   /** Private, null supersedes older restart snapshots after an explicit clear. */
@@ -527,6 +523,14 @@ export class SessionMetadataService {
       ],
     }));
     await this.metadataSaver.flush();
+  }
+
+  recordInterrupt(sessionId: string, uuid: string, source: string) {
+    this.updateSessionMetadata(sessionId, (metadata) => ({
+      ...metadata,
+      interruptSources: { ...metadata.interruptSources, [uuid]: source },
+    }));
+    return this.save();
   }
 
   getRewindRecords(sessionId: string): SessionRewindRecord[] {
@@ -937,22 +941,11 @@ export class SessionMetadataService {
   async setRequestedModel(
     sessionId: string,
     requestedModel: string | undefined,
+    embeddedEffort?: EffortLevel,
   ): Promise<void> {
-    this.updateSessionMetadata(sessionId, (metadata) => ({
-      ...metadata,
-      requestedModel: requestedModel || undefined,
-      ...(metadata.effectiveLaunchSettings &&
-      metadata.effectiveLaunchSettings.requestedModel !==
-        (requestedModel || null)
-        ? {
-            effectiveLaunchSettings: {
-              ...metadata.effectiveLaunchSettings,
-              revision: metadata.effectiveLaunchSettings.revision + 1,
-              requestedModel: requestedModel || null,
-            },
-          }
-        : {}),
-    }));
+    this.updateSessionMetadata(sessionId, (metadata) =>
+      withRequestedSessionModel(metadata, requestedModel, embeddedEffort),
+    );
     await this.save();
   }
 
@@ -1003,6 +996,7 @@ export class SessionMetadataService {
     this.updateSessionMetadata(sessionId, (metadata) => ({
       ...metadata,
       requestedModel: value.requestedModel || undefined,
+      requestedEffort: undefined,
       effectiveLaunchSettings: next,
       permissionRules:
         permissions ??
@@ -1202,6 +1196,8 @@ export class SessionMetadataService {
       archived?: boolean;
       starred?: boolean;
       sidebarCategory?: string | null;
+      labels?: string[] | null;
+      inboxVisibility?: SessionInboxVisibility | null;
       parentSessionId?: string | null;
       parentSessionKind?: "btw-aside" | null;
       forkedFromSessionId?: string | null;
@@ -1222,18 +1218,15 @@ export class SessionMetadataService {
       if (updates.routerBinding !== undefined)
         result.routerBinding = updates.routerBinding ?? undefined;
 
-      // Handle title
       if (updates.title !== undefined) {
         const trimmedTitle = sanitizeSessionTitle(updates.title);
         result.customTitle = trimmedTitle || undefined;
       }
 
-      // Handle archived
       if (updates.archived !== undefined) {
         result.isArchived = updates.archived || undefined;
       }
 
-      // Handle starred
       if (updates.starred !== undefined) {
         result.isStarred = updates.starred || undefined;
       }
@@ -1241,6 +1234,10 @@ export class SessionMetadataService {
       if (updates.sidebarCategory !== undefined) {
         result.sidebarCategory = updates.sidebarCategory || undefined;
       }
+      const { labels, inboxVisibility } = updates;
+      if (labels !== undefined) result.labels = labels ?? undefined;
+      if (inboxVisibility !== undefined)
+        result.inboxVisibility = inboxVisibility ?? undefined;
 
       if (updates.parentSessionId !== undefined) {
         result.parentSessionId = updates.parentSessionId?.trim() || undefined;
@@ -1338,6 +1335,9 @@ export class SessionMetadataService {
     if (updated.createdByUser) cleaned.createdByUser = updated.createdByUser;
     const apiClient = existing.apiClient ?? updated.apiClient;
     if (apiClient) cleaned.apiClient = apiClient;
+    if (updated.labels?.length) cleaned.labels = updated.labels;
+    if (updated.inboxVisibility && updated.inboxVisibility !== "default")
+      cleaned.inboxVisibility = updated.inboxVisibility;
     const boot = existing.bootInstructions ?? updated.bootInstructions;
     if (boot) cleaned.bootInstructions = boot;
     if (updated.nonHumanUserTurn)
@@ -1368,6 +1368,8 @@ export class SessionMetadataService {
     if (updated.localCommandMessages?.length) {
       cleaned.localCommandMessages = updated.localCommandMessages;
     }
+    if (updated.interruptSources)
+      cleaned.interruptSources = updated.interruptSources;
     if (updated.rewindRecords?.length) {
       cleaned.rewindRecords = updated.rewindRecords;
     }
@@ -1387,6 +1389,8 @@ export class SessionMetadataService {
       cleaned.cacheMissBillingEvents = updated.cacheMissBillingEvents;
     }
     if (updated.requestedModel) cleaned.requestedModel = updated.requestedModel;
+    if (updated.requestedEffort)
+      cleaned.requestedEffort = updated.requestedEffort;
     if (updated.effectiveLaunchSettings) {
       cleaned.effectiveLaunchSettings = updated.effectiveLaunchSettings;
     }

@@ -51,6 +51,11 @@ const overview = {
       attemptedAt: null,
       error: null,
       creditUse: "on-request",
+      loginExpiresAt: "2026-11-15T00:00:00Z",
+      renewalWarning: {
+        state: "login_required",
+        expiresAt: "2026-11-14T00:00:00Z",
+      },
       quota: {
         observedAt: "2026-11-12T00:01:00Z",
         ordinaryUsageAllowed: false,
@@ -185,6 +190,8 @@ it("discovers scoped choices on demand, strips private fields and denies ungrant
     id: "untrusted",
     credits: { balance: null, observedAt: "2026-11-12T00:01:00Z" },
   });
+  expect(result.accounts[0]).not.toHaveProperty("renewalWarning");
+  expect(result.accounts[0]).not.toHaveProperty("loginExpiresAt");
   expect(result.accounts[1]).not.toHaveProperty("creditUse");
   expect(result.accounts[2]).not.toHaveProperty("credits");
   expect(JSON.stringify(result)).not.toMatch(
@@ -241,6 +248,128 @@ it("discovers scoped choices on demand, strips private fields and denies ungrant
   ).toBe(200);
 });
 
+it("discovers router-qualified choices through a partial outage and filters by router id", async () => {
+  let workOffline = false;
+  const selection = vi.fn();
+  const selectionAll = vi.fn(async () => ({
+    defaultRouterId: "work",
+    routers: [
+      {
+        routerId: "home",
+        connectionId: "private-home",
+        label: "Home",
+        kind: "local" as const,
+        isDefault: false,
+        overview: { ...overview, serviceTierSelection: false },
+      },
+      {
+        routerId: "work",
+        connectionId: "private-work",
+        label: "Work",
+        kind: "hosted" as const,
+        host: "work.example",
+        isDefault: true,
+        overview: workOffline ? null : overview,
+        ...(workOffline && {
+          error: {
+            code: "unavailable" as const,
+            message: "Router unavailable",
+          },
+        }),
+      },
+    ],
+  }));
+  const api = new CoreApi(
+    "A",
+    productionApiSources({
+      scanner: { readRetainedProjects: vi.fn() },
+      sessions: { read: vi.fn() },
+      providers: () => [
+        {
+          name: "codex",
+          displayName: "Codex",
+          supportsSteering: true,
+          supportsPermissionMode: true,
+        },
+      ],
+      agentAuthRouter: { selection, selectionAll },
+      hiddenProjects: async () => new Set(),
+    }),
+  );
+  const app = new Hono<{ Variables: { yaPrincipal: ApiPrincipal } }>();
+  app.use("*", async (c, next) => {
+    c.set(PRINCIPAL_VARIABLE, SUPERUSER);
+    await next();
+  });
+  app.route("/v0", createV0Routes(api));
+  const path = "/v0/servers/self/selection?provider=codex";
+  const get = async (query = "") => {
+    const res = await app.request(path + query);
+    expect(res.status, await res.clone().text()).toBe(200);
+    return res.json();
+  };
+
+  const all = await get();
+  expect(all).toMatchObject({
+    defaultRouterId: "work",
+    available: true,
+    serviceTierSelection: true,
+    routers: [
+      { routerId: "home", available: true, serviceTierSelection: false },
+      {
+        routerId: "work",
+        available: true,
+        serviceTierSelection: true,
+        host: "work.example",
+      },
+    ],
+    pools: [
+      { id: "pool", routerId: "home", routerLabel: "Home" },
+      { id: "pool", routerId: "work", routerLabel: "Work" },
+    ],
+  });
+  expect(
+    all.accounts.filter((account: { id: string }) => account.id === "account"),
+  ).toMatchObject([{ routerId: "home" }, { routerId: "work" }]);
+  expect(JSON.stringify(all)).not.toMatch(
+    /private-home|private-work|never expose/,
+  );
+  expect(await get("&routerId=home")).toMatchObject({
+    defaultRouterId: "work",
+    serviceTierSelection: false,
+    routers: [{ routerId: "home" }],
+    pools: [{ routerId: "home" }],
+  });
+
+  workOffline = true;
+  expect(await get()).toMatchObject({
+    available: true,
+    serviceTierSelection: false,
+    routers: [
+      { routerId: "home", available: true },
+      { routerId: "work", available: false, error: { code: "unavailable" } },
+    ],
+    pools: [{ routerId: "home" }],
+  });
+  const unavailable = await get("&routerId=work");
+  expect(unavailable).toMatchObject({
+    available: false,
+    routers: [{ routerId: "work", available: false }],
+    pools: [],
+    accounts: [],
+  });
+  expect(unavailable).not.toHaveProperty("serviceTierSelection");
+  expect(await get("&routerId=unknown")).toMatchObject({
+    available: false,
+    routers: [],
+  });
+  expect(
+    (await app.request(path + "&routing=direct&routerId=home")).status,
+  ).toBe(400);
+  expect((await app.request(path + "&routerId=bad%0Aid")).status).toBe(400);
+  expect(selection).not.toHaveBeenCalled();
+});
+
 it("distinguishes live applied controls, durable selections, unknown history and safe routing labels", () => {
   const settings = {
     schemaVersion: 1 as const,
@@ -256,6 +385,7 @@ it("distinguishes live applied controls, durable selections, unknown history and
     routerBinding: {
       id: "private-pin",
       routerId: "router",
+      routerLabel: "Work",
       accountId: "account",
       provider: "codex" as const,
       poolId: "pool",
@@ -273,7 +403,12 @@ it("distinguishes live applied controls, durable selections, unknown history and
       serviceTier: "priority",
       revision: 4,
     },
-    routing: { mode: "aar", poolId: "pool", accountId: "account" },
+    routing: {
+      mode: "aar",
+      routerLabel: "Work",
+      poolId: "pool",
+      accountId: "account",
+    },
   });
   expect(
     inspectApiSession("s", metadata, undefined).routing,
@@ -306,6 +441,56 @@ it("distinguishes live applied controls, durable selections, unknown history and
       getProcessForSession: () => ({ ...live, isTerminated: true }) as Process,
     }).settings.source,
   ).toBe("saved");
+
+  // queuedInputs counts active queued entries and excludes failed holds & paused items
+  expect(
+    inspectApiSession("s", metadata, {
+      getProcessForSession: () =>
+        ({
+          ...live,
+          getDeferredQueueSummary: () => [
+            { tempId: "q1", content: "follow-up", timestamp: "" },
+            {
+              tempId: "q2",
+              content: "paused",
+              timestamp: "",
+              status: "paused-after-restart",
+            },
+          ],
+        }) as unknown as Process,
+    }).queuedInputs,
+  ).toBe(1);
+
+  expect(
+    inspectApiSession("s", metadata, {
+      getProcessForSession: () =>
+        ({
+          ...live,
+          getDeferredQueueSummary: () => [
+            {
+              tempId: "c1",
+              content: "/compact",
+              timestamp: "",
+              compactionGate: { state: "failed", reason: "error" },
+            },
+            { tempId: "q1", content: "blocked behind failure", timestamp: "" },
+          ],
+        }) as unknown as Process,
+    }).queuedInputs,
+  ).toBe(0);
+
+  expect(
+    inspectApiSession("s", metadata, {
+      getProcessForSession: () =>
+        ({
+          ...live,
+          isTerminated: true,
+          getDeferredQueueSummary: () => [
+            { tempId: "q1", content: "stale", timestamp: "" },
+          ],
+        }) as unknown as Process,
+    }).queuedInputs,
+  ).toBe(0);
 });
 
 it("accepts Antigravity AAR pools and accounts in v0 selection", async () => {

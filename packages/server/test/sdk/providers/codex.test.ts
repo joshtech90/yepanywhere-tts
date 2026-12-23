@@ -286,6 +286,16 @@ describe("CodexProvider", () => {
   });
 
   describe("getAuthStatus", () => {
+    beforeEach(() => {
+      // Environment credentials bypass the CLI's login status check.
+      vi.stubEnv("OPENAI_API_KEY", undefined);
+      vi.stubEnv("CODEX_API_KEY", undefined);
+      vi.stubEnv("CODEX_ACCESS_TOKEN", undefined);
+      return () => {
+        vi.unstubAllEnvs();
+      };
+    });
+
     it("should return auth status object with required fields", async () => {
       const status = await provider.getAuthStatus();
 
@@ -1403,7 +1413,7 @@ describe("CodexProvider app-server lifecycle", () => {
     ).toBe(false);
   });
 
-  it.each(["daybreak-blue", "daybreak-red"] as const)(
+  it.each(["daybreak", "daybreak-blue", "daybreak-red"] as const)(
     "checks model eligibility before requesting %s, including model changes",
     async (program) => {
       const tempDir = mkdtempSync(join(tmpdir(), "codex-cyber-eligibility-"));
@@ -1420,6 +1430,10 @@ describe("CodexProvider app-server lifecycle", () => {
             {
               id: "gpt-6-sol",
               availableAccessPrograms: { cyber: ["standard", "daybreakBlue"] },
+            },
+            {
+              id: "gpt-6-red",
+              availableAccessPrograms: { cyber: ["standard", "daybreakRed"] },
             },
             {
               id: "gpt-6-astra",
@@ -1440,18 +1454,26 @@ describe("CodexProvider app-server lifecycle", () => {
         await session.setModel?.("gpt-6-sol");
         session.queue.push({ text: "Sol turn" });
         await consumeCodexTurn(session.iterator);
+        await session.setModel?.("gpt-6-red");
+        session.queue.push({ text: "Red turn" });
+        await consumeCodexTurn(session.iterator);
         await session.setModel?.("gpt-6-astra");
         session.queue.push({ text: "another Astra turn" });
         await consumeCodexTurn(session.iterator);
 
         const requests = readFakeCodexRequests(logPath);
+        const threadStart = requests.find(
+          (request) => request.method === "thread/start",
+        );
+        expect(threadStart?.params?.daybreakEnabled).toBe(true);
         const turns = requests.filter(
           (request) => request.method === "turn/start",
         );
-        expect(turns).toHaveLength(3);
+        expect(turns).toHaveLength(4);
         expect(turns.map((turn) => turn.params?.cyberAccessProgram)).toEqual([
           undefined,
-          program === "daybreak-blue" ? "daybreakBlue" : undefined,
+          program === "daybreak-red" ? undefined : "daybreakBlue",
+          program === "daybreak-blue" ? undefined : "daybreakRed",
           undefined,
         ]);
         expect(
@@ -3165,7 +3187,7 @@ describe("CodexProvider app-server lifecycle", () => {
       ).toBe(true);
       await waitForFakeCodexRequest(logPath, "turn/steer");
 
-      await session.interrupt?.();
+      await session.interrupt?.("esc");
       await consume;
 
       const requests = readFakeCodexRequests(logPath);
@@ -3194,6 +3216,7 @@ describe("CodexProvider app-server lifecycle", () => {
           (message) =>
             message.type === "system" &&
             message.subtype === "turn_aborted" &&
+            message.content === "Interrupted by YA (Esc)" &&
             message.codexTurnId === "turn-steered",
         ),
       ).toBe(true);

@@ -65,6 +65,10 @@ export const UI_KEYS = {
   sidebarSectionExpansion: "yep-anywhere-sidebar-section-expansion",
   sidebarDuplicateHidingEnabled:
     "yep-anywhere-sidebar-duplicate-hiding-enabled",
+  sidebarNestCreatedSessionsEnabled:
+    "yep-anywhere-sidebar-nest-created-sessions-enabled",
+  routerDashboardSidebarEnabled:
+    "yep-anywhere-router-dashboard-sidebar-enabled",
   funPhrases: "yep-anywhere-fun-phrases-enabled",
   streamingEnabled: "yep-anywhere-streaming-enabled",
   liveToolOutputEnabled: "yep-anywhere-live-tool-output-enabled",

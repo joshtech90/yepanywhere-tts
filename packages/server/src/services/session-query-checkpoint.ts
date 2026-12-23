@@ -29,21 +29,17 @@ const TABLES = {
  */
 export class SessionQueryCheckpoint {
   private readonly owner = randomUUID();
+  private lastSaved?: { json: string; stable: boolean };
   constructor(
     private readonly db: SqliteDatabase,
     private readonly prefix: string,
   ) {}
   revision(): number {
-    const statement = this.db.prepare(
-      "SELECT revision FROM collection_checkpoint WHERE id=1",
-    );
-    try {
-      return statement.get<{ revision: number }>()!.revision;
-    } finally {
-      statement.finalize();
-    }
+    return this.db
+      .cached("SELECT revision FROM collection_checkpoint WHERE id=1")
+      .get<{ revision: number }>()!.revision;
   }
-  claim(signature: string): QueryCheckpoint | undefined {
+  claim(signature: string, hasMetadata: boolean): QueryCheckpoint | undefined {
     return this.db.transaction(() => {
       const statement = this.db.prepare(
         "SELECT valid,revision,snapshot FROM collection_checkpoint WHERE id=1",
@@ -91,10 +87,31 @@ export class SessionQueryCheckpoint {
         claim.finalize();
       }
       if (restored)
-        for (const table of Object.keys(TABLES))
+        for (const [table, columns] of Object.entries(TABLES)) {
+          let derived = "";
+          let source = `collection_cache_${table}`;
+          if (table === "rows")
+            derived =
+              ", COALESCE(json_extract(item, '$.inboxVisibility'), 'default')";
+          if (table === "api") {
+            // API index rows can exist without a browser collection row.
+            derived = ", NULL";
+            if (hasMetadata) {
+              source +=
+                " LEFT JOIN session_metadata ON session_id=collection_cache_api.id AND project_id IS NOT NULL";
+              derived = `, CASE WHEN json_valid(extra) THEN
+                CASE WHEN json_type(extra, '$.labels') = 'array'
+                THEN NULLIF(json_extract(extra, '$.labels'), '[]') END END`;
+            }
+          }
+          const keys = columns
+            .split(",")
+            .map((column) => `collection_cache_${table}.${column}`)
+            .join(",");
           this.db.exec(
-            `INSERT INTO ${this.prefix}_${table} SELECT * FROM collection_cache_${table}`,
+            `INSERT INTO ${this.prefix}_${table} SELECT ${keys}${derived} FROM ${source}`,
           );
+        }
       else
         for (const table of Object.keys(TABLES))
           this.db.exec(`DELETE FROM collection_cache_${table}`);
@@ -103,31 +120,25 @@ export class SessionQueryCheckpoint {
     });
   }
   beginReplacement() {
-    const invalidate = this.db.prepare(
-      "UPDATE collection_checkpoint SET valid=0 WHERE id=1 AND owner=? AND valid=1",
-    );
-    try {
-      invalidate.run(this.owner);
-    } finally {
-      invalidate.finalize();
-    }
+    this.lastSaved = undefined;
+    this.db
+      .cached(
+        "UPDATE collection_checkpoint SET valid=0 WHERE id=1 AND owner=? AND valid=1",
+      )
+      .run(this.owner);
     this.mirrors(false);
   }
   finishReplacement() {
+    this.lastSaved = undefined;
     this.db.transaction(() => {
-      const state = this.db.prepare(
-        "SELECT owner FROM collection_checkpoint WHERE id=1",
-      );
-      let owned = false;
-      try {
-        owned = state.get<{ owner: string }>()?.owner === this.owner;
-      } finally {
-        state.finalize();
-      }
+      const owned =
+        this.db
+          .cached("SELECT owner FROM collection_checkpoint WHERE id=1")
+          .get<{ owner: string }>()?.owner === this.owner;
       if (owned)
-        for (const table of Object.keys(TABLES)) {
+        for (const [table, columns] of Object.entries(TABLES)) {
           this.db.exec(
-            `DELETE FROM collection_cache_${table}; INSERT INTO collection_cache_${table} SELECT * FROM ${this.prefix}_${table}`,
+            `DELETE FROM collection_cache_${table}; INSERT INTO collection_cache_${table} (${columns}) SELECT ${columns} FROM ${this.prefix}_${table}`,
           );
         }
       this.mirrors(true);
@@ -162,15 +173,21 @@ export class SessionQueryCheckpoint {
       }
     }
   }
-  save(snapshot: QueryCheckpoint, stable: boolean) {
+  save(snapshot: QueryCheckpoint, stable: boolean, mutated = true) {
     const json = JSON.stringify(snapshot);
-    const statement =
-      this.db.prepare(`UPDATE collection_checkpoint SET snapshot=?,valid=?
-      WHERE id=1 AND owner=? AND (snapshot IS NOT ? OR valid<>?)`);
-    try {
-      statement.run(json, Number(stable), this.owner, json, Number(stable));
-    } finally {
-      statement.finalize();
-    }
+    if (
+      !mutated &&
+      this.lastSaved &&
+      this.lastSaved.json === json &&
+      this.lastSaved.stable === stable
+    )
+      return;
+    this.db
+      .cached(
+        `UPDATE collection_checkpoint SET snapshot=?,valid=?
+      WHERE id=1 AND owner=? AND (snapshot IS NOT ? OR valid<>?)`,
+      )
+      .run(json, Number(stable), this.owner, json, Number(stable));
+    this.lastSaved = { json, stable };
   }
 }
