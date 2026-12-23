@@ -990,7 +990,19 @@ async function completeServerReload(server, backendStopping = false) {
     // Allow the incumbent to send its HTTP restart response before signaling it.
     await new Promise((resolve) => setTimeout(resolve, 100));
     if (wrapperState !== "reloading") return;
-    if (!isWindows) signalManagedChild(server, "SIGHUP");
+    // Fork: signal a known backend alone. A pnpm launcher that switched
+    // versions kills its child group on SIGHUP, before that shutdown is done.
+    if (
+      !isWindows &&
+      !backendWatch &&
+      Number.isInteger(server?.backendPid) &&
+      server.backendPid > 1 &&
+      processTargetAlive(server.backendPid)
+    ) {
+      signalRuntimeProcessGroup(server.backendPid, "SIGHUP");
+    } else if (!isWindows) {
+      signalManagedChild(server, "SIGHUP");
+    }
   }
   const client = clientChild;
   try {
