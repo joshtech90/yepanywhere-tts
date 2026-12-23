@@ -123,6 +123,7 @@ describe("getLegacyRelayRedirectTarget", () => {
     "git-status",
     "inbox",
     "issues",
+    "media",
     "login",
     "new-session",
     "projects",

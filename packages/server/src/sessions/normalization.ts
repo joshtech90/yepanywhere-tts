@@ -50,6 +50,8 @@ import {
   isCodexCompactionOutput,
   codexCompactionOutputHasCheckpoint,
 } from "../codex/compaction-output.js";
+import { convertCodexTaskCompleteError } from "../codex/persisted-errors.js";
+import { codexReasoningText } from "../codex/reasoning-text.js";
 import { formatCodexSubagentActivity } from "../codex/subagentActivity.js";
 import { codexWebSearchBlock } from "../codex/web-search.js";
 import { attachToolResultMediaCandidates } from "../media/inlineImageData.js";
@@ -1342,29 +1344,14 @@ function convertCodexReasoningPayload(
   uuid: string,
   timestamp: string,
 ): Message | null {
-  const summaryText = payload.summary
-    ?.map((s) => s.text)
-    .join("\n")
-    .trim();
-
-  if (summaryText) {
-    return {
-      uuid,
-      type: "assistant",
-      message: {
-        role: "assistant",
-        content: [
-          {
-            type: "thinking",
-            thinking: summaryText,
-          },
-        ],
-      },
-      timestamp,
-    };
-  }
-
-  return null;
+  const thinking = codexReasoningText(payload);
+  if (!thinking) return null;
+  return {
+    uuid,
+    type: "assistant",
+    message: { role: "assistant", content: [{ type: "thinking", thinking }] },
+    timestamp,
+  };
 }
 
 type CodexInputImageBlock = Extract<
@@ -1975,28 +1962,6 @@ function convertCodexEventMsg(
     default:
       return null;
   }
-}
-
-function convertCodexTaskCompleteError(
-  entry: CodexEventMsgEntry,
-  sessionId: string,
-): Message | null {
-  const payload = entry.payload;
-  if (payload.type !== "task_complete" || !payload.error?.message) {
-    return null;
-  }
-
-  return {
-    type: "error",
-    uuid: `codex-error-${payload.turn_id}`,
-    session_id: sessionId,
-    error: payload.error.message,
-    codexErrorInfo: payload.error.codex_error_info ?? null,
-    codexWillRetry: false,
-    codexErrorScope: "turn",
-    codexTurnId: payload.turn_id,
-    timestamp: entry.timestamp,
-  };
 }
 
 // --- Gemini Conversion Logic ---

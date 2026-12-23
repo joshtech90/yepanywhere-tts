@@ -2,7 +2,6 @@ import globalStyles from "./GlobalSessionsPage.module.css";
 import pageStyles from "../layouts/PageLayout.module.css";
 import {
   ALL_PROVIDERS,
-  SESSION_CONTENT_SEARCH_CAPABILITY,
   SESSION_CREATION_PROVENANCE_CAPABILITY,
   serverHasCapability,
   providerSupportsBoundedTurnSearch,
@@ -17,12 +16,18 @@ import {
   useRef,
   useState,
 } from "react";
-import { useLocation, useNavigate, useSearchParams } from "react-router-dom";
+import {
+  Link,
+  useLocation,
+  useNavigate,
+  useSearchParams,
+} from "react-router-dom";
 import { createSessionApi } from "../api/sessionClient";
 import { useCurrentSourceRuntime } from "../contexts/SourceRuntimeContext";
 import { BulkActionBar } from "../components/BulkActionBar";
 import { FilterDropdown } from "../components/FilterDropdown";
 import type { HostScopeDropdownProps } from "../components/HostScopeDropdown";
+import { buttonClassName } from "../components/ui/Button";
 import { PageHeader } from "../components/PageHeader";
 import { SessionListItem } from "../components/SessionListItem";
 import {
@@ -57,6 +62,7 @@ import {
 } from "../components/session-search/useSearchIntersection";
 import styles from "../components/session-search/SessionSearch.module.css";
 import { useGlobalSessionsFeed } from "../hooks/useGlobalSessionsFeed";
+import { useMediaGalleryEnabled } from "../hooks/useMediaGalleryEnabled";
 import { useProjectQueues } from "../hooks/useProjectQueues";
 import { useProcesses } from "../hooks/useProcesses";
 import { useProviders } from "../hooks/useProviders";
@@ -173,6 +179,7 @@ function SessionSearchPage() {
   );
   const { settings } = useServerSettings();
   const { version } = useVersion();
+  const mediaGalleryEnabled = useMediaGalleryEnabled();
   const { providers: providerInfo } = useProviders();
   const turnSearchProviders = useMemo(
     () =>
@@ -186,10 +193,6 @@ function SessionSearchPage() {
         ),
       ),
     [providerInfo],
-  );
-  const supported = serverHasCapability(
-    version,
-    SESSION_CONTENT_SEARCH_CAPABILITY,
   );
   const creationProvenanceAvailable = serverHasCapability(
     version,
@@ -256,10 +259,6 @@ function SessionSearchPage() {
   );
   const [fields, setFields] = useState<SearchField[]>(
     remembered?.fields ?? ["title"],
-  );
-  const effectiveFields = useMemo(
-    () => (supported ? fields : fields.filter((f) => f === "title")),
-    [fields, supported],
   );
   const [basis, setBasis] = useState<TimeBasis>(
     remembered?.basis ?? "activity",
@@ -441,8 +440,8 @@ function SessionSearchPage() {
   const acquisition = useContentSearch(
     contentCandidates,
     firstNeedle,
-    effectiveFields,
-    supported && !invalidRange,
+    fields,
+    !invalidRange,
     basis === "turns" ? bounds.after : undefined,
     basis === "turns" ? bounds.before : undefined,
     viewportRows,
@@ -476,7 +475,7 @@ function SessionSearchPage() {
       ? []
       : candidates.flatMap((session) => {
           const turns = scan.matches.get(session.id) ?? [];
-          const titles = effectiveFields.includes("title")
+          const titles = fields.includes("title")
             ? titleMatches(
                 session,
                 firstNeedle,
@@ -503,7 +502,7 @@ function SessionSearchPage() {
     invalidRange,
     candidates,
     scan.matches,
-    effectiveFields,
+    fields,
     query,
     firstNeedle,
     needles,
@@ -602,7 +601,7 @@ function SessionSearchPage() {
   const limitNumber = !limit || invalidLimit ? Infinity : Number(limit);
   const layoutKey = query;
   const [compactedSearch, setCompactedSearch] = useState<string>();
-  const hasTurnFields = effectiveFields.some((field) => field !== "title");
+  const hasTurnFields = fields.some((field) => field !== "title");
   const updateFields = useCallback(
     (next: SearchField[]) => {
       setFields(next);
@@ -743,20 +742,28 @@ function SessionSearchPage() {
       <PageHeader
         title={t("globalSessionsTitle")}
         hostScope={hostScope}
+        actions={
+          project && mediaGalleryEnabled ? (
+            <Link
+              className={buttonClassName({ size: "small" })}
+              to={`${basePath}/projects/${encodeURIComponent(project)}/media`}
+            >
+              {t("mediaGalleryTitle")}
+            </Link>
+          ) : undefined
+        }
         titleElement={
           <SearchHeader
             query={query}
             onQuery={onQuery}
             intersection={intersection}
             onIntersection={setIntersection}
-            fields={effectiveFields}
+            fields={fields}
             onFields={updateFields}
-            supported={supported}
-            supportKnown={version !== null && version !== undefined}
             sessionCount={
-              effectiveFields.includes("title")
+              fields.includes("title")
                 ? candidates.length
-                : effectiveFields.length
+                : fields.length
                   ? contentCandidates.length
                   : 0
             }
@@ -793,7 +800,7 @@ function SessionSearchPage() {
             onOld={setOld}
             limit={limit}
             onLimit={setLimit}
-            showLimit={effectiveFields.some((field) => field !== "title")}
+            showLimit={fields.some((field) => field !== "title")}
           >
             <FilterDropdown
               label={t("sessionSearchProjects")}
@@ -838,11 +845,9 @@ function SessionSearchPage() {
                 value: p,
                 label: p,
                 description: t(
-                  !supported
-                    ? "sessionSearchProviderUpgrade"
-                    : turnSearchProviders.has(p)
-                      ? "sessionSearchProviderBounded"
-                      : "sessionSearchProviderTitleOnly",
+                  turnSearchProviders.has(p)
+                    ? "sessionSearchProviderBounded"
+                    : "sessionSearchProviderTitleOnly",
                 ),
               }))}
               selected={providers}
@@ -941,7 +946,7 @@ function SessionSearchPage() {
               {t("sessionSearchInvalidRange")}
             </Banner>
           )}
-          {!effectiveFields.length && query.trim() && (
+          {!fields.length && query.trim() && (
             <p role="status" className={styles.progress}>
               {t("sessionSearchChooseField")}
             </p>
@@ -982,7 +987,7 @@ function SessionSearchPage() {
                       matches.find((match) => match.role === "title")
                         ?.fullText ?? getSessionDisplayTitle(session)
                     }
-                    query={effectiveFields.includes("title") ? firstNeedle : ""}
+                    query={fields.includes("title") ? firstNeedle : ""}
                   />
                 }
                 fullTitle={session.fullTitle ?? getSessionDisplayTitle(session)}
@@ -1030,8 +1035,7 @@ function SessionSearchPage() {
                       turnSearchProviders.has(session.provider)
                         ? Math.min(
                             Number.isFinite(limitNumber) ? limitNumber : 1,
-                            effectiveFields.filter((field) => field !== "title")
-                              .length,
+                            fields.filter((field) => field !== "title").length,
                           )
                         : 0
                     }
@@ -1080,7 +1084,7 @@ function SessionSearchPage() {
                               {exclusions.get(session.id)?.join("; ") ||
                                 (invalidRange
                                   ? t("sessionSearchInvalidRange")
-                                  : !effectiveFields.length
+                                  : !fields.length
                                     ? t("sessionSearchChooseField")
                                     : (scan.partial.get(session.id) ??
                                       scan.error ??
@@ -1104,9 +1108,6 @@ function SessionSearchPage() {
               basePath={basePath}
             />
           </div>
-          {!supported && (
-            <p className={styles.help}>{t("sessionSearchUpgrade")}</p>
-          )}
         </div>
         <BulkActionBar
           selectedCount={selected.size}

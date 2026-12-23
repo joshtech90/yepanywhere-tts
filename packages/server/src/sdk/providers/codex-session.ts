@@ -38,8 +38,7 @@ import { prepareCodexBootHome } from "./codex-boot-home.js";
 import { handleServerRequestApproval } from "./codex-approvals.js";
 import {
   type CodexFailureTrace,
-  formatCodexFailureTrace,
-  snapshotCodexFailureTrace,
+  reportCodexProcessExit,
 } from "./codex-failure-trace.js";
 import { withCodexTimestamp } from "./codex-item-conversion.js";
 import type { JsonRpcNotification } from "./codex-json-rpc.js";
@@ -140,7 +139,7 @@ import {
  * spy applied after construction still takes effect.
  */
 export interface CodexSessionHost
-  extends CodexProviderHost,
+  extends Omit<CodexProviderHost, "name">,
     CodexTurnStartHost {
   /** Overload retry timer (a test hook). */
   overloadRetryWait: CodexOverloadRetryWait;
@@ -358,7 +357,7 @@ export class CodexSession {
     const { options, runtimeState } = this;
     const signal = this.abortController.signal;
     const codexCommand = await this.host.resolveCodexCommand();
-    signal.throwIfAborted();
+    if (signal.aborted) return;
     const baseEnv = {
       ...this.host.getCodexEnv(),
       ...options.agentEnvironment,
@@ -396,11 +395,9 @@ export class CodexSession {
     try {
       const codexEnv = agentctlSessionEnvBridge.extendEnv(baseEnv);
       if (publicSessionId) {
-        // The bridge only reaches bash tool shells that source BASH_ENV, which
-        // codex's sandbox may strip. For resume the id is known at spawn, so set
-        // it directly in the app-server env too; every shell codex launches
-        // inherits it regardless of BASH_ENV. New sessions (id unknown until
-        // thread/start) stay on the bridge alone.
+        // Codex's sandbox may strip the bridge's BASH_ENV. A resumed id is known
+        // at spawn, so every shell also inherits it from the app-server; a new
+        // session's id is unknown until thread/start and stays on the bridge.
         codexEnv.AGENTCTL_SESSION_ID = publicSessionId;
         Object.assign(codexEnv, sessionChildEnv);
       }
@@ -417,8 +414,10 @@ export class CodexSession {
           ...(options.routerLaunch
             ? codexRouterArguments(options.routerLaunch)
             : []),
+          ...(this.host.appServerArgs ?? []),
           ...steering.args,
         ],
+        this.host.appServerSecrets,
       );
       this.publishAppServer(appServer);
 
@@ -434,41 +433,27 @@ export class CodexSession {
         },
       };
 
-      appServer.setServerRequestHandler(async (request) => {
-        return await handleServerRequestApproval(
+      appServer.setServerRequestHandler((request) =>
+        handleServerRequestApproval(
           request,
           options,
           signal,
           runtimeState.activePermissionMode,
-        );
-      });
+        ),
+      );
 
       try {
+        if (signal.aborted) return;
         const threadResult = yield* this.connect(connection);
         yield* this.runMessageLoop(connection, threadResult);
       } catch (error) {
         if (error instanceof CockpitVisualizationOptOutError) throw error;
-        const codexFailureTrace = snapshotCodexFailureTrace(
-          connection.failureTrace,
-        );
-        if (!signal.aborted) {
-          log.error(
-            { error, codexFailureTrace },
-            "Error in codex app-server session",
+        if (!signal.aborted)
+          yield reportCodexProcessExit(
+            error,
+            connection.sessionId,
+            connection.failureTrace,
           );
-          yield {
-            type: "error",
-            // This catch exits the session loop and closes app-server below,
-            // including a rejected thread/start while the RPC process is alive.
-            uuid: `codex-error-${connection.sessionId || "unknown"}-process-exit`,
-            codexWillRetry: false,
-            codexErrorScope: "app_server_process",
-            session_id: connection.sessionId,
-            error: error instanceof Error ? error.message : String(error),
-            codexFailureTrace,
-            codexFailureSummary: formatCodexFailureTrace(codexFailureTrace),
-          } as SDKMessage;
-        }
       } finally {
         runtimeState.activeTurnId = null;
         await appServer.close();
@@ -503,6 +488,7 @@ export class CodexSession {
       options.clientName,
       runtimeState.mcpAppViews,
     );
+    runtimeState.experimentalApiEnabled = experimentalApiEnabled;
     appServer.notify("initialized");
     await this.host.refreshCodexSkills(
       appServer,
@@ -559,6 +545,8 @@ export class CodexSession {
     );
     runtimeState.threadId = sessionId;
     runtimeState.resolvedModel = threadResult.model;
+    if ("collaborationMode" in threadResult)
+      runtimeState.collaborationMode = threadResult.collaborationMode;
     if (threadResult.sandbox?.type === "workspaceWrite") {
       runtimeState.workspaceWriteSandboxPolicy = threadResult.sandbox;
     }
@@ -1077,7 +1065,17 @@ export class CodexSession {
     )
       throw new Error("Model unavailable for the pinned account");
     if (model !== undefined) {
-      await this.updateActiveTurnSettings({ model });
+      const config = this.host.configSource;
+      const effort = config.gatewayReasoningEffort?.(
+        this.runtimeState.turnEffortOverride ?? undefined,
+        this.options.thinking,
+        model,
+      );
+      const clear = !!config.gatewayReasoningEffort && !effort;
+      // A running turn cannot clear its effort. Switch both settings on the
+      // next turn so the new model never receives the old model's effort.
+      if (!clear) await this.updateActiveTurnSettings({ model, effort });
+      this.runtimeState.clearGatewayEffort = clear;
     }
     this.runtimeState.turnModelOverride = model ?? null;
   }

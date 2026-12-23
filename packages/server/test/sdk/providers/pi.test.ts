@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { PassThrough } from "node:stream";
 import type { UrlProjectId } from "@yep-anywhere/shared";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { getLogger } from "../../../src/logging/logger.js";
 import type { StreamAugmenter } from "../../../src/augments/index.js";
 import { PiSessionReader } from "../../../src/sessions/pi-reader.js";
 import { createSessionSubscription } from "../../../src/subscriptions.js";
@@ -13,7 +14,10 @@ import type { Process } from "../../../src/supervisor/Process.js";
 import type { ProcessEvent } from "../../../src/supervisor/types.js";
 import { transcriptMessages } from "../../sessions/provider-session-fixtures.js";
 import { MessageQueue } from "../../../src/sdk/messageQueue.js";
-import { PI_EFFORT_RETRY_COMMAND } from "../../../src/sdk/providers/pi-effort-retry.js";
+import {
+  isUnsavedPiEffortRetryNotice,
+  PI_EFFORT_RETRY_COMMAND,
+} from "../../../src/sdk/providers/pi-effort-retry.js";
 import {
   attachJsonlLineReader,
   PiRpcClient,
@@ -35,6 +39,7 @@ import {
   setPiEffort,
   setPiMaxThinkingTokens,
 } from "../../../src/sdk/providers/pi-controls.js";
+import { PI_USER_TURN_COMMAND } from "../../../src/sdk/providers/pi-user-turns.js";
 import type { StartSessionOptions } from "../../../src/sdk/providers/types.js";
 import type { SDKMessage } from "../../../src/sdk/types.js";
 
@@ -46,6 +51,7 @@ const originalPiEnv = {
 };
 
 afterEach(() => {
+  vi.restoreAllMocks();
   for (const [name, value] of Object.entries(originalPiEnv)) {
     if (value === undefined) delete process.env[name];
     else process.env[name] = value;
@@ -303,7 +309,10 @@ function refusingPiProcess(options: {
       reply({
         commands: [
           ...(options.extensionLoaded
-            ? [{ name: PI_EFFORT_RETRY_COMMAND, source: "extension" }]
+            ? [
+                { name: PI_EFFORT_RETRY_COMMAND, source: "extension" },
+                { name: PI_USER_TURN_COMMAND, source: "extension" },
+              ]
             : []),
           ...(options.commands ?? []),
         ],
@@ -381,8 +390,8 @@ describe("PiProvider turn refused over its thinking level", () => {
     const pi = refusingPiProcess({ extensionLoaded: true });
     const yielded = await runRefusedTurn(pi);
     expect(pi.commands).toEqual([
-      "prompt ping",
       "get_commands",
+      "prompt ping",
       `command /${PI_EFFORT_RETRY_COMMAND}`,
       "set_thinking_level medium",
       "get_state",
@@ -398,6 +407,7 @@ describe("PiProvider turn refused over its thinking level", () => {
       "result",
     ]);
     expect(textOf(shown[2])).toContain("retried at **medium**");
+    expect(isUnsavedPiEffortRetryNotice(String(shown[2]?.uuid))).toBe(false);
     expect(textOf(shown[3])).toBe("pong");
     expect(yielded.at(-1)).not.toHaveProperty("error");
   });
@@ -407,13 +417,16 @@ describe("PiProvider turn refused over its thinking level", () => {
     const yielded = await runRefusedTurn(pi);
     // The command would otherwise have reached the model as a prompt.
     expect(pi.commands).toEqual([
-      "prompt ping",
       "get_commands",
+      "prompt ping",
       "set_thinking_level medium",
       "get_state",
       "get_session_stats",
     ]);
-    expect(textOf(yielded.at(-2))).toContain("Later turns ask for **medium**");
+    const notice = yielded.at(-2);
+    expect(textOf(notice)).toContain("Later turns ask for **medium**");
+    // The session file has no record of it, so readers must keep this row.
+    expect(isUnsavedPiEffortRetryNotice(String(notice?.uuid))).toBe(true);
     expect(yielded.at(-1)).toMatchObject({
       type: "result",
       error: VLLM_REFUSAL,
@@ -421,11 +434,22 @@ describe("PiProvider turn refused over its thinking level", () => {
   });
 
   it("does not resend a prompt the extension could not set aside", async () => {
+    const warn = vi.spyOn(getLogger(), "warn").mockImplementation(() => {});
     const pi = refusingPiProcess({ extensionLoaded: true, commandFails: true });
     const yielded = await runRefusedTurn(pi);
+    expect(warn).toHaveBeenCalledWith(
+      { event: expect.objectContaining({ type: "extension_error" }) },
+      "pi RPC: extension error",
+    );
+    expect(warn).toHaveBeenCalledWith(
+      expect.objectContaining({
+        failures: [expect.stringContaining("failed reply")],
+      }),
+      "pi: refused turn could not be set aside; not resending it",
+    );
     expect(pi.commands).toEqual([
-      "prompt ping",
       "get_commands",
+      "prompt ping",
       `command /${PI_EFFORT_RETRY_COMMAND}`,
       "set_thinking_level medium",
       "get_state",
@@ -489,7 +513,7 @@ describe("PiProvider prompt consumed by an extension command", () => {
 
   it("ends the turn when the handled prompt starts no run", async () => {
     const { pi, yielded } = await runHandledTurn(false);
-    expect(pi.commands).toEqual(["prompt", "get_state"]);
+    expect(pi.commands).toEqual(["get_commands", "prompt", "get_state"]);
     expect(yielded.map((message) => message.type)).toEqual([
       "system",
       "user",
@@ -500,7 +524,11 @@ describe("PiProvider prompt consumed by an extension command", () => {
 
   it("waits for the run a handled command starts", async () => {
     const { pi, yielded } = await runHandledTurn(true);
-    expect(pi.commands).toEqual(["prompt", "get_session_stats"]);
+    expect(pi.commands).toEqual([
+      "get_commands",
+      "prompt",
+      "get_session_stats",
+    ]);
     expect(yielded.map((message) => message.type)).toEqual([
       "system",
       "user",
@@ -1001,8 +1029,8 @@ describe("pi thinking level YA did not choose", () => {
     });
     const yielded = await runRefusedTurn(pi, {}, "medium");
     expect(pi.commands).toEqual([
-      "prompt ping",
       "get_commands",
+      "prompt ping",
       `command /${PI_EFFORT_RETRY_COMMAND}`,
       "set_thinking_level low",
       "get_state",
@@ -1023,7 +1051,11 @@ describe("pi thinking level YA did not choose", () => {
       { thinking: { type: "disabled" }, effort: "high" },
       "off",
     );
-    expect(pi.commands).toEqual(["prompt ping", "get_session_stats"]);
+    expect(pi.commands).toEqual([
+      "get_commands",
+      "prompt ping",
+      "get_session_stats",
+    ]);
     expect(yielded.at(-1)).toMatchObject({ error: QWEN4_REFUSAL });
   });
 
@@ -1109,6 +1141,7 @@ describe("pi model catalog metadata", () => {
         id: "openai/gpt",
         name: "GPT",
         contextWindow: 272_000,
+        maxOutputTokens: 128_000,
         inputModalities: ["text", "image"],
         supportsEffort: true,
         supportedEffortLevels: ["low", "medium", "high", "xhigh"],
@@ -1148,8 +1181,8 @@ describe("pi live session controls", () => {
     expect(pi.commands).toEqual([
       "set_thinking_level max",
       "get_state",
-      "prompt ping",
       "get_commands",
+      "prompt ping",
       "set_thinking_level xhigh",
       "get_state",
       "get_session_stats",
@@ -1209,10 +1242,11 @@ describe("pi live session controls", () => {
     expect(thinking).toMatchObject({ effort: undefined, level: "medium" });
   });
 
-  it("lists pi's commands without YA's own extension command while preserving user templates", async () => {
+  it("lists pi's commands without YA's own extension commands while preserving user templates", async () => {
     const { client } = live({
       extensionLoaded: true,
       commands: [
+        { name: PI_USER_TURN_COMMAND, source: "extension" },
         {
           name: "fix-tests",
           description: "Fix failing tests",

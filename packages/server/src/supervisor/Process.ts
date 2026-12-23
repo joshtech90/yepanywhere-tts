@@ -1,8 +1,11 @@
+import { recapSideModelOptions } from "./recap-side-model.js";
 import { parseProviderSteeringState } from "@yep-anywhere/shared";
 import {
   buildNonHumanUserTurn,
   observeProviderUserTurn,
 } from "./non-human-user-turn.js";
+import { hasTempId, InputOrder, type InputPlacement } from "./input-order.js";
+import { isInputTakenNotice, takenInputIds } from "../sdk/input-taken.js";
 import {
   buildAntigravityTerminalStatus,
   buildClaudeApiRetryStatus,
@@ -49,16 +52,12 @@ import type {
 } from "@yep-anywhere/shared";
 import {
   DEFAULT_RECAP_AFTER_SECONDS,
-  DEFAULT_PATIENT_QUEUE_PATIENCE_SECONDS,
   HELPER_SIDE_MODEL_CHEAPEST,
-  HELPER_SIDE_MODEL_SAME_AS_MAIN,
-  clampPatientPatienceSeconds,
   hasInvocationCandidate,
   isClaudeProviderName,
   isLocalCommandEchoTurn,
   normalizeRecapAfterSeconds,
   parseNativeSessionId,
-  stripPatientQueuePrefix,
 } from "@yep-anywhere/shared";
 import {
   extractIdFromAssistant,
@@ -79,6 +78,7 @@ import {
 import {
   apiInputIds,
   concatUserMessages,
+  formatUserMessageText,
   INTERRUPT_PREAMBLE,
 } from "../sdk/messageQueue.js";
 import type { AgentMessageQueue } from "../sdk/messageQueue.js";
@@ -129,13 +129,30 @@ import {
   type LivenessProbeResult,
   type LivenessProcessState,
 } from "./liveness.js";
+import {
+  type DeferredQueueEntry,
+  hasPatientQueueIntent,
+  usesPatientDeliveryPath,
+  compactionGateFor,
+  isCompactionGateOpen,
+  withoutCompactionHeldPatientTail,
+  patientPatienceMsForEntry,
+  toSteeredPatientMessage,
+} from "./deferred-queue-entries.js";
+import { isPreparingInput } from "./input-preparation.js";
+import {
+  isSend,
+  leadingSends,
+  waitsBehindHeldSends,
+  withoutSendsBehindCompaction,
+} from "./held-sends.js";
 import { type LocalNotice, buildLocalNoticeMessage } from "./local-notice.js";
 import {
   buildAskUserQuestionPrompt,
   getModeBasedToolApproval,
   isAskUserQuestionTool,
 } from "./modeToolApproval.js";
-import { providerInput } from "./provider-input.js";
+import { providerInput, providerUserEchoContent } from "./provider-input.js";
 import { observeQueuedCompactionMessage } from "./queued-compaction-evidence.js";
 import { isResumeDropsTurnRefusalText } from "./resume-truncation.js";
 import { PROCESS_REPLAY_BUCKET_MS } from "./replay-window.js";
@@ -152,31 +169,6 @@ import type {
 type Listener = (event: ProcessEvent) => void | Promise<void>;
 type ClaudeSessionState = "idle" | "running" | "requires_action";
 
-type DeferredQueueEntry = {
-  message: UserMessage;
-  timestamp: string;
-  compact?: {
-    state: "pending" | "compacting" | "failed" | "unconfirmed";
-    reason?: string;
-  };
-  /**
-   * Needle of the assistant output the composer had last seen, captured
-   * at enqueue (composition context is a queue-time fact, unlike elapsed
-   * staleness which only exists at delivery). Quoted in the delivered
-   * `(Ns ago, had seen: "…")` anchor when compose anchors are on.
-   */
-  lastSeenHead?: string;
-  persistedQueueId?: string;
-  /**
-   * Compact-first gate of a patient entry carrying a threshold. `pending`
-   * holds the entry until the Supervisor evaluates usage at its delivery
-   * boundary; only `cleared` (or no gate) lets it deliver.
-   */
-  compactionGate?: {
-    state: "pending" | "compacting" | "failed" | "cleared";
-    reason?: string;
-  };
-};
 export type PendingYaCommand = {
   command: SessionQueuedYaCommand;
   content: SyntheticSessionBoundaryCommand;
@@ -274,64 +266,6 @@ async function waitUntilAbortDeadline<T>(
   } finally {
     if (timeoutHandle) clearTimeout(timeoutHandle);
   }
-}
-
-/** Whether the user chose durable patient queue intent for this entry. */
-function hasPatientQueueIntent(entry: DeferredQueueEntry): boolean {
-  return entry.message.metadata?.deliveryIntent === "patient";
-}
-
-/** Providers with native background retention use the verified-idle gate. */
-function usesPatientDeliveryPath(
-  entry: DeferredQueueEntry,
-  provider: ProviderName,
-): boolean {
-  return (
-    hasPatientQueueIntent(entry) &&
-    (isClaudeProviderName(provider) || provider === "antigravity")
-  );
-}
-
-function compactionGateFor(
-  message: UserMessage,
-): DeferredQueueEntry["compactionGate"] {
-  return message.metadata?.deliveryIntent === "patient" &&
-    message.metadata.compactAboveContextPercent !== undefined
-    ? { state: "pending" }
-    : undefined;
-}
-
-function isCompactionGateOpen(entry: DeferredQueueEntry): boolean {
-  return !entry.compactionGate || entry.compactionGate.state === "cleared";
-}
-
-/**
- * Drop every patient entry from the first one whose compaction gate is still
- * closed, so later patient thoughts never overtake a held topic shift.
- * Regular deferred entries keep passing patient ones, as they always have.
- */
-function withoutCompactionHeldPatientTail(entries: DeferredQueueEntry[]): {
-  deliverable: DeferredQueueEntry[];
-  held: DeferredQueueEntry | null;
-} {
-  const heldIndex = entries.findIndex(
-    (entry) => hasPatientQueueIntent(entry) && !isCompactionGateOpen(entry),
-  );
-  if (heldIndex === -1) return { deliverable: entries, held: null };
-  return {
-    deliverable: entries.filter(
-      (entry, index) => index < heldIndex || !hasPatientQueueIntent(entry),
-    ),
-    held: entries[heldIndex]!,
-  };
-}
-
-/** Quiet milliseconds this patient entry waits for after verified idle. */
-function patientPatienceMsForEntry(entry: DeferredQueueEntry): number {
-  const patienceSeconds =
-    clampPatientPatienceSeconds(entry.message.metadata?.patienceSeconds) ??
-    DEFAULT_PATIENT_QUEUE_PATIENCE_SECONDS;
-  return patienceSeconds * 1000;
 }
 
 const PROMPT_CACHE_KEEPALIVE_RECHECK_MS = 30_000;
@@ -681,7 +615,7 @@ export class Process {
   private _state: ProcessState = { type: "in-turn" };
   private listeners: Set<Listener> = new Set();
   private liveDeltaSubscriberCount = 0;
-  private readonly viewerLifecycle: ProcessViewerLifecycle;
+  readonly viewerLifecycle: ProcessViewerLifecycle;
   private iteratorDone = false;
 
   /** Set synchronously when transport/spawn fails to prevent race with queueMessage */
@@ -707,12 +641,10 @@ export class Process {
   private readonly replaySeqs = new WeakMap<SDKMessage, number>();
   private lastReplaySeq = 0;
 
-  /**
-   * User echoes accepted for in-turn steering remain replayable through the
-   * provider turn. A steer can wait behind a long-running tool for longer than
-   * the ordinary replay buckets, while its durable row does not exist yet.
-   */
-  private activeSteerEchoes: Map<string, SDKMessage> = new Map();
+  /** Retained steer echoes, and where the provider took each input. */
+  private readonly inputOrder = new InputOrder(
+    () => this.messageQueue.reportsTakenInputs === true,
+  );
 
   /** Accumulated streaming text for catch-up when clients connect mid-stream */
   private _streamingText = "";
@@ -927,7 +859,6 @@ export class Process {
   readonly compactAtContextTokenLimit: number | undefined;
   readonly launchCompactPercentOverride: number | undefined;
   readonly gatewayServiceId: string | undefined;
-  readonly gatewayModelId: string | undefined;
 
   /** Deferred message queue — messages queued while agent is in-turn, auto-sent when turn ends */
   private deferredQueue: DeferredQueueEntry[] = [];
@@ -998,7 +929,6 @@ export class Process {
     this.compactAtContextTokenLimit = options.compactAtContextTokenLimit;
     this.launchCompactPercentOverride = options.launchCompactPercentOverride;
     this.gatewayServiceId = options.gatewayServiceId;
-    this.gatewayModelId = options.gatewayModelId;
     this._serviceTier = options.serviceTier;
     this.executor = options.executor;
     this.sandboxEnforcement = options.sandboxEnforcement;
@@ -1077,6 +1007,7 @@ export class Process {
       getLiveDeltaSubscriberCount: () => this.liveDeltaSubscriberCount,
       getRuntimeUnviewedSince: options.getRuntimeUnviewedSinceFn,
       setRuntimeViewerPresence: options.setRuntimeViewerPresenceFn,
+      isPreparingInput: () => isPreparingInput(this),
       onIdleReap: () => this.handleIdleReap(),
     };
     this.viewerLifecycle = new ProcessViewerLifecycle(viewerLifecycleOptions);
@@ -2537,8 +2468,7 @@ export class Process {
 
   /** Apply a live mode change to pending approvals and sync it across tabs. */
   setPermissionMode(requested: PermissionMode): void {
-    if (this.provider === "codex-oss") return;
-    const mode = applyStandingPermissionMode(requested);
+    const mode = applyStandingPermissionMode(requested, this.provider);
     this._permissionMode = mode;
     this._modeVersion++;
     this.emit({ type: "mode-change", mode, version: this._modeVersion });
@@ -2795,19 +2725,24 @@ export class Process {
    */
   getMessageHistory(): SDKMessage[] {
     const buffered = [...this.previousBucket, ...this.currentBucket];
-    if (this.activeSteerEchoes.size === 0) {
-      return buffered;
-    }
+    return [...this.inputOrder.expiredSteerEchoes(buffered), ...buffered];
+  }
 
-    const bufferedUuids = new Set(
-      buffered
-        .map((message) => message.uuid)
-        .filter((uuid): uuid is string => typeof uuid === "string"),
+  /** `getMessageHistory()` with each input where the provider took it. */
+  getInputOrderedHistory(): SDKMessage[] {
+    return this.inputOrder.arrange(
+      this.getMessageHistory(),
+      (message) => this.getReplaySeq(message) ?? 0,
     );
-    const expiredSteerEchoes = [...this.activeSteerEchoes.entries()]
-      .filter(([uuid]) => !bufferedUuids.has(uuid))
-      .map(([, message]) => message);
-    return [...expiredSteerEchoes, ...buffered];
+  }
+
+  /** Where an input's echo belongs; undefined leaves it where it was sent. */
+  getInputPlacement(id: string): InputPlacement | undefined {
+    return this.inputOrder.placement(id);
+  }
+
+  private publishInputPlacement(ids: string[]): void {
+    if (ids.length > 0) this.emit({ type: "inputs-placed", ids });
   }
 
   /** Growing snapshots replace older states and get a fresh replay cursor. */
@@ -3244,7 +3179,7 @@ export class Process {
           purpose: "recap",
           strategy: "side-session",
           recentAssistantText: recent,
-          model: this.resolveHelperSideModel(),
+          ...recapSideModelOptions(this._helperSideModel, this),
         })
       ).text.trim();
       if (this.recapPausedUntilUserTurn) {
@@ -3294,16 +3229,6 @@ export class Process {
     }
   }
 
-  private resolveHelperSideModel(): string | undefined {
-    if (this._helperSideModel === HELPER_SIDE_MODEL_CHEAPEST) {
-      return HELPER_SIDE_MODEL_CHEAPEST;
-    }
-    if (this._helperSideModel === HELPER_SIDE_MODEL_SAME_AS_MAIN) {
-      return this.resolvedModel;
-    }
-    return this._helperSideModel || undefined;
-  }
-
   /**
    * Ensure every emitted/replayed message has a timestamp.
    * Some providers (notably Codex stream messages) omit this field.
@@ -3343,7 +3268,14 @@ export class Process {
       uuid,
       tempId,
       messageMetadata: message.metadata,
-      message: { role: "user", content: this.buildUserMessageContent(message) },
+      message: {
+        role: "user",
+        content: providerUserEchoContent(
+          this.provider,
+          formatUserMessageText(message),
+          message.images,
+        ),
+      },
     } as SDKMessage);
 
     this.bufferForReplay(sdkMessage);
@@ -3358,48 +3290,6 @@ export class Process {
       isHiddenInjectedMessage(message),
     );
     if (turn) this.emit({ type: "non-human-user-turn", turn });
-  }
-
-  /**
-   * Format file size for display.
-   */
-  private formatSize(bytes: number): string {
-    if (bytes < 1024) return `${bytes}\u202fb`;
-    if (bytes < 1024 * 1024) return `${Math.round(bytes / 1024)}\u202fkb`;
-    if (bytes < 1024 * 1024 * 1024)
-      return `${Math.round((bytes / (1024 * 1024)) * 10) / 10}\u202fmb`;
-    return `${Math.round((bytes / (1024 * 1024 * 1024)) * 10) / 10}\u202fgb`;
-  }
-
-  private formatUploadedFileReference(file: {
-    originalName: string;
-    size: number;
-    mimeType: string;
-    path: string;
-    width?: number;
-    height?: number;
-  }): string {
-    const dimensions =
-      file.width && file.height ? `, ${file.width}x${file.height}` : "";
-    return `- [${file.originalName.replaceAll("[", "\\[").replaceAll("]", "\\]")}](<${file.path}>) (${this.formatSize(file.size)}, ${file.mimeType}${dimensions})`;
-  }
-
-  /**
-   * Build user message content that matches what MessageQueue sends to the SDK.
-   * This ensures SSE/history messages can be deduplicated against JSONL.
-   */
-  private buildUserMessageContent(message: UserMessage): string {
-    let text = message.text;
-
-    // Append attachment paths (same format as MessageQueue.toSDKMessage)
-    if (message.attachments?.length) {
-      const lines = message.attachments.map((file) =>
-        this.formatUploadedFileReference(file),
-      );
-      text += `\n\nUser uploaded files:\n${lines.join("\n")}`;
-    }
-
-    return text;
   }
 
   /**
@@ -3462,10 +3352,9 @@ export class Process {
       this.applyTurnTimestamp(ownModelOnlyTurn(this._sessionId, expanded)),
       composeAnchor,
     );
-    if (this.provider === "codex-oss")
-      return { ...prepared, mode: this._permissionMode };
     const mode = applyStandingPermissionMode(
       prepared.mode ?? this._permissionMode,
+      this.provider,
     );
     // Propagate a newly enabled standing bypass to the approval bridge and UI.
     if (mode !== this._permissionMode && prepared.mode === undefined) {
@@ -3585,7 +3474,12 @@ export class Process {
 
     // Build content that matches what the SDK will write to JSONL.
     // This ensures SSE/history messages can be deduplicated against JSONL.
-    const content = this.buildUserMessageContent(providerMessage);
+    const text = formatUserMessageText(providerMessage);
+    const content = providerUserEchoContent(
+      this.provider,
+      text,
+      providerMessage.images,
+    );
 
     const sdkMessage = this.withTimestamp({
       type: "user",
@@ -3603,6 +3497,13 @@ export class Process {
     // YA-injected control messages (e.g. the `/compact` we queue for
     // compaction) carry no user echo — native auto-compaction shows none.
     const hidden = isHiddenInjectedMessage(providerMessage);
+    // If provider supports in-turn steering, prefer that over queue-after-turn behavior.
+    const steerFn =
+      this._state.type === "in-turn" && options?.allowSteer !== false
+        ? this.steerFn
+        : null;
+    if (steerFn && !hidden)
+      this.publishInputPlacement(this.inputOrder.steerSent(uuid));
     // Add to history for SSE replay to late-joining clients.
     // The client-side deduplication (mergeSSEMessage, mergeJSONLMessages) handles
     // any duplicates when JSONL is later fetched. This is especially important
@@ -3630,22 +3531,16 @@ export class Process {
       });
     }
 
-    // If provider supports in-turn steering, prefer that over queue-after-turn behavior.
-    if (
-      this._state.type === "in-turn" &&
-      this.steerFn &&
-      options?.allowSteer !== false
-    ) {
-      if (!hidden && shouldEmitMessage(sdkMessage)) {
-        this.activeSteerEchoes.set(uuid, sdkMessage);
-      }
+    if (steerFn) {
+      if (!hidden && shouldEmitMessage(sdkMessage))
+        this.publishInputPlacement(this.inputOrder.retain(uuid, sdkMessage));
       const steerMessage: UserMessage = {
         ...messageWithUuid,
         // Mirror MessageQueue's attachment expansion for steer payloads.
-        text: content,
+        text,
         attachments: undefined,
       };
-      void this.steerFn(steerMessage)
+      void steerFn(steerMessage)
         .then((steered) => {
           if (!steered) {
             this.messageQueue.push(messageWithUuid);
@@ -3732,7 +3627,8 @@ export class Process {
     if (
       message.queuedCompact ||
       this.queuedCompactionBlocksInput ||
-      this.configurationHold.active
+      this.configurationHold.active ||
+      waitsBehindHeldSends(message, this.deferredQueue)
     ) {
       return this.deferMessage(message);
     }
@@ -3961,10 +3857,13 @@ export class Process {
       !this.queuedCompactionBlocksInput &&
       !this.configurationHold.active &&
       // Deferred input never overtakes a deferred compaction that has not
-      // started yet; patient compactions keep their own, later boundary.
+      // started yet; patient compactions keep their own, later boundary. A
+      // Send waits behind either kind.
       !this.deferredQueue.some(
         (entry) =>
-          entry.compact && !usesPatientDeliveryPath(entry, this.provider),
+          entry.compact &&
+          (isSend(acceptedMessage) ||
+            !usesPatientDeliveryPath(entry, this.provider)),
       ) &&
       !compactionGateFor(acceptedMessage) &&
       this._state.type === "idle"
@@ -4143,8 +4042,10 @@ export class Process {
       this.deletePersistedPatientDeferredEntries([removed], "cancelled");
     }
     this.emitDeferredQueueChange("cancelled", tempId);
-    if (removed?.compact && this._state.type === "idle")
-      void this.transitionToIdle();
+    if (removed?.compact) {
+      if (this._state.type === "idle") void this.transitionToIdle();
+      else this.steerReleasedSends();
+    }
     return true;
   }
 
@@ -4166,48 +4067,24 @@ export class Process {
       }
     }
 
-    this.removeBufferedEchoByTempId(tempId);
+    const echoed = this.getMessageHistory().filter((message) =>
+      hasTempId(message, tempId),
+    );
+    const kept = (message: SDKMessage) => !echoed.includes(message);
+    this.currentBucket = this.currentBucket.filter(kept);
+    this.previousBucket = this.previousBucket.filter(kept);
+    const ids = [...removed, ...echoed].flatMap(({ uuid }) => uuid ?? []);
+    for (const id of ids) this.inputOrder.forget(id);
+    this.emit({ type: "inputs-cancelled", ids: [...new Set(ids)] });
     return true;
   }
 
-  private sdkMessageMatchesTempId(
-    message: SDKMessage,
-    tempId: string,
-  ): boolean {
-    const messageTempId = message.tempId;
-    if (messageTempId === tempId) {
-      return true;
-    }
-    const tempIds = message.tempIds;
-    return Array.isArray(tempIds) && tempIds.includes(tempId);
-  }
-
-  private removeBufferedEchoByTempId(tempId: string): void {
-    this.currentBucket = this.currentBucket.filter(
-      (message) => !this.sdkMessageMatchesTempId(message, tempId),
-    );
-    this.previousBucket = this.previousBucket.filter(
-      (message) => !this.sdkMessageMatchesTempId(message, tempId),
-    );
-    for (const [uuid, message] of this.activeSteerEchoes) {
-      if (this.sdkMessageMatchesTempId(message, tempId)) {
-        this.activeSteerEchoes.delete(uuid);
-      }
-    }
-  }
-
   private releaseActiveSteerEchoes(): void {
-    const bufferedUuids = new Set(
-      [...this.previousBucket, ...this.currentBucket]
-        .map((message) => message.uuid)
-        .filter((uuid): uuid is string => typeof uuid === "string"),
-    );
-    for (const [uuid, message] of this.activeSteerEchoes) {
-      if (!bufferedUuids.has(uuid)) {
-        this.bufferForReplay(message);
-      }
-    }
-    this.activeSteerEchoes.clear();
+    const buffered = [...this.previousBucket, ...this.currentBucket];
+    for (const message of this.inputOrder.expiredSteerEchoes(buffered))
+      this.bufferForReplay(message);
+    this.inputOrder.steerEchoes.clear();
+    this.publishInputPlacement(this.inputOrder.turnEnded(this.lastReplaySeq));
   }
 
   /**
@@ -4661,9 +4538,9 @@ export class Process {
       (id) => id !== requestId,
     );
 
-    // Codex app-server decline decisions do not currently include a rejection
-    // reason in-protocol. Queue the feedback as a follow-up user message.
-    if (response === "deny" && trimmedFeedback && this.provider === "codex") {
+    const codexApproval =
+      this.provider === "codex" || this.provider === "codex-oss";
+    if (response === "deny" && trimmedFeedback && codexApproval) {
       const queued = this.queueMessage({
         text: `I denied that request. Instead: ${trimmedFeedback}`,
       });
@@ -4855,14 +4732,12 @@ export class Process {
       // A provider may own descendants in the same process group after its
       // leader exits. When it exposes stronger liveness, let its shutdown
       // promise finish and require that group-level check to agree.
-      const providerAliveAfterPidExit = this._isProcessAlive?.();
-      if (
-        providerAliveAfterPidExit !== undefined &&
-        providerAliveAfterPidExit
-      ) {
+      // Only then does the group's own TERM/KILL ladder start, so it gets the
+      // whole budget again.
+      if (this._isProcessAlive?.()) {
         const abortOutcome = await waitUntilAbortDeadline(
           providerAbortOutcome,
-          deadline,
+          Date.now() + PROCESS_ABORT_TIMEOUT_MS,
           `Timed out waiting for provider process group ${pid} to stop`,
         );
         if (!abortOutcome.ok) throw abortOutcome.error;
@@ -5050,6 +4925,11 @@ export class Process {
         while (this.localNoticePublication) {
           await this.localNoticePublication;
         }
+        this.publishInputPlacement(
+          this.inputOrder.taken(takenInputIds(message), this.lastReplaySeq),
+        );
+        // YA's own notice says nothing about provider activity.
+        if (isInputTakenNotice(message)) continue;
         const receivedAt = new Date();
         if (
           message.type === "system" &&
@@ -5080,7 +4960,7 @@ export class Process {
           ? observeProviderUserTurn(
               message,
               [this.currentBucket, this.previousBucket],
-              this.activeSteerEchoes,
+              this.inputOrder.steerEchoes,
             )
           : undefined;
         if (userTurnObservation?.resolvedTurnId) {
@@ -5628,7 +5508,7 @@ export class Process {
     }
 
     const { deliverable: eligible, held } = withoutCompactionHeldPatientTail(
-      this.deferredQueue.filter(
+      withoutSendsBehindCompaction(this.deferredQueue).filter(
         (entry) => !usesPatientDeliveryPath(entry, this.provider),
       ),
     );
@@ -5640,10 +5520,31 @@ export class Process {
     const { joinWindowSeconds } = this.resolveDeferredDelivery();
     if (eligible[0]?.compact) return this.startQueuedCompaction(eligible[0]);
     const compactIndex = eligible.findIndex((entry) => entry.compact);
-    const group = this.leadingJoinGroup(
-      compactIndex < 0 ? eligible : eligible.slice(0, compactIndex),
-      joinWindowSeconds,
+    const deliverable =
+      compactIndex < 0 ? eligible : eligible.slice(0, compactIndex);
+    const joined = this.leadingJoinGroup(deliverable, joinWindowSeconds);
+    const sends = leadingSends(deliverable);
+    return this.deliverDeferredGroup(
+      sends.length > joined.length ? sends : joined,
+      { allowSteer: false },
     );
+  }
+
+  /** Sends freed inside a running turn steer into it, as when first sent. */
+  private steerReleasedSends(): void {
+    if (this.queuedCompactionBlocksInput || this.configurationHold.active)
+      return;
+    const sends = withoutSendsBehindCompaction(this.deferredQueue).filter(
+      (entry) => isSend(entry.message),
+    );
+    if (sends.length > 0) this.deliverDeferredGroup(sends, {});
+  }
+
+  /** Hand queued entries to the provider as one turn, in the given order. */
+  private deliverDeferredGroup(
+    group: DeferredQueueEntry[],
+    options: { allowSteer?: boolean },
+  ): boolean {
     const anchors = this.deferredComposeAnchors(group);
     const providerMessages = group.map((entry, index) =>
       this.prepareProviderMessage(entry.message, anchors[index]),
@@ -5653,9 +5554,7 @@ export class Process {
         ? providerMessages[0]!
         : this.concatMessages(providerMessages);
 
-    const result = this.queuePreparedMessage(providerTurn, {
-      allowSteer: false,
-    });
+    const result = this.queuePreparedMessage(providerTurn, options);
     if (!result.success) {
       this.emitDeferredQueueChange("queued", group[0]?.message.tempId);
       return false;
@@ -5966,48 +5865,8 @@ export class Process {
       compactIndex < 0 ? eligible : eligible.slice(0, compactIndex),
       joinWindowSeconds,
     );
-    const anchors = this.deferredComposeAnchors(group);
-    const providerMessages = group.map((entry, index) =>
-      this.prepareProviderMessage(entry.message, anchors[index]),
-    );
-    const providerTurn =
-      providerMessages.length === 1
-        ? providerMessages[0]!
-        : this.concatMessages(providerMessages);
-    const result = this.queuePreparedMessage(providerTurn, {
-      allowSteer: false,
-    });
-
-    if (!result.success) {
-      this.emitDeferredQueueChange("queued", eligible[0]?.message.tempId);
-      return { promoted: false, nextPatienceMsRemaining };
-    }
-
-    const promotedEntries = new Set<DeferredQueueEntry>(group);
-    this.deferredQueue = this.deferredQueue.filter(
-      (entry) => !promotedEntries.has(entry),
-    );
-    this.deletePersistedPatientDeferredEntries(group, "promoted");
-    this.emitDeferredQueueChange(
-      "promoted",
-      group.length === 1 ? group[0]!.message.tempId : undefined,
-    );
-    return { promoted: true, nextPatienceMsRemaining };
-  }
-
-  /**
-   * A queued patient message rewritten for immediate steering: the steer
-   * delivery intent replaces the patient one (and its now-moot patience),
-   * and one recognized patient prefix is stripped because its "when done"
-   * wording no longer applies to an immediate send.
-   */
-  private toSteeredPatientMessage(message: UserMessage): UserMessage {
-    const { patienceSeconds: _patience, ...metadata } = message.metadata ?? {};
-    return {
-      ...message,
-      text: stripPatientQueuePrefix(message.text),
-      metadata: { ...metadata, deliveryIntent: "steer" },
-    };
+    const promoted = this.deliverDeferredGroup(group, { allowSteer: false });
+    return { promoted, nextPatienceMsRemaining };
   }
 
   /**
@@ -6053,7 +5912,7 @@ export class Process {
     const anchors = this.deferredComposeAnchors(group);
     const steerMessages = group.map((entry, index) =>
       this.prepareProviderMessage(
-        this.toSteeredPatientMessage(entry.message),
+        toSteeredPatientMessage(entry.message),
         anchors[index],
       ),
     );

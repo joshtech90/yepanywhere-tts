@@ -14,6 +14,7 @@ import { describe, expect, it, vi } from "vitest";
 import { compileTranscriptProjection } from "@yep-anywhere/shared/transcript/compiler";
 import { collapseMessageSnapshots } from "@yep-anywhere/shared/transcript/message";
 import { normalizeSession } from "../../src/sessions/normalization.js";
+import { setRedactedGatewayKeys } from "../../src/services/gatewayServiceAuth.js";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 
@@ -2157,6 +2158,73 @@ describe("Codex Normalization", () => {
         content: errorMessage,
       }),
     );
+  });
+
+  it("does not show a configured gateway key or rotated Bearer token in persisted errors", () => {
+    const key = 'sk-one "quoted"';
+    const message = `400: ${JSON.stringify({ message: `rejected ${key}` })}`;
+    // Parsed afresh each time, as normalized entries are remembered.
+    const shown = () => {
+      const entries = [
+        {
+          type: "task_complete",
+          turn_id: "turn-1",
+          last_agent_message: null,
+          error: { message },
+        },
+        { type: "turn_aborted", turn_id: "turn-2", error: { message } },
+        { type: "turn_aborted", turn_id: "turn-3", message },
+        { type: "turn_aborted", turn_id: "turn-4", reason: message },
+      ].map((payload) => {
+        const entry = parseCodexSessionEntry(
+          JSON.stringify({
+            type: "event_msg",
+            timestamp: "2026-09-27T10:02:55.915Z",
+            payload,
+          }),
+        );
+        if (!entry) throw new Error("Expected persisted Codex error");
+        return entry;
+      });
+      return JSON.stringify(
+        normalizeSession(buildLoadedSession(entries)).messages,
+      );
+    };
+    expect(shown()).toContain("sk-one");
+    setRedactedGatewayKeys([{ apiKey: key }, {}]);
+    try {
+      expect(shown()).not.toContain("sk-one");
+      expect(shown().match(/rejected \[REDACTED\]/gu)).toHaveLength(4);
+    } finally {
+      setRedactedGatewayKeys([]);
+    }
+
+    // Even after a key is removed/rotated, echoed Bearer tokens stay redacted.
+    const rotated = "Authorization: Bearer sk-rotated-token-99 rejected";
+    const rotatedEntries = [
+      {
+        type: "task_complete",
+        turn_id: "turn-5",
+        last_agent_message: null,
+        error: { message: rotated },
+      },
+      { type: "turn_aborted", turn_id: "turn-6", reason: rotated },
+    ].map((payload) => {
+      const entry = parseCodexSessionEntry(
+        JSON.stringify({
+          type: "event_msg",
+          timestamp: "2026-09-27T10:02:55.915Z",
+          payload,
+        }),
+      );
+      if (!entry) throw new Error("Expected persisted Codex error");
+      return entry;
+    });
+    const serialized = JSON.stringify(
+      normalizeSession(buildLoadedSession(rotatedEntries)).messages,
+    );
+    expect(serialized).not.toContain("sk-rotated-token-99");
+    expect(serialized.match(/Bearer \[REDACTED\]/gu)).toHaveLength(2);
   });
 
   it("emits persisted subagent activity as a visible system entry", () => {

@@ -64,7 +64,8 @@ whose media source supplies its own bytes. Helpers:
   `transport.fetchBlob`, which returns the whole body as a `Blob` on every
   transport; a direct fetch reads it with `response.blob()`.
 - `useFetchedImage` / `useRemoteImage` (`hooks/useRemoteImage.ts`) — the hook
-  form, returns an object URL.
+  form, returns an object URL. Given a thumbnail request, `useRemoteImage`
+  loads a [resized preview](#relayed-previews) over the relay.
 - `RelayProtocol.fetchBlob` normalizes the `/api` prefix, so callers can pass
   either `/api/...` or `/...`.
 
@@ -96,15 +97,46 @@ limit.
   single request deadline. It bounds a gap without progress, not the whole
   transfer. A server whose client stops consuming ends the stream with an
   error; a client that hears nothing fails the body and cancels.
-- **Cancellation.** A reader that cancels, or a request abandoned before its
-  stream starts, sends `response_stream_cancel`, and the server stops reading
-  the file. Closing the connection releases every stream.
+- **Cancellation.** An authenticated WebSocket client sends `request_cancel`
+  when its request signal aborts or its request deadline expires, including
+  before response headers. Support comes from that socket's `/api/version`
+  response. If support is unknown and the app has no version read in flight,
+  the first request with a signal starts one background version probe for the
+  socket. The caller can proceed while that probe is pending. Until support is
+  established, the client releases its pending request locally and discards
+  any late reply. The server aborts the matching request signal on that
+  logical connection and stops reading its body. Unknown and repeated cancels
+  have no effect. The same rule covers read-only POSTs. Accepted mutations
+  and provider turns have a server-owned lifetime.
+- After headers, an aborted signal or a cancelled body reader sends
+  `response_stream_cancel` on any server that started the stream. A start
+  arriving after the client gave up also gets a stream cancel. Browser streams
+  drop queued body chunks when cancelled. Closing the logical connection
+  aborts its active request signals and releases all its response readers.
+  Each authenticated connection admits up to 256 active tunneled requests.
+  Requests above the limit receive HTTP 503 through the tunnel.
 - **Failure after the start.** The status has already been delivered, so a
   read failure arrives as `response_stream_end` with `error`, and the
   client's body read rejects with it.
 - **What is not streamed.** Error statuses, JSON and text responses, plaintext
   direct WebSocket connections, and unauthenticated public-share reads keep
   the single `response` message.
+
+The server lets interactive messages and JSON responses pass queued media
+chunks. It sequences encrypted frames in send order and sends each stream's
+end marker after that stream's last chunk. When the WebSocket has buffered
+256 KiB or more, queued frames wait for capacity. Connection teardown
+discards any frames that are still queued. When a response triggers
+connection closure or deferred revocation, the server gives queued control
+frames up to 750 ms to reach the socket before it proceeds.
+
+Browser clients process authenticated envelopes in a dedicated Web Worker
+when available and fall back to the same synchronous crypto when worker
+startup or delivery fails. Decrypted frames are applied in arrival order,
+and queued sends are scoped to the authenticated socket that accepted them.
+A remote socket close lets already delivered frames finish processing before
+pending requests are rejected. A local close or forced reconnect discards
+that work immediately.
 
 Native beta peers select `stream: "connection"` instead of `true`. This is a
 coordinated native/server update without an echo negotiation or old-beta mode.
@@ -200,8 +232,11 @@ Rendered `/api/local-file` Markdown documents are `private, no-store` rather
 than stat-validated because their HTML also depends on the running renderer,
 not only on source-file metadata. Relay fetches continue to request the source
 server on every access; the relay protocol does not maintain a browser HTTP
-cache. Opaque transient session-media handles remain `no-store`, while
-content-addressed preserved media may remain explicitly immutable.
+cache. A cached [relayed preview](#relayed-previews) of a path is displayed
+only after the server confirms its `ETag`. Opaque transient session-media handles remain `no-store`, while
+content-addressed preserved media may remain explicitly immutable. An open
+slideshow reuses the loaded bytes while it retains a slide. Closing the modal
+releases that cache, so reopening a mutable path revalidates it.
 
 ## Where media appears in the UI
 
@@ -210,9 +245,13 @@ and the route it pulls from.
 
 ### Inline in the transcript
 
-- **Image-bearing tool result** — `Read`, `ViewImage`, and provider-neutral
-  image-bearing results converge on the shared outline media row. Its `+ / -`
-  toggle controls a lazy object-URL preview. Route:
+- **Image- and video-bearing tool results** — standalone and grouped `Read`,
+  `ViewImage`, and provider-neutral media results use the same bordered
+  `+ / −` toggle, link-styled filename, and muted media-type suffix as
+  rendered Markdown. Dimensions, size, and path copy appear when available.
+  The toggle controls the lazy inline preview, and the filename opens the
+  full viewer. Rejected results show an unavailable reason and have no
+  preview toggle. Materialized results keep their timeline rows and load:
   `/api/projects/:id/sessions/:sid/media/:mediaId`. Relay-safe. Legacy
   unmaterialized `Read` results retain their base64 renderer as a compatibility
   fallback. The same handle and row play Grok session `videos/*.mp4`
@@ -228,36 +267,44 @@ and the route it pulls from.
   (`blocks/ExploredImageStrip.tsx`) lists the image reads a collapsed
   "Explored" group would otherwise show only by filename. It sits below the
   entry list rather than inside it, since that list is a short scrolling box.
-  Its `+ / -` toggle takes its initial state from Expand Inline Media by
-  Default; thumbnails load lazily and open `LocalMediaModal` with prev/next
-  across the strip. A read whose bytes the server stored loads that copy
+  Its batch `+ / −` toggle takes its initial state from Expand Inline Media
+  by Default. Each filename also has a separate, initially collapsed inline
+  preview. The strip thumbnails and filenames open the session slideshow.
+  A read whose bytes the server stored loads that copy
   through the session media route: it is the image the model saw, it is
   readable by anyone who may read the session, including a limited user, and
   it exists even when the path was a sandbox's private `/tmp`. Several reads
-  of one path show one entry with the latest read's bytes. Only a read with
-  no stored copy falls back to `/api/local-image` by path.
+  of one path show one tile with the latest captured bytes. The slideshow
+  retains individual read occurrences in transcript order. Reads without
+  captured bytes use embedded bytes when available or `/api/local-image`
+  by path.
 - **Embedded media inside rendered Markdown/HTML** — an `![](...)` image or
   video that appears inline within an assistant/user message body.
-  `useLocalMediaInlinePreviews` (`components/LocalMediaModal.tsx`) hydrates the
-  `local-media-inline-preview` placeholders emitted by the server Markdown
-  augment; it's wired from `blocks/TextBlock.tsx` and
+  `useLocalMediaInlinePreviews` (`components/localMediaInlinePreviews.ts`)
+  hydrates the `local-media-inline-preview` placeholders emitted by the server
+  Markdown augment; it's wired from `blocks/TextBlock.tsx` and
   `renderers/blocks/TextRenderer.tsx`. Route: `/api/local-image`. Relay-safe.
   Within one mounted renderer and file version, repeated placeholders for the
   same path and media type share one in-flight or loaded blob and object URL.
   Replacing generated Markdown HTML, including glossary annotation, remounts
-  those previews from the loaded entry without an empty or zero-height frame;
-  changing the renderer source tears the entry down and revokes its URL. This
+  those previews from the loaded entry without an empty or zero-height frame.
+  Removing the last preview of an image, or changing the renderer source, tears
+  the entry down and revokes its URL. This
   narrow renderer-lifetime reuse does not extend to modals, downloads, or
   other media surfaces.
 - **Legacy path-backed ViewImage result** — a historical result without a
-  media handle still opens its path through `LocalMediaModal` and
+  media handle expands and opens through the same controls. It loads from
   `/api/local-image`. New live and durable results snapshot permitted paths
   into the session media store before rendering.
+- **Explicit local media links in user prompts** — links such as
+  `[Diagram](./diagram.png)` render with the same preview and open controls.
+  The surrounding prompt retains its plain-text presentation and copy
+  returns the original prompt.
 
 ### Modals opened by clicking a link
 
 - **File viewer modal (tool-result filename links)** — click a filename in a
-  `Read`/`Edit`/`Grep`/`Write` row and a modal opens showing the file: code with
+  text `Read` or an `Edit`/`Grep`/`Write` row and a modal opens showing the file: code with
   highlighting, a Markdown preview, or — for images — the picture in the modal
   body. `SessionFilePathLink` → `FilePathLink` → `FileViewer` (in
   `FileViewerModal`). Routes: `/api/projects/:id/files` (metadata) and
@@ -279,6 +326,14 @@ and the route it pulls from.
   an inline `<audio>` player, and the modal plays it. Like video, a direct
   transport hands the player the range-seekable server URL rather than a
   `Blob`. Audio is never an image-gallery candidate.
+- **Image Read results and image attachments** — the filename in a grouped
+  or standalone image `Read` result opens the same image viewer as an expanded
+  preview. Grouped reads use the stored session media handle when present.
+  Legacy inline bytes and the scoped local-image route cover reads without one.
+  Image filenames retain image resource actions on right-click. An image
+  attachment opens with fit, zoom, download, and image actions using the
+  full-size cached upload or the applicable upload, local-file, or public-share
+  route. Persisted session attachments can park and restore the viewer.
 - **Local file modal (rendered-text file links without project context)** —
   click a non-media local file link on a surface with no active project; a modal
   renders text/JSON/log inline, PDFs from a blob URL, and an explicitly selected
@@ -601,7 +656,9 @@ with Markdown image references without flattening those two roles.
   apart from the blob-free records it touches and evicts by, because
   Chromium writes a new file for every Blob in a put. Remote fallback is
   `useRemoteImage` →
-  `/api/projects/:id/sessions/:sid/upload/:filename`. The project coordinate
+  `/api/projects/:id/sessions/:sid/upload/:filename`. Over the relay the chip
+  itself shows a [thumbnail](#relayed-previews) once it nears the viewport,
+  and hovering or opening it loads the original. The project coordinate
   comes from logical session metadata because app-data project keys are
   intentionally irreversible. The session coordinate comes from the
   attachment path's physical directory, which remains stable when a
@@ -626,7 +683,9 @@ with Markdown image references without flattening those two roles.
 - **Public-share transcript media** — live responses and newly captured frozen
   revisions carry the safe server-rendered Markdown augment, without private
   project-path discovery. The public client rewrites its semantic local-media
-  links to share-scoped file routes before activation. Recognized assets cover
+  links to share-scoped file routes before activation. Stored tool media with
+  a transcript-visible source path uses that share's raw file route for its
+  inline preview and full viewer. Recognized assets cover
   the supported image set (APNG, AVIF, BMP, GIF, ICO, JPEG, PNG, SVG, TIFF,
   and WebP) and video set (AVI, MKV, MOV, MP4, OGV, and WebM); authorization
   and served MIME types must remain aligned with Markdown recognition.
@@ -676,6 +735,45 @@ generic **+ Gallery** action opens it at the last featured image, or the first
 source image when none has yet been featured, and becomes **− Gallery** while
 open. With the gallery setting disabled, manual and automatic per-image
 expansion retain their ordinary full inline presentation.
+
+### Session slideshow, loading, and caching
+
+Opening an image from a standalone tool result, explored group, turn gallery,
+user attachment, or transcript Markdown starts the same slideshow. It includes
+the images in the loaded transcript in transcript order, even when their rows
+are outside the visible render window. The slide list is captured when the
+viewer opens. Clicking a transcript image while the slideshow is parked opens
+the viewer at that image. The composer controller's Restore action resumes the
+parked slide. A single image has no previous or next controls. Video and audio
+open their own players.
+
+The previous and next controls wrap at the ends of the list, and arrow keys
+advance from the requested position,
+including while a slide is still loading. The bottom status shows that
+position and the incoming filename while the outgoing image remains visible.
+Image actions still apply to the displayed image. A failed slide leaves the
+previous image and its actions available, identifies the failed filename,
+and keeps navigation usable. While the first image of a viewer loads, the
+viewer shows the thumbnail its preview left in the
+[browser cache](#relayed-previews), if any, without sending a request for one.
+Zoom, download, copy and the context menu wait for the original. If the
+original fails, the viewer drops the thumbnail and shows only the error. **Jump to source** closes the viewer and scrolls
+to the selected image's transcript row. Ordinary close returns focus to the
+opening control. When a turn-gallery thumbnail opened the viewer, close
+returns to a thumbnail in that gallery.
+
+While the viewer is closed, streaming and composer updates do not rebuild a
+session media catalog. Turn galleries and the slideshow share the same
+per-item rendered Markdown references, and opening the slideshow does not
+require the source rows to be mounted.
+
+The modal retains up to 16 slides and 64 MiB of source blobs in a per-viewer
+least-recently-used cache. A slide larger than the byte budget is displayable
+while selected. After the active slide has loaded and decoded, its immediate
+neighbors can prefetch and share the same request if selected during loading.
+Superseded requests are canceled where supported, and late responses cannot
+replace the selected slide. Closing the modal releases its object URLs and
+retires pending work.
 
 ### Proposed: galleries for adjacent image-producing activities
 
@@ -929,6 +1027,210 @@ Implemented in `lib/vectorImageSizing.ts` (classification),
 `LocalMediaModal.module.css` (inline frame), and `ImageViewer.tsx` +
 `ImageViewer.module.css` (viewer fit).
 
+## Image thumbnails
+
+Thumbnails are core server infrastructure. One `MediaThumbnailService` renders
+and caches them for the image routes below and for the
+[indexed media gallery](#indexed-media-gallery), whether or not the gallery is
+enabled.
+
+A GET with `?w=<pixels>` on one of these routes returns a WebP no wider than
+the requested bucket (240, 360, 480 or 720 pixels), never enlarged:
+
+| Route | Thumbnail identity | `Cache-Control` |
+|-------|--------------------|-----------------|
+| `/api/local-image`, `/api/sessions/:sid/local-image` | Physical path and file stat | `private, no-cache` |
+| `/api/projects/:id/sessions/:sid/media/:mediaId` | Project, session and handle | `private, max-age=86400` if preserved, else `private, no-store` |
+| `/api/projects/:id/sessions/:sid/upload/:filename` | Physical path and file stat | `private, no-cache` |
+
+- **Marking.** A generated thumbnail carries `X-Yep-Thumbnail: 1`, which the
+  relay forwards, and a strong `ETag`. A matching `If-None-Match` answers 304
+  without rendering, even after the server evicted the thumbnail.
+  `If-None-Match: *` waits for the thumbnail, since an image that falls back
+  has none.
+- **Fallback.** The route serves its ordinary original, without that header,
+  for SVG, GIF, animated WebP and PNG, video and audio, images over 24 MiB,
+  failed conversions, a full render queue, and an absent or malformed `w`.
+  `rendezOriginal=1` is never resized. Servers that predate `?w=` ignore it,
+  so clients send it without a capability check and read the header.
+- **Authorization.** Each route authorizes the request exactly as it does for
+  the original before looking for a thumbnail. The path allow-set, session
+  scope, and active-content headers are unchanged. A tool-result handle's key
+  includes its project and session, so another session's URL cannot reach it.
+  An upload must resolve to its own place in the session's storage: a symlink
+  below the data directory or project root returns 404, for the original too.
+- **Lifetime.** The store must still hold a tool-result handle before its
+  thumbnail is served, so an expired handle returns 404 even when the
+  thumbnail is cached.
+
+At most two thumbnails render at once. Up to 16 more wait in arrival order.
+Requests for the same thumbnail share one render. A request that aborts while
+waiting leaves the queue immediately, before its original is read. A render
+continues while any request still wants it. Once every request has aborted, a
+conversion that has not started is skipped and a finished one is not cached.
+
+Finished thumbnails use a disk LRU under `<data-dir>/cache/media-thumbs/`,
+with a default limit of 256 MiB. `YEP_MEDIA_THUMB_CACHE_MAX_BYTES` sets the
+limit in bytes, with zero disabling disk retention. Cache hits do not wait for
+cache writes, and a hit refreshes the file's modification time, which orders
+the LRU after a restart, at most once an hour. Clearing the cache also keeps
+renders admitted earlier, including queued ones, from being cached; their
+requests still receive the thumbnail.
+
+### Relayed previews
+
+Over a transport without same-origin URLs, inline image previews request a
+thumbnail instead of the original. Full-size views do not: the media modal,
+the file viewer, Download, Copy image and the attachment hover preview always
+load the original. Direct connections and public shares load previews as
+before.
+
+| Preview | `w` |
+|---------|-----|
+| Attachment chip, media gallery card | 360 |
+| Explored image strip | 480 |
+| Markdown image, tool-result image, `Read` image, path-backed image, turn gallery | 720 |
+
+`lib/inlineThumbLoader.ts` owns the requests, for the media gallery as well:
+
+- **Timing.** A preview loads once it comes within a screen of the viewport.
+  It then stays loaded until it unmounts, because dropping it would move the
+  text around it. Gallery cards have fixed frames and unload offscreen.
+- **Concurrency.** Each source has at most four thumbnail reads in progress.
+  A preview that unmounts leaves the queue or stops its download, including
+  the body of a fallback original.
+- **Browser cache.** `lib/mediaThumbCache.ts` keeps thumbnails for up to one
+  day in one 64 MiB IndexedDB LRU, keyed by source, image and width.
+  Access-time changes touch only metadata. Unavailable storage or quota
+  failures fall back to the transport. Entries stored under an older key
+  version are not displayed.
+- **Originals are not cached.** A response counts as a thumbnail only when it
+  carries `X-Yep-Thumbnail: 1`. `/api/media/:id/thumb` alone also accepts a
+  strong `ETag`, because older servers do not mark its thumbnails. A fallback
+  original, such as an SVG, is displayed with its ordinary sizing.
+- **Freshness.** A cached tool-result thumbnail is shown without a request,
+  since its URL names fixed bytes. A cached thumbnail of an upload or a path
+  is revalidated with `If-None-Match` on every load, so a changed file shows
+  its new content and a file the server now refuses shows an error.
+
+A 720 pixel thumbnail covers the widest inline preview frame. An image the
+layout sizes by its natural dimensions, as the turn gallery does, is therefore
+at most 720 pixels wide over the relay.
+
+## Indexed media gallery
+
+The `media-gallery` server capability covers three authenticated routes.
+`GET /api/media` returns newest media first with an opaque cursor. It supports
+project and session scopes, image/video and source filters, substring search
+over label, file path and session title, and optional deduplication by path or
+inline content. Deduplication keeps the newest match within the caller's
+authorized scope before pagination. Bytes and native transcript locations
+stay out of the feed.
+
+Session view grants and session ownership govern both list and item requests.
+A path read follows the session's file-access scope and uses the resolved
+file's image or video extension to determine its content type.
+Managed attachments use their exact session's upload roots. Tool-result
+handles use their existing store, with an indexed native byte range as the
+fallback for supported inline formats. Disk originals support byte ranges.
+
+Media Gallery is disabled by default. While disabled, all three routes
+return HTTP 403 with `"Media gallery is disabled"`, and managed live messages
+produce no gallery entries. The server setting `mediaGallery` can enable live
+indexing for all managed providers, using their public session identities.
+The list serves existing index entries with zero historical progress until
+the operator chooses `backfill: "recent"`.
+
+Recent backfill is demand-only. It considers sessions whose catalog update
+time, or creation time when no update time is known, falls within the
+configured window. The window defaults to 14 days and accepts 1–90 whole
+days. It supports Claude, uncompressed Codex and Pi JSONL, Grok update logs,
+and Antigravity's physical `transcript_full.jsonl` under the session's brain
+directory. Antigravity history acquisition reads only that log. For a Codex
+fork, backfill uses ancestor rollout paths already known to the server's
+Codex index. A missing ancestor or insufficient budget for a Codex header
+leaves that session pending while other eligible sources can still advance.
+
+Backfilled Antigravity and Pi entries link to the same message IDs as their
+session transcripts. Previously backfilled entries from the older projection
+are rebuilt on demand within the configured backfill window.
+
+The response counts eligible sessions in scope and how many have reached
+the observed end of their source. Each pass runs up to eight batches, reads
+up to 8 MiB of native transcript data, and checks its 200 ms time allowance
+at batch and read boundaries. A subsequent list request continues from
+the stored checkpoint. Disabling the gallery or turning backfill off
+cancels the active pass. The gallery starts no startup scan or idle polling.
+
+`GET /api/media/:id/thumb` returns a WebP image thumbnail or 204 for video by
+default. When `mediaGallery.videoThumbnails` is opted in and `ffmpeg` is
+detected on the server, video thumbnail requests extract a single bounded
+frame (`-protocol_whitelist file`, `-threads 1`, 5 s timeout) and convert it
+to WebP through the same disk cache; missing `ffmpeg` or extraction failures
+return 204 rather than raw video bytes. Images follow the width buckets,
+render queue, cache, marking and fallback rules of
+[image thumbnails](#image-thumbnails). Thumbnail responses use a private
+one-day cache with ETag revalidation. `GET /api/media/:id/content` serves the
+original representation.
+
+Media stored inline in a transcript is read and decoded only once its render
+starts, or when it is served as the original. Its finished thumbnails, and
+those of tool-result handles, are found by content hash or handle after
+authorization, before the transcript or stored original is read. They can
+therefore outlive the original in the cache, while `/content` returns 404.
+
+Superuser maintenance routes `GET /api/media/status` (lazy `ffmpeg` detection
+and index/thumbnail cache stats) and `DELETE /api/media/cache` (abort active
+backfill and clear `media_index_items`, `media_index_checkpoints`, and
+`<data-dir>/cache/media-thumbs/`) cover every thumbnail the server caches, not
+only the gallery's. They remain reachable even while the gallery is disabled,
+and refuse limited users with HTTP 403.
+
+### Gallery views and browser thumbnails
+
+Servers with the `media-gallery` capability show **Media** in the sidebar,
+on project cards, in project-filtered Sessions, and in the session header
+once `mediaGallery.enabled` is true
+([Storage settings](storage-settings.md#media-gallery)).
+The server-wide `/media` route adds a project filter. The
+`/projects/:projectId/media` route and the session header restrict the gallery
+to their respective scopes.
+The session gallery uses the managed right pane when enabled, with a modal
+when the pane is disabled. Direct and relay routes use the current source.
+Clients hide these entry points on older servers and while the gallery is
+disabled. Direct visits to a gallery route send no gallery request in either
+state. They show an unavailable notice on older servers and a disabled notice
+otherwise. The disabled notice links the superuser to Settings → Storage and
+tells a limited user only that the gallery is off. Inline transcript media,
+the shared viewer, and in-session slideshow do not depend on this setting.
+
+Grid and List share a browser-local preference included in explicit browser
+settings transfer. Both offer image and video filters, source filters for
+attachments, tool outputs and Markdown links, and debounced text search.
+Duplicate collapsing is on by default. **Load more** follows the active query's
+cursor. An active index reports progress and offers manual refresh. The first
+page can recheck up to three times while the tab is visible and connected.
+Rechecks stop when browsing more pages, opening the viewer, changing filters,
+or leaving the gallery.
+
+Both layouts open the existing image/video viewer and link to the source
+message using the session search jump when the index has a message ID.
+Without a message ID, server and project galleries link to the session,
+and the session gallery omits the jump. The viewer steps through loaded
+filtered results and prefetches adjacent images using its slideshow cache.
+Video playback loads on demand.
+
+Image thumbnails load near the viewport through the source transport and share
+the [relayed preview](#relayed-previews) queue and browser cache on every
+transport. The gallery revokes thumbnail object URLs when their cards leave
+the load window or unmount. Video cards show a play badge without issuing thumbnail requests.
+An empty response (204) or a client error (4xx) leaves a placeholder for
+the life of that card. A server error (5xx) can retry when the card re-enters
+the load window.
+
+The browser cache is not consulted for a gallery item until that item appears
+in the authorized gallery feed.
+
 ## Which route serves the file (the "doors")
 
 There are two routing systems and several serving routes. The serving route
@@ -1021,10 +1323,10 @@ project/file-access allow-set without fallback lookup or filesystem guessing.
   secure-by-default, so absolute paths outside projects/uploads/temp are denied
   until the user adds the folder (Settings → File access) or sets
   `ALLOWED_FILE_PATHS`.
-- **Context-specific media remains** — normalized tool-result images share one
-  media row, and modal-based local images share `LocalMediaModal`; attachments,
-  rendered Markdown placeholders, and the project `FileViewer` retain
-  context-specific presentation. Image actions now converge through one
+- **Context-specific media remains** — transcript tool results share inline
+  media controls, and transcript images share the session slideshow.
+  Attachment chips, generated Markdown, and the project `FileViewer` keep
+  their surface-specific presentation. Image actions converge through one
   capability-shaped client menu and shared clipboard/download operations.
   Further cross-surface byte reuse still belongs in a shared source adapter or
   the narrowest common rendering boundary.
@@ -1055,9 +1357,10 @@ project/file-access allow-set without fallback lookup or filesystem guessing.
   That page shows only the default browser context, so the check drives its
   own persistent profile.
 - **Repeated client fetches** — an expanded preview, later modal, download, or
-  copy action can independently fetch the same media. The full viewer reuses
-  its already-loaded blob for its own actions, but cross-surface blob sharing
-  is not yet a bounded client cache. Add one only with explicit lifetime,
+  copy action can independently fetch the same original. The full viewer reuses
+  its already-loaded blob for its own actions, and relayed previews share a
+  bounded [thumbnail cache](#relayed-previews), but originals have no
+  cross-surface cache. Add one only with explicit lifetime,
   byte-budget, object-URL revocation, and source-runtime scoping.
 
 ## Interactive artifact relay verification

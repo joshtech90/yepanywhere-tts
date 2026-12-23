@@ -5,27 +5,43 @@ import toolLabelStyles from "../ToolLabel.module.css";
 import type {
   StoredToolResultMedia,
   ToolResultMedia,
-  ToolResultMediaRejectionReason,
 } from "@yep-anywhere/shared";
 import {
   type CSSProperties,
   useCallback,
-  useEffect,
   useMemo,
+  useRef,
   useState,
 } from "react";
+import { usePublicShareContext } from "../../contexts/PublicShareContext";
 import { useRememberedDisclosureState } from "../../contexts/RememberedDisclosureStateContext";
-import { useSessionMetadata } from "../../contexts/SessionMetadataContext";
+import {
+  useOptionalSessionMetadata,
+  useSessionMetadata,
+} from "../../contexts/SessionMetadataContext";
 import { useCurrentSourceRuntime } from "../../contexts/SourceRuntimeContext";
 import { useInlineMedia } from "../../hooks/useInlineMedia";
-import { useI18n, type MessageKey } from "../../i18n";
-import { toSourceTransportApiPath } from "../../lib/sourceTransportPaths";
+import { useRemoteImage } from "../../hooks/useRemoteImage";
+import { useI18n } from "../../i18n";
 import type { ToolCallItem } from "@yep-anywhere/shared/transcript/items";
+import { THUMB_WIDTH } from "../../lib/inlineThumbLoader";
+import { thumbnailApiPath } from "../../lib/localMediaSource";
 import { useImageResourceActions } from "../ImageResourceActions";
-import { LocalMediaModal, type LocalMediaSource } from "../LocalMediaModal";
-import { TimelineDisclosure } from "../TimelineDisclosure";
+import {
+  fetchLocalMediaBlob,
+  LocalMediaModal,
+  type LocalMediaSource,
+} from "../LocalMediaModal";
+import {
+  InlineMediaRef,
+  toolResultMediaRejectionKeys,
+} from "../InlineMediaRef";
+import { useSessionMediaGallery } from "../../contexts/sessionMediaGallery";
+import { transcriptStoredMediaId } from "../../lib/sessionTranscriptMedia";
+import { publicTranscriptMediaSource } from "../../lib/transcriptMediaSources";
+import { getProjectRelativePath } from "../../lib/text";
 import { Banner } from "../ui/Banner";
-import { ButtonBase, Button } from "../ui/Button";
+import { ButtonBase } from "../ui/Button";
 import styles from "./ToolResultMediaRows.module.css";
 
 interface ToolResultMediaRowsProps {
@@ -35,23 +51,9 @@ interface ToolResultMediaRowsProps {
   status: ToolCallItem["status"];
 }
 
-type PreviewState =
-  | { state: "idle" }
-  | { state: "loading" }
-  | { state: "loaded"; objectUrl: string }
-  | { state: "error" };
-
 type MediaPreviewStyle = CSSProperties & {
   "--tool-result-media-aspect-ratio": string;
   "--tool-result-media-max-width": string;
-};
-
-const REJECTION_KEYS: Record<ToolResultMediaRejectionReason, MessageKey> = {
-  "invalid-image-data": "toolResultMediaInvalidImageData",
-  "source-unavailable": "toolResultMediaSourceUnavailable",
-  "storage-unavailable": "toolResultMediaStorageUnavailable",
-  "too-large": "toolResultMediaTooLarge",
-  "unsupported-media": "toolResultMediaUnsupportedMedia",
 };
 
 export function ToolResultMediaRows({
@@ -90,6 +92,10 @@ function ToolResultMediaRow({
   status: ToolCallItem["status"];
 }) {
   const { inlineMediaExpandedByDefault } = useInlineMedia();
+  const projectPath = useOptionalSessionMetadata()?.projectPath;
+  const copyPath = sourcePath
+    ? (getProjectRelativePath(sourcePath, projectPath) ?? sourcePath)
+    : undefined;
   const { t } = useI18n();
   const filename =
     media.filename || t("toolResultMediaUnnamed", { number: index + 1 });
@@ -102,21 +108,19 @@ function ToolResultMediaRow({
         data-timeline-item
         data-tool-status={status}
       >
-        <div
-          className={styles.rowHeader}
-          title={t(REJECTION_KEYS[media.reason])}
-        >
+        <div className={styles.rowHeader}>
           <span className={toolLabelStyles.toolName} data-tool-name>
             {displayName}
           </span>
-          <span
-            className={`${rowsStyles.toolSummary} ${styles.summary}`}
-            data-tool-summary
-          >
-            <span className={styles.filename}>{filename}</span>
-            <span className={styles.suffix}>
-              ({t("toolResultMediaUnavailable")})
-            </span>
+          <span className={styles.summary} data-tool-summary>
+            <InlineMediaRef
+              label={filename}
+              mediaType={
+                media.claimedMimeType?.startsWith("video/") ? "video" : "image"
+              }
+              unavailableReason={t(toolResultMediaRejectionKeys[media.reason])}
+              copyPath={copyPath}
+            />
           </span>
         </div>
       </div>
@@ -127,6 +131,7 @@ function ToolResultMediaRow({
     <StoredToolResultMediaRow
       displayName={displayName}
       filename={filename}
+      copyPath={copyPath}
       initialExpanded={inlineMediaExpandedByDefault}
       media={media}
       sourcePath={sourcePath}
@@ -139,6 +144,7 @@ function StoredToolResultMediaRow({
   displayName,
   filename,
   initialExpanded,
+  copyPath,
   media,
   sourcePath,
   status,
@@ -146,11 +152,13 @@ function StoredToolResultMediaRow({
   displayName: string;
   filename: string;
   initialExpanded: boolean;
+  copyPath?: string;
   media: StoredToolResultMedia;
   sourcePath?: string;
   status: ToolCallItem["status"];
 }) {
   const { projectId, sessionId } = useSessionMetadata();
+  const publicShare = usePublicShareContext();
   const transport = useCurrentSourceRuntime().transport;
   const { t } = useI18n();
   const [expanded, setExpanded] = useRememberedDisclosureState(
@@ -158,18 +166,24 @@ function StoredToolResultMediaRow({
     `media-preview:${media.id}`,
     initialExpanded,
   );
-  const [preview, setPreview] = useState<PreviewState>({ state: "idle" });
   const [modalOpen, setModalOpen] = useState(false);
   const apiPath = `/api/projects/${encodeURIComponent(projectId)}/sessions/${encodeURIComponent(sessionId)}/media/${encodeURIComponent(media.id)}`;
   const mediaSource = useMemo<LocalMediaSource>(
-    () => ({ buildApiPath: () => apiPath }),
-    [apiPath],
+    () =>
+      publicShare && sourcePath
+        ? publicTranscriptMediaSource(publicShare, sourcePath)
+        : { buildApiPath: () => apiPath },
+    [apiPath, publicShare, sourcePath],
   );
   const loadBlob = useCallback(
-    () => transport.fetchBlob(toSourceTransportApiPath(apiPath)),
-    [apiPath, transport],
+    () => fetchLocalMediaBlob(filename, mediaSource, "inline", transport),
+    [filename, mediaSource, transport],
   );
-  const openViewer = useCallback(() => setModalOpen(true), []);
+  const openSessionMedia = useSessionMediaGallery();
+  const galleryId = transcriptStoredMediaId(media.id);
+  const openViewer = useCallback(() => {
+    if (!openSessionMedia?.(galleryId, { mediaSource })) setModalOpen(true);
+  }, [galleryId, mediaSource, openSessionMedia]);
   const imageActions = useImageResourceActions({
     fileName: filename,
     filePath: sourcePath,
@@ -177,35 +191,18 @@ function StoredToolResultMediaRow({
     onOpen: openViewer,
   });
 
-  useEffect(() => {
-    if (!expanded) {
-      setPreview({ state: "idle" });
-      return;
-    }
-
-    let cancelled = false;
-    let objectUrl: string | null = null;
-    setPreview({ state: "loading" });
-    void loadBlob()
-      .then((blob) => {
-        objectUrl = URL.createObjectURL(blob);
-        if (cancelled) {
-          URL.revokeObjectURL(objectUrl);
-          return;
-        }
-        setPreview({ state: "loaded", objectUrl });
-      })
-      .catch(() => {
-        if (!cancelled) setPreview({ state: "error" });
-      });
-
-    return () => {
-      cancelled = true;
-      if (objectUrl) URL.revokeObjectURL(objectUrl);
-    };
-  }, [expanded, loadBlob]);
-
   const isVideo = media.mimeType.startsWith("video/");
+  const frameRef = useRef<HTMLDivElement>(null);
+  const preview = useRemoteImage(apiPath, expanded, loadBlob, {
+    apiPath: thumbnailApiPath(
+      filename,
+      mediaSource,
+      undefined,
+      isVideo ? "video" : "image",
+    ),
+    width: THUMB_WIDTH.inline,
+    frameRef,
+  });
   const dimensions =
     media.width && media.height ? `${media.width}×${media.height}` : null;
   const previewStyle: MediaPreviewStyle = {
@@ -217,65 +214,52 @@ function StoredToolResultMediaRow({
       ? `${Math.min(media.width, 720)}px`
       : "720px",
   };
-  const toggleLabel = expanded
-    ? t("toolResultMediaCollapse")
-    : t("toolResultMediaExpand");
 
   return (
     <div
+      ref={frameRef}
       className={`${rowsStyles.toolRow} ${timelineStyles.timelineItem} ${toolRowStatusClasses[status] ?? ""} ${styles.row}`}
       data-tool-row
       data-timeline-item
       data-tool-status={status}
     >
-      <TimelineDisclosure
-        expanded={expanded}
-        label={toggleLabel}
-        status={status}
-        onClick={() => setExpanded((current) => !current)}
-      />
       <div className={styles.rowHeader}>
         <span className={toolLabelStyles.toolName} data-tool-name>
           {displayName}
         </span>
-        <span
-          className={`${rowsStyles.toolSummary} ${styles.summary}`}
-          data-tool-summary
-        >
-          <Button
-            variant="link"
-            onClick={openViewer}
-            onContextMenu={imageActions.handleContextMenu}
-          >
-            <span className={styles.filename}>{filename}</span>
-          </Button>
-          <span className={styles.suffix}>
-            ({t(isVideo ? "toolResultMediaVideo" : "toolResultMediaImage")})
-          </span>
-          {dimensions && (
-            <span className={styles.dimensions}>{dimensions}</span>
-          )}
+        <span className={styles.summary} data-tool-summary>
+          <InlineMediaRef
+            galleryId={galleryId}
+            label={filename}
+            mediaType={isVideo ? "video" : "image"}
+            copyPath={copyPath}
+            dimensions={dimensions}
+            expanded={expanded}
+            onToggle={() => setExpanded((current) => !current)}
+            onOpen={openViewer}
+            onContextMenu={isVideo ? undefined : imageActions.handleContextMenu}
+          />
         </span>
       </div>
 
       {expanded && (
         <div className={styles.preview} style={previewStyle}>
-          {preview.state === "loading" && (
+          {!preview.url && !preview.error && (
             <span className={styles.loading}>
               {t("toolResultMediaLoading")}
             </span>
           )}
-          {preview.state === "error" && (
+          {preview.error && (
             <Banner tone="error" compact className={styles.error}>
               {t("toolResultMediaLoadFailed")}
             </Banner>
           )}
-          {preview.state === "loaded" &&
+          {preview.url &&
             (isVideo ? (
               // biome-ignore lint/a11y/useMediaCaption: generated tool output has no captions
               <video
                 className={styles.imageButton}
-                src={preview.objectUrl}
+                src={preview.url}
                 controls
                 playsInline
                 preload="metadata"
@@ -289,7 +273,7 @@ function StoredToolResultMediaRow({
                 aria-label={t("toolResultMediaOpen", { filename })}
               >
                 <img
-                  src={preview.objectUrl}
+                  src={preview.url}
                   alt={t("toolResultMediaAlt", { filename })}
                   width={media.width}
                   height={media.height}
@@ -313,27 +297,4 @@ function StoredToolResultMediaRow({
   );
 }
 
-export function getToolResultImageSourcePath(
-  toolName: string,
-  toolInput: unknown,
-  mediaCount: number,
-): string | undefined {
-  if (mediaCount !== 1 || !toolInput || typeof toolInput !== "object") {
-    return undefined;
-  }
-  const normalizedToolName = toolName.toLowerCase().replaceAll("_", "");
-  if (
-    normalizedToolName !== "viewimage" &&
-    normalizedToolName !== "imageview" &&
-    normalizedToolName !== "read"
-  ) {
-    return undefined;
-  }
-
-  const input = toolInput as Record<string, unknown>;
-  const paths = [input.path, input.file_path, input.filePath]
-    .filter((value): value is string => typeof value === "string")
-    .map((value) => value.trim())
-    .filter(Boolean);
-  return new Set(paths).size === 1 ? paths[0] : undefined;
-}
+export { getToolResultImageSourcePath } from "../../lib/sessionTranscriptMedia";

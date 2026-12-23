@@ -235,6 +235,9 @@ export interface Message {
    * (sessions/pagination.ts).
    */
   queueDeliveredAt?: string;
+  /** The last visible row before that delivery, which times cannot settle. */
+  queueDeliveredAfterId?: string;
+  queueDeliveredOrder?: number;
   /** Codex agent message delivered while its originating turn kept running. */
   codexAgentMessageDelivery?: "async";
   /** Structured questions attached to an asynchronous Codex agent message. */
@@ -335,6 +338,10 @@ export type ProcessEvent =
       durableMessageId: string;
     }
   | { type: "message"; message: SDKMessage }
+  /** These inputs' echoes belong after everything published so far. */
+  | { type: "inputs-placed"; ids: string[] }
+  /** These inputs were cancelled before the provider took them. Internal. */
+  | { type: "inputs-cancelled"; ids: string[] }
   | { type: "user-turn-accepted"; startedAtMs: number }
   | {
       type: "provider-turn-started";
@@ -424,7 +431,6 @@ export interface ProcessOptions {
   requestedModel?: string;
   /** Configured model endpoint the provider bound this session to at launch. */
   gatewayServiceId?: string;
-  gatewayModelId?: string;
   /** Configured per-model compaction threshold percentage, if any. */
   compactAtContextPercent?: number;
   /** Effective full context window used to derive the threshold. */

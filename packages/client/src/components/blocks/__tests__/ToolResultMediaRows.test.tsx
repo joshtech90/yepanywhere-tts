@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 
-import type { ToolResultMedia } from "@yep-anywhere/shared";
+import { type ToolResultMedia, toUrlProjectId } from "@yep-anywhere/shared";
+import type { ToolCallItem } from "@yep-anywhere/shared/transcript/items";
 import {
   act,
   cleanup,
@@ -10,6 +11,11 @@ import {
   waitFor,
 } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  PublicShareProvider,
+  type PublicShareContextValue,
+} from "../../../contexts/PublicShareContext";
+import { SessionMediaGalleryProvider } from "../../../contexts/SessionMediaGalleryContext";
 import { SessionMetadataProvider } from "../../../contexts/SessionMetadataContext";
 import { SchemaValidationProvider } from "../../../contexts/SchemaValidationContext";
 import { ToastProvider } from "../../../contexts/ToastContext";
@@ -19,11 +25,19 @@ import { asClientSummarySourceKey } from "../../../lib/clientSummaryStore";
 import type { YaSourceRuntime } from "../../../lib/sourceRuntime";
 import { SourceRuntimeProvider } from "../../../lib/sourceRuntimeReact";
 import { FakeSourceTransport } from "../../../lib/transport";
+import { fetchPublicShareBlobViaRelay } from "../../../lib/publicShareRelay";
+import { clearCurrentSessionViewer } from "../../../lib/sessionViewerController";
+import { SessionViewerProvider } from "../../SessionManagedViewer";
 import {
   getToolResultImageSourcePath,
   ToolResultMediaRows,
 } from "../ToolResultMediaRows";
 import { ToolCallRow } from "../ToolCallRow";
+
+vi.mock("../../../lib/publicShareRelay", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../../../lib/publicShareRelay")>()),
+  fetchPublicShareBlobViaRelay: vi.fn(),
+}));
 
 const STORED_MEDIA: ToolResultMedia[] = [
   {
@@ -103,6 +117,61 @@ function renderRows(
   );
 }
 
+function renderGalleryRows(
+  media: ToolResultMedia[],
+  transport: FakeSourceTransport,
+  share?: PublicShareContextValue,
+) {
+  const projectPath = "/project";
+  const projectId = toUrlProjectId(projectPath);
+  const sessionId = "session-gallery";
+  const rows = media.map((entry, index) => {
+    const path = `${projectPath}/captures/${entry.filename}`;
+    const item: ToolCallItem = {
+      type: "tool_call",
+      id: `read-${index}`,
+      toolName: "Read",
+      toolInput: { file_path: path },
+      status: "complete",
+      sourceMessages: [],
+      toolResult: { content: "", isError: false, media: [entry] },
+    };
+    return { item, path, entry };
+  });
+  const gallery = (
+    <SessionMediaGalleryProvider items={rows.map(({ item }) => item)}>
+      {rows.map(({ item, path, entry }) => (
+        <ToolResultMediaRows
+          key={item.id}
+          displayName="Read"
+          media={[entry]}
+          sourcePath={path}
+          status="complete"
+        />
+      ))}
+    </SessionMediaGalleryProvider>
+  );
+  return render(
+    <I18nProvider>
+      <SourceRuntimeProvider runtime={createRuntime(transport)}>
+        <SessionMetadataProvider
+          projectId={projectId}
+          projectPath={projectPath}
+          sessionId={sessionId}
+        >
+          {share ? (
+            <PublicShareProvider value={share}>{gallery}</PublicShareProvider>
+          ) : (
+            <SessionViewerProvider sessionId={sessionId}>
+              {gallery}
+            </SessionViewerProvider>
+          )}
+        </SessionMetadataProvider>
+      </SourceRuntimeProvider>
+    </I18nProvider>,
+  );
+}
+
 describe("ToolResultMediaRows", () => {
   beforeEach(() => {
     Object.defineProperty(URL, "createObjectURL", {
@@ -117,6 +186,7 @@ describe("ToolResultMediaRows", () => {
   });
 
   afterEach(() => {
+    act(() => clearCurrentSessionViewer());
     cleanup();
     act(() => setInlineMediaExpandedPreference(false));
     vi.restoreAllMocks();
@@ -146,57 +216,77 @@ describe("ToolResultMediaRows", () => {
   ])(
     "keeps stored media actionable through the complete $name row",
     async (tool) => {
-      const fetchBlob = vi.fn(
-        async () => new Blob(["png"], { type: "image/png" }),
+      const fetchResponse = vi.fn(
+        async (_path: string) =>
+          new Response("webp", { headers: { "Content-Type": "image/webp" } }),
       );
       const { container } = renderRows(
         [STORED_MEDIA[0]!],
-        new FakeSourceTransport({ kind: "secure", fetchBlob }),
+        new FakeSourceTransport({ kind: "secure", fetchResponse }),
         undefined,
         { ...tool, result: retainedOutput },
       );
       expect(container.querySelector('[data-tool-display="raw"]')).toBeNull();
-      expect(screen.getByText("first.png")).toBeTruthy();
-      expect(fetchBlob).not.toHaveBeenCalled();
+      expect(screen.getByRole("button", { name: "first.png" })).toBeTruthy();
+      expect(screen.getByText("640×480")).toBeTruthy();
+      expect(screen.getByText("(image)")).toBeTruthy();
+      expect(fetchResponse).not.toHaveBeenCalled();
       fireEvent.click(
         screen.getByRole("button", { name: "Expand image preview" }),
       );
       expect(
         await screen.findByRole("img", { name: "first.png tool result" }),
       ).toBeTruthy();
-      expect(fetchBlob).toHaveBeenCalledWith(
-        "/projects/project%2Fid/sessions/session%20id/media/media-a",
+      expect(fetchResponse.mock.lastCall?.[0]).toBe(
+        "/projects/project%2Fid/sessions/session%20id/media/media-a?w=720",
       );
     },
   );
 
   for (const transportCase of [
-    { name: "direct", kind: "localhost" as const, sameOriginUrls: true },
-    { name: "relay", kind: "secure" as const, sameOriginUrls: false },
+    {
+      name: "direct",
+      kind: "localhost" as const,
+      sameOriginUrls: true,
+      query: "",
+    },
+    {
+      name: "relay",
+      kind: "secure" as const,
+      sameOriginUrls: false,
+      query: "?w=720",
+    },
   ]) {
     it(`fetches an expanded row through the ${transportCase.name} transport`, async () => {
-      const fetchBlob = vi.fn(
-        async () => new Blob(["png"], { type: "image/png" }),
-      );
+      const requested = vi.fn();
       const transport = new FakeSourceTransport({
         kind: transportCase.kind,
         capabilities: { sameOriginUrls: transportCase.sameOriginUrls },
-        fetchBlob,
+        fetchBlob: async (path) => {
+          requested(path);
+          return new Blob(["png"], { type: "image/png" });
+        },
+        fetchResponse: async (path) => {
+          requested(path);
+          return new Response("webp", {
+            headers: { "Content-Type": "image/webp" },
+          });
+        },
       });
       renderRows(STORED_MEDIA, transport);
 
-      expect(fetchBlob).not.toHaveBeenCalled();
+      expect(requested).not.toHaveBeenCalled();
       const toggles = screen.getAllByRole("button", {
         name: "Expand image preview",
       });
       fireEvent.click(toggles[0] as HTMLElement);
 
       await waitFor(() => {
-        expect(fetchBlob).toHaveBeenCalledWith(
-          "/projects/project%2Fid/sessions/session%20id/media/media-a",
+        expect(requested).toHaveBeenCalledWith(
+          `/projects/project%2Fid/sessions/session%20id/media/media-a${transportCase.query}`,
         );
       });
-      expect(fetchBlob).toHaveBeenCalledTimes(1);
+      expect(requested).toHaveBeenCalledTimes(1);
       expect(
         await screen.findByRole("img", { name: "first.png tool result" }),
       ).toBeTruthy();
@@ -230,6 +320,64 @@ describe("ToolResultMediaRows", () => {
     ).toHaveLength(1);
   });
 
+  it("opens the clicked slide again after advancing and parking the gallery", async () => {
+    const transport = new FakeSourceTransport({
+      fetchBlob: async () => new Blob(["png"], { type: "image/png" }),
+    });
+    renderGalleryRows(STORED_MEDIA, transport);
+
+    const first = screen.getByRole("button", { name: "first.png" });
+    fireEvent.click(first);
+    await screen.findByRole("img", { name: "first.png" });
+    fireEvent.click(screen.getByRole("button", { name: "Next image" }));
+    await screen.findByRole("img", { name: "second.png" });
+    fireEvent.click(screen.getByRole("button", { name: "Minimize" }));
+    expect(screen.queryByRole("dialog")).toBeNull();
+
+    fireEvent.click(first);
+    expect(screen.getByRole("dialog")).toBeTruthy();
+    expect(await screen.findByRole("img", { name: "first.png" })).toBeTruthy();
+    expect(screen.getByText("1 of 2")).toBeTruthy();
+  });
+
+  it("loads a stored image preview and gallery slide through the share file route", async () => {
+    const fetchBlob = vi.fn(
+      async () => new Blob(["png"], { type: "image/png" }),
+    );
+    const fetchSharedBlob = vi.mocked(fetchPublicShareBlobViaRelay);
+    fetchSharedBlob.mockResolvedValue(
+      new Blob(["shared image"], { type: "image/png" }),
+    );
+    const share = {
+      projectId: toUrlProjectId("/project"),
+      relayUrl: "wss://relay.example/ws",
+      relayUsername: "owner",
+      secret: "public-secret",
+      viewerId: "viewer-123",
+    };
+    renderGalleryRows(
+      STORED_MEDIA.slice(0, 1),
+      new FakeSourceTransport({ fetchBlob }),
+      share,
+    );
+
+    const shareRequest = {
+      relayUrl: share.relayUrl,
+      relayUsername: share.relayUsername,
+      path: `/public-api/shares/public-secret/files/raw?${new URLSearchParams({ path: "captures/first.png", viewerId: "viewer-123" })}`,
+    };
+    await screen.findByRole("img", { name: "first.png tool result" });
+    expect(fetchSharedBlob).toHaveBeenCalledExactlyOnceWith(shareRequest);
+
+    fireEvent.click(screen.getByRole("button", { name: "first.png" }));
+    await screen.findByRole("img", { name: "first.png" });
+    expect(fetchSharedBlob.mock.calls).toEqual([
+      [shareRequest],
+      [shareRequest],
+    ]);
+    expect(fetchBlob).not.toHaveBeenCalled();
+  });
+
   it("renders a stored video with a video player", async () => {
     setInlineMediaExpandedPreference(true);
     const fetchBlob = vi.fn(
@@ -251,6 +399,8 @@ describe("ToolResultMediaRows", () => {
 
     await waitFor(() => expect(fetchBlob).toHaveBeenCalledTimes(1));
     expect(screen.getByText("(video)")).toBeTruthy();
+    fireEvent.contextMenu(screen.getByRole("button", { name: "1.mp4" }));
+    expect(screen.queryByRole("menu")).toBeNull();
     const player = await screen.findByLabelText("1.mp4 tool result");
     expect(player.tagName).toBe("VIDEO");
     expect(player.getAttribute("src")).toBe("blob:tool-result");
@@ -272,6 +422,7 @@ describe("ToolResultMediaRows", () => {
 
     expect(screen.getByText("vector.svg")).toBeTruthy();
     expect(screen.getByText("(image unavailable)")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /Expand/ })).toBeNull();
     expect(fetchBlob).not.toHaveBeenCalled();
   });
 

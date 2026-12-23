@@ -724,7 +724,6 @@ describe("limited-user launch policy", () => {
       };
       const settings: ModelSettings = {
         ...sandboxed(),
-        requestedModelInherited: true,
       };
       expect(
         applyLimitedResumePolicy(contextFor(withEffort), settings, {}),
@@ -734,7 +733,6 @@ describe("limited-user launch policy", () => {
       });
       expect(settings.model).toBe("gpt-5");
       expect(settings.requestedModel).toBe("gpt-5");
-      expect(settings.requestedModelInherited).toBeUndefined();
       expect(settings.effort).toBe("medium");
     });
   });

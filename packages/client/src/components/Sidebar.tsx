@@ -30,6 +30,7 @@ import { useSidebarNestCreatedSessions } from "../hooks/useSidebarNestCreatedSes
 import { useSidebarSessionRecords } from "../hooks/useSidebarSessionRecords";
 import { useSidebarSessionOrder } from "../hooks/useSidebarSessionOrder";
 import { SIDEBAR_MAX_WIDTH, SIDEBAR_MIN_WIDTH } from "../hooks/useSidebarWidth";
+import { useMediaGalleryEnabled } from "../hooks/useMediaGalleryEnabled";
 import { useVersion } from "../hooks/useVersion";
 import { SessionAsyncQuestionsButton } from "./SessionAsyncQuestionsButton";
 import { useI18n } from "../i18n";
@@ -241,6 +242,7 @@ export function Sidebar({
   const { projectCodeNamesEnabled } = useProjectCodeNamePreferences();
 
   const { routerDashboardSidebarEnabled } = useRouterDashboardSidebar();
+  const mediaGalleryEnabled = useMediaGalleryEnabled();
   const supportsRouterNav = serverHasCapability(
     versionInfo,
     SERVER_CAPABILITIES.agentAuthRouter.name,
@@ -1046,6 +1048,15 @@ export function Sidebar({
               onClick={onNavigate}
               basePath={basePath}
             />
+            {mediaGalleryEnabled && (
+              <SidebarNavItem
+                to="/media"
+                icon={SidebarIcons.media}
+                label={t("mediaGalleryTitle")}
+                onClick={onNavigate}
+                basePath={basePath}
+              />
+            )}
             {issuesEnabled && !isLimitedUser && (
               <SidebarNavItem
                 to="/issues"

@@ -25,12 +25,12 @@ import {
   ScriptedClaudeProvider,
   createMockScenario,
 } from "./support/scripted-provider.js";
+import { codexOSSProvider } from "../src/sdk/providers/codex-oss.js";
 import type { AgentProvider } from "../src/sdk/providers/types.js";
 
 import { createControllableIterator, waitFor } from "./process.test-support.js";
 import {
   RetryableSessionLaunchError,
-  SessionConfigurationConflictError,
   type ResumeCompactionError,
   type QueueFullResponse,
   Supervisor,
@@ -1143,6 +1143,76 @@ describe("Supervisor", () => {
       ).resolves.toBe(true);
     });
 
+    it("keeps same-service Codex OSS switches live and restarts on another service", async () => {
+      const route = vi
+        .spyOn(codexOSSProvider, "resolveLaunchGatewayRoute")
+        .mockImplementation(async (model) => {
+          const [serviceId, modelId] = model?.split("::") ?? [];
+          return serviceId && modelId ? { serviceId, modelId } : null;
+        });
+      const setModel = vi.fn(async () => {});
+      const startSession = vi.fn<AgentProvider["startSession"]>(
+        async (options) => {
+          const native = createControllableIterator();
+          native.push({
+            type: "system",
+            subtype: "init",
+            session_id: options.resumeSessionId!,
+          });
+          return {
+            iterator: native.iterator,
+            queue: new MessageQueue(),
+            gatewayServiceId: (
+              await codexOSSProvider.resolveLaunchGatewayRoute(options.model)
+            )?.serviceId,
+            setModel,
+            abort: () => native.finish(),
+          };
+        },
+      );
+      const supervisor = new Supervisor({
+        provider: { ...testProvider(startSession), name: "codex-oss" },
+      });
+      try {
+        const sessionId = "11111111-1111-4111-8111-111111111111";
+        const process = await supervisor.reactivateSession(
+          "/tmp/test",
+          sessionId,
+          undefined,
+          { model: "first::start", providerName: "codex-oss" },
+        );
+        await waitFor(() => expect(process.state.type).toBe("idle"));
+        expect(
+          await supervisor.reconfigureProcess(process.id, {
+            model: "first::other",
+          }),
+        ).toBe(process);
+        expect(setModel).toHaveBeenCalledExactlyOnceWith("first::other");
+
+        const abort = vi.spyOn(process, "abort");
+        const restarted = await supervisor.reconfigureProcess(process.id, {
+          model: "second::other",
+        });
+        expect(restarted?.sessionId).toBe(sessionId);
+        expect(restarted?.id).not.toBe(process.id);
+        expect(restarted?.gatewayServiceId).toBe("second");
+        expect(await abort.mock.results[0]?.value).toMatchObject({
+          verifiedStopped: true,
+        });
+        expect(setModel).toHaveBeenCalledTimes(1);
+        expect(startSession).toHaveBeenCalledTimes(2);
+        expect(startSession.mock.calls[1]?.[0]).toMatchObject({
+          resumeSessionId: sessionId,
+          model: "second::other",
+        });
+      } finally {
+        for (const process of supervisor.getAllProcesses())
+          await supervisor.abortProcess(process.id);
+        await supervisor.stopBackgroundTasks();
+        route.mockRestore();
+      }
+    });
+
     it("changes the service tier live and persists it without restarting", async () => {
       const setServiceTier = vi.fn(async (_serviceTier?: string) => {});
       const startSession = vi.fn(
@@ -1230,99 +1300,48 @@ describe("Supervisor", () => {
       expect(process1.id).toBe(process2.id);
     });
 
-    it("queues a changed Codex OSS permission mode only after an idle restart", async () => {
+    it("sends a stricter Codex OSS permission mode with the next message, without a restart", async () => {
       const sessionId = "oss-live-permissions";
-      const allowFirstAbort = Promise.withResolvers<void>();
-      const spyOnPush = (queue: MessageQueue) => vi.spyOn(queue, "push");
-      const runs: Array<{
-        native: ReturnType<typeof createControllableIterator>;
-        pushed: ReturnType<typeof spyOnPush>;
-        abort: ReturnType<typeof vi.fn<() => Promise<void>>>;
-      }> = [];
+      const native = createControllableIterator();
+      const queue = new MessageQueue();
+      const pushed = vi.spyOn(queue, "push");
       const startSession = vi.fn<AgentProvider["startSession"]>(async () => {
-        const native = createControllableIterator();
-        const queue = new MessageQueue();
-        const first = runs.length === 0;
-        const abort = vi.fn(async () => {
-          if (first) await allowFirstAbort.promise;
-          native.finish();
-        });
-        runs.push({ native, pushed: spyOnPush(queue), abort });
         native.push({ type: "system", subtype: "init", session_id: sessionId });
-        return { iterator: native.iterator, queue, abort };
+        return {
+          iterator: native.iterator,
+          queue,
+          abort: async () => native.finish(),
+        };
       });
       const supervisor = new Supervisor({
-        provider: {
-          ...testProvider(startSession),
-          name: "codex-oss",
-          supportsPermissionMode: false,
-        },
+        provider: { ...testProvider(startSession), name: "codex-oss" },
         getStandingPermissionMode: () => "bypassPermissions",
       });
+      const first = await supervisor.resumeSession(
+        sessionId,
+        "/tmp/test",
+        { text: "first" },
+        "bypassPermissions",
+      );
       try {
-        const first = await supervisor.resumeSession(
-          sessionId,
-          "/tmp/test",
-          { text: "first" },
-          "bypassPermissions",
-        );
-        expect(first).toMatchObject({
-          permissionMode: "bypassPermissions",
-          state: { type: "in-turn" },
-        });
-        expect(startSession).toHaveBeenNthCalledWith(
-          1,
-          expect.objectContaining({ permissionMode: "bypassPermissions" }),
-        );
-        const resumeWithWorkspaceWrite = () =>
-          supervisor.resumeSession(
-            sessionId,
-            "/tmp/test",
-            { text: "workspace write" },
-            "default",
-          );
-        await expect(resumeWithWorkspaceWrite()).rejects.toBeInstanceOf(
-          SessionConfigurationConflictError,
-        );
-        expect(startSession).toHaveBeenCalledTimes(1);
-        expect(runs[0]?.pushed).toHaveBeenCalledTimes(1);
-        expect(runs[0]?.abort).not.toHaveBeenCalled();
-
-        runs[0]?.native.push({ type: "result", session_id: sessionId });
+        expect(first).toHaveProperty("permissionMode", "bypassPermissions");
+        native.push({ type: "result", session_id: sessionId });
         await waitFor(() =>
           expect(first).toMatchObject({ state: { type: "idle" } }),
         );
-
-        const restart = resumeWithWorkspaceWrite();
-        try {
-          await waitFor(() => expect(runs[0]?.abort).toHaveBeenCalledTimes(1));
-          await expect(
-            supervisor.resumeSession(sessionId, "/tmp/test", {
-              text: "during restart",
-            }),
-          ).rejects.toThrow("prior provider teardown is in progress");
-        } finally {
-          allowFirstAbort.resolve();
-        }
-        const resumed = await restart;
-        expect(resumed).not.toBe(first);
-        expect(resumed).toHaveProperty("permissionMode", "default");
-        expect(supervisor.getProcessForSession(sessionId)).toBe(resumed);
-        expect(runs[0]?.abort).toHaveBeenCalledTimes(1);
-        expect(startSession).toHaveBeenCalledTimes(2);
-        expect(startSession).toHaveBeenNthCalledWith(
-          2,
-          expect.objectContaining({
-            resumeSessionId: sessionId,
-            permissionMode: "default",
-          }),
+        const resumed = await supervisor.resumeSession(
+          sessionId,
+          "/tmp/test",
+          { text: "workspace write" },
+          "default",
         );
-        expect(runs[0]?.pushed).toHaveBeenCalledTimes(1);
-        expect(runs[1]?.pushed).toHaveBeenCalledExactlyOnceWith(
+        expect(resumed).toBe(first);
+        expect(resumed).toHaveProperty("permissionMode", "default");
+        expect(startSession).toHaveBeenCalledTimes(1);
+        expect(pushed).toHaveBeenLastCalledWith(
           expect.objectContaining({ text: "workspace write", mode: "default" }),
         );
       } finally {
-        allowFirstAbort.resolve();
         const process = supervisor.getProcessForSession(sessionId);
         if (process) await supervisor.abortProcess(process.id);
       }
@@ -3111,56 +3130,6 @@ describe("Supervisor", () => {
     });
 
     it.each([
-      { requestedModel: null },
-      { requestedModel: "default" },
-      { requestedModel: "b::model" },
-      { requestedModel: "b::model", override: "b::other" },
-    ])(
-      "resolves Codex OSS model provenance with saved choice $requestedModel and override $override",
-      async ({ requestedModel, override }) => {
-        const startSession = vi.fn(async () => {
-          throw new Error("stop after resolution");
-        });
-        const metadata = createLaunchSettingsMetadata({
-          schemaVersion: 1,
-          revision: 1,
-          permissionMode: "default",
-          requestedModel,
-          serviceTier: null,
-          thinking: null,
-          effort: null,
-        });
-        const supervisor = new Supervisor({
-          provider: { ...testProvider(startSession), name: "codex-oss" },
-          sessionMetadataService: metadata.service,
-          recoverSessionLaunchSettings: async () => ({
-            gatewayProviderKey: "ya_b",
-            requestedModel: "b::model",
-          }),
-        });
-
-        await expect(
-          supervisor.reactivateSession(
-            "/tmp/test",
-            "oss-model-source",
-            undefined,
-            {
-              providerName: "codex-oss",
-              requestedModel: override,
-            },
-          ),
-        ).rejects.toThrow("stop after resolution");
-        expect(startSession).toHaveBeenCalledWith(
-          expect.objectContaining({
-            model: override ?? "b::model",
-            gatewayProviderKey: "ya_b",
-            gatewayModelIsNative: override === undefined,
-          }),
-        );
-      },
-    );
-
-    it.each([
       ["default", "bypassPermissions", undefined, "default"],
       ["default", "default", "bypassPermissions", "default"],
       ["bypassPermissions", "default", undefined, "bypassPermissions"],
@@ -3198,7 +3167,6 @@ describe("Supervisor", () => {
         const provider: AgentProvider = {
           ...testProvider(startSession),
           name: "codex-oss",
-          supportsPermissionMode: false,
         };
         const metadata = createLaunchSettingsMetadata();
         const supervisor = new Supervisor({
@@ -3207,7 +3175,6 @@ describe("Supervisor", () => {
           defaultPermissionMode,
           getStandingPermissionMode: () => savedDefault,
           recoverSessionLaunchSettings: async () => ({
-            gatewayProviderKey: "ya_neon",
             permissionMode: "bypassPermissions",
             requestedModel: "gemini-4-neon",
           }),
@@ -3222,9 +3189,9 @@ describe("Supervisor", () => {
           );
           expect(first).toHaveProperty("permissionMode", mode);
           if (!("sessionId" in first)) throw new Error("Expected live process");
-          first.setPermissionMode(
-            mode === "default" ? "bypassPermissions" : "default",
-          );
+          first.setPermissionMode("default");
+          expect(first.permissionMode).toBe("default");
+          first.setPermissionMode(mode);
           expect(first.permissionMode).toBe(mode);
           expect(metadata.current()?.permissionMode).toBe(mode);
           await supervisor.abortProcess(first.id);
@@ -3245,7 +3212,6 @@ describe("Supervisor", () => {
             expect.objectContaining({
               permissionMode: mode,
               resumeSessionId: first.sessionId,
-              gatewayProviderKey: "ya_neon",
             }),
           );
           await supervisor.abortProcess(resumed.id);

@@ -24,9 +24,8 @@
 import { resolveNativeSessionRef } from "./SessionIdentityStore.js";
 import { readFile, readdir, stat } from "node:fs/promises";
 import { basename, join } from "node:path";
-import type { UrlProjectId } from "@yep-anywhere/shared";
+import { getModelContextWindow, type UrlProjectId } from "@yep-anywhere/shared";
 import {
-  type PiContentBlock,
   type PiMessage,
   type PiSessionEntry,
   normalizePiTimestamp,
@@ -39,15 +38,15 @@ import {
 } from "../projects/paths.js";
 import {
   piCompactionBoundary,
-  piToolResultUuid,
+  piUserImageBlock,
 } from "../sdk/providers/pi-event-mapping.js";
 import {
-  PI_EFFORT_RETRY_ENTRY_TYPE,
   piEffortRetryNoticeText,
   readPiEffortRetryRecord,
 } from "../sdk/providers/pi-effort-retry.js";
 import {
   attachPiResultDetailToToolInput,
+  attachPiToolResultImages,
   normalizePiTool,
   normalizePiToolResult,
   type PiToolState,
@@ -55,6 +54,7 @@ import {
 } from "../sdk/providers/pi-tools.js";
 import type {
   ContentBlock,
+  ContextUsage,
   Message,
   SessionSummary,
 } from "../supervisor/types.js";
@@ -63,7 +63,39 @@ import type {
   ISessionReader,
   LoadedSession,
 } from "./types.js";
-import { extractLastAgentExcerpt } from "./agent-excerpt.js";
+import { readPiIssueTextBatch } from "./pi-issue-text.js";
+import type { IssueReadOptions, IssueTextBatch } from "./issue-text-reader.js";
+import {
+  isPiTranscriptNode,
+  parsePiLine,
+  piAssistantExtraText,
+  piContentText,
+  piInputMessageIds,
+  piMessageId,
+  piModelFromPath,
+  piPromptTitle,
+  piSummaryExcerpt,
+  piUsageFromPath,
+  type PiUsageEvidence,
+  type PiTranscriptNode,
+} from "./pi-transcript.js";
+import { readPiTranscriptHead } from "./pi-transcript-head.js";
+import {
+  PI_SMALL_TRANSCRIPT_BYTES,
+  piSourceVersion,
+  piWindowSourceUnchanged,
+  readPiAgentExcerpt,
+  readPiTailWindow,
+  type PiTailWindow,
+} from "./pi-tail-window.js";
+import {
+  isUserTurn,
+  sliceAfterMessageIdWithMatch,
+  sliceAtCompactAndUserTurnBoundaries,
+  sliceAtCompactBoundaries,
+  sliceAtUserTurnBoundary,
+} from "./pagination.js";
+import { stampTurnIndexes } from "./turn-index.js";
 import { getForkedSessionFile } from "./fork-discovery.js";
 import { readFirstLine } from "../utils/jsonl.js";
 
@@ -72,12 +104,8 @@ export interface PiSessionReaderOptions {
   sessionsDir?: string;
   /** Filter to sessions belonging to this exact cwd */
   projectPath?: string;
+  getContextWindow?: (model: string | undefined) => number | undefined;
 }
-
-type PiTranscriptNode = Extract<
-  PiSessionEntry,
-  { type: "message" | "custom" | "compaction" }
->;
 
 interface PiSessionInfo {
   /** Canonical durable id: the uuid in the filename (= session header id). */
@@ -103,15 +131,14 @@ interface PiParsedSession {
   model: string | null;
 }
 
-function piSourceVersion(stats: {
-  dev: number;
-  ino: number;
-  mtimeMs: number;
-  ctimeMs: number;
-  size: number;
-}) {
-  return `${stats.dev}:${stats.ino}:${stats.mtimeMs}:${stats.ctimeMs}:${stats.size}`;
+interface PiPageSummary {
+  model: string | null;
+  usage: PiUsageEvidence | null;
+  title: string | null;
+  createdAt?: string;
 }
+
+const PI_DETAIL_HEAD_BYTES = 256 * 1024;
 
 /** `<ISO-ts>_<uuid>.jsonl`: the uuid after the last "_" is the durable id. */
 function piSessionIdFromFilename(filename: string): string | null {
@@ -238,6 +265,7 @@ export class PiSessionReader implements ISessionReader {
   private sessionsDir: string;
   private projectPath?: string;
   private projectIdentityKey?: string;
+  private readonly getContextWindow: PiSessionReaderOptions["getContextWindow"];
 
   /**
    * Parsed-transcript cache: one current version per file, LRU-bounded.
@@ -250,8 +278,15 @@ export class PiSessionReader implements ISessionReader {
   > = new Map();
   private static readonly PARSE_CACHE_MAX_FILES = 64;
 
+  /** 128 recent page boundaries; offsets are usable only for that exact version. */
+  private readonly pageStarts = new Map<
+    string,
+    { version: string; offset: number; summary: PiPageSummary }
+  >();
+
   constructor(options: PiSessionReaderOptions = {}) {
     this.sessionsDir = options.sessionsDir ?? PI_SESSIONS_DIR;
+    this.getContextWindow = options.getContextWindow;
     this.projectPath = options.projectPath
       ? canonicalizeProjectPath(options.projectPath)
       : undefined;
@@ -364,13 +399,8 @@ export class PiSessionReader implements ISessionReader {
     const nodes: PiSessionEntry[] = [];
     for (const line of raw.split(/\r?\n/)) {
       if (!line.trim()) continue;
-      try {
-        // Unknown entry types can link the active leaf to known messages.
-        const node = JSON.parse(line) as PiSessionEntry | null;
-        if (typeof node?.id === "string") nodes.push(node);
-      } catch {
-        // skip malformed line
-      }
+      const node = parsePiLine(line);
+      if (node) nodes.push(node);
     }
     if (nodes.length === 0) return null;
 
@@ -404,13 +434,8 @@ export class PiSessionReader implements ISessionReader {
     }
     path.reverse();
 
-    const messageNodes = path.filter(
-      (n): n is PiTranscriptNode =>
-        n.type === "message" ||
-        n.type === "compaction" ||
-        (n.type === "custom" && n.customType === PI_EFFORT_RETRY_ENTRY_TYPE),
-    );
-    const model = this.modelFromPath(path);
+    const messageNodes = path.filter(isPiTranscriptNode);
+    const model = piModelFromPath(path);
 
     const parsed: PiParsedSession = { messageNodes, cwd, createdAt, model };
     this.parseCache.delete(info.filePath);
@@ -426,39 +451,27 @@ export class PiSessionReader implements ISessionReader {
     return parsed;
   }
 
-  private modelFromPath(path: PiSessionEntry[]): string | null {
-    // Prefer the last model_change on the active path; fall back to the last
-    // assistant message's own provider/model.
-    for (let i = path.length - 1; i >= 0; i -= 1) {
-      const n = path[i];
-      if (n?.type === "model_change" && n.modelId) {
-        return n.provider ? `${n.provider}/${n.modelId}` : n.modelId;
+  private userContent(
+    content: Extract<PiMessage, { role: "user" }>["content"],
+  ): string | ContentBlock[] {
+    if (!Array.isArray(content)) return piContentText(content);
+    const blocks: ContentBlock[] = [];
+    let hasImage = false;
+    for (const block of content) {
+      if (block?.type === "text" && typeof block.text === "string") {
+        blocks.push({ type: "text", text: block.text });
+      } else if (
+        block?.type === "image" &&
+        typeof block.data === "string" &&
+        block.data &&
+        typeof block.mimeType === "string" &&
+        block.mimeType.startsWith("image/")
+      ) {
+        blocks.push(piUserImageBlock(block.data, block.mimeType));
+        hasImage = true;
       }
     }
-    for (let i = path.length - 1; i >= 0; i -= 1) {
-      const node = path[i];
-      const m = node?.type === "message" ? node.message : undefined;
-      if (m?.role === "assistant" && m.model) {
-        return m.provider ? `${m.provider}/${m.model}` : m.model;
-      }
-    }
-    return null;
-  }
-
-  private contentText(content: unknown): string {
-    if (typeof content === "string") return content;
-    if (Array.isArray(content)) {
-      return content
-        .map((b) => {
-          const block = b as PiContentBlock;
-          return block?.type === "text" && typeof block.text === "string"
-            ? block.text
-            : "";
-        })
-        .filter(Boolean)
-        .join("\n");
-    }
-    return "";
+    return hasImage ? blocks : piContentText(content);
   }
 
   private mapNode(
@@ -506,14 +519,17 @@ export class PiSessionReader implements ISessionReader {
     const m = node.message as PiMessage | undefined;
     if (!m) return null;
     const timestamp = normalizePiTimestamp(node.timestamp, m.timestamp);
+    const messageId = piMessageId(uuid, m);
 
     if (m.role === "user") {
+      const inputMessageIds = piInputMessageIds(m);
       return {
         type: "user",
-        uuid,
+        uuid: messageId,
+        ...(inputMessageIds ? { inputMessageIds } : {}),
         timestamp,
         role: "user",
-        message: { role: "user", content: this.contentText(m.content) },
+        message: { role: "user", content: this.userContent(m.content) },
       };
     }
 
@@ -538,23 +554,11 @@ export class PiSessionReader implements ISessionReader {
           }
         }
       }
-      // Effort retries leave the refused attempt off the active path and
-      // persist their own notice. An active failure needs visible text itself.
-      if (
-        m.stopReason === "error" &&
-        typeof m.errorMessage === "string" &&
-        m.errorMessage.trim() &&
-        !firstTool?.id &&
-        !blocks.some((block) => block.type === "text" && block.text?.trim())
-      ) {
-        blocks.push({ type: "text", text: m.errorMessage });
-      }
+      const extra = piAssistantExtraText(m);
+      if (extra) blocks.push(extra);
       const message: Message = {
         type: "assistant",
-        uuid:
-          typeof m.yaMessageId === "string" && m.yaMessageId
-            ? m.yaMessageId
-            : uuid,
+        uuid: messageId,
         timestamp,
         role: "assistant",
         message: { role: "assistant", content: blocks },
@@ -581,9 +585,9 @@ export class PiSessionReader implements ISessionReader {
         isError,
       );
       toolStates.delete(toolCallId);
-      return {
+      const result: Message = {
         type: "user",
-        uuid: toolCallId ? piToolResultUuid(toolCallId) : uuid,
+        uuid: messageId,
         timestamp,
         role: "user",
         ...(structured !== undefined ? { toolUseResult: structured } : {}),
@@ -599,6 +603,8 @@ export class PiSessionReader implements ISessionReader {
           ],
         },
       };
+      attachPiToolResultImages(result, rawResult);
+      return result;
     }
 
     return null;
@@ -618,6 +624,11 @@ export class PiSessionReader implements ISessionReader {
         refusals.push(mapped);
         return;
       }
+      // A compaction ends the retry interval even if the resend never arrived.
+      if (node.type === "compaction") {
+        messages.push(...refusals);
+        refusals = [];
+      }
       messages.push(mapped);
       if (node.type === "message" && node.message?.role === "user") {
         messages.push(...refusals);
@@ -628,37 +639,58 @@ export class PiSessionReader implements ISessionReader {
     return messages;
   }
 
-  private deriveTitle(parsed: PiParsedSession): string | null {
-    const firstUser = parsed.messageNodes.find(
+  private deriveTitle(messageNodes: PiTranscriptNode[]): string | null {
+    const firstUser = messageNodes.find(
       (n) => n.type === "message" && n.message?.role === "user",
     );
     if (firstUser?.type !== "message") return null;
-    const text = this.contentText(firstUser.message?.content).trim();
-    if (!text) return null;
-    const firstLine = (text.split("\n")[0] ?? "").trim();
-    return firstLine.length > 120 ? `${firstLine.slice(0, 117)}…` : firstLine;
+    return displayTitle(piPromptTitle(firstUser.message?.content));
+  }
+
+  private contextUsage(summary: PiPageSummary): ContextUsage | undefined {
+    if (!summary.usage) return;
+    const { inputTokens, output, cacheRead, cacheWrite } = summary.usage;
+    const model = summary.usage.model ?? summary.model ?? undefined;
+    const contextWindow =
+      this.getContextWindow?.(model) ?? getModelContextWindow(model, "pi");
+    return {
+      inputTokens,
+      percentage: Math.min(
+        100,
+        Math.round((inputTokens / contextWindow) * 100),
+      ),
+      contextWindow,
+      ...(output > 0 ? { outputTokens: output } : {}),
+      ...(cacheRead > 0 ? { cacheReadTokens: cacheRead } : {}),
+      ...(cacheWrite > 0 ? { cacheCreationTokens: cacheWrite } : {}),
+    };
   }
 
   private summaryFrom(
     info: PiSessionInfo,
     parsed: PiParsedSession,
     projectId: UrlProjectId,
+    summary: PiPageSummary = {
+      title: this.deriveTitle(parsed.messageNodes),
+      createdAt: parsed.createdAt,
+      model: parsed.model,
+      usage: piUsageFromPath(parsed.messageNodes),
+    },
   ): SessionSummary {
-    const title = this.deriveTitle(parsed);
     const updatedAt = new Date(info.mtime).toISOString();
-    const lastAgentText = extractLastAgentExcerpt(this.buildMessages(parsed));
     return {
       id: info.id,
       projectId,
       ownership: { owner: "none" as const },
-      createdAt: parsed.createdAt ?? updatedAt,
+      createdAt: summary.createdAt ?? updatedAt,
       updatedAt,
-      title,
-      fullTitle: title,
+      title: summary.title,
+      fullTitle: summary.title,
       messageCount: parsed.messageNodes.length,
       provider: "pi",
-      model: parsed.model ?? "default",
-      lastAgentText,
+      model: summary.model ?? "default",
+      contextUsage: this.contextUsage(summary),
+      lastAgentText: piSummaryExcerpt(parsed.messageNodes),
     };
   }
 
@@ -711,37 +743,207 @@ export class PiSessionReader implements ISessionReader {
     sessionId: string,
     projectId: UrlProjectId,
     afterMessageId?: string,
-    _options?: GetSessionOptions,
+    options?: GetSessionOptions,
   ): Promise<LoadedSession | null> {
-    const info = await this.findSessionInfo(sessionId);
+    let info = await this.findSessionInfo(sessionId);
     if (this.closed || !info) return null;
+    const tailCompactions = options?.tailCompactions ?? options?.boundedCatchUp;
+    const before = options?.beforeMessageId;
+    const requestedWindow =
+      tailCompactions !== undefined ||
+      options?.tailTurns !== undefined ||
+      before !== undefined;
+    const rewound = !!options?.rewindRecords?.length;
+    const reason = !requestedWindow
+      ? "explicit history"
+      : rewound
+        ? "rewind projection"
+        : info.size <= PI_SMALL_TRANSCRIPT_BYTES
+          ? "small transcript"
+          : undefined;
+    if (reason === undefined) {
+      const loaded = await this.readSessionWindow(
+        info,
+        projectId,
+        afterMessageId,
+        options,
+      );
+      if (loaded || this.closed) return loaded;
+      info = await this.refreshSessionInfo(info);
+      if (!info) return null;
+    }
+
+    return this.readCompleteSession(
+      info,
+      projectId,
+      afterMessageId,
+      rewound ? undefined : options,
+      reason ??
+        (before
+          ? "unverified older cursor or page"
+          : "unverified tail or anchor"),
+    );
+  }
+
+  private async readSessionWindow(
+    info: PiSessionInfo,
+    projectId: UrlProjectId,
+    after: string | undefined,
+    options: GetSessionOptions | undefined,
+  ): Promise<LoadedSession | null> {
+    const before = after ? undefined : options?.beforeMessageId;
+    const key = (id: string) => JSON.stringify([info.filePath, id]);
+    const cursor = before ? this.pageStarts.get(key(before)) : undefined;
+    if (before && cursor?.version !== info.sourceVersion) return null;
+    const window = await readPiTailWindow(
+      info.filePath,
+      cursor?.offset ?? info.size,
+      {
+        tailCompactions: after
+          ? undefined
+          : (options?.tailCompactions ?? options?.boundedCatchUp),
+        tailTurns: !before && !after ? options?.tailTurns : undefined,
+        afterMessageId: after,
+        needLatestSummary: !cursor,
+      },
+    ).catch(() => undefined);
+    if (!window || this.closed) return null;
+    const messageNodes = window.path.filter(isPiTranscriptNode);
+    const summary =
+      cursor?.summary ??
+      (await this.readWindowSummary(info, window, messageNodes));
+    if (
+      !summary ||
+      !(await piWindowSourceUnchanged(info.filePath, info.sourceVersion)) ||
+      this.closed
+    )
+      return null;
+
+    const parsed: PiParsedSession = { ...summary, cwd: info.cwd, messageNodes };
+    const messages = this.buildMessages(parsed);
+    const afterSlice = sliceAfterMessageIdWithMatch(messages, after);
+    if (after && !afterSlice.found) return null;
+    if (window.start && !after) {
+      const startKey = key(window.start.id);
+      this.pageStarts.delete(startKey);
+      this.pageStarts.set(startKey, {
+        offset: window.start.offset,
+        version: info.sourceVersion,
+        summary,
+      });
+      if (this.pageStarts.size > 128)
+        this.pageStarts.delete(this.pageStarts.keys().next().value!);
+    }
+    const page = after
+      ? afterSlice
+      : selectPiWindow(messages, options, window.cut === "bytes");
+    const selected = page.messages;
+    return {
+      summary: this.summaryFrom(info, parsed, projectId, summary),
+      transcriptSnapshotUpdatedAt: new Date(info.mtime).toISOString(),
+      ...(afterSlice.found ? { afterAnchor: "found" as const } : {}),
+      // A hidden prefix cannot supply absolute turn ordinals.
+      projectedMessages: window.start
+        ? selected
+        : stampSelectedPiMessages(messages, selected),
+      projectionTotals: piProjectionTotals(messages),
+      readWindow: {
+        kind: "log-page",
+        omittedPrefix:
+          !!window.start || (selected.length < messages.length && !after),
+        before: !!before,
+        cut: window.cut ?? ("cut" in page ? page.cut : undefined),
+      },
+      data: { provider: "pi", session: { messages: selected } },
+    };
+  }
+
+  private async readWindowSummary(
+    info: PiSessionInfo,
+    window: PiTailWindow,
+    messageNodes: PiTranscriptNode[],
+  ): Promise<PiPageSummary | undefined> {
+    if (!window.latest) return;
+    const head = await readPiTranscriptHead(info.filePath).catch(
+      () => undefined,
+    );
+    if (
+      !head ||
+      (this.projectIdentityKey &&
+        getProjectIdentityKey(head.cwd) !== this.projectIdentityKey)
+    )
+      return;
+    if (!window.start) {
+      return {
+        ...window.latest,
+        createdAt: head.createdAt,
+        title: this.deriveTitle(messageNodes),
+      };
+    }
+
+    const title =
+      head.title === undefined
+        ? (
+            await readPiTranscriptHead(
+              info.filePath,
+              undefined,
+              PI_DETAIL_HEAD_BYTES,
+            ).catch(() => undefined)
+          )?.title
+        : head.title;
+    if (title === undefined) return;
+    return {
+      ...window.latest,
+      createdAt: head.createdAt,
+      title: displayTitle(title),
+    };
+  }
+
+  private async readCompleteSession(
+    info: PiSessionInfo,
+    projectId: UrlProjectId,
+    after: string | undefined,
+    options: GetSessionOptions | undefined,
+    _reason:
+      | "explicit history"
+      | "rewind projection"
+      | "small transcript"
+      | "unverified older cursor or page"
+      | "unverified tail or anchor",
+  ): Promise<LoadedSession | null> {
     const parsed = await this.parseSession(info);
     if (this.closed || !parsed) return null;
 
     const messages = this.buildMessages(parsed);
-    const filtered = afterMessageId
-      ? this.messagesAfter(messages, afterMessageId)
+    const before = !after && options?.beforeMessageId;
+    const working = before
+      ? sliceAtCompactBoundaries(messages, Number.POSITIVE_INFINITY, before)
+          .messages
       : messages;
-
-    return {
-      summary: this.summaryFrom(info, parsed, projectId),
-      transcriptSnapshotUpdatedAt: new Date(info.mtime).toISOString(),
-      data: {
-        provider: "pi",
-        session: { messages: filtered },
-      },
+    const afterSlice = sliceAfterMessageIdWithMatch(working, after);
+    const page = after ? afterSlice : selectPiWindow(working, options);
+    const selected = page.messages;
+    const sliced = selected.length !== messages.length || !!before;
+    const omittedPrefix = !afterSlice.found && selected.length < working.length;
+    const summary = this.summaryFrom(info, parsed, projectId);
+    const loaded: LoadedSession = {
+      summary,
+      transcriptSnapshotUpdatedAt: summary.updatedAt,
+      ...(afterSlice.found ? { afterAnchor: "found" as const } : {}),
+      data: { provider: "pi", session: { messages: selected } },
     };
-  }
-
-  private messagesAfter(
-    messages: Message[],
-    afterMessageId: string,
-  ): Message[] {
-    const idx = messages.findIndex(
-      (message) =>
-        message.uuid === afterMessageId || message.id === afterMessageId,
-    );
-    return idx === -1 ? messages : messages.slice(idx + 1);
+    if (!sliced) return loaded;
+    loaded.projectedMessages = stampSelectedPiMessages(messages, selected);
+    loaded.projectionTotals = piProjectionTotals(messages);
+    if (!afterSlice.found) {
+      loaded.readWindow = {
+        kind: "log-page",
+        before: !!before,
+        omittedPrefix,
+        cut: "cut" in page ? page.cut : undefined,
+      };
+    }
+    return loaded;
   }
 
   async getAgentMappings(): Promise<{ toolUseId: string; agentId: string }[]> {
@@ -775,10 +977,21 @@ export class PiSessionReader implements ISessionReader {
   async getLastAgentExcerpt(sessionId: string): Promise<string | undefined> {
     const info = await this.findSessionInfo(sessionId);
     if (!info) return undefined;
-    const parsed = await this.parseSession(info);
-    return !this.closed && parsed
-      ? extractLastAgentExcerpt(this.buildMessages(parsed))
-      : undefined;
+    const excerpt = await readPiAgentExcerpt(info.filePath).catch(
+      () => undefined,
+    );
+    return this.closed ? undefined : excerpt;
+  }
+
+  async readIssueTextBatch(
+    sessionId: string,
+    options: IssueReadOptions,
+  ): Promise<IssueTextBatch> {
+    options.signal.throwIfAborted();
+    const info = await this.findSessionInfo(sessionId);
+    options.signal.throwIfAborted();
+    if (!info || this.closed) throw new Error("Pi transcript unavailable");
+    return readPiIssueTextBatch(info.filePath, options);
   }
 
   async listSessionFiles(
@@ -803,5 +1016,57 @@ export class PiSessionReader implements ISessionReader {
   close(): void {
     this.closed = true;
     this.parseCache.clear();
+    this.pageStarts.clear();
   }
+}
+
+function displayTitle(title: string | null | undefined): string | null {
+  if (!title) return null;
+  return title.length > 120 ? `${title.slice(0, 117)}…` : title;
+}
+
+function stampSelectedPiMessages(
+  messages: Message[],
+  selected: Message[],
+): Message[] {
+  const selection = new Set(selected);
+  // Ordinals refer to the full available prefix, including turns outside the page.
+  return stampTurnIndexes(messages.map((message) => ({ ...message }))).filter(
+    (_message, index) => selection.has(messages[index]!),
+  );
+}
+
+function piProjectionTotals(
+  messages: Message[],
+): NonNullable<LoadedSession["projectionTotals"]> {
+  return {
+    messages: messages.length,
+    compactions: messages.filter(
+      (message) => message.subtype === "compact_boundary",
+    ).length,
+    userTurns: messages.filter(isUserTurn).length,
+  };
+}
+
+function selectPiWindow(
+  messages: Message[],
+  options: GetSessionOptions | undefined,
+  byteCut = false,
+): { messages: Message[]; cut?: "turns" } {
+  const compactions = options?.tailCompactions ?? options?.boundedCatchUp;
+  const turns = !options?.beforeMessageId ? options?.tailTurns : undefined;
+  if (turns !== undefined) {
+    const selected =
+      compactions === undefined
+        ? sliceAtUserTurnBoundary(messages, turns)
+        : sliceAtCompactAndUserTurnBoundaries(messages, compactions, turns);
+    return {
+      messages: selected.messages,
+      cut:
+        selected.pagination.truncatedBy === "user_turn" ? "turns" : undefined,
+    };
+  }
+  return compactions === undefined || byteCut
+    ? { messages }
+    : { messages: sliceAtCompactBoundaries(messages, compactions).messages };
 }

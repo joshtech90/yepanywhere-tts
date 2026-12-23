@@ -225,13 +225,7 @@ export async function recoverCodexResumeSettings(
       (await resolveLegacySessionSource(candidate, sessionId, project, deps)));
   if (!source) return undefined;
   const { reader } = source.source;
-  const gatewayProviderKey = await reader.getGatewayProviderKey?.(
-    source.nativeSessionId,
-  );
-  const settings = await reader.getRecoveredLaunchSettings?.(
-    source.nativeSessionId,
-  );
-  return gatewayProviderKey ? { ...settings, gatewayProviderKey } : settings;
+  return reader.getRecoveredLaunchSettings?.(source.nativeSessionId);
 }
 
 /** A public lookup either resolves its exact stored source or stays legacy. */

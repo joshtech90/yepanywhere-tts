@@ -1,13 +1,14 @@
 import { getCliInstallationService } from "../cli-installation-context.js";
 import { verifiedCodexLaunchPath } from "../cli-installation-runtime.js";
 import { nativeStorageScope } from "./native-storage-scope.js";
-import { parseNativeSessionId, toUrlProjectId } from "@yep-anywhere/shared";
-import { resolveNativeSessionRef } from "../../sessions/SessionIdentityStore.js";
+import { parseNativeSessionId } from "@yep-anywhere/shared";
+import { forkCodexThread } from "./codex-fork-thread.js";
 import { assertProviderForkSource } from "./types.js";
 import {
-  MCP_APP_EXTENSION_ID,
-  MCP_APP_EXTENSION_SETTINGS,
-} from "@yep-anywhere/shared";
+  codexInitializeParams,
+  initializeCodexAppServer,
+  refreshCodexSkills,
+} from "./codex-app-server-bootstrap.js";
 import { startAgentSelfSession } from "./agent-self.js";
 /**
  * Codex Provider implementation using codex app-server JSON-RPC.
@@ -34,7 +35,6 @@ import {
 } from "@yep-anywhere/shared";
 import { log } from "./codex-log.js";
 import {
-  codexForkModelProvider,
   type ProviderLaunchAccount,
   readCodexLaunchAccounts,
 } from "./codex-launch-accounts.js";
@@ -50,13 +50,10 @@ import {
   getCodexCliVersion,
   isCodexCliAuthenticated,
 } from "../cli-detection.js";
-import { stripYaControlPlaneCredentials } from "./env-filter.js";
-import type {
-  SkillsListParams,
-  SkillsListResponse,
-  ThreadForkResponse,
-  InitializeCapabilities,
-} from "./codex-protocol/index.js";
+import {
+  stripInheritedSessionWake,
+  stripYaControlPlaneCredentials,
+} from "./env-filter.js";
 import {
   type AppServerModel,
   getFallbackCodexModelsForCliVersion,
@@ -74,14 +71,9 @@ import {
   terminateChildProcess,
 } from "./codex-app-server-client.js";
 import {
-  mapPermissionModeToThreadPolicy,
-  resolveCodexForkLastTurnId,
-} from "./codex-thread-params.js";
-import {
   generateForkBackedSummary,
   generateSideSessionRecap,
   generateSideSessionTitle,
-  handleForkServerRequest,
 } from "./codex-helper-threads.js";
 import type { CodexProviderHost } from "./codex-provider-host.js";
 import {
@@ -96,13 +88,9 @@ import {
 import {
   ACCOUNT_RATE_LIMITS_TIMEOUT_MS,
   MODEL_LIST_TIMEOUT_MS,
-  type CodexSessionSkillInventory,
   withCodexTimeout,
 } from "./codex-session-state.js";
-import {
-  type CodexConfigSource,
-  createThreadForkParams,
-} from "./codex-session-config.js";
+import type { CodexConfigSource } from "./codex-session-config.js";
 import type {
   AgentProvider,
   AgentSession,
@@ -376,9 +364,9 @@ export class CodexProvider implements AgentProvider {
    * Build environment overrides for Codex subprocesses.
    */
   private getCodexEnv(): NodeJS.ProcessEnv {
-    const env = stripYaControlPlaneCredentials(process.env);
-    delete env.YEP_SESSION_WAKE_TOKEN;
-    delete env.YEP_SESSION_WAKE_URL;
+    const env = stripInheritedSessionWake(
+      stripYaControlPlaneCredentials(process.env),
+    );
     if (this.config.baseUrl) {
       env.OPENAI_BASE_URL = this.config.baseUrl;
     }
@@ -838,203 +826,33 @@ export class CodexProvider implements AgentProvider {
   async forkSession(options: ProviderForkOptions): Promise<ProviderForkResult> {
     return this.installationCoordinator.withReadLease(
       CODEX_INSTALLATION_FAMILY,
-      () => this.forkSessionWithLease(options),
+      () => forkCodexThread(this.host, this.configSource, options),
     );
-  }
-
-  private async forkSessionWithLease(
-    options: ProviderForkOptions,
-  ): Promise<ProviderForkResult> {
-    assertProviderForkSource(options, this.name);
-    const forkEnv = this.getCodexEnv();
-    const sourceRoot = options.nativeSource?.native.storageScope;
-    if (sourceRoot) {
-      const launchRoot =
-        options.sessionSandbox?.transcriptDir ??
-        join(forkEnv.CODEX_HOME ?? join(homedir(), ".codex"), "sessions");
-      if ((await realpath(launchRoot).catch(() => undefined)) !== sourceRoot)
-        throw new Error(
-          "Codex copy source is outside the launch transcript store; scoped resume is not qualified",
-        );
-    }
-    if (options.boundary && options.boundary.kind !== "turn") {
-      throw new Error("Codex fork requires a turn boundary");
-    }
-    if (
-      options.launchSettings?.effort === "max" ||
-      options.launchSettings?.thinking?.type === "disabled"
-    ) {
-      await this.getAvailableModels();
-    }
-    const codexCommand = await this.resolveCodexCommand();
-    const appServer = new CodexAppServerClient(
-      codexCommand,
-      options.cwd,
-      forkEnv,
-      undefined,
-      options.sessionSandbox,
-    );
-    appServer.setServerRequestHandler((request) =>
-      handleForkServerRequest(request),
-    );
-
-    try {
-      await appServer.connect();
-      const experimentalApiEnabled = await this.initializeAppServer(appServer);
-      appServer.notify("initialized");
-
-      const lastTurnId =
-        options.boundary?.kind === "turn"
-          ? options.boundary.turnId
-          : options.upToMessageId
-            ? await resolveCodexForkLastTurnId(
-                appServer,
-                options.nativeSessionId,
-                options.upToMessageId,
-              )
-            : undefined;
-      const policy = mapPermissionModeToThreadPolicy(
-        options.launchSettings?.permissionMode,
-      );
-      const modelProvider = options.sessionSandbox
-        ? undefined
-        : await codexForkModelProvider(forkEnv, options.nativeSource?.filePath);
-      const fork = await appServer.request<ThreadForkResponse>(
-        "thread/fork",
-        createThreadForkParams(
-          this.configSource,
-          { ...options, lastTurnId, modelProvider },
-          policy,
-          experimentalApiEnabled,
-        ),
-      );
-      const forkSessionId = fork.thread?.id;
-      if (!forkSessionId) {
-        throw new Error("Codex thread/fork did not return a thread id");
-      }
-
-      log.info(
-        {
-          sourceNativeSessionId: options.nativeSessionId,
-          nativeForkSessionId: forkSessionId,
-          lastTurnId: lastTurnId ?? null,
-          upToMessageId: options.upToMessageId ?? null,
-        },
-        "Forked Codex app-server thread",
-      );
-      return {
-        nativeSessionId: parseNativeSessionId(forkSessionId),
-        ...(options.nativeSource || options.sessionSandbox
-          ? {
-              native: await resolveNativeSessionRef(
-                this.name,
-                options.sessionSandbox?.transcriptDir ??
-                  join(
-                    forkEnv.CODEX_HOME ?? join(homedir(), ".codex"),
-                    "sessions",
-                  ),
-                parseNativeSessionId(forkSessionId),
-              ),
-              transcriptProjectId: toUrlProjectId(
-                fork.thread.cwd ?? options.cwd,
-              ),
-            }
-          : {}),
-        ...(fork.thread.path ? { filePath: fork.thread.path } : {}),
-      };
-    } finally {
-      await appServer.close();
-    }
   }
 
   private createInitializeParams(
     experimentalApiEnabled: boolean,
     clientName?: string,
     mcpAppViews = false,
-  ): {
-    clientInfo: { name: string; title: null; version: string };
-    capabilities: Pick<
-      InitializeCapabilities,
-      "experimentalApi" | "extensions"
-    > | null;
-  } {
-    return {
-      clientInfo: {
-        name: this.getCodexClientName(clientName),
-        title: null,
-        version: "dev",
-      },
-      capabilities: experimentalApiEnabled
-        ? {
-            experimentalApi: true,
-            // Codex forwards these to every MCP server it connects, which is
-            // how a server learns it may offer UI-bearing tools.
-            ...(mcpAppViews
-              ? {
-                  extensions: {
-                    [MCP_APP_EXTENSION_ID]: MCP_APP_EXTENSION_SETTINGS,
-                  },
-                }
-              : {}),
-          }
-        : null,
-    };
+  ) {
+    return codexInitializeParams(
+      experimentalApiEnabled,
+      this.getCodexClientName(clientName),
+      mcpAppViews,
+    );
   }
 
-  private async initializeAppServer(
+  private initializeAppServer(
     appServer: CodexAppServerClient,
     clientName?: string,
     mcpAppViews = false,
   ): Promise<boolean> {
-    try {
-      await appServer.request<{ userAgent: string }>(
-        "initialize",
-        this.createInitializeParams(true, clientName, mcpAppViews),
-      );
-      return true;
-    } catch (error) {
-      log.info(
-        {
-          event: "codex_experimental_api_unavailable",
-          error: error instanceof Error ? error.message : String(error),
-        },
-        "Codex initialize with experimentalApi failed; retrying without capabilities",
-      );
-      await appServer.request<{ userAgent: string }>(
-        "initialize",
-        this.createInitializeParams(false, clientName),
-      );
-      return false;
-    }
+    return initializeCodexAppServer(appServer, (experimental) =>
+      this.createInitializeParams(experimental, clientName, mcpAppViews),
+    );
   }
 
-  private async refreshCodexSkills(
-    appServer: CodexAppServerClient,
-    cwd: string,
-    inventory: CodexSessionSkillInventory,
-    forceReload: boolean,
-  ): Promise<void> {
-    try {
-      const result = await appServer.request<SkillsListResponse>(
-        "skills/list",
-        {
-          cwds: [cwd],
-          forceReload,
-        } satisfies SkillsListParams,
-      );
-      inventory.skills = result.data.flatMap((entry) => entry.skills);
-      inventory.stale = false;
-    } catch (error) {
-      inventory.stale = true;
-      log.debug(
-        {
-          error: error instanceof Error ? error.message : String(error),
-          cwd,
-        },
-        "Codex skill inventory is unavailable",
-      );
-    }
-  }
+  private readonly refreshCodexSkills = refreshCodexSkills;
 
   /**
    * Synthesize a short on-return recap through a separate ephemeral Codex

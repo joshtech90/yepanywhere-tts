@@ -12,7 +12,10 @@ IDs for native creation and prompt input. Revision `2026-12-04.1` adds
 `afterCompaction` to compact input and `continuesWithInstructions` to provider
 compaction descriptors; omitting it now refuses Antigravity compaction with
 instructions. Revision `2026-12-16.3` adds session label filtering and the
-`updateSessionMetadata` command. The API remains alpha and deliberately unstable.
+`updateSessionMetadata` command. Revision `2026-12-21.1` extends native
+creation and catalog selection to configured direct-only providers. Revision
+`2026-12-22.1` serves Pi conversations and following, and accepts Pi compact
+input. The API remains alpha and deliberately unstable.
 
 ## Implemented local read contract
 
@@ -313,13 +316,41 @@ independent scanner, permanent poll loop or per-token transcript read. A request
 that cannot obtain its first publication within four seconds releases demand
 and returns unavailable, within the private controller bridge's deadline.
 Final-consumer removal cancels source work and releases watches/viewers.
-An exact managed Claude, Codex or Antigravity owner may precede retained catalog
+An exact managed Claude, Codex, Antigravity or Pi owner may precede retained catalog
 materialization. Its summary and bounded replay are immediately usable, with
 incomplete history coverage. A later catalog row reconciles normal durable history. Unsupported
 owners and mismatched/ambiguous identities never supply guessed history.
-Production acquisition reuses the app's native Claude, Codex and Antigravity
+Production acquisition reuses the app's native Claude, Codex, Antigravity and Pi
 readers, normalizes branch/lineage evidence, then selects a byte/record-bounded
 normalized window.
+Each message appears once whether a live owner, the native file or both hold
+it. Pi saves a prompt under its own node id, and Claude saves a prompt sent into
+a running turn under its queue record's id. Such a prompt's id, and the
+`agent:<prompt id>` of its reply, can change once when it is saved; the
+[Pi contract](pi-provider.md#v0-conversation-reads) states Pi's pairing. An
+anchor taken before that change can return `404 anchor_unavailable`.
+
+Rows are in conversation order, live and saved:
+
+- A steer shows where the provider took it, not where it was sent. Until then it
+  stays last, and a reply already on its way belongs to the prompt before it. A
+  steer still waiting when its turn ends precedes the next turn. Claude, Codex
+  and Pi report taking an input; until a session's provider has reported one, to
+  this server or to the one before a reload, steers keep the place where they
+  were sent. Antigravity
+  [never does](../gaps/v0-live-rows-keep-arrival-order.md).
+- A steer queued before a compaction and taken after it belongs to the window
+  after it. The place where Claude recorded the delivery decides, not its time.
+- A cancelled steer leaves an open read or follow as it leaves a new one.
+- A live row from before the requested compaction window is left out with the
+  saved rows around it. When the live rows hold that compaction too, their order
+  decides. Otherwise times do, and a row whose time equals the window's start or
+  cannot be read is kept, as is a steer still waiting.
+- Codex streams compactions and code-mode commands under IDs its saved rows do
+  not use. A live one is replaced only by the saved row its rollout ties to that
+  ID, or, for a compaction with no recorded ID, one from the same turn. Any other
+  stays visible.
+
 This fixes the experimental reader's retained-input refusal for long sessions;
 it does not promise bounded disk I/O for every history. Reader fallbacks, SQL
 index consolidation and cancellation propagation are deferred in the
@@ -409,7 +440,13 @@ window or a pre-compaction entry) as pending work rather than settled idle.
 `followSession` delegates authorization and launching-session visibility to
 `session`, requires the `session` grant on peers, registers no process viewer
 retention ref, and cancels all `EventBus` / `Process` / receipt listeners
-immediately on timeout, disconnect, or revocation. Cursors are stateless and
+immediately on timeout, disconnect, or revocation. While a visible
+`resumeSession` receipt is `dispatching` or `queued` for an `idle` or
+`not-running` session, `session` and `followSession` report `state: "launching"`
+(preserving existing session metadata) and subscribe `/follow` to that resume
+receipt so waiters immediately started after `POST .../resume` wait cleanly
+through startup until the session enters `in-turn` or the resume fails. Cursors
+are stateless and
 server-scoped, so they survive server restarts cleanly. Unlike
 `followConversation`, each `followSession` request performs its own lightweight
 point read rather than sharing a coalesced conversation owner. Session state
@@ -553,12 +590,21 @@ and strict JSON with `projectId`, `provider`, exact initial `prompt` and optiona
 `attachmentIds`. Optional model,
 thinking/effort, permission mode and service tier map to incumbent native
 launch controls. Permission mode defaults to `default`; bypass must be explicit.
-Configured local Claude, Codex and Antigravity can be started in catalog
-projects. Antigravity uses direct native model IDs from
+Catalog projects can launch the target server's enabled providers. Claude,
+Codex and Antigravity support AAR routing. Pi, Claude Gateway, Claude Ollama,
+CodexOSS, Grok and OpenCode launch directly. For these direct-only providers,
+omit router fields and use `selection?provider=<id>` to discover native model
+IDs and thinking controls. They use their own provider defaults when the model
+is omitted, even when the caller has an AAR binding. For example, a Pi
+request can use
+`{"projectId":"<projectId>","provider":"pi","model":"ya-thor/Qwen/Qwen4-35B-A3B-FP8","prompt":"Review this project"}`.
+The prefix is the Pi provider ID for the configured service.
+
+Antigravity uses direct native model IDs from
 `selection?provider=antigravity&routing=direct` along with optional `thinking`
 selection on `agy` 1.5+ (`off` maps to the model's lowest offered thinking
-level; legacy effort-suffixed model IDs also remain accepted). Agent Auth Router
-selections, plan mode and service tier are rejected for Antigravity creation.
+level; legacy effort-suffixed model IDs also remain accepted). Antigravity
+creation rejects plan mode and service tier.
 The creation receipt reports launch failure when the installed runtime or
 selected model does not offer the requested thinking level.
 Optional `apiClient` names the calling program, and optional
@@ -608,7 +654,11 @@ replay, provider restart or fallback routing.
 not successful response completion. Native capacity rejection is recorded as a
 known failure. [Provider memory admission](provider-memory-admission.md)
 reports a verified pre-spawn refusal as `failed` with
-`failure.code: "capacity_unavailable"`. A Claude executable that is missing or
+`failure.code: "capacity_unavailable"`. A create or resume over the
+[automated launch rate](provider-memory-admission.md#automated-launch-rate) is
+also known not to have been dispatched. It reports `failed` with
+`failure.code: "automated_launch_rate_limited"` and says when to retry with a
+new request id. A Claude executable that is missing or
 cannot run is also a known pre-spawn failure with
 `failure.code: "claude-executable-unavailable"` and recovery guidance. An
 installed provider that refuses before starting with a stated reason, such as
@@ -811,7 +861,8 @@ native input queue is not exposed (no `direct` delivery):
   after it. An idle session receives deferred and steer input at once.
 - `type:"compact"` is [explicit queued compaction](queued-messages.md#explicit-queued-compaction),
   never parsed from text. Claude receives `/compact <instructions>`; Codex uses
-  its native compaction RPC and ignores instructions. Its `deferred` or
+  its native compaction RPC and ignores instructions; Pi uses its own RPC and
+  passes instructions along. Its `deferred` or
   `patient` boundary is the same as a prompt's: deferred compaction does not
   wait for background tasks. Later input waits until
   compaction succeeds; a failure holds it until the compaction is cancelled.
@@ -819,7 +870,7 @@ native input queue is not exposed (no `direct` delivery):
   `409 compaction_unsupported` before any receipt exists. Provider descriptors
   report `compaction: {supported, honorsInstructions, continuesWithInstructions}`.
 - `afterCompaction` (`stop` by default, or `continue`) states what the harness
-  does once compacted, because harnesses differ. Claude and Codex stop.
+  does once compacted, because harnesses differ. Claude, Codex and Pi stop.
   Antigravity (`continuesWithInstructions: true`) answers instructions as its
   next request in the same native prompt, for as long as the model works, and
   stops only without instructions. A request whose `afterCompaction` the
@@ -1543,17 +1594,20 @@ to discovery implicitly.
   links to focused help and OpenAPI, plus a compact create/send/follow recipe.
   `operation` is the case-sensitive operation id, not a path alias. The full
   `/v0/schema` remains available; focused selectors serve exactly one operation.
-- `GET /v0/servers/{serverId}/selection?provider=claude|codex` reads AAR launch
-  choices on demand. The default `routing=aar` lists routers and their
-  availability, `defaultRouterId`, and the granted pools and account catalogs
-  for each reachable router. Pool and account rows include their `routerId`,
-  and pool rows also include `routerLabel`. Use `?routerId=…` to filter to one
+- `GET /v0/servers/{serverId}/selection?provider=<id>` reads launch choices on
+  demand. For Claude, Codex and Antigravity, the default is `routing=aar`.
+  It lists routers and their availability, `defaultRouterId`, and the granted
+  pools and account catalogs for each reachable router. Pool and account rows
+  include their `routerId`, and pool rows also include `routerLabel`. Use
+  `?routerId=…` to filter to one
   connected router. An unknown router returns `available=false` and an empty
   router list. Top-level policy and feature flags describe the requested
   router, or the reachable default or first reachable router for an unfiltered
-  read. `routing=direct` rejects `routerId` and reads the configured provider catalog
-  and its available provenance. Model rows preserve reported effort, thinking,
-  fast/auto support and service-tier ids/labels. Omitted controls are unknown,
+  read. `routing=direct` reads the configured provider catalog and its available
+  provenance. This is the default and only mode for direct-only providers.
+  Sending `routing=aar` for one of those providers, or `routerId` for any direct
+  read, returns `400 invalid_request`. Model rows preserve reported effort,
+  thinking, fast/auto support and service-tier ids/labels. Omitted controls are unknown,
   not a promise of support. This query does not allocate or launch inference.
   Existing provider descriptors and session lists start no catalog discovery.
 - Discovery requires the existing operator principal or an explicitly granted
@@ -1584,15 +1638,18 @@ to discovery implicitly.
   over caller inheritance and may deliberately select another provider's
   routed pool or account. Without explicit selection, a local routed caller
   retains its router and pool/policy or explicit account on the same provider,
-  with its model when omitted. A provider mismatch fails with `admission_rejected` and
-  tells the caller how to choose routing for the requested provider. Launches
-  without a local router binding use Direct when no routing is specified. V0
-  creation ignores the UI's last-used pool. Thinking, tier and permission mode
-  remain explicit request controls. Retry hashing includes all selection fields.
+  with its model when omitted. A mismatch between AAR providers fails with
+  `admission_rejected` and tells the caller how to choose routing for the
+  requested provider. Direct-only providers skip caller router inheritance
+  and reject every router field with `400 invalid_request`. AAR-capable
+  providers use Direct when no routing is specified and the caller has no local
+  router binding. V0 creation ignores the UI's last-used pool. Thinking, tier
+  and permission mode remain explicit request controls. Retry hashing includes
+  all selection fields.
 - Since revision `2026-11-23.1`, the create body accepts `routing: "direct"`.
-  It starts the requested provider using the target server's direct login for
-  either the same or a different provider. If `model` is omitted or `"default"`,
-  the provider chooses its default model. Combining Direct with any router
+  It starts the requested provider through the target server's direct
+  configuration and skips caller router inheritance. If `model` is omitted or
+  `"default"`, the provider chooses its default model. Combining Direct with any router
   field returns `400 invalid_request`. A failed pool launch remains a failed
   receipt. Callers can discover Direct creation in the target's `createSession`
   schema and verify `routing.mode: "direct"` in established session detail.

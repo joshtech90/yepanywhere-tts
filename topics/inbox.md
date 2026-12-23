@@ -75,6 +75,110 @@ review outcome cards remain unchanged. This is a frontend view over the
 server's returned, capped tiers; it does not fetch additional matching rows
 beyond those caps.
 
+### Active project pills
+
+The global Inbox shows a pill row below its toolbar: **All**, then each project
+with rows in the loaded tiers, by name. The row counts them before any view
+filter, so choosing a project keeps the others on offer. It is the same in Flat
+and Grouped: a project whose only session here is a parent from `parents` gets
+no pill, because choosing it would show nothing. The selected project is always
+offered, even with no rows, so it can be seen and cleared. At most eight
+projects appear, keeping those with the most rows; longer names truncate and
+show in full in a tooltip. Pills set the same project filter as the **Project**
+dropdown, which stays and lists every project. A single project's own Inbox has
+no pills. They need no server support.
+
+A selected project without rows says **All caught up!** and that no sessions
+need attention in this project. With a Started via or Labels filter as well, the
+empty Inbox says **No matching sessions**.
+
+### Grouped view
+
+A **Flat | Grouped** control in the single-host Inbox toolbar chooses whether
+sessions are nested under the session that created them. **Flat** is the
+default: one row per session, as above. The choice is remembered in
+localStorage per server source. Without the `inbox-hierarchy` capability the
+control is hidden and Inbox is Flat, leaving a remembered choice unchanged.
+Merged Multi-Host Inbox is always Flat.
+
+Grouping rearranges the rows Flat shows; it requests nothing and hides none of
+them:
+
+- A tree sits in the most urgent section any member belongs to, in the order
+  Needs Attention, Active, Background, Recent Activity, Unread (8h), Unread
+  (24h). It takes that member's place there. Sections and children keep Inbox's
+  stable row order, so a child changing phase does not move cards.
+- With live work in the tree (needs attention, active or background), its
+  topmost known ancestor heads it. An idle one is marked **parent idle**; a
+  background one above a livelier child is marked **parent bg**. The card keeps
+  the parent's own phase, activity and age.
+- A parent from `parents` is in no tier, but may still be running or asking for
+  input when its own row fell past a tier's cap. Its pending input, activity and
+  provider phase decide how it is marked, and whether bulk Archive asks for
+  confirmation. Only listed rows decide the tree's section.
+- All listed descendants sit in one outline, whatever their depth, live ones
+  first. Finished ones show **done · unread**, or **done** once read, and
+  **also keep their own rows** in Recent Activity or Unread, so finished work
+  stays directly reachable.
+- With finished work only, the topmost session that is itself in a tier heads
+  the tree, and nothing is repeated. An idle parent is not pulled in, so its
+  finished children stay top-level rows.
+- Children in no tier are never rows. `hiddenChildCounts`, summed over the tree,
+  appears as **N hidden** on the card (not at phone width) and as **N other
+  children not shown in Inbox** in the open outline. They may be finished, hidden
+  by Inbox visibility, or live but past a tier's cap. View filters do not change
+  that number. An idle session between the root and a listed descendant has no
+  row and is counted.
+- Creation cycles are cut at one member. A chain more than eight levels below
+  its root continues as another tree.
+
+View filters apply to parents as to any row. A parent that does not match is
+not shown, its matching children become top-level, and an idle parent is never
+shown without a listed child. [Inbox visibility](#session-labels-and-inbox-visibility)
+applies too, by the parent's own state rather than its children's. Unless **Show
+hidden** is on, a parent from `parents` is treated the same way when it is
+`attention-only` without pending input, or `active-only` and idle. An
+`active-only` parent that is itself running, past its tier's cap, still heads
+its tree.
+
+A card with children is the ordinary session card, with its menu, shortcuts
+and selection, plus a strip that counts the children by state and previews an
+only child. The strip opens the outline, whose rows link to each child.
+**Expand all** / **Collapse all** appears while any tree has children.
+
+A tree whose child needs attention opens by itself. Collapsing it dismisses what
+its children ask for now, keyed by session and pending input type. The tree
+opens again when another child asks, when the same child asks for the other type
+(an approval followed by a question), or when it asks again after Inbox showed it
+no longer waiting. Rows carry no request id, so a second approval that directly
+follows the first does not reopen it. A dismissal lasts while the request is
+unresolved, whatever filters or layout hide the child meanwhile. The rows of the
+view on screen decide whether it is; the default view's stand in only until a
+**Show hidden** that was just turned on has loaded. Open trees and
+dismissals last only while Inbox stays open: after a reload or a return to the
+page, an unresolved request opens its tree again.
+
+Section counts and multi-select cover top-level cards. Outline rows are not
+selectable, so no session has two selection keys, and archiving a selected
+parent does not archive its children. The sidebar badge and browser-tab title
+still count every session that needs attention.
+
+### Live moves
+
+A live update that moves a card to another section, in either layout, rebuilds
+it there. Two things survive that:
+
+- While a title is being edited in place, its card stays where it is, and moves
+  when the rename ends. The rest of Inbox, and the card's own state, keep
+  updating. Changing filters, layout or host ends the hold. If the session
+  leaves Inbox or becomes a nested child meanwhile, only the title being edited
+  stays: the card cannot be selected, and its outline drops children no longer
+  listed under it.
+- Keyboard focus returns to the same control on the moved card, so **r** and
+  **u** still act on that session. If the session is now nested under its
+  creator, focus goes to its outline row, or to the strip of a closed tree. The
+  page does not scroll. Focus also returns to the card after a rename.
+
 ### Server tiering
 
 `createInboxRoutes` returns session rows, not arbitrary project work. The route
@@ -132,6 +236,55 @@ without inherited labels or visibility.
 On servers without capability 167, use the existing Inbox query and omit both
 fields from writes. Session rows from those servers use the same defaults as
 older records on servers that support the capability.
+
+### Creation lineage
+
+The `inbox-hierarchy` capability (introduced in 0.15.2) adds three optional
+fields to retained and unretained `GET /api/inbox` responses, and so to
+retained Inbox subscriptions. They describe same-host sessions created through
+v0 and never change tier membership, order or caps:
+
+- `createdBySessionId` on a row is its creator, under the
+  [creator id contract](session-relationships.md#creator-ids-on-session-summaries).
+- `parents` maps session id to an ordinary Inbox row for each unarchived
+  ancestor of a tier row that is in no tier itself. It covers up to eight
+  creator hops. An archived or out-of-scope ancestor ends its chain, so nothing
+  above it is listed. Cycles terminate, with each session listed once.
+- `hiddenChildCounts` maps the id of a tier row or `parents` entry to its number
+  of unarchived created children in no tier. That covers children that are
+  finished and read, too old, hidden by Inbox visibility, or past a tier's
+  20-item cap. A child listed in `parents` is in no tier, so it counts too; a
+  client that shows it subtracts it.
+
+With `projectId`, ancestors and counts are limited to that project, like the
+tiers. Without it they may cross projects. Both maps are absent when empty.
+Limited principals receive none of the three fields.
+
+A session's project here is its working project when metadata sets one, and an
+unarchived session is one neither archived explicitly nor past the auto-archive
+cutoff. A project-filtered unretained read lists other projects' history only
+when a session filed there is missing from that project's own. Retained and
+unretained reads apply both rules alike, follow the cutoff across UTC midnight
+without an event, and break equal times by session id, so the same children fall
+past a tier's cap.
+
+Reads are batched: one creator read per ancestor level and one read of child
+totals, never one per row. The retained query reads totals its
+[creator index](session-collection-queries.md#creators-and-child-totals) already
+maintains and subtracts the children in tiers, so its cost does not grow with
+how many sessions a creator has made. The unretained path reads the listed
+creators' created sessions, on top of its walk of every session. A failed
+relationship read omits lineage and leaves the tiers intact.
+
+`InboxContext` exposes `parents` and `hiddenChildCounts`, both empty when a
+server omits them. The client keeps parent rows with the Inbox membership they
+came with, not among the shared session records, so loading an idle parent for
+Inbox adds nothing to the sidebar. A complete response replaces the lineage. One
+from an incomplete catalog decides everything about the rows and parents it
+reports, including that a creator it names but does not list is gone. Neither
+that creator nor a listed parent keeps a tier from an earlier response. Earlier
+parents then remain only as ancestors of tier rows it left out, up to 200, and
+counts remain only for rows and parents still held.
 
 ### Session labels in the client
 
@@ -323,15 +476,42 @@ the flag standing; a request that names none omits the field, as does a server
 predating it. There is no permanent quiet flag after acknowledgement and no
 separate entry for every delivery.
 
-Without the capability, clients show no delivery flag and send no delivery
-acknowledgement field. The server must be updated for delivery tracking;
+Current clients assume this contract
+([capability retirement](server-capabilities.md#december-2026-fixed-version-retirement)).
+The server must be updated for delivery tracking;
 surviving provider workers retain their original adapter code until replaced.
 Exact links also depend on stable live-to-saved user-message identity. Claude
 UUIDs, Codex `clientUserMessageId`, and Antigravity's verified `USER_INPUT`
 step ID (`<conversationId>:step-<n>`, upgraded once the live prompt's step is
-confirmed in `transcript.jsonl`) provide it. Pi's saved node IDs can still
-differ from YA's delivery UUID. A failed lookup leaves the receipt pending until
+confirmed in `transcript.jsonl`) provide it, as does the
+[UUID Pi saves](pi-provider.md#user-turn-identity) with each turn YA sends. A failed lookup leaves the receipt pending until
 dismissed. See [provider user-turn identity](../gaps/provider-user-turn-durable-identity.md).
+
+### Per-turn sender link
+
+The receipt names only the latest delivery. YA also keeps the sender of each
+session's 200 most recent cross-session turns, acknowledged or not, and a later
+durable-ID upgrade moves the matching entry even after its receipt was
+acknowledged or superseded. A session whose receipt predates this history gets
+the link for that one turn.
+
+Session reads add an optional `deliveredBySession` (`sessionId`, plus
+`projectId` and `title` when known) to each matching user row. A row matches by
+its own ID or any of its `inputMessageIds`; transcript text is never consulted.
+The project and title come from saved metadata and session identity, so a sender
+never costs a transcript read. A live echo carries just
+`messageMetadata.sourceSessionId`, which is enough for the link to appear before
+any reload.
+
+The client shows "Sent by _title_" under the bubble, linking to the sender
+within the current relay path. It prefers the sender's live title and project,
+then the server's, then "another session" and the current project. A session's
+message to itself has no link. Like creator IDs, senders are operator
+provenance: session reads omit them, and the sender ID on buffered live echoes,
+for limited users and public shares, and the client hides the link for limited
+users. Older servers omit the field and no link appears after a reload; this
+needs no capability because no request depends on it. Providers without stable
+saved user-message identity, noted above, lose the link on reload.
 
 ## Startup Snapshot And Progressive Reconciliation
 

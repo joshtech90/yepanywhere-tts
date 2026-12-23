@@ -2,6 +2,7 @@ import { parseProviderSteeringState } from "@yep-anywhere/shared";
 import { randomUUID } from "node:crypto";
 import { AgentApiControllerClient } from "../../agent-api/controller-client.js";
 import type { PermissionMode } from "@yep-anywhere/shared";
+import { takenInputIds } from "../input-taken.js";
 import type { AgentMessageQueue, MessageQueue } from "../messageQueue.js";
 import { WorkerNativeOwner } from "./provider-session-native-owner.js";
 import type {
@@ -12,6 +13,7 @@ import type {
   UserMessage,
 } from "../types.js";
 import {
+  pickSessionWakeEnvironment,
   pickStaticAgentEnvironment,
   type AgentctlSessionEnvBridge,
 } from "./agentctl-session-env.js";
@@ -121,6 +123,7 @@ export class ProviderSessionOwner {
     () => this.attachedController,
   );
   private queueDepth = 0;
+  private reportsTakenInputs = false;
   private providerAlive = true;
   private providerActivity: ProviderActivitySnapshot = {};
   private providerRetention: ProviderRetentionSnapshot = {
@@ -142,6 +145,11 @@ export class ProviderSessionOwner {
   private auxiliarySubmission: AuxiliarySubmission | null = null;
   private deferredSubmissions: DeferredSubmission[] = [];
   private browserDebugEnvironment: Record<string, string> = {};
+  /** The wake pair last published, valid only for the session it names. */
+  private sessionWake: {
+    sessionId: string;
+    environment: Record<string, string>;
+  } | null = null;
   private iteratorStarted = false;
   private terminalSignalled = false;
   private sandboxMetadata: ProviderSessionSandboxMetadata | undefined;
@@ -169,6 +177,16 @@ export class ProviderSessionOwner {
     if (this.session || this.creationIdentity || this.boundIdentity)
       throw new Error("Provider launch identity already bound");
     this.boundIdentity = parseBoundRuntimeIdentity(value);
+  }
+
+  /** Child environment for one session; never another session's wake pair. */
+  private childEnvironmentFor(sessionId?: string): Record<string, string> {
+    return {
+      ...this.browserDebugEnvironment,
+      ...(sessionId !== undefined && this.sessionWake?.sessionId === sessionId
+        ? this.sessionWake.environment
+        : {}),
+    };
   }
 
   private publicSessionId(): string | undefined {
@@ -277,7 +295,8 @@ export class ProviderSessionOwner {
       },
       onProviderRetentionChange: () => this.refreshRetention(),
       shouldEmitLiveDeltas: () => true,
-      getBrowserDebugEnvironment: () => ({ ...this.browserDebugEnvironment }),
+      getBrowserDebugEnvironment: (sessionId) =>
+        this.childEnvironmentFor(sessionId),
     });
     this.session = result.session;
     if (this.agentApiRevoked)
@@ -296,11 +315,11 @@ export class ProviderSessionOwner {
       if (publicSessionId) {
         this.agentctlSessionEnvBridge?.publishSessionId(
           publicSessionId,
-          this.browserDebugEnvironment,
+          this.childEnvironmentFor(publicSessionId),
         );
         await result.session.publishAgentctlSessionId?.(
           publicSessionId,
-          this.browserDebugEnvironment,
+          this.childEnvironmentFor(publicSessionId),
         );
       }
       if (this.creationIdentity && result.session.sessionId)
@@ -576,6 +595,7 @@ export class ProviderSessionOwner {
       acknowledgedSequence: this.acknowledgedSequence,
       activeProviderTurn: this.activeProviderTurn,
       queueDepth: this.queueDepth,
+      reportsTakenInputs: this.reportsTakenInputs,
       providerAlive: this.providerAlive,
       providerActivity: this.providerActivity,
       providerRetention: this.providerRetention,
@@ -664,13 +684,15 @@ export class ProviderSessionOwner {
       typeof message.session_id === "string"
     ) {
       this.providerSessionId = message.session_id;
+      const sessionId = this.boundIdentity?.sessionId ?? message.session_id;
       this.agentctlSessionEnvBridge?.publishSessionId(
-        this.boundIdentity?.sessionId ?? message.session_id,
-        this.browserDebugEnvironment,
+        sessionId,
+        this.childEnvironmentFor(sessionId),
       );
     }
     if (message.type === "system" && message.subtype === "init")
       this.steering = parseProviderSteeringState(message.steering);
+    if (takenInputIds(message).length > 0) this.reportsTakenInputs = true;
     const sequence = ++this.sequence;
     const bytes = Buffer.byteLength(JSON.stringify(message));
     const event: BufferedEvent = {
@@ -1113,17 +1135,21 @@ export class ProviderSessionOwner {
           typeof requestedEnvironment === "object" &&
           !Array.isArray(requestedEnvironment)
         ) {
-          this.browserDebugEnvironment = pickStaticAgentEnvironment(
-            requestedEnvironment as Record<string, string>,
-          );
+          const environment = requestedEnvironment as Record<string, string>;
+          this.browserDebugEnvironment =
+            pickStaticAgentEnvironment(environment);
+          this.sessionWake = {
+            sessionId,
+            environment: pickSessionWakeEnvironment(environment),
+          };
         }
         this.agentctlSessionEnvBridge?.publishSessionId(
           sessionId,
-          this.browserDebugEnvironment,
+          this.childEnvironmentFor(sessionId),
         );
         await session.publishAgentctlSessionId?.(
           sessionId,
-          this.browserDebugEnvironment,
+          this.childEnvironmentFor(sessionId),
         );
         if (!this.creationIdentity && !this.boundIdentity)
           this.emitSupervisor({ type: "bound", sessionId });

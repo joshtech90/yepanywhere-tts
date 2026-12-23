@@ -43,13 +43,39 @@ import {
   type SummaryGenerationRequest,
   type SummaryGenerationResult,
 } from "./types.js";
+import { createCodexEffortResetMode } from "./codex-thread-params.js";
 import { normalizeThreadItem } from "./codex-item-conversion.js";
 import type { JsonRpcServerRequest } from "./codex-json-rpc.js";
+
+type CodexHelperTurnSettings = Pick<
+  TurnStartParams,
+  "effort" | "summary" | "collaborationMode"
+>;
+const DEFAULT_HELPER_TURN_SETTINGS: CodexHelperTurnSettings = {
+  effort: "low",
+  summary: "auto",
+};
+
+function resolveHelperTurnSettings(
+  host: CodexProviderHost,
+  settings: CodexHelperTurnSettings,
+  experimentalApiEnabled: boolean,
+  model: string,
+  developerInstructions: string | null,
+): CodexHelperTurnSettings {
+  if (host.name !== "codex-oss" || settings.effort || !experimentalApiEnabled)
+    return settings;
+  return {
+    ...settings,
+    collaborationMode: createCodexEffortResetMode(model, developerInstructions),
+  };
+}
 
 export async function generateSideSessionRecap(
   host: CodexProviderHost,
   recentAssistantText: string[],
   requestedModel?: string,
+  turnSettings: CodexHelperTurnSettings = DEFAULT_HELPER_TURN_SETTINGS,
 ): Promise<string> {
   const cleaned = cleanCodexRecapText(
     await runSideSessionHelper(host, {
@@ -59,6 +85,7 @@ export async function generateSideSessionRecap(
       requestedModel,
       timeoutMs: CODEX_RECAP_TIMEOUT_MS,
       label: "recap",
+      turnSettings,
     }),
   );
   if (!cleaned) {
@@ -78,6 +105,7 @@ export async function generateSideSessionTitle(
     SummaryGenerationRequest,
     { purpose: "session-retitle"; strategy: "side-session" }
   >,
+  turnSettings?: CodexHelperTurnSettings,
 ): Promise<string> {
   const excerpt = boundAutoTitleExcerpt(request.transcriptExcerpt);
   if (!excerpt) {
@@ -98,6 +126,7 @@ export async function generateSideSessionTitle(
       timeoutMs: CODEX_TITLE_TIMEOUT_MS,
       label: "title",
       signal: request.signal,
+      turnSettings,
     })
   ).trim();
   if (!cleaned) {
@@ -120,9 +149,14 @@ async function runSideSessionHelper(
     /** Used in error messages, e.g. "Timed out generating Codex recap". */
     label: string;
     signal?: AbortSignal;
+    turnSettings?: CodexHelperTurnSettings;
   },
 ): Promise<string> {
-  const userPrompt = args.userPrompt;
+  const {
+    userPrompt,
+    developerInstructions,
+    turnSettings = DEFAULT_HELPER_TURN_SETTINGS,
+  } = args;
   const model = await resolveCodexRecapHelperModel(args.requestedModel, () =>
     host.getAvailableModels(),
   );
@@ -138,6 +172,7 @@ async function runSideSessionHelper(
   const timeout = setTimeout(() => {
     timedOut = true;
     abortController.abort();
+    void appServer.close();
   }, args.timeoutMs);
   timeout.unref?.();
 
@@ -145,6 +180,10 @@ async function runSideSessionHelper(
     codexCommand,
     homedir(),
     host.getCodexEnv(),
+    undefined,
+    undefined,
+    host.appServerArgs,
+    host.appServerSecrets,
   );
   appServer.setServerRequestHandler(async (request) =>
     handleRecapServerRequest(request),
@@ -152,7 +191,7 @@ async function runSideSessionHelper(
 
   try {
     await appServer.connect();
-    await host.initializeAppServer(appServer);
+    const experimentalApiEnabled = await host.initializeAppServer(appServer);
     appServer.notify("initialized");
 
     const threadResult = await appServer.request<ThreadStartResponse>(
@@ -164,7 +203,7 @@ async function runSideSessionHelper(
         sandbox: "read-only",
         ephemeral: true,
         experimentalRawEvents: false,
-        developerInstructions: args.developerInstructions,
+        developerInstructions,
       } satisfies ThreadStartParams,
     );
 
@@ -174,8 +213,13 @@ async function runSideSessionHelper(
         threadId: threadResult.thread.id,
         model,
         input: [{ type: "text", text: userPrompt, text_elements: [] }],
-        effort: "low",
-        summary: "auto",
+        ...resolveHelperTurnSettings(
+          host,
+          turnSettings,
+          experimentalApiEnabled,
+          model ?? threadResult.model,
+          developerInstructions,
+        ),
       } satisfies TurnStartParams,
     );
 
@@ -237,6 +281,7 @@ async function runSideSessionHelper(
 export async function generateForkBackedSummary(
   host: CodexProviderHost,
   request: Extract<SummaryGenerationRequest, { strategy: "fork" }>,
+  turnSettings: CodexHelperTurnSettings = DEFAULT_HELPER_TURN_SETTINGS,
 ): Promise<SummaryGenerationResult> {
   assertProviderForkSource(
     {
@@ -268,6 +313,8 @@ export async function generateForkBackedSummary(
     summaryEnv,
     undefined,
     request.sessionSandbox,
+    host.appServerArgs,
+    host.appServerSecrets,
   );
   const abortController = new AbortController();
   let timedOut = false;
@@ -305,9 +352,13 @@ export async function generateForkBackedSummary(
       throw new Error(
         "Codex summary source requires native rollout path support",
       );
+    const resumeParams = createCodexForkSummaryThreadResumeParams(
+      request,
+      experimentalApiEnabled,
+    );
     const threadResult = await appServer.request<ThreadResumeResponse>(
       "thread/resume",
-      createCodexForkSummaryThreadResumeParams(request, experimentalApiEnabled),
+      resumeParams,
     );
     if (
       request.nativeSource &&
@@ -320,8 +371,13 @@ export async function generateForkBackedSummary(
       {
         threadId,
         input: [{ type: "text", text: userPrompt, text_elements: [] }],
-        effort: "low",
-        summary: "auto",
+        ...resolveHelperTurnSettings(
+          host,
+          turnSettings,
+          experimentalApiEnabled,
+          threadResult.model,
+          resumeParams.developerInstructions ?? null,
+        ),
         approvalPolicy: "untrusted",
       } satisfies TurnStartParams,
     );

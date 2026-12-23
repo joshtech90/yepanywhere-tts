@@ -25,6 +25,7 @@ import {
 } from "../../src/services/agent-auth-router-control.js";
 import {
   createSessionRequest,
+  type CreateSessionRequest,
   inputRequest,
 } from "../../src/core-api/command-contracts.js";
 import { Supervisor } from "../../src/supervisor/Supervisor.js";
@@ -611,7 +612,7 @@ it("inherits routing by default and honors explicit pool and Direct choices", as
     commands,
     projects: async () => ({ items: [project] }),
     providers: async () =>
-      ["claude", "codex"].map((id) => ({
+      ["claude", "codex", "pi", "claude-gateway", "codex-oss"].map((id) => ({
         id,
         name: id,
         supportsSteering: true,
@@ -631,7 +632,7 @@ it("inherits routing by default and honors explicit pool and Direct choices", as
   try {
     const create = async (
       requestId: string,
-      provider: "claude" | "codex",
+      provider: CreateSessionRequest["provider"],
       extra: Record<string, unknown> = {},
     ) => {
       const response = await app.request("/v0/servers/self/sessions", {
@@ -827,8 +828,140 @@ it("inherits routing by default and honors explicit pool and Direct choices", as
         message: expect.stringContaining("routerAllowCredits: true"),
       },
     });
+    for (const [provider, model] of [
+      ["pi", "ya-thor/Qwen/Qwen4-35B-A3B-FP8"],
+      ["claude-gateway", "thor::Qwen/Qwen4-35B-A3B-FP8"],
+      ["codex-oss", "Qwen/Qwen4-35B-A3B-FP8"],
+    ] as const) {
+      expect(
+        await create(`local-${provider}`, provider, {
+          model,
+          thinking: "on:high",
+        }),
+      ).toMatchObject({ state: "accepted", sessionId: "child" });
+      const settings = startSession.mock.lastCall![3];
+      expect(settings).toMatchObject({
+        providerName: provider,
+        model,
+        requestedModel: model,
+        effort: "high",
+        thinking: { type: "adaptive" },
+      });
+      for (const field of [
+        "routerId",
+        "routerPoolId",
+        "routerAccountId",
+        "routerPolicy",
+      ])
+        expect(settings).not.toHaveProperty(field);
+    }
+
+    expect(
+      await create("direct-pi-default", "pi", { routing: "direct" }),
+    ).toMatchObject({ state: "accepted" });
+    expect(startSession.mock.lastCall![3]).toMatchObject({
+      providerName: "pi",
+      model: undefined,
+    });
+
+    startSession.mockClear();
+    for (const [provider, extra] of [
+      ["pi", { routerPoolId: "pool" }],
+      ["claude-gateway", { routerAccountId: "account" }],
+      ["codex-oss", { routing: "direct", routerPoolId: "pool" }],
+      ["claude-ollama", {}], // Recognized launch provider, disabled in this fixture.
+    ] as const) {
+      const response = await app.request("/v0/servers/self/sessions", {
+        method: "POST",
+        ...apiCommand({
+          requestId: `refused-${provider}`,
+          projectId: project.id,
+          provider,
+          model: "release-model",
+          prompt: "child work",
+          ...extra,
+        }),
+      });
+      expect(response.status).toBe(400);
+      expect(await response.text()).toContain("invalid_request");
+    }
+    expect(startSession).not.toHaveBeenCalled();
   } finally {
     store.close();
     database.close();
+  }
+});
+
+it("refuses an ambiguous Claude Gateway model as failed, not uncertain", async () => {
+  const database = openSqliteOrThrow(":memory:");
+  migrateDiscoveryDatabase(database);
+  const store = new ApiReceiptStore(database);
+  const root = await mkdtemp(join(tmpdir(), "ya-native-api-refusal-"));
+  const metadata = new SessionMetadataService({ database, dataDir: root });
+  await metadata.initialize();
+  const startSession = vi.fn(async () => {
+    throw new Error("A refused launch must not reach the provider");
+  });
+  const provider = {
+    name: "claude-gateway",
+    getAuthStatus: async () => ({
+      installed: true,
+      authenticated: true,
+      enabled: true,
+    }),
+    getNewSessionNamespace: async () => ({
+      family: "claude" as const,
+      storageScope: root,
+    }),
+    // Two services advertise the model, so the union names it only qualified.
+    getAvailableModels: async () => [
+      { id: "thor-04::Qwen/Qwen4-35B-A3B-FP8", name: "Qwen (thor-04)" },
+      { id: "thor-05::Qwen/Qwen4-35B-A3B-FP8", name: "Qwen (thor-05)" },
+    ],
+    startSession,
+  } as unknown as AgentProvider;
+  const supervisor = new Supervisor({
+    provider,
+    sessionMetadataService: metadata,
+    defaultPermissionMode: "default",
+    maxWorkers: 1,
+  });
+  const owner = nativeSessionCommandOwner({
+    supervisor,
+    creations: metadata.creations,
+    globalInstructions: () => undefined,
+  });
+  const commands = new SessionCommands("A", store, owner, () => true);
+  try {
+    const project = { id: encodeProjectId(root), name: "Fixture", path: root };
+    const receipt = commands.create(
+      project,
+      createSessionRequest.parse({
+        requestId: "ambiguous-gateway-model",
+        projectId: project.id,
+        provider: "claude-gateway",
+        model: "Qwen/Qwen4-35B-A3B-FP8",
+        prompt: "child work",
+      }),
+      { id: "parent", launchId: "launch", management: true as const },
+    );
+    await commands.idle();
+    expect(store.get(receipt.id)).toMatchObject({
+      state: "failed",
+      failure: {
+        code: "startup-unavailable",
+        message:
+          'Model "Qwen/Qwen4-35B-A3B-FP8" is served by more than one Claude Gateway service; name one of: thor-04::Qwen/Qwen4-35B-A3B-FP8, thor-05::Qwen/Qwen4-35B-A3B-FP8',
+      },
+    });
+    expect(startSession).not.toHaveBeenCalled();
+    expect(
+      metadata.creations.get({ kind: "superuser" }, receipt.id)?.attempt,
+    ).toMatchObject({ state: "failed", failure: "launch-refused" });
+  } finally {
+    await supervisor.stopBackgroundTasks();
+    store.close();
+    database.close();
+    await rm(root, { recursive: true, force: true });
   }
 });

@@ -1,6 +1,8 @@
-import { useEffect, useRef, useState } from "react";
+import { type RefObject, useEffect, useRef, useState } from "react";
 import { useCurrentSourceRuntime } from "../contexts/SourceRuntimeContext";
+import { loadInlineThumbnail } from "../lib/inlineThumbLoader";
 import { toSourceTransportApiPath } from "../lib/sourceTransportPaths";
+import { useNearViewport } from "./useNearViewport";
 
 interface RemoteImageResult {
   /** URL to use for the image src (either direct path or blob URL) */
@@ -11,6 +13,14 @@ interface RemoteImageResult {
   loading: boolean;
   /** Error message if loading failed */
   error: string | null;
+}
+
+export interface InlineThumbnail {
+  /** Route that accepts `?w=`; null loads the original instead. */
+  apiPath: string | null;
+  width: number;
+  /** Element whose approach to the viewport starts the load. */
+  frameRef: RefObject<HTMLElement | null>;
 }
 
 /**
@@ -24,21 +34,34 @@ interface RemoteImageResult {
  * In direct mode (localhost/LAN), it simply returns the original URL.
  *
  * @param apiPath - The API path for the image (e.g., "/api/projects/.../upload/image.png")
+ * @param thumbnail - For a preview: over a transport without same-origin URLs,
+ *   show a cached or resized thumbnail once near the viewport. `blob` can then
+ *   be a thumbnail, so viewers, downloads and copies must load the original.
  * @returns Object with url, loading state, and error
  */
 export function useRemoteImage(
   apiPath: string | null,
   enabled = true,
   fetchBlob?: (apiPath: string) => Promise<Blob>,
+  thumbnail?: InlineThumbnail,
 ): RemoteImageResult {
-  const [blobUrl, setBlobUrl] = useState<string | null>(null);
+  const [image, setImage] = useState<{ url: string; blob: Blob } | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   // Use ref to track blob URL for cleanup without triggering re-renders
   const blobUrlRef = useRef<string | null>(null);
-  const transport = useCurrentSourceRuntime().transport;
+  const { sourceKey, transport } = useCurrentSourceRuntime();
   const sameOriginUrls = !fetchBlob && transport.capabilities.sameOriginUrls;
+  const thumbnailPath = transport.capabilities.sameOriginUrls
+    ? null
+    : (thumbnail?.apiPath ?? null);
+  const thumbnailWidth = thumbnail?.width;
+  const near = useNearViewport(
+    thumbnail?.frameRef,
+    enabled && thumbnailPath !== null,
+  );
+  const active = enabled && (thumbnailPath === null || near);
 
   // Fetch image through the transport when same-origin URLs cannot reach it.
   useEffect(() => {
@@ -49,37 +72,47 @@ export function useRemoteImage(
       }
     };
 
-    if (!apiPath || !enabled) {
+    if (!apiPath || !active) {
       revokeCurrentBlobUrl();
-      setBlobUrl(null);
+      setImage(null);
       setError(null);
       return;
     }
 
     if (sameOriginUrls) {
       revokeCurrentBlobUrl();
-      setBlobUrl(null);
+      setImage(null);
       setLoading(false);
       setError(null);
       return;
     }
 
     let cancelled = false;
+    const controller = new AbortController();
     setLoading(true);
     setError(null);
 
     revokeCurrentBlobUrl();
-    setBlobUrl(null);
+    setImage(null);
 
-    const request = fetchBlob
-      ? fetchBlob(apiPath)
-      : transport.fetchBlob(toSourceTransportApiPath(apiPath));
+    const request =
+      thumbnailPath !== null && thumbnailWidth !== undefined
+        ? loadInlineThumbnail({
+            apiPath: thumbnailPath,
+            width: thumbnailWidth,
+            sourceKey,
+            transport,
+            signal: controller.signal,
+          })
+        : fetchBlob
+          ? fetchBlob(apiPath)
+          : transport.fetchBlob(toSourceTransportApiPath(apiPath));
     request
       .then((blob) => {
         if (cancelled) return;
         const url = URL.createObjectURL(blob);
         blobUrlRef.current = url;
-        setBlobUrl(url);
+        setImage({ url, blob });
         setLoading(false);
       })
       .catch((err) => {
@@ -91,9 +124,19 @@ export function useRemoteImage(
 
     return () => {
       cancelled = true;
+      controller.abort();
       revokeCurrentBlobUrl();
     };
-  }, [apiPath, sameOriginUrls, enabled, transport, fetchBlob]);
+  }, [
+    apiPath,
+    sameOriginUrls,
+    active,
+    transport,
+    fetchBlob,
+    sourceKey,
+    thumbnailPath,
+    thumbnailWidth,
+  ]);
 
   // If same-origin URLs reach this source, the browser can use the path.
   if (!apiPath) {
@@ -104,7 +147,7 @@ export function useRemoteImage(
     return { url: apiPath, loading: false, error: null };
   }
 
-  return { url: blobUrl, loading, error };
+  return { url: image?.url ?? null, blob: image?.blob, loading, error };
 }
 
 /**

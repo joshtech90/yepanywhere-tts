@@ -1,6 +1,7 @@
 import "../../startupEnv.js";
 import type { PermissionMode } from "@yep-anywhere/shared";
 import { nativeSessionFamily } from "@yep-anywhere/shared";
+import { ensureDetachedProjectDirectory } from "../../projects/paths.js";
 import { prepareSessionSandbox } from "../../session-sandbox.js";
 import { getModuleEnv } from "../../yaModuleEnv.js";
 import {
@@ -171,6 +172,7 @@ async function main(): Promise<void> {
           "Provider worker sandbox request has the wrong provider",
         );
       }
+      await ensureDetachedProjectDirectory(providerOptions.cwd);
       const sessionSandbox = sandboxOptions
         ? await prepareSessionSandbox(sandboxOptions)
         : undefined;
@@ -212,7 +214,7 @@ async function main(): Promise<void> {
         creation?.sessionId ??
           binding?.sessionId ??
           providerOptions.resumeSessionId,
-        () => ({ ...hooks.getBrowserDebugEnvironment() }),
+        (sessionId) => hooks.getBrowserDebugEnvironment(sessionId),
       );
       copyAgentctlBashEnvInto(process.env, agentctlSessionEnvBridge, {
         sessionId:
@@ -224,9 +226,8 @@ async function main(): Promise<void> {
         const session = await provider.startSession({
           ...providerOptions,
           ...(creation ? { publicSessionId: creation.sessionId } : {}),
-          getSessionChildEnv: () => ({
-            ...hooks.getBrowserDebugEnvironment(),
-          }),
+          getSessionChildEnv: (sessionId) =>
+            hooks.getBrowserDebugEnvironment(sessionId),
           sessionSandbox,
           sessionSandboxOptions: undefined,
           onNativeInputConsumed: creation

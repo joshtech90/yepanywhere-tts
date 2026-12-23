@@ -87,7 +87,22 @@ its runtime leases, verification, and cache-generation contract.
 
 ## Pi
 
-On 2026-12-15 Pi 1.10.0 (covering 1.9.x) passed the zero-token RPC
+On 2026-12-22 Pi 1.11.0 passed the zero-token RPC contract, the
+effort-retry and reader unit tests, and the pinned native scenarios (26).
+Against 1.10.0, `dist/modes/rpc` differs only in source maps and sessions
+stay format v3; the session manager adds only a private name cache, and
+`dist/cli.js` remains beside the bundle bin. The extension API adds
+optional `ToolDefinition.directCallError` and provider
+`getDefaultModelId`, which YA's command-only extension does not use.
+Upstream adds Claude Opus 5.6 and Sonnet 5.6, Gemini Helium, and
+`models.json` decision and image models (`type: "classifier"` /
+`"image"`); `get_available_models` may now return those, and YA already
+keeps only chat models (`pi-controls.ts`, `type` absent or `chat`). The
+`read` tool's image result text now names the file, which YA displays
+verbatim. No adapter change. No 1.11.0 session file exists locally yet;
+existing sessions still validate with `validate-jsonl.ts --pi`.
+
+Previous refresh, 2026-12-15: Pi 1.10.0 (covering 1.9.x) passed the zero-token RPC
 contract, the effort-retry test and the pinned native scenarios (10).
 Against 1.8.0, `dist/modes/rpc` and the session manager are identical,
 sessions stay format v3, and `dist/cli.js` remains beside the bundle bin.
@@ -219,6 +234,11 @@ accumulators, and the 0.84.2 Windows zero-token probe completed successfully.
 Root compatibility is recorded through Pi 0.84.2.
 
 ## Codex
+
+Recheck, 2026-12-22: the installed CLI and npm `latest` are still
+0.179.0, so the protocol is unchanged. A no-turn `model/list` with hidden
+models returns the same 13 models (two hidden), GPT-6.3 Astra default at
+medium, every visible id already in `PREFERRED_MODEL_ORDER`.
 
 On 2026-12-19 the installed CLI and npm latest are 0.179.0. The
 regenerated subset adds a `gatewaySpendLimitExceeded` `codexErrorInfo`
@@ -1459,7 +1479,51 @@ protocol files had changed.
 
 ## Claude
 
-On 2026-12-19 the exact agent SDK moves to 0.3.353 (npm `latest` and
+On 2026-12-21 the exact agent SDK moves to 0.3.354 (npm `latest` and
+`next`, bundling Claude Code 2.1.354) and `@anthropic-ai/sdk` to 1.24.0.
+This is the Opus 5.6 / Sonnet 5.6 release: with `settingSources: []` and
+no inherited `ANTHROPIC_*`/`CLAUDE_*` environment, the no-turn handshake
+grows from 13 to 15 models. `opus` resolves to `claude-opus-5-6` and
+`sonnet` to `claude-sonnet-5-6`; Opus 5.5 and Sonnet 5.5 become the
+concrete rows `claude-opus-5-5` and `claude-sonnet-5-5`, which YA lists
+as previous models. `default` still resolves to Opus 5.5 on this
+subscription account. The `opus` row no longer reports
+`supportsFastMode` (Anthropic documents Opus 5.6 fast mode only on
+Google Cloud, Anthropic managed); `claude-opus-5-5` keeps it. The 52
+command names are unchanged.
+
+Source changes: the stable aliases' descriptions take the version label
+from the live row (`alwaysExtendedDescription`: its resolved model id,
+then its name or description) instead of a pinned "Opus 5.5"/"Sonnet
+5.5", so a router account still on 5.5 shows 5.5; the auth/probe-failure
+`opus` fallback now says Opus 5.6 and drops fast mode; the previous-model
+registry gains `claude-opus-5-5` (the remaining Opus 5.x with Claude API
+fast mode) and `claude-sonnet-5-5`, the displaced 5.5 generation; `claude-opus-5-6` and `claude-sonnet-5-6`
+get price rows ($4/$20 and $2/$10, 0.05x cache reads, read 2026-12-21),
+without which both prefix-matched the Opus 5 and Sonnet 5 rows; and both
+join the effort-change cache-safe list after a warm-session measurement
+([evidence](mid-session-effort-change.evidence.md#2026-12-21--opus-56-and-sonnet-56-measurement)).
+
+The SDK message union, `TerminalReason` and query control methods are
+unchanged; `settingsDelivery` still defaults to `'argv'`. Typings add
+alpha helpers (`copyTranscriptForFork`, `copySubagentsForFork`,
+`readUsageStats`, `loadRemoteControlHost` and its sessions-watch types),
+sandbox filesystem `ask` rules and network `yesCovers`, and optional
+tool-result fields (Grep `stoppedByMessage`, ScheduleWakeup
+`outsideLoop`); YA uses none of these. `forkSession` documents that an
+`upToMessageId` at `/compact`'s output now also keeps the skills and
+goal the compaction restored; YA passes that option unchanged, and a
+fork at that boundary is untested on 2.1.354.
+
+Verification: workspace typecheck, server provider tests (1087), shared
+tests (1060) and the Claude native scenarios (16) pass. Paid smoke turns
+on an isolated YA instance: an `opus` session ran Read and Bash as
+`claude-opus-5-6`, and a `sonnet` session launched with YA's `sonnet[1m]`
+spelling ran Read as `claude-sonnet-5-6`. Their transcripts validate
+(`scripts/validate-jsonl.ts`: 122 of 122 lines, no unknown entries).
+Existing provider-host workers must restart to load the SDK.
+
+The previous refresh, 2026-12-19, moved the exact agent SDK to 0.3.353 (npm `latest` and
 `next`, bundling Claude Code 2.1.353) and `@anthropic-ai/sdk` to 1.23.0.
 The SDK message union and query control methods are unchanged. Typings
 add `conversation_ended` to `TerminalReason`, which YA does not read,
@@ -2794,9 +2858,9 @@ The server package currently pins provider-adjacent packages as follows:
 
 | package | current/wanted | latest observed | role |
 |---|---:|---:|---|
-| `@anthropic-ai/claude-agent-sdk` | `0.3.347` | `latest`/`next` 0.3.347 | Claude Code 2.1.347 |
-| `@anthropic-ai/sdk` | `1.21.0` | `1.21.0` | Claude SDK peer |
+| `@anthropic-ai/claude-agent-sdk` | `0.3.354` | `latest`/`next` 0.3.354 | Claude Code 2.1.354 |
+| `@anthropic-ai/sdk` | `1.24.0` | `1.24.0` | Claude SDK peer |
 | `@modelcontextprotocol/sdk` | `1.32.2` | `1.32.2` | MCP |
 | `@agentclientprotocol/sdk` | `2.13.2` | `2.15.0` | ACP client for Grok/Gemini (not refreshed) |
 
-Versions checked 2026-12-15.
+Claude rows checked 2026-12-21; the others 2026-12-15.

@@ -1,8 +1,15 @@
 import { getLogger } from "../logging/logger.js";
+import { ensureDetachedProjectDirectory } from "../projects/paths.js";
 import {
+  prepareSessionSandbox,
+  type PrepareSessionSandboxOptions,
+} from "../session-sandbox.js";
+import {
+  type AdmissionTier,
   ProviderMemoryBudget,
   ProviderMemoryCapacityError,
 } from "../sdk/providers/provider-memory-budget.mjs";
+import { ProviderStartupUnavailable } from "../sdk/providers/provider-startup-unavailable.js";
 import type { AgentProvider, AuthStatus } from "../sdk/providers/types.js";
 import { RouterRefusedBeforeProvider } from "../services/AgentAuthRouter.js";
 import type {
@@ -27,10 +34,7 @@ export class ClaudeExecutableUnavailable extends Error {
   }
 }
 
-/** An installed provider refused before any effect, with the user's next step. */
-export class ProviderStartupUnavailable extends Error {
-  readonly outcome = "startup-unavailable";
-}
+export { ProviderStartupUnavailable };
 
 export function assertSavedProviderLaunch(
   provider: AgentProvider | null,
@@ -48,6 +52,13 @@ export function assertSavedProviderLaunch(
     throw new Error("Saved creation cannot switch its selected runtime owner");
   if (!provider.getNewSessionNamespace)
     throw new Error("Provider has no durable namespace contract");
+}
+
+export async function prepareProviderSessionSandbox(
+  options: PrepareSessionSandboxOptions,
+) {
+  await ensureDetachedProjectDirectory(options.projectPath);
+  return prepareSessionSandbox(options);
 }
 
 export function resolveSavedCreationNamespace(
@@ -93,18 +104,22 @@ export function assertSavedProviderReady(
 export function reserveLocalMemory(
   processes: ReadonlyMap<string, Process>,
   provider: AgentProvider,
-): Promise<() => void> | undefined {
+  admissionTier: AdmissionTier,
+): Promise<(started?: boolean) => void> | undefined {
   if (provider.runtimeOwner === "host") return;
   let budget = budgets.get(processes);
   if (!budget) {
     budget = new ProviderMemoryBudget();
     budgets.set(processes, budget);
   }
-  return budget.reserve(provider.name, () =>
-    Array.from(processes.values(), (process) => ({
-      provider: process.provider,
-      pid: process.pid,
-    })),
+  return budget.reserve(
+    provider.name,
+    () =>
+      Array.from(processes.values(), (process) => ({
+        provider: process.provider,
+        pid: process.pid,
+      })),
+    { admissionTier },
   );
 }
 
@@ -119,7 +134,12 @@ export function recordKnownProviderRefusal(
     creation.attempt.delivery !== "not-admitted"
   )
     return false;
-  if (error instanceof ProviderMemoryCapacityError) {
+  // A provider that refuses from its own start does so before any effect: a
+  // known failure, not an uncertain launch.
+  if (
+    error instanceof ProviderMemoryCapacityError ||
+    error instanceof ProviderStartupUnavailable
+  ) {
     store.failBeforeProvider(fence, "launch-refused", error.message);
     return true;
   }

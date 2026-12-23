@@ -13,6 +13,10 @@ import {
   type InstructionRestorationSettings,
 } from "@yep-anywhere/shared";
 import type { ArtifactViewerConfig } from "@yep-anywhere/shared";
+import {
+  normalizeMediaGallerySettings,
+  type MediaGallerySettings,
+} from "@yep-anywhere/shared/media-gallery";
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
 import { syncDirectory } from "../utils/syncDirectory.js";
@@ -120,6 +124,7 @@ export interface ServerSettings {
   computerControl?: import("../machine-control/legacy-retirement.js").LegacyComputerSettings;
   /** Experimental issue discovery; absent means disabled, viewed scope. */
   issueAssociations?: import("@yep-anywhere/shared").IssueSettings;
+  mediaGallery?: MediaGallerySettings;
   artifactViewer?: ArtifactViewerConfig;
   /** Opt-in project file delivery, independently overridable by project path. */
   rendez?: RendezSettings;
@@ -532,6 +537,11 @@ function normalizeLoadedSettings(settings: ServerSettings): ServerSettings {
   if (settings.rendez !== undefined) {
     normalized.rendez = parseRendezSettings(settings.rendez);
   }
+  if (settings.mediaGallery !== undefined) {
+    normalized.mediaGallery = normalizeMediaGallerySettings(
+      settings.mediaGallery,
+    );
+  }
   normalized.projectDirectoryStorage =
     settings.projectDirectoryStorage === "project"
       ? "project"
@@ -640,6 +650,13 @@ function normalizeLoadedSettings(settings: ServerSettings): ServerSettings {
       ...(normalized.claudeGatewayStartCommand
         ? { claudeGatewayStartCommand: normalized.claudeGatewayStartCommand }
         : {}),
+    },
+    // YA always saves the two in agreement, so stored legacy keys that differ
+    // were written by a server too old to know the list. An absent one says
+    // nothing, and must not clear what the list still shows.
+    {
+      legacyUrlEdited: Boolean(settings.claudeGatewayUrl),
+      legacyCommandEdited: Boolean(normalized.claudeGatewayStartCommand),
     },
   );
   normalized.gatewayServices = reconciledGateways.services;

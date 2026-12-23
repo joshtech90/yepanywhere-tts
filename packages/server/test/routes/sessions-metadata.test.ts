@@ -32,6 +32,7 @@ import {
   type PersistedSessionQueuedMessage,
   SessionQueuePersistenceService,
 } from "../../src/services/SessionQueuePersistenceService.js";
+import { ProviderMemoryCapacityError } from "../../src/sdk/providers/provider-memory-budget.mjs";
 import type { UserMessage } from "../../src/sdk/types.js";
 import type { CodexSessionReader } from "../../src/sessions/codex-reader.js";
 import { GrokSessionReader } from "../../src/sessions/grok-reader.js";
@@ -6049,10 +6050,12 @@ describe("Sessions metadata route", () => {
     expect(forkSession).not.toHaveBeenCalled();
   });
 
-  it("generates a retitle proposal without updating source metadata", async () => {
+  it("carries the Codex OSS generator route into retitling without updating source metadata", async () => {
     const project = createProject();
+    const gatewayRoute = { serviceId: undefined, modelId: "gpt-oss:20b" };
     const forkSession = vi.fn(async () => ({
       sessionId: "sess-retitle-generator",
+      gatewayRoute,
     }));
     const generateSummary = vi.fn(async () => ({
       text: 'Title: "Tight rename flow."',
@@ -6065,8 +6068,8 @@ describe("Sessions metadata route", () => {
       supervisor: {
         getProcessForSession: vi.fn(() => ({
           id: "proc-source",
-          provider: "claude",
-          model: "sonnet",
+          provider: "codex-oss",
+          model: "gpt-oss:20b",
         })),
         supportsForkSession: vi.fn(() => true),
         forkSession,
@@ -6082,8 +6085,8 @@ describe("Sessions metadata route", () => {
           }) as unknown as ISessionReader,
       ),
       sessionMetadataService: {
-        getProvider: vi.fn(() => "claude"),
-        getRequestedModel: vi.fn(() => "sonnet"),
+        getProvider: vi.fn(() => "codex-oss"),
+        getRequestedModel: vi.fn(() => "gpt-oss:20b"),
         getExecutor: vi.fn(() => undefined),
         getMetadata: vi.fn(() => ({ promptSuggestionMode: "native" })),
         updateMetadata,
@@ -6114,17 +6117,18 @@ describe("Sessions metadata route", () => {
       expect.objectContaining({
         sessionId: "sess-1",
         projectPath: project.path,
-        providerName: "claude",
+        providerName: "codex-oss",
         title: "Retitle generator",
       }),
     );
     expect(generateSummary).toHaveBeenCalledWith(
-      "claude",
+      "codex-oss",
       expect.objectContaining({
         purpose: "session-retitle",
         strategy: "fork",
-        model: "sonnet",
+        model: "gpt-oss:20b",
         generatorSessionId: "sess-retitle-generator",
+        gatewayRoute,
         cwd: project.path,
         currentTitle: "old noisy title",
         lengthTarget: 132,
@@ -8034,6 +8038,93 @@ describe("Session reactivation route", () => {
     expect(release).toHaveBeenCalledOnce();
   });
 
+  it("reports and logs a memory refusal like every other route", async () => {
+    const warn = vi
+      .spyOn(getLogger(), "warn")
+      .mockImplementation(() => undefined);
+    const routes = createTestSessionsRoutes({
+      supervisor: {
+        reactivateSession: vi.fn(async () => {
+          throw new ProviderMemoryCapacityError("no headroom");
+        }),
+      } as unknown as SessionsDeps["supervisor"],
+      scanner: { getOrCreateProject: vi.fn(async () => project) },
+      readerFactory,
+      sessionMetadataService: {
+        getMetadata: vi.fn(() => ({ provider: "claude" as ProviderName })),
+      } as unknown as NonNullable<SessionsDeps["sessionMetadataService"]>,
+    });
+    try {
+      const response = await routes.request(reactivatePath, {
+        method: "POST",
+      });
+      expect(response.status).toBe(503);
+      expect(await response.json()).toEqual({
+        error: "no headroom",
+        code: "capacity_unavailable",
+      });
+      expect(warn).toHaveBeenCalledWith(
+        expect.objectContaining({
+          event: "provider_memory_capacity_refused",
+          method: "POST",
+          code: "capacity_unavailable",
+        }),
+        expect.any(String),
+      );
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
+  it.each([
+    ["a script", {}, "automated"],
+    ["a browser", { "X-Yep-Client-Version": "1.2.3" }, undefined],
+  ])(
+    "starts %s's resume and reactivation in its tier",
+    async (_who, headers, admissionTier) => {
+      const live = { id: "proc-1", sessionId: "sess-1" };
+      const resumeSession = vi.fn(async (..._args: unknown[]) => live);
+      const reactivateSession = vi.fn(async (..._args: unknown[]) => live);
+      const routes = createTestSessionsRoutes({
+        supervisor: {
+          resumeSession,
+          reactivateSession,
+        } as unknown as SessionsDeps["supervisor"],
+        scanner: { getOrCreateProject: vi.fn(async () => project) },
+        readerFactory,
+        sessionMetadataService: {
+          getMetadata: vi.fn(() => ({ provider: "claude" as ProviderName })),
+          getProvider: vi.fn(() => "claude"),
+          getRequestedModel: vi.fn(() => undefined),
+          setRequestedModel: vi.fn(async () => undefined),
+          getExecutor: vi.fn(() => undefined),
+        } as unknown as NonNullable<SessionsDeps["sessionMetadataService"]>,
+      });
+      const resumed = await routes.request(
+        `/projects/${projectId}/sessions/sess-1/resume`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json", ...headers },
+          body: JSON.stringify({ message: "continue" }),
+        },
+      );
+      expect(resumed.status, await resumed.clone().text()).toBe(200);
+      expect(resumeSession.mock.calls[0]![4]).toHaveProperty(
+        "admissionTier",
+        admissionTier,
+      );
+      const reactivated = await routes.request(reactivatePath, {
+        method: "POST",
+        headers,
+      });
+      expect(reactivated.status).toBe(200);
+      expect(reactivateSession.mock.calls[0]![4]).toHaveProperty(
+        "admissionTier",
+        admissionTier,
+      );
+    },
+  );
+
   it("resolves an external session from exact native provider evidence", async () => {
     const primaryReader = {
       getSessionSummary: vi.fn(async () => null),
@@ -8073,7 +8164,7 @@ describe("Session reactivation route", () => {
       "sess-1",
       undefined,
       expect.objectContaining({ providerName: "grok" }),
-      { requestedOverrides: {} },
+      { requestedOverrides: {}, admissionTier: "automated" },
     );
   });
 
@@ -8123,7 +8214,7 @@ describe("Session reactivation route", () => {
       "sess-1",
       undefined,
       expect.objectContaining({ providerName: "codex" }),
-      { requestedOverrides: {} },
+      { requestedOverrides: {}, admissionTier: "automated" },
     );
     expect(reserveUserSessionStart).toHaveBeenCalledWith(
       transcriptProject.id,
@@ -8266,6 +8357,7 @@ describe("Session reactivation route", () => {
         permissions: { deny: ["Bash(rm *)"] },
       }),
       {
+        admissionTier: "automated",
         requestedOverrides: {
           permissionMode: "plan",
           modelSettings: {
@@ -8288,7 +8380,7 @@ describe("Session reactivation route", () => {
     );
   });
 
-  it("clears requestedModelInherited when limited model lock applies on cold resume and reactivate", async () => {
+  it("applies a limited user's model lock on cold resume and reactivate", async () => {
     const project = { ...createProject(), provider: "codex" as ProviderName };
     const limitedPrincipal = {
       kind: "limited",
@@ -8360,7 +8452,6 @@ describe("Session reactivation route", () => {
         providerName: "codex",
         model: "locked-model",
         requestedModel: "locked-model",
-        requestedModelInherited: undefined,
       }),
       { requireProviderSessionId: true },
     );
@@ -8382,7 +8473,6 @@ describe("Session reactivation route", () => {
         providerName: "codex",
         model: "locked-model",
         requestedModel: "locked-model",
-        requestedModelInherited: undefined,
       }),
       expect.any(Object),
     );
@@ -8485,7 +8575,7 @@ describe("Session-keyed away-recap route", () => {
       "sess-1",
       undefined,
       expect.objectContaining({ recapMode: "fork", providerName: "claude" }),
-      { preempt: false, requestedOverrides: {} },
+      { preempt: false, admissionTier: "auxiliary", requestedOverrides: {} },
     );
     expect(requestRecap).toHaveBeenCalledWith("p-revived", {
       sinceMs: null,

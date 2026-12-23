@@ -140,6 +140,40 @@ export class Exchange {
     return ids;
   }
 
+  private reasoningText = "";
+
+  rawReasoning(delta: string) {
+    if (this.wire !== "responses")
+      throw Error("rawReasoning needs the Responses wire");
+    this.start();
+    const id = `rs_${this.id}`;
+    if (!this.reasoningText) {
+      this.event("response.output_item.added", {
+        output_index: 0,
+        item: { type: "reasoning", id, summary: [] },
+      });
+    }
+    this.reasoningText += delta;
+    this.event("response.reasoning_text.delta", {
+      item_id: id,
+      content_index: 0,
+      delta,
+    });
+  }
+
+  completeReasoning() {
+    this.event("response.output_item.done", {
+      output_index: 0,
+      item: {
+        type: "reasoning",
+        id: `rs_${this.id}`,
+        summary: [],
+        content: [{ type: "reasoning_text", text: this.reasoningText }],
+        encrypted_content: null,
+      },
+    });
+  }
+
   partial(text: string) {
     this.start();
     const itemId = `msg_${this.id}`;
@@ -370,7 +404,11 @@ export class Exchange {
 
 interface ModelServerOptions {
   catalogModel?: string;
+  catalogReasoningEffort?: readonly string[];
+  rejectReasoningEffort?: boolean;
   authOptional?: boolean;
+  /** Refuse every request, catalog reads included, without this bearer token. */
+  requiredBearer?: string;
   syntheticKeys?: string[];
   blockedHosts?: string[];
   /** Known native helper requests are recorded separately, never silently discarded. */
@@ -419,6 +457,15 @@ export async function modelServer(
         return;
       }
       if (
+        options.requiredBearer &&
+        req.headers.authorization !== `Bearer ${options.requiredBearer}`
+      ) {
+        fail(`${req.method} ${path} did not carry the required bearer token`);
+        res.writeHead(401);
+        res.end();
+        return;
+      }
+      if (
         req.method === "GET" &&
         path === "/v1/models" &&
         options.catalogModel
@@ -428,7 +475,21 @@ export async function modelServer(
         res.end(
           JSON.stringify({
             object: "list",
-            data: [{ id: options.catalogModel, object: "model" }],
+            data: [
+              {
+                id: options.catalogModel,
+                object: "model",
+                ...(options.catalogReasoningEffort
+                  ? {
+                      capabilities: {
+                        supports: {
+                          reasoning_effort: options.catalogReasoningEffort,
+                        },
+                      },
+                    }
+                  : {}),
+              },
+            ],
           }),
         );
         return;
@@ -470,11 +531,30 @@ export async function modelServer(
       if (
         actualWire &&
         !(options.authOptional && !key) &&
+        !options.requiredBearer &&
         ![syntheticKey, ...(options.syntheticKeys ?? [])].includes(String(key))
       ) {
         fail("Native request did not use the synthetic credential");
         res.writeHead(401);
         res.end();
+        return;
+      }
+      if (
+        options.rejectReasoningEffort &&
+        (Object.hasOwn(body, "reasoning_effort") ||
+          (body.reasoning && Object.hasOwn(body.reasoning, "effort")))
+      ) {
+        if (actualWire === "chat") {
+          auxiliaryRequests.push({ kind: "effort-probe", body });
+        } else {
+          fail("Native Responses request carried unsupported reasoning effort");
+        }
+        res.writeHead(400);
+        res.end(
+          JSON.stringify({
+            error: { message: "Unsupported parameter: reasoning_effort" },
+          }),
+        );
         return;
       }
       if (helper) {

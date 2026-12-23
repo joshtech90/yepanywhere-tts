@@ -1,4 +1,5 @@
 import { assertAndroidWorkspaceAvailable } from "../../lib/android-workspace.js";
+import { ensureDetachedProjectDirectory } from "../../projects/paths.js";
 /**
  * Provider exports.
  *
@@ -174,6 +175,9 @@ export function configureProviderRuntime(config: ProviderRuntimeConfig): void {
   codexProvider.setSteeringModeGetter(
     () => getProviderRuntimeSnapshot().steeringModes?.codex,
   );
+  codexOSSProvider.setSteeringModeGetter(
+    () => getProviderRuntimeSnapshot().steeringModes?.codex,
+  );
   codexProvider.setPlanToolModeGetter(getCodexPlanToolMode);
   codexProvider.setCyberAccessProgramGetter(getCodexCyberAccessProgram);
   codexProvider.setMcpAppViewsGetter(
@@ -226,26 +230,24 @@ function hostedProvider(rawProvider: AgentProvider): AgentProvider {
               ? hostedAntigravityOwnerLink()
               : undefined;
           hostedNativeOwner?.expect(options.nativeResumeSource?.native);
-          // Resolve the route and model facts in the same settings generation
-          // as the worker's service configuration.
-          let gatewayRoute = options.gatewayRoute;
-          if (target.resolveLaunchGatewayRoute && gatewayRoute === undefined) {
-            for (;;) {
-              const generation = target.getModelCatalogCacheKey?.();
-              gatewayRoute = await target.resolveLaunchGatewayRoute(
-                options.model,
-                options,
-              );
-              if (generation === target.getModelCatalogCacheKey?.()) break;
-            }
-          }
           return startHostedProviderSession(
             target.name,
             {
               ...options,
               ...(hostedNativeOwner ? { hostedNativeOwner } : {}),
               launchModel: target.resolveLaunchModel?.(options.model),
-              gatewayRoute,
+              // Bind the endpoint from the catalog this process presents to the picker.
+              ...(target.resolveLaunchGatewayRoute &&
+              !options.retainedRuntimeOnly &&
+              !(options.resumeSessionId && options.creationRuntime) &&
+              options.gatewayRoute === undefined
+                ? {
+                    gatewayRoute: await target.resolveLaunchGatewayRoute(
+                      options.model,
+                      options,
+                    ),
+                  }
+                : {}),
             },
             getProviderRuntimeSnapshot(),
           ).catch((error: unknown) => {
@@ -275,6 +277,7 @@ function runtimeProvider(rawProvider: AgentProvider): AgentProvider {
             options: Parameters<AgentProvider["startSession"]>[0],
           ) => {
             await assertAndroidWorkspaceAvailable(options.cwd);
+            await ensureDetachedProjectDirectory(options.cwd);
             return withInstructionRestoration(
               await target.startSession(options),
               options,

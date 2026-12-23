@@ -76,6 +76,7 @@ import type {
   UserMessageMetadata,
 } from "@yep-anywhere/shared";
 import { PUBLIC_SHARE_MANAGEMENT_FREEZE_CONFIRMATION } from "@yep-anywhere/shared";
+import type { MediaGallerySettings } from "@yep-anywhere/shared/media-gallery";
 import type {
   AgentSession,
   InputRequest,
@@ -142,9 +143,7 @@ export interface ProjectOption {
   name: string;
 }
 
-/**
- * Response from the global sessions API.
- */
+/** Response from the global sessions API. */
 export interface GlobalSessionsResponse {
   catalog?: RetainedSessionCollectionState;
   sessions: GlobalSessionItem[];
@@ -1392,7 +1391,7 @@ export const api = {
     ),
 
   /** Ask one model-serving endpoint which thinking efforts it accepts. */
-  detectGatewayServiceEffort: (url: string) =>
+  detectGatewayServiceEffort: (url: string, apiKey?: string) =>
     fetchJSON<
       | {
           detected: true;
@@ -1407,7 +1406,7 @@ export const api = {
       | { detected: false; reason: "unreachable" | "no-models" | "undescribed" }
     >("/settings/gateway-services/effort", {
       method: "POST",
-      body: JSON.stringify({ url }),
+      body: JSON.stringify({ url, apiKey }),
     }),
 
   // Codex CLI update checker
@@ -1548,6 +1547,7 @@ export const api = {
 export interface ServerSettings {
   steeringModes?: import("@yep-anywhere/shared").SteeringModeSettings;
   issueAssociations?: import("@yep-anywhere/shared").IssueSettings;
+  mediaGallery?: MediaGallerySettings;
   /** Opt-in project upload monitoring; absent means disabled. */
   rendez?: {
     enabled: boolean;

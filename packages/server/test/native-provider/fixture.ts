@@ -14,9 +14,11 @@ import { join } from "node:path";
 import { promisify } from "node:util";
 import { vi } from "vitest";
 import {
+  legacyGatewayServiceEntry,
   parseNativeSessionId,
   toUrlProjectId,
   type SteeringMode,
+  type GatewayService,
 } from "@yep-anywhere/shared";
 import { standaloneYaEnvironment } from "../../../client/e2e/support/standalone-environment.js";
 import { ClaudeProvider } from "../../src/sdk/providers/claude.js";
@@ -69,6 +71,15 @@ const wireFor = (provider: NativeProvider): ModelWire =>
 interface FixtureOptions {
   launch?: Partial<StartSessionOptions>;
   codexDeveloperInstructions?: string;
+  codexOssModel?: string;
+  codexOssEffortLevels?: GatewayService["effortLevels"];
+  codexOssAdvertisedEffort?: readonly string[];
+  codexOssResumeUrl?: string;
+  codexOssLocal?: boolean;
+  /** The configured gateway service's key, which its endpoint then requires. */
+  gatewayApiKey?: string;
+  /** `env` of the user's own Claude settings.json. */
+  claudeUserEnv?: Record<string, string>;
   permissionMode?: StartSessionOptions["permissionMode"];
   onToolApproval?: StartSessionOptions["onToolApproval"];
   gitProject?: boolean;
@@ -110,7 +121,7 @@ export async function nativeFixture(
   const configuredService =
     provider === "claude-gateway" || provider === "codex-oss";
   const modelId = isCodex(provider)
-    ? "gpt-6.1-sol"
+    ? (options.codexOssModel ?? "gpt-6.1-sol")
     : provider === "antigravity"
       ? "gemini-3.8-flash-high"
       : isClaude(provider)
@@ -118,7 +129,9 @@ export async function nativeFixture(
         : "owned/m1";
   const model = await modelServer(wireFor(provider), {
     ...(configuredService ? { catalogModel: modelId } : {}),
+    catalogReasoningEffort: options.codexOssAdvertisedEffort,
     authOptional: provider === "codex-oss",
+    requiredBearer: options.gatewayApiKey,
     syntheticKeys:
       provider === "claude-ollama"
         ? ["ollama"]
@@ -191,7 +204,10 @@ export async function nativeFixture(
     false,
     {
       ANTHROPIC_API_KEY: syntheticKey,
-      OPENAI_API_KEY: syntheticKey,
+      ...(provider === "codex-oss" ? {} : { OPENAI_API_KEY: syntheticKey }),
+      ...(options.codexOssLocal
+        ? { CODEX_OSS_BASE_URL: `${model.url}/v1` }
+        : {}),
       GEMINI_API_KEY: syntheticKey,
       FIXTURE_MODEL_KEY: syntheticKey,
       ANTHROPIC_BASE_URL: model.url,
@@ -324,6 +340,9 @@ export async function nativeFixture(
       projectId: toUrlProjectId(project),
       provider,
       model: startOptions.model,
+      thinking: startOptions.thinking,
+      effort: startOptions.effort,
+      gatewayServiceId: nativeSession.gatewayServiceId,
       permissionMode: startOptions.permissionMode,
       queue: nativeSession.queue,
       pid: () =>
@@ -517,8 +536,20 @@ export async function nativeFixture(
       ClaudeOllamaProvider.setOllamaUrl(model.url);
       adapter = new ClaudeOllamaProvider();
     } else if (provider === "claude-gateway") {
-      await ClaudeGatewayProvider.configureGateway({
-        url: model.url,
+      if (options.claudeUserEnv) {
+        await mkdir(environment.CLAUDE_CONFIG_DIR!, { recursive: true });
+        await writeFile(
+          join(environment.CLAUDE_CONFIG_DIR!, "settings.json"),
+          JSON.stringify({ env: options.claudeUserEnv }),
+        );
+      }
+      await ClaudeGatewayProvider.configureGatewayServices({
+        services: [
+          {
+            ...legacyGatewayServiceEntry(model.url),
+            ...(options.gatewayApiKey ? { apiKey: options.gatewayApiKey } : {}),
+          },
+        ],
         disableAgent: options.gatewayAgentEnabled !== true,
       });
       adapter = new ClaudeGatewayProvider();
@@ -532,20 +563,38 @@ export async function nativeFixture(
       adapter = codex;
     } else if (provider === "codex-oss") {
       const codex = new CodexOSSProvider({ codexPath: executable });
-      codex.setGatewayServices([
-        {
-          id: "owned",
-          label: "Owned stub",
-          shortName: "Owned",
-          url: model.url,
-          enabled: true,
-          autoStop: false,
-          autoStopAfterSeconds: 300,
-          codexEnabled: true,
-          codexWireApi: "responses",
-        },
-      ]);
-      await codex.getAvailableModels();
+      codex.setSteeringModeGetter(() => mode);
+      const owned: GatewayService = {
+        id: "owned",
+        label: "Owned stub",
+        shortName: "Owned",
+        url: model.url,
+        ...(options.gatewayApiKey ? { apiKey: options.gatewayApiKey } : {}),
+        enabled: true,
+        autoStop: false,
+        autoStopAfterSeconds: 300,
+        codexEnabled: true,
+        codexWireApi: "responses",
+        effortLevels: options.codexOssEffortLevels,
+      };
+      codex.setGatewayServices(
+        options.codexOssLocal
+          ? []
+          : [
+              owned,
+              ...(options.codexOssResumeUrl
+                ? [
+                    {
+                      ...owned,
+                      id: "resume",
+                      label: "Resume stub",
+                      url: options.codexOssResumeUrl,
+                    },
+                  ]
+                : []),
+            ],
+      );
+      if (!options.codexOssLocal) await codex.getAvailableModels();
       adapter = codex;
     } else if (provider === "antigravity") {
       const observer = observeOwnedAntigravity(nativeDiagnostics);
@@ -559,6 +608,7 @@ export async function nativeFixture(
     await start(options.launch);
     return {
       provider,
+      adapter,
       version,
       executable,
       root,

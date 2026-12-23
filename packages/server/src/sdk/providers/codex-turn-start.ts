@@ -40,6 +40,7 @@ import {
 } from "./codex-session-state.js";
 import { createCodexUserInputs } from "./codex-skill-inputs.js";
 import {
+  createCodexEffortResetMode,
   mapPermissionModeToThreadPolicy,
   normalizePermissionMode,
 } from "./codex-thread-params.js";
@@ -225,6 +226,7 @@ export async function* startCodexUserTurn(
           baseline,
       });
   }
+  applyCodexEffortReset(turnStartParams, runtimeState);
   await flushMcpAppModelContext(appServer, runtimeState, sessionId);
   let notificationBarrierSequence = appServer.lastNotificationReceiptSequence;
   let settlePendingTurnStart: (turnId: string | null) => void = () => {};
@@ -327,6 +329,7 @@ export async function* startCodexUserTurn(
     );
     if (message.turnEffort)
       retryTurnStartParams.effort = turnStartParams.effort;
+    applyCodexEffortReset(retryTurnStartParams, runtimeState);
     notificationBarrierSequence = appServer.lastNotificationReceiptSequence;
     turnResult = await appServer.request<TurnStartResponse>(
       "turn/start",
@@ -347,6 +350,25 @@ export async function* startCodexUserTurn(
     );
   }
   runtimeState.activeTurnHasEffortOverride = false;
+}
+
+function applyCodexEffortReset(
+  params: ReturnType<typeof createTurnStartParams>,
+  runtimeState: CodexTurnRuntimeState,
+): void {
+  if (
+    !runtimeState.experimentalApiEnabled ||
+    params.effort ||
+    (runtimeState.turnEffortOverride !== null &&
+      !runtimeState.clearGatewayEffort)
+  )
+    return;
+  const mode = runtimeState.collaborationMode;
+  params.collaborationMode = createCodexEffortResetMode(
+    params.model ?? runtimeState.resolvedModel,
+    mode?.settings.developer_instructions ?? null,
+    mode?.mode,
+  );
 }
 
 /**

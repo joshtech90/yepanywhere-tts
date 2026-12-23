@@ -13,15 +13,12 @@ import { setProviderHostDegraded } from "./provider-host-status.js";
 import { nativeSessionFamily } from "@yep-anywhere/shared";
 import type {
   PermissionMode,
+  ThinkingConfig,
+  EffortLevel,
   ImagePreparationProfile,
 } from "@yep-anywhere/shared";
 import { HostedMessageQueue } from "./hosted-message-queue.js";
 import { HostedNativeOwnerSync } from "./hosted-native-owner.js";
-import {
-  hostedProviderReattachSpec,
-  hostedRuntimeReplacementReason,
-  type HostedProviderReattachSpec,
-} from "./hosted-provider-reattach.js";
 import {
   reviveActivity,
   reviveRetention,
@@ -33,7 +30,10 @@ import type {
   ToolApprovalResult,
   UserMessage,
 } from "../types.js";
-import { pickStaticAgentEnvironment } from "./agentctl-session-env.js";
+import {
+  launchAgentEnvironment,
+  sessionPublicationArgs,
+} from "./agentctl-session-env.js";
 import type {
   AgentSession,
   ProviderName,
@@ -52,6 +52,7 @@ import {
   assertHostBootSupport,
   PROVIDER_HOST_FEATURE,
   providerHostHasFeature,
+  warnOfHostWithoutAdmissionTiers,
 } from "./provider-host-features.js";
 import {
   BOUND_RUNTIME_PROTOCOL_VERSION,
@@ -115,6 +116,31 @@ interface WorkerMetadata {
   providerActivity?: ProviderActivitySnapshot;
   providerRetention?: ProviderRetentionSnapshot;
   capabilities: WorkerCapabilities;
+}
+
+export interface HostedProviderReattachSpec {
+  /** Public binding identity only; credentials remain on the private launch channel. */
+  routerBindingId?: string;
+  permissionMode?: PermissionMode;
+  model?: string;
+  serviceTier?: string;
+  thinking?: ThinkingConfig;
+  effort?: EffortLevel;
+  clientName?: string;
+  executor?: string;
+  sandboxLevel?: StartSessionOptions["sessionSandboxOptions"] extends infer T
+    ? T extends { level: infer L }
+      ? L
+      : never
+    : never;
+  sandboxNetworkFirewall?: boolean;
+  sandboxStateKey?: string;
+  /**
+   * Configured model endpoint the worker was launched against. Kept here so a
+   * replacement server still knows it after a reload; a host that predates the
+   * field returns no value, and usage falls back to resolving the model.
+   */
+  gatewayServiceId?: string;
 }
 
 export interface HostedProviderRuntimeInfo {
@@ -548,6 +574,7 @@ export async function initializeProviderRuntimeHost(): Promise<boolean> {
           response.ok &&
           response.result?.protocolVersion === HOST_PROTOCOL_VERSION;
         if (!registered) socket.destroy();
+        else void warnOfHostWithoutAdmissionTiers(getProviderHostStatus);
         finish(registered);
       } catch {
         socket.destroy();
@@ -785,20 +812,38 @@ function cloneableOptions(
     hostedNativeOwner: _hostedNativeOwner,
     sessionSandbox: _sessionSandbox,
     instructionReadHistory: _instructionReadHistory,
-    getSessionChildEnv,
+    getSessionChildEnv: _getSessionChildEnv,
     ...cloneable
   } = options;
-  const sessionChildEnv = getSessionChildEnv?.(
-    options.creationRuntime?.identity.sessionId ??
-      options.publicSessionId ??
-      options.resumeSessionId ??
-      "",
-    options.executor,
-  );
   return {
     ...cloneable,
     agentSelf: options.agentSelf ?? agentSelfEnabled(),
-    staticAgentEnvironment: pickStaticAgentEnvironment(sessionChildEnv),
+    staticAgentEnvironment: launchAgentEnvironment(options),
+  };
+}
+
+function reattachSpec(
+  options: StartSessionOptions,
+): HostedProviderReattachSpec {
+  const sandboxLevel = options.sessionSandboxOptions?.level;
+  return {
+    routerBindingId: options.routerLaunch?.bindingId,
+    permissionMode: options.permissionMode,
+    model: options.model,
+    serviceTier: options.serviceTier,
+    thinking: options.thinking,
+    effort: options.effort,
+    clientName: options.clientName,
+    executor: options.executor,
+    sandboxLevel,
+    sandboxNetworkFirewall:
+      sandboxLevel === "project-write"
+        ? options.sessionSandboxOptions?.networkFirewall !== false
+        : undefined,
+    sandboxStateKey: options.sessionSandboxOptions?.stateKey,
+    ...(options.gatewayRoute
+      ? { gatewayServiceId: options.gatewayRoute.serviceId }
+      : {}),
   };
 }
 
@@ -915,7 +960,7 @@ export async function startHostedProviderSession(
       `Retained runtime provider ${runtime.providerName} does not match ${providerName}`,
     );
   }
-  const requestedReattach = hostedProviderReattachSpec(providerName, options);
+  const requestedReattach = reattachSpec(options);
   if (
     runtime &&
     runtime.reattach.routerBindingId !== requestedReattach.routerBindingId
@@ -924,17 +969,17 @@ export async function startHostedProviderSession(
       "Retained runtime router binding does not match this session",
     );
   }
-  const replacementReason =
+  if (
     runtime &&
-    hostedRuntimeReplacementReason(
-      providerName,
-      runtime.reattach,
-      requestedReattach,
-    );
-  if (runtime && replacementReason) {
+    ((runtime.reattach.sandboxLevel ?? "none") !==
+      (requestedReattach.sandboxLevel ?? "none") ||
+      (requestedReattach.sandboxLevel === "project-write" &&
+        runtime.reattach.sandboxNetworkFirewall !==
+          requestedReattach.sandboxNetworkFirewall))
+  ) {
     if (creation || binding || options.retainedRuntimeOnly)
       throw new Error(
-        `Retained continuation cannot replace a worker with different ${replacementReason}`,
+        "Retained continuation cannot replace a worker with different sandbox settings",
       );
     await requestHost("terminate", { runtimeId: runtime.runtimeId });
     runtime = null;
@@ -956,7 +1001,7 @@ export async function startHostedProviderSession(
         deferInstructionHistory: hydrateHistory,
       },
       runtimeConfig,
-      reattach: requestedReattach,
+      reattach: reattachSpec(options),
     });
   }
   if (
@@ -1006,6 +1051,8 @@ class HostedAgentSession {
   private failure: Error | null = null;
   private detaching = false;
   private providerAlive = true;
+  /** The worker's socket can close while its provider group survives. */
+  private stopUnconfirmed = false;
   private activeProviderTurn = false;
   private providerActivity: ProviderActivitySnapshot;
   private providerRetention: ProviderRetentionSnapshot;
@@ -1073,12 +1120,10 @@ class HostedAgentSession {
         options.publicSessionId ??
         options.resumeSessionId;
       if (publicSessionId && options.getSessionChildEnv) {
-        await proxy.rpc("publishAgentctlSessionId", [
-          publicSessionId,
-          pickStaticAgentEnvironment(
-            options.getSessionChildEnv(publicSessionId, options.executor),
-          ),
-        ]);
+        await proxy.rpc(
+          "publishAgentctlSessionId",
+          sessionPublicationArgs(publicSessionId, options),
+        );
       }
       await requestHost("confirmAttach", {
         runtimeId: runtime.runtimeId,
@@ -1200,32 +1245,23 @@ class HostedAgentSession {
         if (!attached) {
           clearTimeout(timeout);
           reject(error);
-        } else {
-          this.providerAlive = false;
-          forgetRuntimeAfterOwnerLoss(this.runtime.runtimeId);
-          if (!this.detaching) this.nativeOwner.end("exited");
-          this.fail(
-            new Error(
-              `Provider worker process exited or connection failed: ${error.message}`,
-            ),
-          );
-        }
+        } else this.workerLost(`connection failed: ${error.message}`);
       });
       this.socket.on("close", () => {
         clearTimeout(timeout);
         if (!attached)
           reject(new Error("Provider worker closed during attach"));
-        if (!this.done && !this.detaching) {
-          this.providerAlive = false;
-          forgetRuntimeAfterOwnerLoss(this.runtime.runtimeId);
-          this.nativeOwner.end("exited");
-          this.fail(
-            new Error("Provider worker process exited or connection closed"),
-          );
-        }
+        if (!this.done && !this.detaching) this.workerLost("connection closed");
         this.finishIterator();
       });
     });
+  }
+
+  private workerLost(detail: string): void {
+    this.providerAlive = false;
+    forgetRuntimeAfterOwnerLoss(this.runtime.runtimeId);
+    if (!this.detaching) this.nativeOwner.end("exited");
+    this.fail(new Error(`Provider worker process exited or ${detail}`));
   }
 
   private applyAttachedState(message: Record<string, unknown>): void {
@@ -1236,7 +1272,7 @@ class HostedAgentSession {
     }
     this.providerAlive = message.providerAlive !== false;
     this.activeProviderTurn = message.activeProviderTurn === true;
-    this.queue.updateDepth(Number(message.queueDepth ?? 0));
+    this.queue.applyAttached(message);
     this.providerActivity = reviveActivity(
       message.providerActivity as ProviderActivitySnapshot | undefined,
     );
@@ -1578,10 +1614,12 @@ class HostedAgentSession {
   }
 
   private async abort(): Promise<void> {
+    this.stopUnconfirmed = true;
     try {
       // The host owns the bounded cooperative/TERM/KILL ladder. Going through
       // it directly prevents a hung provider abort RPC from delaying cleanup.
       await requestHost("terminate", { runtimeId: this.runtime.runtimeId });
+      this.stopUnconfirmed = false;
     } finally {
       forgetRuntime(this.runtime.runtimeId);
       this.nativeOwner.end("exited");
@@ -1627,14 +1665,11 @@ class HostedAgentSession {
       abort: () => this.abort(),
       detachForServerReload: () => this.detach(),
       activateCallbacks: () => this.activateCallbacks(),
-      isProcessAlive: () => this.providerAlive,
+      isProcessAlive: () => this.providerAlive || this.stopUnconfirmed,
       pid: this.runtime.pid,
       sessionId: this.runtime.worker.sessionId,
       ...(this.runtime.reattach.gatewayServiceId
-        ? {
-            gatewayServiceId: this.runtime.reattach.gatewayServiceId,
-            gatewayModelId: this.runtime.reattach.gatewayModelId,
-          }
+        ? { gatewayServiceId: this.runtime.reattach.gatewayServiceId }
         : {}),
       initializedSessionId: this.initializedSessionId,
       initialSteering: this.steering,
@@ -1717,9 +1752,11 @@ class HostedAgentSession {
         hostedSessionIds.set(this.runtime.runtimeId, sessionId);
         await this.rpc(
           "publishAgentctlSessionId",
-          browserDebugEnvironment === undefined
-            ? [sessionId]
-            : [sessionId, pickStaticAgentEnvironment(browserDebugEnvironment)],
+          sessionPublicationArgs(
+            sessionId,
+            this.options,
+            browserDebugEnvironment,
+          ),
         );
         // The managed host already claimed P before startup; only the worker's
         // scoped evidence may establish N. Public publication is not a bind.

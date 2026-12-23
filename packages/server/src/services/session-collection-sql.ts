@@ -1,5 +1,6 @@
 import { ProjectCardCounts } from "./project-card-counts.js";
 import { SessionApiCollection } from "./session-api-collection.js";
+import { SessionCreatorIndex } from "./session-creator-index.js";
 import {
   fromUrlProjectId,
   isUrlProjectId,
@@ -61,6 +62,7 @@ let nextOwner = 0;
 export class SessionCollectionSql {
   readonly cards: ProjectCardCounts;
   readonly api: SessionApiCollection;
+  readonly creators: SessionCreatorIndex;
   readonly prefix = `collection_query_${++nextOwner}`;
   constructor(readonly db: SqliteDatabase) {
     const p = this.prefix;
@@ -92,12 +94,14 @@ export class SessionCollectionSql {
       return new ProjectCardCounts(p, db, (sql) => this.prepare(sql));
     });
     this.api = new SessionApiCollection(`${p}_api`, (sql) => this.prepare(sql));
+    this.creators = new SessionCreatorIndex(p, db, (sql) => this.prepare(sql));
   }
   private building = false;
   beginReplacement() {
     this.building = true;
     for (const suffix of ["insert", "delete", "archive"])
       this.db.exec(`DROP TRIGGER IF EXISTS ${this.prefix}_${suffix}`);
+    this.creators.beginReplacement();
     for (const [suffix] of ROW_INDEXES)
       this.db.exec(`DROP INDEX IF EXISTS ${this.prefix}_${suffix}`);
     this.reset();
@@ -143,6 +147,7 @@ export class SessionCollectionSql {
         DELETE FROM ${p}_counts WHERE total=0 AND archived=0 AND starred=0 AND unread=0;
       END;
 `);
+      this.creators.finishReplacement();
     });
     this.building = false;
   }
@@ -479,6 +484,29 @@ export class SessionCollectionSql {
     }
     return oldest;
   }
+  /** The given ids that are unarchived and in scope; primary-key seeks, no row JSON. */
+  eligibleIds(
+    ids: readonly string[],
+    scope: Pick<
+      CollectionPageQuery,
+      "accessibleProjectIds" | "filterProjectId"
+    >,
+  ): Set<string> {
+    const { accessibleProjectIds, filterProjectId } = scope;
+    return new Set(
+      this.prepare(
+        `SELECT id FROM (SELECT DISTINCT value AS selected_id FROM json_each(?)) AS selected CROSS JOIN ${this.prefix}_rows ON id=selected_id WHERE archived=0${filterProjectId === undefined ? "" : " AND project_id=?"}${accessibleProjectIds ? " AND project_id IN (SELECT value FROM json_each(?))" : ""}`,
+      )
+        .all<{ id: string }>(
+          JSON.stringify(ids),
+          ...(filterProjectId === undefined ? [] : [filterProjectId]),
+          ...(accessibleProjectIds
+            ? [JSON.stringify(accessibleProjectIds)]
+            : []),
+        )
+        .map((row) => row.id),
+    );
+  }
   itemProjects() {
     return this.prepare(
       `SELECT project_id,name_json FROM ${this.prefix}_options`,
@@ -623,6 +651,9 @@ export class SessionCollectionSql {
       "projects",
       "options",
       "api",
+      "creators",
+      "child_counts",
+      "child_totals",
     ])
       this.db.exec(`DROP TABLE IF EXISTS ${this.prefix}_${suffix}`);
   }

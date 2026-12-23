@@ -47,6 +47,10 @@ for (const viewport of [
         });
         await metadata.initialize();
         await metadata.setTitle(sessionId, "Review from another session");
+        await metadata.setTitle(
+          "reviewer",
+          "Review the storage migration for ordering and rollback problems",
+        );
         await metadata.recordNonHumanUserTurn(sessionId, {
           messageId,
           sourceSessionId: "reviewer",
@@ -113,41 +117,6 @@ for (const viewport of [
         }
       });
       await page.setViewportSize(viewport);
-      if (viewport.width === 1000) {
-        await page.route("**/api/version", (route) =>
-          route.fulfill({
-            json: {
-              current: "0.8.1",
-              latest: "0.8.1",
-              updateAvailable: false,
-              capabilities: [],
-            },
-          }),
-        );
-        const unsupportedAcknowledgements: string[] = [];
-        const observe = (request: import("@playwright/test").Request) => {
-          if (
-            request.url().endsWith("/mark-seen") &&
-            request.postDataJSON()?.nonHumanUserTurnMessageId
-          )
-            unsupportedAcknowledgements.push(request.url());
-        };
-        page.on("request", observe);
-        await page.goto(
-          `${backend.baseUrl}/projects/${projectId}/sessions/${sessionId}?nonHumanTurn=${messageId}`,
-        );
-        await expect(
-          page.getByText(
-            "Progress 65: the checks are complete and the next step is ready.",
-          ),
-        ).toBeVisible();
-        await expect(
-          page.getByRole("link", { name: "Open message from another session" }),
-        ).toHaveCount(0);
-        expect(unsupportedAcknowledgements).toEqual([]);
-        page.off("request", observe);
-        await page.unroute("**/api/version");
-      }
       await page.goto(`${backend.baseUrl}/inbox`);
       const flag = page
         .getByRole("link", { name: "Open message from another session" })
@@ -212,6 +181,12 @@ for (const viewport of [
       await expect(page).toHaveURL(new RegExp(`nonHumanTurn=${messageId}$`));
       const target = page.locator(`[data-render-id="${messageId}"]`).first();
       await expect(target).toBeInViewport();
+      const sender = target.getByRole("link", { name: /^Sent by/ });
+      await expect(sender).toContainText("Review the storage migration");
+      await expect(sender).toHaveAttribute(
+        "href",
+        `/projects/${projectId}/sessions/reviewer`,
+      );
       await recordUiCapture(
         page,
         `non-human-user-turn-target-${viewport.width}`,

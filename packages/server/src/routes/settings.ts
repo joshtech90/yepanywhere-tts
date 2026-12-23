@@ -1,4 +1,5 @@
 import { createCliInstallationRoutes } from "./cli-installations.js";
+import { createGatewayServiceRoutes } from "./gateway-services.js";
 /**
  * Server settings API routes
  */
@@ -37,7 +38,6 @@ import {
   isValidGatewayServiceId,
   type GatewayService,
   parseGatewayServices,
-  normalizeGatewayServiceUrl,
   normalizeYaClientBaseUrl,
   normalizeYaClientBaseUrlFromShareViewerUrl,
   normalizeIdleReapHours,
@@ -47,6 +47,10 @@ import {
   parseInstructionRestorationSettings,
   parseSpeechVoiceBackends,
 } from "@yep-anywhere/shared";
+import {
+  parseMediaGallerySettings,
+  type MediaGallerySettings,
+} from "@yep-anywhere/shared/media-gallery";
 import { Hono, type Context } from "hono";
 import {
   isAllowedHost,
@@ -72,7 +76,6 @@ import {
 import type { SessionMetadataService } from "../metadata/index.js";
 import type { ProjectStoragePolicy } from "../projects/projectStoragePolicy.js";
 import { defaultGatewayServiceExportPaths } from "../sdk/providers/gatewayServiceExport.js";
-import { detectEndpointEffort } from "../services/GatewayEffortProbe.js";
 import type { PublicShareService } from "../services/PublicShareService.js";
 import type { HostAwakeService } from "../services/host-awake/HostAwakeService.js";
 import type {
@@ -111,6 +114,7 @@ export interface SettingsRoutesDeps {
   projectStoragePolicy?: ProjectStoragePolicy;
   /** Server-stored per-session cache-billing evidence log. */
   sessionMetadataService?: SessionMetadataService;
+  onMediaGallerySettingsChanged?: (settings: MediaGallerySettings) => void;
   /** Callback to apply allowedHosts changes at runtime */
   onAllowedHostsChanged?: (value: string | undefined) => void;
   /** Callback to apply fileAccess changes at runtime */
@@ -172,6 +176,7 @@ const LIMITED_USER_SETTINGS_FIELDS = [
   "deferredJoinWindowSeconds",
   "composeAnchorsEnabled",
   "turnTimestamps",
+  "mediaGallery",
   "projectQueueQuietSeconds",
   "clearloopInactivitySeconds",
 ] as const satisfies readonly (keyof ServerSettings)[];
@@ -199,6 +204,10 @@ export function createSettingsRoutes(deps: SettingsRoutesDeps) {
   app.route(
     "/cli-installations",
     createCliInstallationRoutes(deps.serverSettingsService),
+  );
+  app.route(
+    "/gateway-services",
+    createGatewayServiceRoutes(deps.serverSettingsService),
   );
   let settingsUpdateTail: Promise<void> = Promise.resolve();
   const serializeSettingsUpdate = <T>(
@@ -363,6 +372,15 @@ export function createSettingsRoutes(deps: SettingsRoutesDeps) {
       const body = await c.req.json<Partial<ServerSettings>>();
 
       const updates: Partial<ServerSettings> = {};
+
+      if ("mediaGallery" in body) {
+        const parsed = parseMediaGallerySettings(
+          body.mediaGallery,
+          serverSettingsService.getSetting("mediaGallery"),
+        );
+        if (!parsed.value) return c.json({ error: parsed.error }, 400);
+        updates.mediaGallery = parsed.value;
+      }
 
       if ("rendez" in body) {
         try {
@@ -875,7 +893,7 @@ export function createSettingsRoutes(deps: SettingsRoutesDeps) {
           return c.json(
             {
               error:
-                "gatewayServices must be a list of services with a slug id, an http(s) URL, and valid optional command, window, and toggle fields",
+                "gatewayServices must be a list of services with a slug id, an http(s) URL, and valid optional API key, command, window, and toggle fields",
             },
             400,
           );
@@ -1357,6 +1375,9 @@ export function createSettingsRoutes(deps: SettingsRoutesDeps) {
               persistSettings,
             )
           : await persistSettings();
+      if (updates.mediaGallery && settings.mediaGallery) {
+        deps.onMediaGallerySettingsChanged?.(settings.mediaGallery);
+      }
       if (updates.publicSharesEnabled === false && publicShareService) {
         await publicShareService.disableAndRevoke();
       }
@@ -1449,52 +1470,6 @@ export function createSettingsRoutes(deps: SettingsRoutesDeps) {
       });
     }),
   );
-
-  /**
-   * POST /api/settings/gateway-services/effort
-   * Ask one model-serving endpoint which thinking efforts it accepts.
-   *
-   * The URL must be loopback or already configured. Unlike the model discovery
-   * above this sends a chat request, so it stays pointed at endpoints the
-   * server already talks to rather than at anywhere a client names.
-   */
-  app.post("/gateway-services/effort", async (c) => {
-    const body = await c.req.json<{ url?: unknown }>();
-    // Normalized before the comparison below, because a stored service URL is
-    // normalized too: the same endpoint typed with a trailing slash or a
-    // default port is the configured one.
-    const url =
-      typeof body.url === "string"
-        ? normalizeGatewayServiceUrl(body.url)
-        : null;
-    if (!url) {
-      return c.json({ error: "url must be an http(s) URL" }, 400);
-    }
-    const configured = (
-      serverSettingsService.getSettings().gatewayServices ?? []
-    ).some((service) => service.url === url);
-    if (!configured && !isLoopbackGatewayUrl(url)) {
-      return c.json(
-        {
-          error:
-            "url must be one of the configured model services, or a localhost address",
-        },
-        400,
-      );
-    }
-
-    const detection = await detectEndpointEffort(url);
-    if (!detection.ok) {
-      return c.json({ detected: false, reason: detection.reason });
-    }
-    return c.json({
-      detected: true,
-      modelId: detection.modelId,
-      levels: detection.probe.levels,
-      noThinking: detection.probe.noThinking,
-      defaultLevel: detection.probe.defaultLevel,
-    });
-  });
 
   return app;
 }

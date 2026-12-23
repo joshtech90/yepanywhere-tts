@@ -26,9 +26,8 @@ named module and summarized here:
   that uuid; tool results are `pi-tool-result-<toolCallId>` on both paths, and
   effort-retry notices use the saved `yep-anywhere.effort-retry` custom entry
   id on both paths. The client therefore sets `usesDurableOrderAnchors`,
-  `usesDurableReplayIdentity` and `needsApproxMessageDedup: false`; only the
-  user prompt differs (YA queue uuid live, pi node id saved), which
-  `dedupSelfSendUserEchoes: true` folds.
+  `usesDurableReplayIdentity` and `needsApproxMessageDedup: false`. User turns
+  keep YA's queue uuid the same way ([user-turn identity](#user-turn-identity)).
   See [stream durable-id dedup](stream-durable-id-dedup.md#pi-deterministic-ids).
 - **v0 API, `agent-self` and Machine Control.** `startSession` goes through
   `startAgentSelfSession`; ambient YA credentials (`AGENT_YA_V0_*`,
@@ -46,8 +45,8 @@ named module and summarized here:
 - **Live controls.** `setEffort` and `setMaxThinkingTokens` confirm effective
   levels from `get_state` (handling model clamping and native `off`),
   `supportedCommands` surfaces extension commands, prompt templates, skills and
-  `/compact` (hiding only YA's internal `yep-anywhere-effort-retry` extension
-  command), and `getContextBreakdown` reports known context usage. `mapPiModels`
+  `/compact` (hiding only YA's internal `yep-anywhere-effort-retry` and
+  `yep-anywhere-user-turn` extension commands), and `getContextBreakdown` reports known context usage. `mapPiModels`
   publishes context window, input modalities and per-model effort levels to the
   picker.
 - **Native gentle steering** (`supportsSteering: true`, `supportsSteerNow:
@@ -75,6 +74,154 @@ named module and summarized here:
   asserts that the live and cold paths produce the same item ids; see
   [render parity](stream-persisted-render-parity.md#pi-baseline--2026-12-18).
 
+## Bounded native history
+
+Detail and v0 conversation reads can open a recent page by walking backward
+from the saved leaf. The reader verifies parent links and keeps the same
+message IDs and tool results as a complete active-branch read. A page can
+stop at a compaction or a requested recent user turn. When an 8 MiB or
+8,192-record limit cuts the page, its first message is the older-page cursor.
+Older reads reuse the first message's observed offset while the file version
+holds. If the cursor is no longer known to the reader, it resolves the
+message against the complete active branch. A cursor absent from that branch
+returns an empty older page.
+
+Full history, small transcripts (up to 256 KiB), rewinds and windows that
+cannot prove branch continuity or safe tool context use the complete reader.
+An effort-retry notice stays with the prompt it precedes. If a compaction
+arrives before the resend, the pending notice stays on the preceding page.
+Window counts describe the rows available in that read. Absolute turn
+ordinals are supplied when the preceding history was read. A hover excerpt
+follows the saved branch within a 4 MiB tail and is absent when it finds no
+assistant prose there.
+
+The retained catalog reads up to 64 KiB of each eligible native file. The
+header supplies cwd and creation time, and the first saved user prompt
+supplies the title. A title settled within that prefix, including a complete
+session with no prompt, earns head fidelity. A prompt beyond the prefix
+leaves the row at identity fidelity. Sidebar snapshots and v0 session lists
+both use these rows. A known transcript append, arrival or removal refreshes
+only the affected file paths. A store or project-directory change can require
+a store scan.
+
+Detail reports the latest saved model change or assistant model on the active
+branch. It can inspect records before the returned page to establish that model
+and the latest usable usage after compaction. Older pages reuse the current
+summary for the same file version. When the catalog prefix cannot settle the
+title, detail tries a prefix of up to 256 KiB so a prompt with an inline image
+can still supply its text. If those reads cannot establish the summary, detail
+uses the complete active branch.
+
+In-session content search is available when the server advertises bounded
+Pi turn search. It walks saved user and assistant prose in resumable native
+record batches. Saved turns from abandoned branches can match even though
+detail only shows the active branch. A prompt resent after an effort refusal is
+one hit, found if either copy matches the query and time range. Tool payloads, reasoning and Pi's
+non-message entries are excluded.
+
+The opt-in media gallery indexes physical Pi tool results, including images
+from an abandoned branch and images Pi kept while giving a text-only model a
+placeholder (`details.imageUnsupportedByModel`). A result can contain
+multiple images. After restart, recent backfill associates each image with its
+native record byte offset and verifies its content before rematerializing it.
+
+## User-turn identity
+
+A prompt or steer YA sends has one ID everywhere: YA's queue UUID. It is the
+live echo's ID and, after reload, the ID in session detail, v0 conversation
+reads, content search, fork points, page cursors and the media gallery.
+
+Pi's `prompt` and `steer` RPCs carry no client ID, and Pi never reports the node
+ID it saves a prompt under. So YA names each input through its extension:
+
+- Just before each `prompt` or `steer`, YA sends the extension command
+  `/yep-anywhere-user-turn` with that input's UUID and a hash of its text
+  (`pi-user-turns.ts`). Pi runs it as it reads the line. It adds nothing to the
+  session or the model context. YA sends it only if `get_commands` lists it.
+- Pi's `input` hook fires for every user input. The extension gives a name only
+  to an RPC input with the hashed text, so a lost input's name fits no other.
+- YA's own inputs reach Pi in order. While only they are waiting, that order
+  finds the message each became, even after templates, skills and image notes
+  changed its text.
+- Pi queues an input after every extension's `input` hook finishes, so another
+  extension's message can overtake YA's. While one may be waiting, a message is
+  named only if its text matches exactly one kind of waiting input.
+- The extension sets `yaMessageId` on the user message Pi saves. Pi ignores the
+  extra field when it builds a model request and keeps its own node IDs for the
+  tree. Inputs YA did not send, including another extension's, stay unmarked.
+
+A message that cannot be told apart keeps Pi's node ID rather than risk another
+turn's UUID. That needs another extension's message waiting beside a YA input
+that has the same text, or that a template, skill or hook changed. YA's next
+prompt clears the doubt about its own inputs, and the prompt after that clears
+what is left of the other extension's.
+
+YA sends steers one at a time so each name stays beside its own steer. If Pi
+rejects an input, or another extension handles it, YA withdraws its name. If Pi
+never answers, YA withdraws it too, and a late message keeps Pi's node ID.
+
+A delivered message without a UUID does not count as delivery of a named steer.
+An interrupt keeps the steers Pi returns from its cleared queue for the next
+prompt, so one Pi already delivered is not sent twice.
+
+Two cases put several copies or inputs under one ID:
+
+- **Effort retry.** The refused prompt and its resend are the same YA turn, so
+  both saved copies have its UUID. The refused one is on an abandoned branch.
+  Detail shows one row, content search returns one hit, and a fork uses the copy
+  on the active branch.
+- **Interrupted steers joined to the next prompt.** The saved row has the
+  prompt's UUID, and `yaInputMessageIds` lists every input it holds. Readers
+  publish those as [`inputMessageIds`](provider-abstraction.md#grouped-user-input-identity),
+  so a link to a joined steer opens the joined row, and its UUID works as a
+  `beforeMessageId` or `afterMessageId` cursor.
+
+A message without `yaMessageId` keeps Pi's node ID. That covers sessions saved
+before 2026-12-22, turns typed in Pi's terminal UI, a launch where the extension
+did not load, and the ambiguous messages above. The web client folds an echo
+into a saved row by text only when the row has no recorded identity.
+
+## v0 conversation reads
+
+`/v0/.../conversation` and `/conversation/follow` serve Pi sessions through the
+same pooled `PiSessionReader` as the web client, so both show the active branch,
+compaction boundaries, tool pairing, effort-retry notices, truncation notices
+and saved images alike. A prompt set aside by an effort retry is off the active
+branch and is not shown. Limits and coverage are the shared
+[compact conversation contract](http-api-v0.md#compact-conversation-reads).
+
+While a managed Pi session runs, its live rows join the saved ones and each
+message appears once:
+
+- Prompts, replies, tool results, recorded effort-retry notices and compactions
+  share one id live and saved, and pair by it. A saved prompt also replaces the
+  echo of every steer joined to it, and is shown as Pi saved it.
+- A saved prompt with no YA identity pairs by time and text instead. It replaces
+  an echo sent before it was saved when it holds the echo's text, as its own
+  text or as one paragraph of an interrupted steer joined to the next prompt.
+  An image-only echo pairs by its images, or by Pi's note that it resized,
+  converted or left one out. Echoes pair oldest first and each saved copy
+  replaces one, so a repeated prompt still shows twice. An echo starting with
+  `/` can also pair with a later saved prompt no other echo claimed, because Pi
+  saves a template or skill expanded.
+- A prompt or steer Pi has not taken yet stays visible after everything saved,
+  but before any compaction that followed it. Other unsaved rows show where they
+  happened. A row from before the requested window is left out with the saved
+  rows around it.
+- Once Pi settles its file is authoritative: live replies and results it does
+  not list are dropped, as are echoes older than a saved prompt that no earlier
+  echo accounts for. YA's own notices stay, as does the effort-retry notice for
+  a refused turn Pi could not set aside, which only the live stream holds.
+
+Without a YA identity one pairing stays a guess: if a prompt's echo has left the
+replay window, its saved copy can hide a later identical prompt sent before Pi
+saved the first. Pi reports a steer it took as a user `message_start`; a steer
+with a YA identity shows [there](http-api-v0.md#compact-conversation-reads),
+after a reply that was already on its way.
+
+A change to the session file by another program wakes a follow like any other
+visible change.
+
 ## Queued native compaction completion
 
 A successful Pi `compact` RPC is completion evidence: Pi writes the native
@@ -83,6 +230,11 @@ the returned summary, retained-entry identity and token count, then reports
 `completion: "completed"` to the shared command owner. A dispatch acknowledgement
 alone never releases following queued input. Claude/Codex keep their existing
 native boundary plus terminal-event path.
+
+The composer's queued `/compact` and v0 `type:"compact"` both accept Pi, with
+optional instructions, and v0 provider descriptors report
+`compaction: {supported: true, honorsInstructions: true,
+continuesWithInstructions: false}`: Pi stops after compacting.
 
 Queued compact holds later A/B until confirmed completion, then submits them as
 separate turns. Native refusal leaves the failed compact visible and later input
@@ -515,6 +667,19 @@ externally-(TUI-)owned pi session render without spawning pi, exactly as the
 OpenCode DB reader did for unowned OpenCode sessions
 ([`opencode-backend.md`](opencode-backend.md) § *Direct SQLite reader*).
 
+YA's initial and queued user echoes carry inline images immediately, under
+the submission's existing UUID and any client temporary ID. Reload preserves
+the same transcript attachment shape for images saved by Pi. Prompts without
+images keep their plain text representation.
+
+The reloaded context meter uses the active branch's latest usable assistant
+request after the latest compaction. The meter stays unset after compaction
+until a later assistant reply reports usable counts. Pi's usage total covers
+input, output, and cached tokens. The summary also reports output and cache
+counts separately. Observed or advertised model windows are matched by the
+full `provider/modelId`, including model IDs that contain slashes. YA uses its
+model-based estimate when no window is recorded.
+
 ### Scoped YA identity and native refresh
 
 Pi history/discovery uses the canonical native sessions root and native file
@@ -560,11 +725,11 @@ file must match before any queued input or settings command is sent. A startup
 failure retains its real child handle until exit; spawn/pipe errors reject
 pending RPC requests. Process exit or abort releases an idle input wait, including
 abort before the first iterator pull. This qualifies continuation only, not new
-Pi creation ownership or its separate durable user-turn-id gap.
+Pi creation ownership.
 
 ### Thinking replay parity — fixed 2026-06-24
 
-Observed session `019ef653-92a0-7c29-83fc-7b7df7c89d06` in `/home/graehl/pi`
+Observed session `019ef653-92a0-7c29-83fc-7b7df7c89d06` in a local `pi` checkout
 persisted 12 non-empty assistant `thinking` blocks. `PiSessionReader` and the
 REST payload were correct: the blocks reached the client as normalized
 `{type:"thinking", thinking}` render items. The visible mismatch was client
@@ -717,6 +882,12 @@ pi reports a failed turn as an ordinary assistant `message_end` (and
 `turn_end`) carrying `stopReason: "error"` and `errorMessage`; it has no error
 event of its own. That message is the YA turn result's `error`.
 
+A reply ending with `stopReason: "length"` shows “Response truncated at the
+output token limit.” after any existing blocks. The same text appears on reload
+under the assistant message's saved `yaMessageId`, including when the entire
+reply was thinking. Truncation is a completed turn. Other errors still use the
+ordinary error and effort-retry paths.
+
 A turn the model server refused over its thinking level is retried lower. The
 refusal usually names the accepted set, and the retry takes the highest of
 those at or below the level asked for; when the server says only that the level
@@ -735,8 +906,7 @@ The retry holds the prompt once, in the model context and in pi's session file:
 
 - YA launches every pi session with `--extension` naming
   `packages/server/src/sdk/providers/pi-yep-anywhere-extension.mjs`. It
-  registers one command, `/yep-anywhere-effort-retry`, which only YA sends, and
-  changes nothing else. pi's RPC has no continue, retry or tree-navigation
+  registers `/yep-anywhere-effort-retry`, which only YA sends. pi's RPC has no continue, retry or tree-navigation
   command; an extension command's context has `navigateTree`.
 - On a refusal, YA sends that command. It moves pi's leaf to before the refused
   prompt, leaving the prompt and its error reply on an abandoned branch, and
@@ -748,8 +918,8 @@ The retry holds the prompt once, in the model context and in pi's session file:
   lower, quoting the refusal, right after the prompt. Live this is a streamed
   assistant message; on reload `PiSessionReader` renders the same text from the
   custom entry, placed after the prompt it precedes in the file.
-- YA sends the command only after `get_commands` lists it as an extension
-  command, since an unknown `/name` would reach the model as prompt text. If
+- YA sends its commands only after `get_commands`, asked once per pi process
+  before the first prompt, lists the extension, since an unknown `/name` would reach the model as prompt text. If
   the extension is not loaded, or the command fails (pi's `extension_error`
   line precedes the command's response), YA does not resend: the turn ends
   with the refusal, later turns ask for the lower level, and the transcript
@@ -773,7 +943,7 @@ Current server flags: `supportsSteering=true` (gentle only),
 `supportsSteerNow=false`, `supportsThinkingToggle=true`,
 `supportsSlashCommands=true` (wired command inventory),
 `supportsPermissionMode=true` (extension bridge), `supportsInlineImages=true`,
-`supportsNativeResumeSource=true`. `supportsRecaps` and
+`supportsNativeResumeSource=true`, `supportsBoundedTurnSearch=true`. `supportsRecaps` and
 `supportsNativePromptSuggestions` remain absent.
 `forkSession` implemented (real fork): YA writes a new Pi-format JSONL session
 file containing the retained branch. Per CLAUDE.local.md *UI Changes Preserve

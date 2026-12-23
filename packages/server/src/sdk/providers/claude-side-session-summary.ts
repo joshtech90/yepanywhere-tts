@@ -2,7 +2,6 @@ import { homedir } from "node:os";
 import {
   type SDKMessage as AgentSDKMessage,
   type Options,
-  type Settings,
   query,
 } from "@anthropic-ai/claude-agent-sdk";
 import { HELPER_SIDE_MODEL_CHEAPEST } from "@yep-anywhere/shared";
@@ -21,10 +20,8 @@ export interface ClaudeSideSessionSummaryHooks {
   baseOptions: Partial<Options>;
   extractAssistantText: (content: unknown) => string;
   getEnv: (model?: string) => Record<string, string | undefined>;
-  getSettings: (model?: string) => Settings | undefined;
-  getDisallowedToolOptions: (
-    model?: string,
-  ) => Pick<Options, "disallowedTools">;
+  getToolOptions: (model?: string) => Partial<Options>;
+  modelForClaudeCode: (model?: string) => string | undefined;
 }
 
 export async function generateClaudeSideSessionSummary(
@@ -208,12 +205,11 @@ async function runSideSessionHelper(
         persistSession: false,
         pathToClaudeCodeExecutable: resolveLocalClaudeCodeExecutable(),
         env: hooks.getEnv(helperModel),
-        settings: hooks.getSettings(helperModel),
-        ...hooks.getDisallowedToolOptions(helperModel),
+        ...hooks.getToolOptions(helperModel),
         tools: [],
         mcpServers: {},
         strictMcpConfig: true,
-        model: helperModel,
+        model: hooks.modelForClaudeCode(helperModel),
         maxTurns: 1,
         systemPrompt: args.systemPrompt,
       },

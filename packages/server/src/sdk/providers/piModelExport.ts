@@ -12,9 +12,9 @@
  * to "YA never rewrites a CLI's own settings file" recorded in
  * `topics/gateway-services.md`. Ownership is by provider id: every provider
  * named `ya-<service id>` belongs to YA and is rewritten or removed with the
- * services list, and every other key in the file is preserved. The file is
- * copied to `models.json.ya-backup` once before the first rewrite, because a
- * hand-maintained registry is not otherwise recoverable.
+ * services list, and every other key in the file is preserved. What the user
+ * wrote is copied to `models.json.ya-backup` once before YA rewrites it, because
+ * a hand-maintained registry is not otherwise recoverable.
  */
 
 import { constants } from "node:fs";
@@ -30,8 +30,11 @@ import {
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import {
+  builtInGatewayModelEffort,
+  EFFORT_LEVEL_ORDER,
   gatewayServiceDisplayName,
   piProviderName,
+  type EffortLevel,
   type GatewayService,
   type ModelInfo,
 } from "@yep-anywhere/shared";
@@ -43,11 +46,29 @@ const PI_PROVIDER_PREFIX = "ya-";
 /** pi's wire name for an OpenAI-compatible chat endpoint. */
 const PI_OPENAI_API = "openai-completions";
 
+/**
+ * Output limit for a reasoning model when neither the service nor its catalog
+ * states one. Thinking counts against the limit, and pi's own 16,384 can end a
+ * turn mid-thought with no answer and no tool call. The settings hint
+ * `providersGatewayServiceOutputHint` names this figure.
+ */
+const DEFAULT_REASONING_OUTPUT_TOKENS = 32_768;
+
+/**
+ * pi thinking level to the `reasoning_effort` it sends; `null` withholds the
+ * level. An absent `off` stays selectable and sends no effort at all.
+ */
+type PiThinkingLevelMap = Partial<
+  Record<"off" | "minimal" | EffortLevel, string | null>
+>;
+
 /** What pi needs to know about one model to offer it. */
 interface PiModelEntry {
   id: string;
   name: string;
   reasoning: boolean;
+  thinkingLevelMap?: PiThinkingLevelMap;
+  input: ("text" | "image")[];
   contextWindow?: number;
   maxTokens?: number;
 }
@@ -81,6 +102,55 @@ export function piModelsJsonPath(agentDir: string = piAgentDir()): string {
 }
 
 /**
+ * pi's level map for a model that accepts exactly `levels`.
+ *
+ * Every level is stated because pi's defaults differ by level: an unmapped
+ * `medium` is offered and sent, while an unmapped `xhigh` or `max` is hidden.
+ * `off` is mapped only for a family known to accept "none". For any other model
+ * the catalog does not say whether thinking can be turned off, so pi is left to
+ * send no effort rather than a value the endpoint may refuse.
+ */
+function piThinkingLevelMap(
+  modelId: string,
+  levels: readonly EffortLevel[],
+): PiThinkingLevelMap {
+  const map: PiThinkingLevelMap = {};
+  if (builtInGatewayModelEffort(modelId)?.noThinking) map.off = "none";
+  map.minimal = null;
+  for (const level of EFFORT_LEVEL_ORDER) {
+    map[level] = levels.includes(level) ? level : null;
+  }
+  return map;
+}
+
+/** At most half the window, so a small one still has room for a prompt. */
+function defaultReasoningOutputTokens(contextWindow?: number): number {
+  return contextWindow
+    ? Math.min(DEFAULT_REASONING_OUTPUT_TOKENS, Math.ceil(contextWindow / 2))
+    : DEFAULT_REASONING_OUTPUT_TOKENS;
+}
+
+/**
+ * A key as pi must read it to send it unchanged. pi runs a value starting with
+ * `!` as a shell command and expands `$NAME`; `$!` and `$$` are its escapes.
+ */
+function piLiteral(value: string): string {
+  return value.replaceAll("$", "$$$$").replace(/^!/u, "$$!");
+}
+
+/** Where a service is and how to authenticate to it, known without a catalog. */
+function piProviderConnection(
+  service: GatewayService,
+): Pick<PiProviderEntry, "baseUrl" | "api" | "apiKey"> {
+  return {
+    baseUrl: `${service.url.replace(/\/+$/u, "")}/v1`,
+    api: PI_OPENAI_API,
+    // A local server that checks no key ignores this placeholder.
+    apiKey: service.apiKey ? piLiteral(service.apiKey) : "none",
+  };
+}
+
+/**
  * One service's provider entry, or undefined when there is nothing to offer.
  *
  * A service whose catalog has not been read yet contributes no models. Writing
@@ -94,22 +164,30 @@ export function piProviderEntry(
   if (models.length === 0) return undefined;
   const where = gatewayServiceDisplayName(service);
   return {
-    baseUrl: `${service.url.replace(/\/+$/u, "")}/v1`,
-    api: PI_OPENAI_API,
-    // The catalog reads YA already makes send a literal dummy bearer; a service
-    // needing a real key has nowhere to put one yet either way.
-    apiKey: "none",
-    models: models.map((model) => ({
-      id: model.id,
-      name: `${model.name} (${where})`,
-      // pi decides whether to offer a thinking level from this flag, and the
-      // same resolution already decided whether YA offers one.
-      reasoning: (model.supportedEffortLevels?.length ?? 0) > 0,
-      ...(model.contextWindow ? { contextWindow: model.contextWindow } : {}),
-      ...(service.maxOutputTokens
-        ? { maxTokens: service.maxOutputTokens }
-        : {}),
-    })),
+    ...piProviderConnection(service),
+    models: models.map((model) => {
+      const vision =
+        service.supportsVision ?? model.inputModalities?.includes("image");
+      const levels = model.supportedEffortLevels ?? [];
+      const reasoning = levels.length > 0;
+      const maxTokens =
+        service.maxOutputTokens ??
+        model.maxOutputTokens ??
+        (reasoning
+          ? defaultReasoningOutputTokens(model.contextWindow)
+          : undefined);
+      return {
+        id: model.id,
+        name: `${model.name} (${where})`,
+        reasoning,
+        ...(reasoning
+          ? { thinkingLevelMap: piThinkingLevelMap(model.id, levels) }
+          : {}),
+        input: vision ? ["text", "image"] : ["text"],
+        ...(model.contextWindow ? { contextWindow: model.contextWindow } : {}),
+        ...(maxTokens === undefined ? {} : { maxTokens }),
+      };
+    }),
   };
 }
 
@@ -173,13 +251,32 @@ async function writeAtomic(path: string, contents: string): Promise<void> {
   }
 }
 
-/** Keep the registry as it was before YA first touched it. */
-async function backUpOnce(path: string): Promise<void> {
-  // COPYFILE_EXCL makes this a one-time copy: a backup already taken is the
-  // user's own file, and must not be replaced by a state YA itself wrote.
-  await copyFile(path, `${path}.ya-backup`, constants.COPYFILE_EXCL).catch(
-    () => undefined,
-  );
+/**
+ * Keep what the user wrote, once, before YA rewrites the file.
+ *
+ * YA's own providers are never part of it: they can hold a service's key, and
+ * nothing withdraws a key from the backup when the service gives it up. A
+ * registry holding only those has nothing to keep.
+ */
+async function backUpOnce(
+  path: string,
+  existing: PiModelsConfig,
+): Promise<void> {
+  const { providers = {}, ...rest } = existing;
+  const all = Object.entries(providers);
+  const users = all.filter(([id]) => !id.startsWith(PI_PROVIDER_PREFIX));
+  if (users.length === 0 && Object.keys(rest).length === 0) return;
+  const backup = `${path}.ya-backup`;
+  // Exclusive either way: a backup already taken is not replaced.
+  const kept =
+    users.length === all.length
+      ? copyFile(path, backup, constants.COPYFILE_EXCL)
+      : writeFile(
+          backup,
+          `${JSON.stringify({ ...existing, providers: Object.fromEntries(users) }, null, 2)}\n`,
+          { flag: "wx", mode: 0o600 },
+        );
+  await kept.catch(() => undefined);
 }
 
 /**
@@ -201,11 +298,15 @@ function reportUnusablePiRegistry(
   else log.debug({ error, path }, message);
 }
 
-/** What the last export knew, so a later catalog read can refresh it. */
-let lastExport: {
-  enabled: boolean;
+/** What to publish, and where. */
+interface PiModelExportTarget {
   services: readonly GatewayService[];
-} = { enabled: false, services: [] };
+  enabled: boolean;
+  agentDir?: string;
+}
+
+/** What was last asked for, so a later catalog read can refresh it. */
+let lastExport: PiModelExportTarget = { enabled: false, services: [] };
 
 export interface PiModelExportResult {
   path: string;
@@ -213,14 +314,35 @@ export interface PiModelExportResult {
   changed: boolean;
 }
 
-export async function syncPiModelExport(options: {
-  services: readonly GatewayService[];
-  enabled: boolean;
-  /** Models per service id, from the most recent catalog reads. */
-  models: ReadonlyMap<string, readonly ModelInfo[]>;
-  agentDir?: string;
+/** Models per service id, from the most recent catalog reads. */
+type PiExportModels = ReadonlyMap<string, readonly ModelInfo[]>;
+
+let exportTail: Promise<unknown> = Promise.resolve();
+
+/**
+ * Publish one at a time and in order. Each reads the registry, changes it and
+ * writes it back, so an overlapping one could restore a key just withdrawn.
+ */
+function exportInTurn<T>(publish: () => Promise<T>): Promise<T> {
+  const result = exportTail.then(publish);
+  exportTail = result.catch(() => undefined);
+  return result;
+}
+
+export function syncPiModelExport({
+  models,
+  ...target
+}: PiModelExportTarget & {
+  models: PiExportModels;
 }): Promise<PiModelExportResult> {
-  lastExport = { enabled: options.enabled, services: options.services };
+  lastExport = target;
+  return exportInTurn(() => publishPiModels(target, models));
+}
+
+async function publishPiModels(
+  options: PiModelExportTarget,
+  models: PiExportModels,
+): Promise<PiModelExportResult> {
   const path = piModelsJsonPath(options.agentDir ?? piAgentDir());
   const unchanged = { path, providers: [], changed: false };
 
@@ -248,15 +370,17 @@ export async function syncPiModelExport(options: {
     for (const service of options.services) {
       if (!service.enabled || !service.url) continue;
       const id = piProviderName(service);
-      const entry = piProviderEntry(
-        service,
-        options.models.get(service.id) ?? [],
-      );
-      // An unread catalog keeps whatever pi was already told, so a restart
-      // before the first read does not empty a working registry.
+      const entry = piProviderEntry(service, models.get(service.id) ?? []);
+      // An unread catalog keeps the models pi was already told, so a restart
+      // before the first read does not empty a working registry. The address
+      // and key are configuration, so a changed or cleared key applies now.
       const previous = existing.providers?.[id];
       if (entry) owned.set(id, entry);
-      else if (previous) owned.set(id, previous as PiProviderEntry);
+      else if (previous)
+        owned.set(id, {
+          ...(previous as PiProviderEntry),
+          ...piProviderConnection(service),
+        });
     }
   }
 
@@ -266,7 +390,7 @@ export async function syncPiModelExport(options: {
   try {
     // A freshly installed pi has not created its agent directory yet.
     await mkdir(dirname(path), { recursive: true });
-    await backUpOnce(path);
+    await backUpOnce(path, existing);
     await writeAtomic(path, `${JSON.stringify(next, null, 2)}\n`);
   } catch (error) {
     getLogger().warn(
@@ -279,14 +403,19 @@ export async function syncPiModelExport(options: {
 }
 
 /**
- * Re-export after a catalog read, using the services the last export saw.
+ * Re-export after a catalog read, using the services last asked for.
  *
  * The models are only known once an endpoint has answered, which is usually
  * after the settings that configured it were applied.
  */
 export async function refreshPiModelExport(
-  models: ReadonlyMap<string, readonly ModelInfo[]>,
+  models: PiExportModels,
 ): Promise<void> {
   if (!lastExport.enabled) return;
-  await syncPiModelExport({ ...lastExport, models });
+  await exportInTurn(async () => {
+    // Read here rather than when the catalog answered: the settings may have
+    // changed while this waited, and theirs is the key to publish.
+    const target = lastExport;
+    if (target.enabled) await publishPiModels(target, models);
+  });
 }

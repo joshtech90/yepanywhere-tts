@@ -123,6 +123,7 @@ import {
 } from "../sdk/providers/types.js";
 import type { Process } from "../supervisor/Process.js";
 import type { Supervisor } from "../supervisor/Supervisor.js";
+import { forkSummarySource } from "../supervisor/fork-summary-source.js";
 import {
   ForkSettingsPersistenceError,
   routedSessionUnsupportedMessage,
@@ -146,6 +147,7 @@ import {
   isClaudeSdkProviderName,
   isCodexProviderName,
   providerResolutionDeps,
+  resolveSessionCloneProvider,
   resolveSessionReader,
 } from "./session-provider-resolution.js";
 import { messageId } from "./session-message-id.js";
@@ -1673,7 +1675,7 @@ export function createSessionsRoutes(deps: SessionsDeps): Hono {
           recapAfterSeconds: metadata?.recapAfterSeconds,
           recapMode: "fork",
         },
-        { preempt: false, requestedOverrides: {} },
+        { preempt: false, admissionTier: "auxiliary", requestedOverrides: {} },
       );
     } catch (error) {
       // At capacity with no idle worker to drop (background recaps never
@@ -3566,7 +3568,7 @@ export function createSessionsRoutes(deps: SessionsDeps): Hono {
       liveSourceProcess?.resolvedModel,
       liveSourceProcess?.model,
     );
-    if (!requestedModel) {
+    if (!requestedModel && providerName !== "codex-oss") {
       const fullSummary = await findSessionSummaryAcrossProviders(
         project,
         sessionId,
@@ -3661,13 +3663,12 @@ export function createSessionsRoutes(deps: SessionsDeps): Hono {
       const generated = await deps.supervisor.generateSummary(providerName, {
         purpose: "session-retitle",
         strategy: "fork",
-        generatorSessionId: generator.sessionId,
+        ...forkSummarySource(generator),
         cwd: sourceProjectPath,
         model: requestedModel,
         currentTitle,
         lengthTarget,
         signal: abortController.signal,
-        sessionSandbox: generator.sessionSandbox,
       });
       const title = generatedRetitleCandidate(generated.text);
       if (!title) {
@@ -3914,14 +3915,13 @@ export function createSessionsRoutes(deps: SessionsDeps): Hono {
             {
               purpose: "fork-after-summary",
               strategy: "fork",
-              generatorSessionId: generator.sessionId,
+              ...forkSummarySource(generator),
               cwd: sourceProjectPath,
               model: requestedModel,
               afterTurnMessageId: boundary.retainedThroughMessageId,
               afterTurnContext: boundary.retainedThroughContext,
               instructions,
               signal: abortController.signal,
-              sessionSandbox: generator.sessionSandbox,
             },
           );
           if (abortController.signal.aborted) {
@@ -4965,9 +4965,10 @@ export function createSessionsRoutes(deps: SessionsDeps): Hono {
       return c.json({ error: "Project not found" }, 404);
     }
 
-    // Check provider supports cloning
-    const supportedProviders = ["claude", "codex", "codex-oss"];
-    if (!supportedProviders.includes(project.provider)) {
+    if (
+      !isClaudeSdkProviderName(project.provider) &&
+      !isCodexProviderName(project.provider)
+    ) {
       return c.json(
         { error: `Clone is not supported for ${project.provider} sessions` },
         400,
@@ -5001,8 +5002,6 @@ export function createSessionsRoutes(deps: SessionsDeps): Hono {
     try {
       // A copy of a router-pinned session must be able to keep its account.
       deps.supervisor.assertRouterBindingInheritable(sessionId);
-      // Get session directory from project
-      let sessionDir = project.sessionDir;
       const sourceIdentity = storedIdentityFor(sessionId);
       const sourceLookup: SessionIdentityLookup = sourceIdentity
         ? { kind: "stored", identity: sourceIdentity }
@@ -5012,7 +5011,7 @@ export function createSessionsRoutes(deps: SessionsDeps): Hono {
           { error: "Session has no native transcript to clone" },
           409,
         );
-      if (!sessionDir) {
+      if (!project.sessionDir) {
         return c.json({ error: "Session directory not found" }, 500);
       }
 
@@ -5042,16 +5041,12 @@ export function createSessionsRoutes(deps: SessionsDeps): Hono {
       );
       if (sourceIdentity && !originalResolution)
         return c.json({ error: "Session native transcript not found" }, 404);
-      const originalNative =
-        originalResolution?.native ??
-        (await originalResolution?.source.reader.getNativeSessionRef?.(
-          originalResolution.nativeSessionId,
-        ));
-      if (originalNative?.family === "claude")
-        sessionDir = originalNative.storageScope;
       const originalSession = originalResolution?.summary ?? null;
-      let cloneProvider: ProviderName =
-        originalResolution?.source.provider ?? project.provider;
+      let cloneProvider = resolveSessionCloneProvider(
+        originalResolution?.source.provider ?? project.provider,
+        sourceIdentity?.provider ?? originalMetadata?.provider ?? body.provider,
+        originalSession?.provider,
+      );
 
       const originalTitle =
         originalMetadata?.customTitle ?? originalSession?.title;

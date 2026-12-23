@@ -1,7 +1,15 @@
-import { mkdtemp, mkdir, readdir, readFile, writeFile } from "node:fs/promises";
+import {
+  mkdtemp,
+  mkdir,
+  readdir,
+  readFile,
+  stat,
+  writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { getLogger } from "../../../src/logging/logger.js";
 import type { GatewayService } from "@yep-anywhere/shared";
 import { gatewayServiceCliInvocations } from "@yep-anywhere/shared";
 import { syncGatewayServiceExports } from "../../../src/sdk/providers/gatewayServiceExport.js";
@@ -37,6 +45,7 @@ describe("gateway service export", () => {
   });
 
   afterEach(() => {
+    vi.restoreAllMocks();
     paths = { codexHome: "", claudeHome: "" };
   });
 
@@ -204,6 +213,7 @@ describe("gateway service export", () => {
   });
 
   it("still runs when pi's registry is not plain JSON", async () => {
+    const warn = vi.spyOn(getLogger(), "warn").mockImplementation(() => {});
     // Startup awaits this sync and exits on a rejection, so a commented pi
     // registry must not stop a server whose user never enabled the export.
     await writeFile(
@@ -219,6 +229,7 @@ describe("gateway service export", () => {
         piAgentDir,
       }),
     ).resolves.toMatchObject({ written: [] });
+    expect(warn).not.toHaveBeenCalled();
     await expect(
       syncGatewayServiceExports({
         services: [service()],
@@ -227,6 +238,10 @@ describe("gateway service export", () => {
         piAgentDir,
       }),
     ).resolves.toMatchObject({ written: expect.any(Array) });
+    expect(warn).toHaveBeenCalledWith(
+      { path: join(piAgentDir, "models.json"), error: undefined },
+      expect.stringContaining("Left pi's model registry unchanged"),
+    );
     await expect(readdir(paths.claudeHome)).resolves.toEqual([
       "ya-vllm.settings.json",
     ]);
@@ -241,5 +256,33 @@ describe("gateway service export", () => {
     });
 
     expect(result.written).toEqual([]);
+  });
+
+  it("writes a service's key into files only their owner can read", async () => {
+    // What an export from before the key was set, or a looser umask, left.
+    await mkdir(paths.claudeHome, { recursive: true });
+    const claudePath = join(paths.claudeHome, "ya-vllm.settings.json");
+    await writeFile(claudePath, "{}", { mode: 0o644 });
+
+    const apiKey = 'sk-"quoted"\\key';
+    await syncGatewayServiceExports({
+      services: [service({ apiKey })],
+      enabled: true,
+      paths,
+      piAgentDir,
+    });
+
+    const codexPath = join(paths.codexHome, "ya-vllm.config.toml");
+    expect(JSON.parse(await readFile(claudePath, "utf8")).env).toMatchObject({
+      ANTHROPIC_AUTH_TOKEN: apiKey,
+    });
+    expect(await readFile(codexPath, "utf8")).toContain(
+      `experimental_bearer_token = ${JSON.stringify(apiKey)}`,
+    );
+    if (process.platform !== "win32") {
+      for (const path of [claudePath, codexPath]) {
+        expect((await stat(path)).mode & 0o777).toBe(0o600);
+      }
+    }
   });
 });

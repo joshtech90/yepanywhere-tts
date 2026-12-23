@@ -1,6 +1,7 @@
 import type { SessionMetadataService } from "../metadata/SessionMetadataService.js";
 import type { SDKMessage } from "../sdk/types.js";
 import { getLogger } from "../logging/logger.js";
+import { redactPersistedCodexError } from "./persisted-errors.js";
 
 export function recordTurnInterruption(
   metadata: SessionMetadataService | undefined,
@@ -34,12 +35,13 @@ export function abortedTurnRow(
   fallbackId: string,
   timestamp: string,
 ) {
+  const rawDetail = payload.error?.message || payload.message || payload.reason;
   return {
     uuid: turnId ? interruptedTurnId(turnId) : fallbackId,
     type: "system",
     subtype: "turn_aborted",
     content: interruptionText(
-      payload.error?.message || payload.message || payload.reason,
+      rawDetail ? redactPersistedCodexError(rawDetail) : undefined,
     ),
     timestamp,
   };

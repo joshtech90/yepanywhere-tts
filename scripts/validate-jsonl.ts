@@ -4,7 +4,7 @@
  * Validates JSONL session files against our Zod schemas.
  *
  * Usage:
- *   npx tsx scripts/validate-jsonl.ts           # Validate both Claude and Codex
+ *   npx tsx scripts/validate-jsonl.ts           # Validate Claude, Codex, and available Pi sessions
  *   npx tsx scripts/validate-jsonl.ts --claude  # Validate only Claude sessions
  *   npx tsx scripts/validate-jsonl.ts --codex   # Validate only Codex sessions
  *   npx tsx scripts/validate-jsonl.ts --pi      # Validate Pi sessions in ~/.pi/agent/sessions
@@ -211,9 +211,15 @@ function main() {
   const targets: ValidationTarget[] = [];
 
   if (filteredArgs.length > 0) {
-    // Specific path provided - auto-detect type based on path
+    // Explicit schema flags also apply to alternate provider homes.
     const targetPath = filteredArgs[0];
-    const schemaType = piOnly ? "pi" : detectSchemaType(targetPath);
+    const schemaType = piOnly
+      ? "pi"
+      : codexOnly
+        ? "codex"
+        : claudeOnly
+          ? "claude"
+          : detectSchemaType(targetPath);
     targets.push({
       path: targetPath,
       schemaType,
@@ -235,9 +241,15 @@ function main() {
         label: "CODEX",
       });
     }
-    if (piOnly) {
+    const piSessions = path.join(os.homedir(), ".pi", "agent", "sessions");
+    if (
+      piOnly ||
+      (!claudeOnly &&
+        !codexOnly &&
+        fs.statSync(piSessions, { throwIfNoEntry: false })?.isDirectory())
+    ) {
       targets.push({
-        path: path.join(os.homedir(), ".pi", "agent", "sessions"),
+        path: piSessions,
         schemaType: "pi",
         label: "PI",
       });

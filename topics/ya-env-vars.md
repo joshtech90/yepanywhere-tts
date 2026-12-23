@@ -205,13 +205,13 @@ once the provider reports its canonical id, before the first user-turn
 tool shells. YA-launched sessions must not require transcript search to
 learn this value.
 
-`YEP_SESSION_WAKE_URL` and `YEP_SESSION_WAKE_TOKEN` are current compatibility
-outputs for canonical `AGENT_SESSION_WAKE_URL` and
-`AGENT_SESSION_WAKE_TOKEN`, not operator inputs. The URL is an opaque,
+`AGENT_SESSION_WAKE_URL` and `AGENT_SESSION_WAKE_TOKEN` are outputs, not
+operator inputs; `YEP_SESSION_WAKE_URL` and `YEP_SESSION_WAKE_TOKEN` carry the
+same values for older readers. The URL is an opaque,
 session-specific POST target; the bearer token authorizes only that session's
 wake route. Both are published beside `AGENTCTL_SESSION_ID` after the canonical
 session id is known and remain inert while wake delivery is disabled. The token
-must never be logged. A YA server launched from such a child shell strips both
+must never be logged. A YA server launched from such a child shell strips all
 markers during config load; they are parent-session capabilities, not config
 to relay into the new server's provider children.
 
@@ -270,7 +270,8 @@ value, because the child has no other way to express one.
 | Var | Meaning |
 |-----|---------|
 | `ENABLED_PROVIDERS` | Comma list of exposed providers (empty = all). |
-| `YEP_PROVIDER_MEMORY_LIMIT_MIB` | [Provider launch memory budget](provider-memory-admission.md) in whole MiB. Automatic by default (half of effective memory). `0` disables it. |
+| `YEP_PROVIDER_MEMORY_LIMIT_MIB` | [Provider launch memory budget](provider-memory-admission.md) in whole MiB. Unset by default: launches are gated on available system memory alone. A budget applies in addition to that. `0` disables both checks. |
+| `YEP_AUTOMATED_LAUNCH_RATE_LIMIT` | [Automated session launch rate](provider-memory-admission.md#automated-launch-rate) for one caller as `burst,perMinute`, for example `12,3` (the default). All automated callers together get twice that. `0` disables it; an invalid value logs a warning and keeps the default. |
 | `VOICE_INPUT` | `false` disables the mic button server-side. |
 | `PI_EXECUTABLE` | Full path to the pi CLI executable for the pi provider. `PI_PATH` is accepted as a legacy alias when `PI_EXECUTABLE` is unset. |
 | `YEP_VOICE_BACKENDS` | Explicit local/test speech backends (`ya-whisper`, `ya-parakeet`, `ya-nemo`, `ya-granite`, `ya-dummy`). Unioned with Speech settings `speechVoiceBackends`; the env list is copied into that setting on startup and never removes a saved backend. Cloud backends auto-enable on key presence instead. |

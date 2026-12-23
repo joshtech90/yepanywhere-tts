@@ -5,6 +5,7 @@ import {
   gatewayEffortProbeCache,
   probeServiceEffort,
 } from "../../src/services/GatewayEffortProbe.js";
+import { redirectingEndpoint } from "./redirecting-endpoint.js";
 
 const REJECTION = JSON.stringify({
   error: {
@@ -79,6 +80,21 @@ describe("GatewayEffortProbeCache", () => {
     ]);
     await cache.probe("http://127.0.0.1:8001", "m");
     expect(fetchImpl).toHaveBeenCalledTimes(FETCHES_PER_ASK);
+  });
+
+  it("does not let one key's refusal answer for another key", async () => {
+    const fetchImpl = vi.fn(async (_input: unknown, init?: RequestInit) =>
+      new Headers(init?.headers).get("authorization") === "Bearer sk-one"
+        ? rejecting()
+        : new Response("Unauthorized", { status: 401 }),
+    );
+    const cache = new GatewayEffortProbeCache(
+      fetchImpl as unknown as typeof fetch,
+    );
+    expect(await cache.probe("http://host:1", "m")).toBeUndefined();
+    expect(await cache.probe("http://host:1", "m", "sk-one")).toMatchObject({
+      levels: ["low", "high"],
+    });
   });
 
   it("narrows the schema's literals to what the chat template takes", async () => {
@@ -359,10 +375,9 @@ describe("detectEndpointEffort", () => {
     });
 
     expect(
-      await detectEndpointEffort(
-        "http://127.0.0.1:8001/",
-        fetchImpl as unknown as typeof fetch,
-      ),
+      await detectEndpointEffort("http://127.0.0.1:8001/", {
+        fetchImpl: fetchImpl as unknown as typeof fetch,
+      }),
     ).toEqual({
       ok: true,
       modelId: "ds4",
@@ -373,18 +388,16 @@ describe("detectEndpointEffort", () => {
   it("distinguishes an endpoint that is down from one that says nothing", async () => {
     const down = vi.fn(async () => new Response("", { status: 502 }));
     expect(
-      await detectEndpointEffort(
-        "http://host:1",
-        down as unknown as typeof fetch,
-      ),
+      await detectEndpointEffort("http://host:1", {
+        fetchImpl: down as unknown as typeof fetch,
+      }),
     ).toEqual({ ok: false, reason: "unreachable" });
 
     const empty = vi.fn(async () => new Response(JSON.stringify({ data: [] })));
     expect(
-      await detectEndpointEffort(
-        "http://host:1",
-        empty as unknown as typeof fetch,
-      ),
+      await detectEndpointEffort("http://host:1", {
+        fetchImpl: empty as unknown as typeof fetch,
+      }),
     ).toEqual({ ok: false, reason: "no-models" });
 
     const quiet = vi.fn(async (input: string | URL | Request) =>
@@ -393,10 +406,69 @@ describe("detectEndpointEffort", () => {
         : new Response("no such parameter", { status: 400 }),
     );
     expect(
-      await detectEndpointEffort(
-        "http://host:1",
-        quiet as unknown as typeof fetch,
-      ),
+      await detectEndpointEffort("http://host:1", {
+        fetchImpl: quiet as unknown as typeof fetch,
+      }),
     ).toEqual({ ok: false, reason: "undescribed" });
+  });
+
+  it("authenticates every request with the endpoint's key", async () => {
+    const sent: (string | null)[] = [];
+    const fetchImpl = vi.fn(
+      async (input: string | URL | Request, init?: RequestInit) => {
+        sent.push(new Headers(init?.headers).get("authorization"));
+        return String(input).endsWith("/v1/models")
+          ? new Response(JSON.stringify({ data: [{ id: "m" }] }))
+          : rejecting();
+      },
+    ) as unknown as typeof fetch;
+
+    await detectEndpointEffort("http://host:1", {
+      apiKey: "sk-one",
+      fetchImpl,
+    });
+    expect(sent).toEqual(["Bearer sk-one", "Bearer sk-one", "Bearer sk-one"]);
+    sent.length = 0;
+    await detectEndpointEffort("http://host:1", { fetchImpl });
+    expect(sent).toEqual(["Bearer dummy", "Bearer dummy", "Bearer dummy"]);
+  });
+
+  it.each([302, 307, 308])(
+    "does not follow a %i redirect to another address",
+    async (status) => {
+      const all = await redirectingEndpoint(status);
+      const chatOnly = await redirectingEndpoint(status, {
+        "/v1/models": { data: [{ id: "m" }] },
+      });
+      try {
+        expect(
+          await detectEndpointEffort(all.origin, { apiKey: "sk-one" }),
+        ).toEqual({ ok: false, reason: "unreachable" });
+        expect(
+          await detectEndpointEffort(chatOnly.origin, { apiKey: "sk-one" }),
+        ).toEqual({ ok: false, reason: "undescribed" });
+        expect([...all.reached, ...chatOnly.reached]).toEqual([]);
+      } finally {
+        await Promise.all([all.close(), chatOnly.close()]);
+      }
+    },
+  );
+
+  it("does not follow a redirect from the template question", async () => {
+    const redirects: (string | undefined)[] = [];
+    const cache = new GatewayEffortProbeCache((async (
+      _input: unknown,
+      init?: RequestInit,
+    ) => {
+      redirects.push(init?.redirect);
+      if (redirects.length === 1) return rejecting();
+      throw new TypeError("unexpected redirect");
+    }) as typeof fetch);
+    // The schema answer stands when the template question goes unanswered.
+    expect(await cache.probe("http://host:1", "m")).toEqual({
+      levels: ["low", "high"],
+      noThinking: true,
+    });
+    expect(redirects).toEqual(["error", "error"]);
   });
 });

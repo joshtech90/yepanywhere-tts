@@ -6,6 +6,7 @@ import {
   type ComposerDeliveryRoute,
   canDeliverOnRoute,
   planComposerDelivery,
+  resolvePrimaryComposerAction,
   resolvePrimaryDeliveryRoute,
   routeTriesQuestionAside,
 } from "../composerDelivery";
@@ -27,6 +28,7 @@ const context: ComposerDeliveryContext = {
   doneAvailable: true,
   bangAvailable: true,
   primaryActionKind: "send",
+  steerHeld: false,
   patientQueueEnabled: false,
   topicShiftSupported: true,
   topicShiftCompactPercent: 60,
@@ -49,24 +51,57 @@ const forkWithoutSummary: ComposerDeliveryRoute = {
   kind: "fork-without-summary",
 };
 
+describe("resolvePrimaryComposerAction", () => {
+  it("queues behind a queued compaction even when the provider can steer", () => {
+    const busy = { busy: true, supportsSteering: true };
+    expect(
+      resolvePrimaryComposerAction({ ...busy, hasQueuedCompaction: false }),
+    ).toBe("steer");
+    expect(
+      resolvePrimaryComposerAction({ ...busy, hasQueuedCompaction: true }),
+    ).toBe("queue");
+  });
+});
+
+describe("a steer held behind a queued compaction", () => {
+  it("stays a steer with the patient default on, unlike an explicit Queue", () => {
+    const held = {
+      ...context,
+      primaryActionKind: "queue" as const,
+      steerHeld: true,
+      patientQueueEnabled: true,
+    };
+    const route = resolvePrimaryDeliveryRoute({ ...held, forkMode: false });
+    expect(planComposerDelivery(route, "next", held)).toMatchObject({
+      intent: "steer",
+    });
+    expect(planComposerDelivery(queue, "next", held)).toMatchObject({
+      intent: "patient",
+    });
+  });
+});
+
 describe("resolvePrimaryDeliveryRoute", () => {
   it("forks in fork mode, queues when Queue is the main action, else sends", () => {
     expect(
       resolvePrimaryDeliveryRoute({
         forkMode: true,
         primaryActionKind: "queue",
+        steerHeld: false,
       }),
     ).toEqual(forkSummary);
     expect(
       resolvePrimaryDeliveryRoute({
         forkMode: false,
         primaryActionKind: "queue",
+        steerHeld: false,
       }),
     ).toEqual(queue);
     expect(
       resolvePrimaryDeliveryRoute({
         forkMode: false,
         primaryActionKind: "steer",
+        steerHeld: false,
       }),
     ).toEqual(send);
   });

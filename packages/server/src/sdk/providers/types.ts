@@ -10,6 +10,7 @@ import type {
   ContextBreakdown,
   ConversationContextTurn,
   EffectiveSessionLaunchSettings,
+  ModelCatalogRoute,
   ModelCatalogStatus,
   ModelInfo,
   NativeSessionId,
@@ -92,6 +93,8 @@ export interface ProviderForkResult {
   filePath?: string;
   native?: NativeSessionRef;
   transcriptProjectId?: UrlProjectId;
+  /** Resolved fork endpoint and model. An undefined service ID denotes local. */
+  gatewayRoute?: ModelCatalogRoute<string | undefined>;
 }
 
 export function assertProviderForkSource(
@@ -293,6 +296,11 @@ export interface HostedNativeOwnerLink {
   end(reason: "exited" | "unattached" | "detached"): void;
 }
 
+/** A catalog route with the model facts its worker would have to read again. */
+export type GatewayLaunchRoute = ModelCatalogRoute & {
+  contextWindow?: number;
+};
+
 export interface StartSessionOptions {
   /** Trusted native RPC acknowledgement; never inferred from a user echo. */
   onNativeInputConsumed?(nativeSessionId: string, inputId: string): void;
@@ -304,6 +312,8 @@ export interface StartSessionOptions {
       evidence: import("./creation-runtime-identity.js").CreationRuntimeEvidence,
     ): void;
   };
+  /** Trusted memory-admission tier of this launch; absent means interactive. */
+  admissionTier?: import("./provider-memory-budget.mjs").AdmissionTier;
   /** Trusted YA identity for child authority/AgentSelf; never a native handle. */
   publicSessionId?: YaSessionId;
   /** Private runtime transport only; never retained or returned to browsers. */
@@ -407,18 +417,11 @@ export interface StartSessionOptions {
    * server process from the catalog it holds (see
    * `AgentProvider.resolveLaunchGatewayRoute`); `null` binds it to the
    * provider's local path. A provider that honors this uses it for the whole
-   * session rather than re-resolving `model` against a catalog of its own,
-   * which a provider-host worker never reads and a later read can re-key.
+   * session. A worker's catalog can differ from the server's, and a refresh
+   * can re-key a model without changing where a session already runs.
    * Absent means the provider resolves the route itself at launch.
    */
-  gatewayRoute?:
-    | import("./codex-oss-gateway-catalog.js").CodexOssGatewayRoute
-    | null;
-  /** Verified Codex rollout provider key and any independently known binding. */
-  gatewayProviderKey?: string;
-  gatewayServiceId?: string;
-  /** Interpret the bound gateway model as the endpoint's literal model name. */
-  gatewayModelIsNative?: boolean;
+  gatewayRoute?: GatewayLaunchRoute | null;
   /** Provider-visible service tier. undefined means provider/default behavior. */
   serviceTier?: string;
   /** Thinking configuration (undefined = thinking disabled) */
@@ -532,8 +535,6 @@ export interface AgentSession {
   queue: AgentMessageQueue;
   /** Configured model endpoint this session is bound to for its lifetime. */
   gatewayServiceId?: string;
-  /** Native model name selected on that endpoint. */
-  gatewayModelId?: string;
   /** Abort function to cancel the session */
   abort: () => void | Promise<void>;
   /** Release only the replaceable server's proxy, retaining the provider owner. */
@@ -691,7 +692,6 @@ export interface AgentProvider {
   /** Accepts and verifies a trusted scoped native continuation source. */
   readonly supportsNativeResumeSource?: boolean;
   readonly supportsPermissionMode: boolean;
-  readonly supportsLaunchPermissionMode?: boolean;
   /** Whether this provider supports extended thinking toggle (default: true) */
   readonly supportsThinkingToggle: boolean;
   /** Whether this provider supports slash commands (default: false) */
@@ -855,9 +855,7 @@ export interface AgentProvider {
   resolveLaunchGatewayRoute?(
     model: string | undefined,
     options?: StartSessionOptions,
-  ): Promise<
-    import("./codex-oss-gateway-catalog.js").CodexOssGatewayRoute | null
-  >;
+  ): Promise<GatewayLaunchRoute | null>;
 
   /**
    * Generate a YA-owned summary through one of the supported helper
@@ -935,6 +933,12 @@ export function resolveInheritedForkModel(
   return undefined;
 }
 
+/** An explicit endpoint constraint for a helper. Null pins local without a model. */
+export type SummaryGatewayRoute = {
+  serviceId: string | undefined;
+  modelId?: string;
+} | null;
+
 /** Provider requests carry native ids; the supervisor accepts public ingress. */
 export type SummaryGenerationRequest<
   SessionId extends string = NativeSessionId,
@@ -942,12 +946,14 @@ export type SummaryGenerationRequest<
   | {
       purpose: "recap";
       strategy: "side-session";
+      gatewayRoute?: SummaryGatewayRoute;
       recentAssistantText: string[];
       model?: string;
     }
   | {
       purpose: "recap";
       strategy: "fork";
+      gatewayRoute?: SummaryGatewayRoute;
       /** Archived helper fork whose full current context should be recapped. */
       generatorSessionId: SessionId;
       /** Exact source selected before provider effects; never a public-id path. */
@@ -964,6 +970,7 @@ export type SummaryGenerationRequest<
   | {
       purpose: "fork-after-summary";
       strategy: "fork";
+      gatewayRoute?: SummaryGatewayRoute;
       /** Archived helper fork whose whole context should be summarized. */
       generatorSessionId: SessionId;
       /** Exact source selected before provider effects; never a public-id path. */
@@ -1009,6 +1016,7 @@ export type SummaryGenerationRequest<
   | {
       purpose: "session-retitle";
       strategy: "fork";
+      gatewayRoute?: SummaryGatewayRoute;
       /** Archived helper fork whose whole context should be titled. */
       generatorSessionId: SessionId;
       /** Exact source selected before provider effects; never a public-id path. */

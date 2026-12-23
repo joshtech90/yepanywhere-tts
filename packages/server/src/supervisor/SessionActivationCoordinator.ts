@@ -21,24 +21,24 @@ import type {
 import { getSessionSandboxSettingsError } from "../session-sandbox.js";
 import type { RecoveredSessionLaunchSettings } from "../sessions/types.js";
 import type { BootInstructions } from "../sessions/session-boot-instructions.js";
+import type { AdmissionTier } from "../sdk/providers/provider-memory-budget.mjs";
 import { assertProviderExecutable } from "../sdk/providers/retired-provider.js";
 import {
+  type AgentProvider,
   resolveInheritedForkModel,
-  type StartSessionOptions,
 } from "../sdk/providers/types.js";
+import { codexOSSModelSelection } from "./recap-side-model.js";
 import { splitAntigravityLegacyModel } from "../sdk/providers/antigravity-models.js";
+import { codexOSSProvider } from "../sdk/providers/codex-oss.js";
+import { ClaudeGatewayProvider } from "../sdk/providers/claude-gateway.js";
 import type { PermissionMode } from "../sdk/types.js";
 import type { Process } from "./Process.js";
 import { persistedSandboxFromProcess } from "./sessionSandboxMetadata.js";
-import { resolveCodexOssLaunchPermissionMode } from "./standingPermissionMode.js";
 
 /** Launch and live configuration settings for a session. */
 export interface ModelSettings {
-  /** Internal binding recovered from the native rollout or a saved launch. */
-  gatewayResume?: Pick<
-    StartSessionOptions,
-    "gatewayProviderKey" | "gatewayServiceId" | "gatewayModelIsNative"
-  >;
+  /** Trusted tier of this one launch; never submitted, saved or inherited. */
+  admissionTier?: AdmissionTier;
   routerId?: string;
   routerAccountId?: string;
   routerPoolId?: string;
@@ -65,8 +65,6 @@ export interface ModelSettings {
   model?: string;
   /** Exact YA request token, including "default", used for durable restore. */
   requestedModel?: string;
-  /** Whether the resume caller filled the model from saved metadata. */
-  requestedModelInherited?: boolean;
   /** Provider-visible service tier. undefined means provider/default behavior. */
   serviceTier?: string;
   /** Thinking configuration. undefined = thinking disabled for new sessions. */
@@ -134,6 +132,8 @@ export interface SessionReactivationOverrides {
 
 export interface SessionReactivationOptions {
   preempt?: boolean;
+  /** Memory-admission tier; absent means a person is waiting. */
+  admissionTier?: AdmissionTier;
   requestedOverrides?: SessionReactivationOverrides;
   /** Reattach only to an already-live hosted runtime; never cold-launch. */
   retainedRuntimeOnly?: boolean;
@@ -152,14 +152,46 @@ export class SessionConfigurationConflictError extends Error {
   }
 }
 
-export function changesCodexOssLaunchPermissionMode(
+/** Joins shutdown before a replacement may claim the same native session. */
+export async function restartConfiguredProcess(
   process: Process,
-  requested: PermissionMode | undefined,
+  settings: ModelSettings,
+  provider: AgentProvider | null,
+  options: {
+    requiresRetainedOwner(): boolean;
+    hasNativeSource(provider: AgentProvider): Promise<boolean>;
+    restartRefused(): Error;
+    assertSettings(): void;
+    start(provider: AgentProvider): Promise<Process>;
+  },
+): Promise<Process | null> {
+  if (!provider) return null;
+  if (
+    options.requiresRetainedOwner() &&
+    !(
+      process.provider === "codex-oss" &&
+      provider.name === "codex-oss" &&
+      settings.requestedModel !== process.requestedModel &&
+      (await options.hasNativeSource(provider))
+    )
+  )
+    throw options.restartRefused();
+  options.assertSettings();
+  await process.abort();
+  return options.start(provider);
+}
+
+export function requiresRetainedScopedRuntime(
+  sessionId: string,
+  metadata: SessionMetadataService | undefined,
+  resolveProvider: () => AgentProvider | null,
 ): boolean {
+  if (!isYaSessionId(sessionId) || !metadata?.identities?.resolveYa(sessionId))
+    return false;
+  const provider = resolveProvider();
   return (
-    process.provider === "codex-oss" &&
-    requested !== undefined &&
-    resolveCodexOssLaunchPermissionMode(requested) !== process.permissionMode
+    provider?.runtimeOwner === "host" &&
+    provider.supportsNativeResumeSource === true
   );
 }
 
@@ -433,23 +465,20 @@ export class SessionActivationCoordinator {
     const explicitProvider = modelSettings?.providerName;
     const saved = metadata?.getMetadata?.(sessionId);
     const durable = metadata?.getEffectiveLaunchSettings(sessionId);
-    const savedProvider =
-      binding?.provider ??
-      storedProvider ??
-      (durable?.gatewayServiceId ? "codex-oss" : undefined);
+    const savedProvider = binding?.provider ?? storedProvider;
+    // A thread recorded as cloud Codex can belong to a gateway service.
     const detectedProvider =
       !explicitProvider && (!savedProvider || savedProvider === "codex")
         ? (await this.options.readSessionProvider?.(sessionId, projectId))
             ?.provider
         : undefined;
-    const provider =
+    const providerName =
       explicitProvider ??
       (detectedProvider === "codex-oss" ? detectedProvider : savedProvider) ??
       detectedProvider;
-    assertProviderExecutable(provider);
-    const explicitRequestedModel = modelSettings?.requestedModelInherited
-      ? undefined
-      : (modelSettings?.requestedModel ?? modelSettings?.model);
+    assertProviderExecutable(providerName);
+    const explicitRequestedModel =
+      modelSettings?.requestedModel ?? modelSettings?.model;
     const legacyRequestedModel = durable
       ? undefined
       : metadata?.getRequestedModel(sessionId);
@@ -460,55 +489,32 @@ export class SessionActivationCoordinator {
           legacyRequestedModel === undefined) ||
         modelSettings?.thinking === undefined);
     let recovered: RecoveredSessionLaunchSettings | undefined;
-    const needsGatewayBinding =
-      provider === "codex-oss" ||
-      (!explicitProvider && !durable && (!provider || provider === "codex"));
-    if (
-      (needsRecovery || needsGatewayBinding) &&
-      this.options.recoverSessionLaunchSettings
-    ) {
+    if (needsRecovery && this.options.recoverSessionLaunchSettings) {
       try {
         recovered =
           (await this.options.recoverSessionLaunchSettings(
             sessionId,
             projectId,
-            provider,
+            providerName,
           )) ?? undefined;
       } catch (error) {
-        if (needsGatewayBinding && provider === "codex-oss") throw error;
         getLogger().debug(
           {
             event: "session_launch_settings_recovery_failed",
             sessionId,
             projectId,
-            provider,
+            provider: providerName,
             error: error instanceof Error ? error.message : String(error),
           },
           "Falling back after session launch settings recovery failed",
         );
       }
     }
-    const gatewayProviderKey = recovered?.gatewayProviderKey;
-    const providerName =
-      gatewayProviderKey && (provider === "codex" || !provider)
-        ? "codex-oss"
-        : provider;
 
     const inheritedRequestedModel = durable
       ? (durable.requestedModel ?? undefined)
-      : legacyRequestedModel;
-    const requestedModel =
-      explicitRequestedModel ??
-      inheritedRequestedModel ??
-      (durable ? undefined : recovered?.requestedModel) ??
-      modelSettings?.requestedModel;
-    const gatewayServiceId =
-      providerName === "codex-oss" ? durable?.gatewayServiceId : undefined;
-    const nativeGatewayModel =
-      explicitRequestedModel === undefined
-        ? ((gatewayProviderKey ? recovered?.requestedModel : undefined) ??
-          (gatewayServiceId ? durable?.gatewayModelId : undefined))
-        : undefined;
+      : (legacyRequestedModel ?? recovered?.requestedModel);
+    const requestedModel = explicitRequestedModel ?? inheritedRequestedModel;
     const inheritedServiceTier = durable
       ? (durable.serviceTier ?? undefined)
       : recovered?.serviceTier;
@@ -532,11 +538,6 @@ export class SessionActivationCoordinator {
         permissions:
           modelSettings?.permissions ?? saved?.permissionRules ?? undefined,
         providerName,
-        gatewayResume: {
-          gatewayProviderKey,
-          gatewayServiceId,
-          gatewayModelIsNative: nativeGatewayModel !== undefined,
-        },
         recapMode: modelSettings?.recapMode ?? saved?.recapMode,
         recapAfterSeconds:
           modelSettings?.recapAfterSeconds ?? saved?.recapAfterSeconds,
@@ -544,10 +545,9 @@ export class SessionActivationCoordinator {
           modelSettings?.promptSuggestionMode ?? saved?.promptSuggestionMode,
         requestedModel: requestedModel ?? undefined,
         model:
-          nativeGatewayModel ??
-          (requestedModel && requestedModel !== "default"
+          requestedModel && requestedModel !== "default"
             ? requestedModel
-            : undefined),
+            : undefined,
         serviceTier: modelSettings?.serviceTier ?? inheritedServiceTier,
         thinking: modelSettings?.thinking ?? inheritedThinking,
         effort: thinkingWasRequested
@@ -570,11 +570,13 @@ export class SessionActivationCoordinator {
         await this.flushPendingProcessLaunchSettings(process);
         const snapshot = structuredClone(this.processLaunchSettings(process));
         snapshot.requestedModel =
-          resolveInheritedForkModel(
-            snapshot.requestedModel ?? undefined,
-            process.resolvedModel,
-            process.model,
-          ) ?? snapshot.requestedModel;
+          (process.provider === "codex-oss"
+            ? codexOSSModelSelection(process)
+            : resolveInheritedForkModel(
+                snapshot.requestedModel ?? undefined,
+                process.resolvedModel,
+                process.model,
+              )) ?? snapshot.requestedModel;
         return snapshot;
       }
       const resolved = await this.resolveColdLaunchSettings(
@@ -599,13 +601,6 @@ export class SessionActivationCoordinator {
     return {
       permissionMode: process.permissionMode,
       requestedModel: process.requestedModel ?? null,
-      ...(process.provider === "codex-oss" && process.gatewayServiceId
-        ? { gatewayServiceId: process.gatewayServiceId }
-        : {}),
-      ...(process.provider === "codex-oss" &&
-      process.gatewayModelId !== undefined
-        ? { gatewayModelId: process.gatewayModelId }
-        : {}),
       serviceTier: process.serviceTier ?? null,
       thinking: process.thinking ?? null,
       effort: process.appliedEffort ?? null,
@@ -949,7 +944,7 @@ export class SessionActivationCoordinator {
           }
         }
       }
-      const configuration = this.resolveProcessModelConfiguration(
+      const configuration = await this.resolveProcessModelConfiguration(
         current,
         effectiveUpdates,
       );
@@ -1021,10 +1016,10 @@ export class SessionActivationCoordinator {
     });
   }
 
-  private resolveProcessModelConfiguration(
+  private async resolveProcessModelConfiguration(
     process: Process,
     updates: ModelSettings,
-  ): ProcessModelConfiguration {
+  ): Promise<ProcessModelConfiguration> {
     const hasModelUpdate = Object.hasOwn(updates, "model");
     const hasRequestedModelUpdate = Object.hasOwn(updates, "requestedModel");
     const hasServiceTierUpdate = Object.hasOwn(updates, "serviceTier");
@@ -1070,7 +1065,26 @@ export class SessionActivationCoordinator {
     const canSwitchModelNow =
       process.supportsSetModel &&
       (process.getProviderRuntimeStatus()?.kind !== "retrying" ||
-        process.supportsInterrupt);
+        process.supportsInterrupt) &&
+      // A gateway session's endpoint is fixed at spawn; another service's
+      // model is reached by restarting, never by a live switch.
+      (process.provider !== "codex-oss" ||
+        !modelChanged ||
+        (nextModel !== undefined &&
+          nextModel !== "default" &&
+          (await codexOSSProvider.resolveLaunchGatewayRoute(nextModel))
+            ?.serviceId === process.gatewayServiceId &&
+          (await codexOSSProvider.sharesLaunchContextWindow(
+            process.gatewayServiceId,
+            codexOSSModelSelection(process),
+            nextModel,
+          )))) &&
+      (process.provider !== "claude-gateway" ||
+        ClaudeGatewayProvider.serviceIdForModel(nextModel) ===
+          (process.gatewayServiceId ??
+            ClaudeGatewayProvider.serviceIdForModel(
+              process.requestedModel ?? process.model,
+            )));
     if (
       process.provider === "antigravity" &&
       (modelChanged ||
@@ -1250,7 +1264,7 @@ export class SessionActivationCoordinator {
   ): Promise<Process> {
     this.options.assertProviderOwnershipSettled(process, "reactivate");
     const updates = requestedOverrides.modelSettings ?? {};
-    const configuration = this.resolveProcessModelConfiguration(
+    const configuration = await this.resolveProcessModelConfiguration(
       process,
       updates,
     );

@@ -7,6 +7,7 @@ import {
 import type { SessionIndexService } from "../indexes/SessionIndexService.js";
 import type { SessionMetadataService } from "../metadata/SessionMetadataService.js";
 import type { SessionReaderFactory } from "../sessions/types.js";
+import { codexSavedCopies } from "../sessions/codex-saved-copies.js";
 import { normalizeSession } from "../sessions/normalization.js";
 import type { Message } from "@yep-anywhere/shared/transcript/message";
 import { selectConversationWindow } from "../sessions/conversation-window.js";
@@ -19,6 +20,7 @@ import {
   createConversationSource,
   type ConversationSourceDependencies,
 } from "./conversation-source.js";
+import { placeQueuedInputsAtDelivery } from "./live-rows.js";
 
 /** Reuse the app's native readers; never create a second parser or index owner. */
 export function createProviderConversationSource(
@@ -50,7 +52,7 @@ export function createProviderConversationSource(
       signal.throwIfAborted();
       if (
         row.location.kind !== "file" ||
-        !["claude", "codex", "antigravity"].includes(row.catalogFamily)
+        !["claude", "codex", "antigravity", "pi"].includes(row.catalogFamily)
       )
         throw new Error("Unsupported conversation source");
       const nativeId = row.nativeSessionId ?? row.sessionId;
@@ -109,14 +111,17 @@ export function createProviderConversationSource(
         undefined,
         {
           tailCompactions: compactions,
+          includeLateDeliveries: true,
           rewindRecords,
           ...(summaryHint ? { summaryHint } : {}),
         },
       );
       signal.throwIfAborted();
       if (!loaded) throw new Error("Conversation native source unavailable");
+      const messages = normalizeSession(loaded, { rewindRecords })
+        .messages as Message[];
       const window = selectConversationWindow(
-        normalizeSession(loaded, { rewindRecords }).messages as Message[],
+        placeQueuedInputsAtDelivery(messages),
         {
           tailCompactions: compactions,
           maxBytes: MAX_PROJECTION_INPUT_BYTES,
@@ -141,6 +146,15 @@ export function createProviderConversationSource(
         activity: "unknown",
         pendingRequests: [],
         ...window,
+        ...(loaded.data.provider === "codex" ||
+        loaded.data.provider === "codex-oss"
+          ? {
+              codexCopies: codexSavedCopies(
+                loaded.data.session.entries,
+                messages,
+              ),
+            }
+          : {}),
         sourceCoverage: {
           ...window.sourceCoverage,
           complete: byteCut

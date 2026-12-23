@@ -1,105 +1,70 @@
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, mkdir, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { spawnSync } from "node:child_process";
-import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
-import { parseGatewayServices } from "@yep-anywhere/shared";
-import type { GatewayService } from "@yep-anywhere/shared";
-import { projectTranscriptMessages } from "@yep-anywhere/shared/transcript/messageProjection";
-import { SessionMetadataService } from "../../../src/metadata/SessionMetadataService.js";
-import { encodeProjectId } from "../../../src/projects/paths.js";
-import { ProjectScanner } from "../../../src/projects/scanner.js";
-import { createSessionsRoutes } from "../../../src/routes/sessions.js";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import {
+  type GatewayService,
+  nativeSessionRef,
+  parseNativeSessionId,
+  toUrlProjectId,
+} from "@yep-anywhere/shared";
 import { CodexOSSProvider } from "../../../src/sdk/providers/codex-oss.js";
-import { CodexSessionReader } from "../../../src/sessions/codex-reader.js";
-import { ClaudeSessionReader } from "../../../src/sessions/reader.js";
-import { createSessionLaunchSettings } from "../../../src/sessions/session-launch-settings.js";
-import { DiscoverySqliteService } from "../../../src/storage/discovery-sqlite.js";
-import { Supervisor } from "../../../src/supervisor/Supervisor.js";
-import type { ProviderInstallationCoordinator } from "../../../src/services/ProviderInstallationCoordinator.js";
 import { gatewayEffortProbeCache } from "../../../src/services/GatewayEffortProbe.js";
-import type { StartSessionOptions } from "../../../src/sdk/providers/types.js";
-
 import type {
-  CodexOssGatewayCatalog,
-  CodexOssGatewayRoute,
-} from "../../../src/sdk/providers/codex-oss-gateway-catalog.js";
+  AgentSession,
+  StartSessionOptions,
+} from "../../../src/sdk/providers/types.js";
+import type { CodexSessionInit } from "../../../src/sdk/providers/codex-session.js";
+import {
+  createThreadStartParams,
+  createThreadResumeParams,
+  createTurnStartParams,
+} from "../../../src/sdk/providers/codex-session-config.js";
+import { mapPermissionModeToThreadPolicy } from "../../../src/sdk/providers/codex-thread-params.js";
 
-type TurnRoute = Omit<CodexOssGatewayRoute, "serviceId"> & {
-  serviceId?: string;
-};
+let launch: CodexSessionInit;
+const setNativeModel = vi.fn();
+vi.mock("../../../src/sdk/providers/codex-session.js", () => ({
+  CodexSession: class {
+    constructor(init: CodexSessionInit) {
+      launch = init;
+    }
+    readonly runtimeState = {};
+    readonly setModel = setNativeModel;
+    toAgentSession(): AgentSession {
+      return {
+        abort: () => launch.installationLease.release(),
+      } as AgentSession;
+    }
+  },
+}));
 
-interface CodexOSSInternals {
-  buildFirstTurnArgs(options: StartSessionOptions, route: TurnRoute): string[];
-  buildResumeTurnArgs(
-    options: StartSessionOptions,
-    route: TurnRoute,
-    sessionId: string,
-  ): string[];
-  catalog: CodexOssGatewayCatalog;
-  launchGatewayRoute(
-    options: StartSessionOptions,
-  ): Promise<CodexOssGatewayRoute | null>;
-}
-
-class ExposedCodexOSSProvider extends CodexOSSProvider {
-  private get internals(): CodexOSSInternals {
-    return this as unknown as CodexOSSInternals;
+/** These cases exercise launch wiring without starting a provider subprocess. */
+class TestCodexOSSProvider extends CodexOSSProvider {
+  constructor(localProvider?: "ollama" | "lmstudio") {
+    super({ codexPath: process.execPath, localProvider });
   }
-
-  /**
-   * The route a turn uses: the launch-bound one when given, as `runSession`
-   * passes it, else what the current catalog says.
-   */
-  private turnRoute(
-    model: string | undefined,
-    launched: CodexOssGatewayRoute | null | undefined,
-  ): TurnRoute {
-    const route =
-      launched === undefined
-        ? this.internals.catalog.resolveRoute(model)
-        : launched;
-    return route ?? { modelId: model ?? "" };
-  }
-
-  firstTurnArgs(
-    model?: string,
-    turn: Partial<StartSessionOptions> = {},
-    launched?: CodexOssGatewayRoute | null,
-  ): string[] {
-    return this.internals.buildFirstTurnArgs(
-      { model, ...turn } as StartSessionOptions,
-      this.turnRoute(model, launched),
-    );
-  }
-
-  resumeTurnArgs(
-    model: string | undefined,
-    sessionId: string,
-    turn: Partial<StartSessionOptions> = {},
-    launched?: CodexOssGatewayRoute | null,
-  ): string[] {
-    return this.internals.buildResumeTurnArgs(
-      { model, ...turn } as StartSessionOptions,
-      this.turnRoute(model, launched),
-      sessionId,
-    );
-  }
-
-  launchRoute(
-    options: Partial<StartSessionOptions>,
-  ): Promise<CodexOssGatewayRoute | null> {
-    return this.internals.launchGatewayRoute(options as StartSessionOptions);
+  async launch(model?: string, settings: Partial<StartSessionOptions> = {}) {
+    const session = await this.startSession({
+      cwd: process.cwd(),
+      model,
+      ...settings,
+    });
+    const { host, options } = launch;
+    const policy = mapPermissionModeToThreadPolicy(options.permissionMode);
+    const config = host.configSource;
+    await session.abort();
+    return {
+      args: host.appServerArgs,
+      env: host.getCodexEnv(),
+      secrets: host.appServerSecrets,
+      start: createThreadStartParams(config, options, policy),
+      resume: createThreadResumeParams(config, options, "thread-1", policy),
+      turn: createTurnStartParams(config, "thread-1", [], options),
+      serviceId: session.gatewayServiceId,
+    };
   }
 }
-
-/** Lets a session start without touching the machine's Codex installation. */
-const noInstallation = {
-  acquireRuntimeLease: async () => ({ release: async () => {} }),
-  getSourceVersion: () => "test",
-  withReadLease: async (_family: string, read: () => Promise<unknown>) =>
-    read(),
-} as unknown as ProviderInstallationCoordinator;
 
 function service(overrides: Partial<GatewayService> = {}): GatewayService {
   return {
@@ -131,122 +96,49 @@ function vllmCatalog(ids: string[], maxModelLen = 252_000) {
   );
 }
 
-async function gatewayResumeFixture() {
-  const cwd = await mkdtemp(join(tmpdir(), "codex-oss-model-"));
-  const sessionId = "310ed378-49e7-40be-9ab8-0f1d371cd079";
-  const codexPath = join(cwd, "codex-cli");
-  const argvLog = join(cwd, "argv.log");
-  const reader = new CodexSessionReader({ sessionsDir: cwd });
-  const owners: Array<{
-    storage?: DiscoverySqliteService;
-    supervisor: Supervisor;
-  }> = [];
-  onTestFinished(async () => {
-    try {
-      for (const { storage, supervisor } of owners) {
-        try {
-          for (const process of supervisor.getAllProcesses()) {
-            await supervisor.abortProcess(process.id);
-          }
-        } finally {
-          storage?.close();
-        }
-      }
-    } finally {
-      await reader.close();
-      await rm(cwd, { recursive: true, force: true });
-    }
-  });
-  await writeFile(
-    codexPath,
-    `#!${process.execPath}
-const args = process.argv.slice(2);
-if (args.includes('--version')) {
-  console.log('codex-cli 0.166.0');
-} else {
-  require('node:fs').appendFileSync(${JSON.stringify(argvLog)}, JSON.stringify(args) + '\\n');
-  console.log(JSON.stringify({type: 'thread.started', thread_id: ${JSON.stringify(sessionId)}}));
-}
-`,
-    { mode: 0o755 },
-  );
-  const services = [
-    service({ id: "a", effortLevels: ["low"] }),
-    service({ id: "b", url: "http://127.0.0.1:8002", effortLevels: ["low"] }),
-  ];
-  let aUnavailable = false;
-  const fetchCatalog = vi.fn(async (url: string) =>
-    url.includes(":8002/")
-      ? vllmCatalog(["model", "b::model"])
-      : aUnavailable
-        ? new Response(null, { status: 503 })
-        : vllmCatalog(["model"]),
-  );
-  vi.stubGlobal("fetch", fetchCatalog);
-
-  return {
-    cwd,
-    reader,
-    services,
-    sessionId,
-    failCatalogA() {
-      aUnavailable = true;
-      fetchCatalog.mockClear();
-    },
-    fetchCatalog,
-    async writeRollout(model: string) {
-      const timestamp = "2026-11-01T00:00:00Z";
-      const entries = [
+async function withRollout(
+  modelProvider: string,
+  model: string,
+  run: (options: StartSessionOptions) => Promise<void>,
+) {
+  const home = await realpath(await mkdtemp(join(tmpdir(), "ya-oss-route-")));
+  const scope = join(home, "sessions");
+  const id = parseNativeSessionId("11111111-1111-4111-8111-111111111111");
+  const filePath = join(scope, `rollout-2026-11-14T00-00-00-${id}.jsonl`);
+  const timestamp = "2026-11-14T00:00:00.000Z";
+  try {
+    await mkdir(scope);
+    await writeFile(
+      filePath,
+      [
         {
           type: "session_meta",
           timestamp,
-          payload: { id: sessionId, cwd, timestamp, model_provider: "ya_b" },
+          payload: { id, cwd: home, timestamp, model_provider: modelProvider },
         },
-        { type: "turn_context", timestamp, payload: { cwd, model } },
-      ];
-      await writeFile(
-        join(cwd, `${sessionId}.jsonl`),
-        entries.map((entry) => JSON.stringify(entry)).join("\n") + "\n",
-      );
-    },
-    async newOwner(persistLaunchSettings = true) {
-      for (const prior of owners) {
-        prior.storage?.close();
-        prior.storage = undefined;
-      }
-      const provider = new CodexOSSProvider({
-        codexPath,
-        installationCoordinator: noInstallation,
-      });
-      provider.setGatewayServices(services);
-      const startSession = vi.spyOn(provider, "startSession");
-      const storage = new DiscoverySqliteService({
-        dataDir: cwd,
-        probeNetworkFilesystem: () => undefined,
-      });
-      const metadata = new SessionMetadataService({
-        dataDir: cwd,
-        database: storage.getDatabase(),
-      });
-      await metadata.initialize();
-      const supervisor = new Supervisor({
-        provider,
-        sessionMetadataService: persistLaunchSettings ? metadata : undefined,
-        recoverSessionLaunchSettings: async (id) => ({
-          ...(await reader.getRecoveredLaunchSettings(id)),
-          gatewayProviderKey: await reader.getGatewayProviderKey(id),
-        }),
-      });
-      owners.push({ storage, supervisor });
-      return { metadata, provider, startSession, supervisor };
-    },
-    async turnArgs(): Promise<string[][]> {
-      return (await readFile(argvLog, "utf8"))
-        .trim()
-        .split("\n")
-        .map((line) => JSON.parse(line));
-    },
-  };
+        {
+          type: "turn_context",
+          timestamp,
+          payload: { cwd: home, model, approval_policy: "on-request" },
+        },
+      ]
+        .map((row) => `${JSON.stringify(row)}\n`)
+        .join(""),
+    );
+    vi.stubEnv("CODEX_HOME", home);
+    await run({
+      cwd: home,
+      resumeSessionId: id,
+      nativeResumeSource: {
+        native: nativeSessionRef("codex", scope, id),
+        projectId: toUrlProjectId(home),
+        filePath,
+      },
+    });
+  } finally {
+    vi.unstubAllEnvs();
+    await rm(home, { recursive: true, force: true });
+  }
 }
 
 describe("CodexOSS gateway services", () => {
@@ -257,108 +149,52 @@ describe("CodexOSS gateway services", () => {
     gatewayEffortProbeCache.forget();
   });
 
-  it.skipIf(process.platform === "win32").each([
-    {
-      budget: undefined,
-      stubbornChild: false,
-      error: "Codex OSS turn timed out after 0.5 seconds",
-    },
-    {
-      budget: undefined,
-      stubbornChild: true,
-      error: "Codex OSS turn timed out after 0.5 seconds",
-    },
-    { budget: 2, stubbornChild: false, error: undefined },
-  ])(
-    "applies the service turn budget ($budget, child $stubbornChild)",
-    async ({ budget, stubbornChild, error }) => {
-      const cwd = await mkdtemp(join(tmpdir(), "codex-oss-timeout-"));
-      onTestFinished(() => rm(cwd, { recursive: true, force: true }));
-      const codexPath = join(cwd, "codex-cli");
-      const childPidFile = join(cwd, "child-pid");
-      await writeFile(
-        codexPath,
-        `#!${process.execPath}
-if (process.argv.includes("--version")) {
-  console.log("codex-cli 0.166.0");
-} else if (${budget === undefined}) {
-  if (${stubbornChild}) {
-    const child = require("node:child_process").spawn(
-      process.execPath, ["-e", ${JSON.stringify(
-        `process.on("SIGTERM", () => {});
-         require("node:fs").writeFileSync(${JSON.stringify(childPidFile)}, String(process.pid));
-         setTimeout(() => {}, 6000);`,
-      )}], {stdio: "ignore"});
-    child.unref();
-  } else {
-    process.on("SIGTERM", () => {});
-  }
-  console.log(JSON.stringify({type: "thread.started", thread_id: "timeout-test"}));
-  setInterval(() => {}, 1000);
-} else {
-  setTimeout(() => console.log(JSON.stringify({
-    type: "item.completed",
-    item: {type: "agent_message", id: "answer", text: "The answer is four."},
-  })), 700);
-}
-`,
-        { mode: 0o755 },
-      );
-      const provider = new CodexOSSProvider({
-        codexPath,
-        timeout: 500,
-        installationCoordinator: noInstallation,
-      });
-      const services = parseGatewayServices([
-        service({ codexTurnTimeoutSeconds: budget }),
-      ]);
-      expect(services).not.toBeNull();
-      provider.setGatewayServices(services ?? []);
-      const session = await provider.startSession({
-        cwd,
-        gatewayRoute: { serviceId: "vllm", modelId: "deepseek-v4-flash" },
-        initialMessage: { text: "What is two plus two?" },
-      });
+  it("refuses a qualified recap after its gateway service is removed", async () => {
+    const provider = new TestCodexOSSProvider();
+    provider.setGatewayServices([service({ id: "gone" })]);
+    provider.setGatewayServices([]);
+    await expect(
+      provider.generateSummary({
+        purpose: "recap",
+        strategy: "side-session",
+        model: "gone::m1",
+        recentAssistantText: ["Keep this on the selected endpoint"],
+      }),
+    ).rejects.toThrow("The selected Codex OSS gateway service is unavailable");
+  });
 
-      let answer: unknown;
-      let started = false;
-      const errors: Array<{ type: string; error: unknown }> = [];
-      for await (const event of session.iterator) {
-        if (event.type === "system" && event.subtype === "init") started = true;
-        if (event.type === "assistant") answer = event.message?.content;
-        if (event.type === "error")
-          errors.push({ type: event.type, error: event.error });
-        if (event.type === "result") {
-          expect(event.error).toBe(error);
-          break;
-        }
-      }
-      if (error) expect(started).toBe(true);
-      expect(projectTranscriptMessages(errors)).toMatchObject(
-        error ? [{ type: "system", subtype: "error", content: error }] : [],
+  it("refuses a native fork from a built-in provider to a keyed gateway", async () => {
+    const provider = new TestCodexOSSProvider();
+    provider.setGatewayServices([service({ apiKey: "owned-test-key" })]);
+    await withRollout("ollama", "local-model", async (options) => {
+      await expect(
+        provider.forkSession({
+          nativeSessionId: parseNativeSessionId(options.resumeSessionId!),
+          nativeSource: {
+            ...options.nativeResumeSource!,
+            filePath: options.nativeResumeSource!.filePath!,
+          },
+          cwd: options.cwd,
+          launchSettings: {
+            permissionMode: "default",
+            requestedModel: "vllm::local-model",
+            serviceTier: null,
+            thinking: null,
+            effort: null,
+          },
+        }),
+      ).rejects.toThrow(
+        /built-in ollama provider, which cannot send the API key/,
       );
-      expect(answer).toBe(error ? undefined : "The answer is four.");
-      if (stubbornChild) {
-        const pid = Number(await readFile(childPidFile, "utf8"));
-        await vi.waitFor(() => {
-          const status = spawnSync("ps", ["-o", "stat=", "-p", String(pid)], {
-            encoding: "utf8",
-          });
-          expect(status.error).toBeUndefined();
-          const state = status.stdout.trim();
-          // An already killed orphan may still be waiting to be reaped.
-          expect(state === "" || state.startsWith("Z")).toBe(true);
-        });
-      }
-    },
-  );
+    });
+  });
 
   it("lists models from a configured endpoint instead of ollama", async () => {
     const fetchMock = vi.fn(async () =>
       vllmCatalog(["deepseek-v4-flash", "deepseek-v4-flash-0731"]),
     );
     vi.stubGlobal("fetch", fetchMock);
-    const provider = new ExposedCodexOSSProvider();
+    const provider = new TestCodexOSSProvider();
     provider.setGatewayServices([service()]);
 
     // The catalog states no effort vocabulary — no OpenAI-compatible row does —
@@ -401,7 +237,7 @@ if (process.argv.includes("--version")) {
       "fetch",
       vi.fn(async () => vllmCatalog(["deepseek-v4-flash"])),
     );
-    const provider = new ExposedCodexOSSProvider();
+    const provider = new TestCodexOSSProvider();
     provider.setGatewayServices([service()]);
 
     await expect(provider.isAuthenticated()).resolves.toBe(true);
@@ -412,47 +248,19 @@ if (process.argv.includes("--version")) {
       "fetch",
       vi.fn(async () => vllmCatalog(["deepseek-v4-flash"])),
     );
-    const provider = new ExposedCodexOSSProvider();
+    const provider = new TestCodexOSSProvider();
     provider.setGatewayServices([
       service({ codexWireApi: "responses", contextWindowTokens: 252_000 }),
     ]);
     await provider.getAvailableModels();
 
-    const args = provider.firstTurnArgs("deepseek-v4-flash");
+    const { args, start, resume } = await provider.launch(
+      "vllm::deepseek-v4-flash",
+      {
+        permissionMode: "bypassPermissions",
+      },
+    );
     expect(args).toEqual([
-      "exec",
-      "-c",
-      'model_providers.ya_vllm.name="DeepSeek V4 Flash"',
-      "-c",
-      'model_providers.ya_vllm.base_url="http://127.0.0.1:8001/v1"',
-      "-c",
-      'model_providers.ya_vllm.wire_api="responses"',
-      "-c",
-      'model_provider="ya_vllm"',
-      "--json",
-      "--skip-git-repo-check",
-      "--model",
-      "deepseek-v4-flash",
-      "-c",
-      "model_context_window=252000",
-      "-s",
-      "workspace-write",
-      "-c",
-      'approval_policy="never"',
-    ]);
-    expect(args).not.toContain("--oss");
-
-    expect(provider.resumeTurnArgs("deepseek-v4-flash", "thread-1")).toEqual([
-      "exec",
-      "-s",
-      "workspace-write",
-      "-c",
-      'approval_policy="never"',
-      "resume",
-      "thread-1",
-      "-",
-      "--json",
-      "--skip-git-repo-check",
       "-c",
       'model_providers.ya_vllm.name="DeepSeek V4 Flash"',
       "-c",
@@ -462,32 +270,22 @@ if (process.argv.includes("--version")) {
       "-c",
       'model_provider="ya_vllm"',
       "-c",
-      'model="deepseek-v4-flash"',
-      "-c",
       "model_context_window=252000",
     ]);
-    const fullAccess = { permissionMode: "bypassPermissions" } as const;
-    expect(
-      provider.firstTurnArgs("deepseek-v4-flash", fullAccess).slice(-4),
-    ).toEqual(["-s", "danger-full-access", "-c", 'approval_policy="never"']);
-    expect(
-      provider
-        .resumeTurnArgs("deepseek-v4-flash", "thread-1", fullAccess)
-        .slice(0, 6),
-    ).toEqual([
-      "exec",
-      "-s",
-      "danger-full-access",
-      "-c",
-      'approval_policy="never"',
-      "resume",
-    ]);
+    for (const params of [start, resume]) {
+      expect(params).toMatchObject({
+        model: "deepseek-v4-flash",
+        modelProvider: "ya_vllm",
+        approvalPolicy: "never",
+        sandbox: "danger-full-access",
+      });
+    }
   });
 
   it("keeps an endpoint's routes when a later catalog read fails", async () => {
     const fetchMock = vi.fn(async () => vllmCatalog(["deepseek-v4-flash"]));
     vi.stubGlobal("fetch", fetchMock);
-    const provider = new ExposedCodexOSSProvider();
+    const provider = new TestCodexOSSProvider();
     provider.setGatewayServices([service()]);
     await provider.getAvailableModels();
 
@@ -503,17 +301,17 @@ if (process.argv.includes("--version")) {
       fetchMock.mockImplementationOnce(unreadable);
       await expect(provider.getAvailableModels()).resolves.toEqual([]);
       expect(
-        provider.resumeTurnArgs("deepseek-v4-flash", "thread-1"),
-      ).toContain('model_provider="ya_vllm"');
+        provider.resolveServiceForModel("deepseek-v4-flash")?.serviceId,
+      ).toBe("vllm");
     }
 
     // A successful read is authoritative, including one that no longer lists
     // the model.
     fetchMock.mockImplementationOnce(async () => vllmCatalog(["other-model"]));
     await provider.getAvailableModels();
-    expect(provider.resumeTurnArgs("deepseek-v4-flash", "thread-1")).toContain(
-      'model_provider="ollama"',
-    );
+    expect(
+      provider.resolveServiceForModel("deepseek-v4-flash"),
+    ).toBeUndefined();
   });
 
   it("underscores a hyphenated service id into the provider key", async () => {
@@ -521,13 +319,13 @@ if (process.argv.includes("--version")) {
       "fetch",
       vi.fn(async () => vllmCatalog(["deepseek-v4-flash"])),
     );
-    const provider = new ExposedCodexOSSProvider();
+    const provider = new TestCodexOSSProvider();
     provider.setGatewayServices([service({ id: "local-vllm" })]);
     await provider.getAvailableModels();
 
     // The same key the export writes into ya-local-vllm.config.toml, which is
     // why both spell it through the shared `codexProviderKey`.
-    expect(provider.firstTurnArgs("deepseek-v4-flash")).toContain(
+    expect((await provider.launch("deepseek-v4-flash")).args).toContain(
       'model_provider="ya_local_vllm"',
     );
   });
@@ -537,87 +335,52 @@ if (process.argv.includes("--version")) {
       "fetch",
       vi.fn(async () => vllmCatalog(['deepseek\\v4 "flash"'])),
     );
-    const provider = new ExposedCodexOSSProvider();
+    const provider = new TestCodexOSSProvider();
     // Both are values the user or the endpoint can supply: a label only has to
     // be trimmed and free of control characters, and a model id is whatever
     // the catalog row says.
     provider.setGatewayServices([service({ label: 'My "vLLM" \\ box' })]);
     await provider.getAvailableModels();
 
-    expect(provider.firstTurnArgs('deepseek\\v4 "flash"')).toContain(
-      'model_providers.ya_vllm.name="My \\"vLLM\\" \\\\ box"',
+    const model = 'deepseek\\v4 "flash"';
+    const { args, resume } = await provider.launch(model);
+    expect(args).toContain(
+      "model_providers.ya_vllm.name=" + JSON.stringify('My "vLLM" \\ box'),
     );
-    expect(
-      provider.resumeTurnArgs('deepseek\\v4 "flash"', "thread-1"),
-    ).toContain('model="deepseek\\\\v4 \\"flash\\""');
+    expect(resume.model).toBe(model);
   });
 
-  it("carries the selected effort to the endpoint, and nothing when unset", async () => {
-    vi.stubGlobal(
-      "fetch",
-      vi.fn(async () => vllmCatalog(["deepseek-v4-flash"])),
-    );
-    const provider = new ExposedCodexOSSProvider();
-    provider.setGatewayServices([service()]);
-    await provider.getAvailableModels();
-
-    expect(
-      provider.firstTurnArgs("deepseek-v4-flash", { effort: "max" }),
-    ).toContain('model_reasoning_effort="max"');
-    expect(
-      provider.resumeTurnArgs("deepseek-v4-flash", "thread-1", {
-        effort: "low",
-      }),
-    ).toContain('model_reasoning_effort="low"');
-
-    // A vanilla turn states no effort, so the endpoint keeps its own default.
-    expect(provider.firstTurnArgs("deepseek-v4-flash").join(" ")).not.toContain(
-      "model_reasoning_effort",
-    );
-  });
-
-  it("snaps an unlisted effort down rather than asking for it", async () => {
-    // DeepSeek V4 treats medium exactly as low, so it lists only the levels
-    // that reach a distinct behavior; a session carrying medium from another
-    // model must not end up buying more thinking than was asked for.
-    vi.stubGlobal(
-      "fetch",
-      vi.fn(async () => vllmCatalog(["deepseek-v4-flash"])),
-    );
-    const provider = new ExposedCodexOSSProvider();
-    provider.setGatewayServices([service()]);
-    await provider.getAvailableModels();
-
-    expect(
-      provider.firstTurnArgs("deepseek-v4-flash", { effort: "medium" }),
-    ).toContain('model_reasoning_effort="low"');
-    expect(
-      provider.firstTurnArgs("deepseek-v4-flash", { effort: "xhigh" }),
-    ).toContain('model_reasoning_effort="high"');
-  });
-
-  it("turns thinking off through the effort the wire does carry", async () => {
-    vi.stubGlobal(
-      "fetch",
-      vi.fn(async () => vllmCatalog(["deepseek-v4-flash"])),
-    );
-    const provider = new ExposedCodexOSSProvider();
-    provider.setGatewayServices([service()]);
-    await provider.getAvailableModels();
-
-    expect(
-      provider.firstTurnArgs("deepseek-v4-flash", {
-        thinking: { type: "disabled" },
-      }),
-    ).toContain('model_reasoning_effort="none"');
-  });
+  it.each([
+    ["max", undefined, "max"],
+    ["medium", undefined, "low"],
+    ["xhigh", undefined, "high"],
+    [undefined, { type: "disabled" }, "none"],
+    [undefined, undefined, undefined],
+  ] as const)(
+    "maps launch effort %s and thinking %j across RPCs",
+    async (effort, thinking, expected) => {
+      vi.stubGlobal(
+        "fetch",
+        vi.fn(async () => vllmCatalog(["deepseek-v4-flash"])),
+      );
+      const provider = new TestCodexOSSProvider();
+      provider.setGatewayServices([service()]);
+      const { start, resume, turn } = await provider.launch(
+        "deepseek-v4-flash",
+        { effort, thinking },
+      );
+      expect(start.config?.model_reasoning_effort).toBe(expected);
+      expect(resume.config?.model_reasoning_effort).toBe(expected);
+      expect(turn.effort).toBe(expected);
+    },
+  );
 
   it("takes configured levels over the model family YA knows", async () => {
     vi.stubGlobal(
       "fetch",
       vi.fn(async () => vllmCatalog(["deepseek-v4-flash"])),
     );
-    const provider = new ExposedCodexOSSProvider();
+    const provider = new TestCodexOSSProvider();
     provider.setGatewayServices([
       service({ effortLevels: ["low", "medium"], defaultEffortLevel: "low" }),
     ]);
@@ -626,8 +389,9 @@ if (process.argv.includes("--version")) {
     expect(model?.supportedEffortLevels).toEqual(["low", "medium"]);
     expect(model?.defaultEffortLevel).toBe("low");
     expect(
-      provider.firstTurnArgs("deepseek-v4-flash", { effort: "medium" }),
-    ).toContain('model_reasoning_effort="medium"');
+      (await provider.launch("deepseek-v4-flash", { effort: "medium" })).turn
+        .effort,
+    ).toBe("medium");
   });
 
   it("states no effort for a model nothing describes", async () => {
@@ -635,7 +399,7 @@ if (process.argv.includes("--version")) {
       "fetch",
       vi.fn(async () => vllmCatalog(["qwen3-coder-30b"])),
     );
-    const provider = new ExposedCodexOSSProvider();
+    const provider = new TestCodexOSSProvider();
     provider.setGatewayServices([service()]);
     const [model] = await provider.getAvailableModels();
 
@@ -645,8 +409,9 @@ if (process.argv.includes("--version")) {
     expect(model?.supportsAdaptiveThinking).toBe(false);
     expect(model?.supportedEffortLevels).toBeUndefined();
     expect(
-      provider.firstTurnArgs("qwen3-coder-30b", { effort: "high" }).join(" "),
-    ).not.toContain("model_reasoning_effort");
+      (await provider.launch("qwen3-coder-30b", { effort: "high" })).turn
+        .effort,
+    ).toBeUndefined();
   });
 
   it("offers the effort a copilot-style row advertises, as Claude Gateway does", async () => {
@@ -665,7 +430,7 @@ if (process.argv.includes("--version")) {
         }),
       ),
     );
-    const provider = new ExposedCodexOSSProvider();
+    const provider = new TestCodexOSSProvider();
     provider.setGatewayServices([service()]);
     const [model] = await provider.getAvailableModels();
 
@@ -674,9 +439,34 @@ if (process.argv.includes("--version")) {
       supportedEffortLevels: ["low", "high"],
       supportsAdaptiveThinking: true,
     });
-    expect(provider.firstTurnArgs("gpt-5-codex", { effort: "high" })).toContain(
-      'model_reasoning_effort="high"',
+    expect(
+      (await provider.launch("gpt-5-codex", { effort: "high" })).turn.effort,
+    ).toBe("high");
+  });
+
+  it("drops cached effort when a service ID is moved to a different endpoint", async () => {
+    const provider = new TestCodexOSSProvider();
+    const original = service({ effortLevels: ["high"] });
+    provider.setGatewayServices([original]);
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string) =>
+        url.endsWith("/v1/models")
+          ? vllmCatalog(["shared-model"])
+          : new Response("Reasoning effort is unsupported", { status: 400 }),
+      ),
     );
+    await provider.getAvailableModels();
+
+    expect(
+      (await provider.launch("vllm::shared-model", { effort: "high" })).turn
+        .effort,
+    ).toBe("high");
+    provider.setGatewayServices([service({ url: "http://127.0.0.1:8002" })]);
+    expect(
+      (await provider.launch("vllm::shared-model", { effort: "high" })).turn
+        .effort,
+    ).toBeUndefined();
   });
 
   it("offers what the endpoint answered when nothing else describes the model", async () => {
@@ -699,7 +489,7 @@ if (process.argv.includes("--version")) {
             ),
       ),
     );
-    const provider = new ExposedCodexOSSProvider();
+    const provider = new TestCodexOSSProvider();
     provider.setGatewayServices([service()]);
     const [model] = await provider.getAvailableModels();
 
@@ -717,14 +507,15 @@ if (process.argv.includes("--version")) {
     // A launch must reach the same answer the catalog read published, which it
     // cannot re-derive from configuration alone.
     expect(
-      provider.firstTurnArgs("qwen3-coder-30b", { effort: "high" }),
-    ).toContain('model_reasoning_effort="high"');
+      (await provider.launch("qwen3-coder-30b", { effort: "high" })).turn
+        .effort,
+    ).toBe("high");
   });
 
   it("does not ask an endpoint whose levels are already configured", async () => {
     const fetchMock = vi.fn(async () => vllmCatalog(["qwen3-coder-30b"]));
     vi.stubGlobal("fetch", fetchMock);
-    const provider = new ExposedCodexOSSProvider();
+    const provider = new TestCodexOSSProvider();
     provider.setGatewayServices([service({ effortLevels: ["low", "high"] })]);
     await provider.getAvailableModels();
 
@@ -742,45 +533,170 @@ if (process.argv.includes("--version")) {
       "fetch",
       vi.fn(async () => vllmCatalog(["deepseek-v4-flash"])),
     );
-    const provider = new ExposedCodexOSSProvider();
+    const provider = new TestCodexOSSProvider();
     provider.setGatewayServices([service({ codexWireApi: "chat" })]);
     await provider.getAvailableModels();
 
-    expect(provider.firstTurnArgs("deepseek-v4-flash")).toContain(
+    expect((await provider.launch("deepseek-v4-flash")).args).toContain(
       'model_providers.ya_vllm.wire_api="chat"',
     );
   });
 
-  it("keeps the ollama path when no endpoint is configured", () => {
-    const provider = new ExposedCodexOSSProvider();
-    provider.setGatewayServices([]);
-
-    expect(provider.firstTurnArgs("qwen2.5-coder:32b-32k")).toEqual([
-      "exec",
-      "--oss",
-      "--local-provider",
-      "ollama",
-      "--json",
-      "--skip-git-repo-check",
-      "--model",
-      "qwen2.5-coder:32b-32k",
-      "-s",
-      "workspace-write",
-      "-c",
-      'approval_policy="never"',
-    ]);
-  });
+  it.each(["ollama", "lmstudio"] as const)(
+    "selects Codex's built-in %s provider when no service is pinned",
+    async (localProvider) => {
+      const provider = new TestCodexOSSProvider(localProvider);
+      const { args, start } = await provider.launch(undefined, {
+        gatewayRoute: null,
+      });
+      expect(args).toEqual(["-c", `model_provider="${localProvider}"`]);
+      expect(start).toMatchObject({
+        modelProvider: localProvider,
+        model: "gpt-oss:20b",
+      });
+    },
+  );
 
   it("ignores an endpoint that did not opt into CodexOSS", async () => {
     const fetchMock = vi.fn(async () => vllmCatalog(["deepseek-v4-flash"]));
     vi.stubGlobal("fetch", fetchMock);
-    const provider = new ExposedCodexOSSProvider();
+    const provider = new TestCodexOSSProvider();
     provider.setGatewayServices([service({ codexEnabled: false })]);
 
     // No endpoint is available to it, so it falls back to asking Ollama.
     await provider.getAvailableModels();
     expect(fetchMock).not.toHaveBeenCalled();
   });
+
+  it("refuses an ambiguous bare model and names its qualified choices", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => vllmCatalog(["shared-model"])),
+    );
+    const provider = new TestCodexOSSProvider();
+    provider.setGatewayServices([
+      service({ effortLevels: ["low"] }),
+      service({
+        id: "second",
+        url: "http://127.0.0.1:8002",
+        effortLevels: ["low"],
+      }),
+    ]);
+
+    await expect(
+      provider.resolveLaunchGatewayRoute("shared-model"),
+    ).rejects.toThrow(
+      /more than one.*vllm::shared-model.*second::shared-model/,
+    );
+  });
+
+  it("refuses an unresolved bare model when its gateway catalog cannot be read", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => new Response("", { status: 503 })),
+    );
+    const provider = new TestCodexOSSProvider();
+    provider.setGatewayServices([service()]);
+
+    await expect(provider.launch("unavailable-model")).rejects.toThrow(
+      /No Codex OSS gateway service.*unavailable-model/,
+    );
+    await expect(
+      provider.launch("unavailable-model", { gatewayRoute: null }),
+    ).rejects.toThrow(/No Codex OSS gateway service.*unavailable-model/);
+  });
+
+  it.each([
+    { catalog: "only-on-a", secondary: "only-on-b", expected: "second" },
+    { catalog: "only-on-b", secondary: "only-on-b", expected: "vllm" },
+    { catalog: null, secondary: "only-on-b", expected: "second" },
+    { catalog: null, secondary: "only-on-a", expected: "vllm" },
+    { catalog: "only-on-a", secondary: "only-on-a", expected: null },
+  ])(
+    "resolves the saved model from catalogs $catalog / $secondary to $expected",
+    async ({ catalog, secondary, expected }) => {
+      let switched = false;
+      vi.stubGlobal(
+        "fetch",
+        vi.fn(async (url: string) =>
+          url.startsWith("http://127.0.0.1:8002")
+            ? vllmCatalog([switched ? secondary : "only-on-a"])
+            : !switched
+              ? vllmCatalog(["only-on-b"])
+              : catalog === null
+                ? new Response("", { status: 503 })
+                : vllmCatalog([catalog]),
+        ),
+      );
+      const provider = new TestCodexOSSProvider();
+      provider.setGatewayServices([
+        service({ effortLevels: ["low"] }),
+        service({
+          id: "second",
+          url: "http://127.0.0.1:8002",
+          effortLevels: ["low"],
+        }),
+      ]);
+      await provider.getAvailableModels();
+      switched = true;
+      await withRollout("ya_vllm", "only-on-b", async (options) => {
+        for (const model of ["only-on-b", undefined]) {
+          const route = provider.resolveLaunchGatewayRoute(model, {
+            ...options,
+            model,
+          });
+          if (expected) {
+            await expect.soft(route).resolves.toMatchObject({
+              serviceId: expected,
+              modelId: "only-on-b",
+            });
+          } else {
+            await expect
+              .soft(route)
+              .rejects.toThrow(/No Codex OSS gateway service/);
+          }
+        }
+      });
+    },
+  );
+
+  it.each(["ollama", "lmstudio", "local"] as const)(
+    "keeps an unadvertised saved %s model local and routes a switched gateway model to its gateway",
+    async (modelProvider) => {
+      vi.stubGlobal(
+        "fetch",
+        vi.fn(async () => vllmCatalog(["gateway-model"])),
+      );
+      const provider = new TestCodexOSSProvider();
+      provider.setGatewayServices([service({ effortLevels: ["low"] })]);
+
+      // Unswitched local rollout: saved model is not advertised by any gateway.
+      await withRollout(modelProvider, "llama3", async (options) => {
+        const local = await provider.launch("llama3", options);
+        expect(local.serviceId).toBeUndefined();
+        expect(local.resume).toMatchObject({ modelProvider, model: "llama3" });
+        const gateway = await provider.launch("vllm::gateway-model", options);
+        expect(gateway.serviceId).toBe("vllm");
+        await expect(
+          provider.launch("unavailable-model", options),
+        ).rejects.toThrow(/No Codex OSS gateway service.*unavailable-model/);
+      });
+
+      // Local rollout that previously switched to an enabled gateway model:
+      // Codex retains the original built-in provider key, so cold resume must
+      // consult live gateway catalogs before falling back to local.
+      await withRollout(modelProvider, "gateway-model", async (options) => {
+        for (const model of ["gateway-model", undefined]) {
+          const resumed = await provider.launch(model, options);
+          expect(resumed.serviceId).toBe("vllm");
+          expect(resumed.resume).toMatchObject({
+            modelProvider,
+            model: "gateway-model",
+          });
+        }
+      });
+    },
+  );
 
   it("launches a collision-qualified model under its plain name", async () => {
     vi.stubGlobal(
@@ -791,7 +707,7 @@ if (process.argv.includes("--version")) {
           : vllmCatalog(["shared-model"], 32_768),
       ),
     );
-    const provider = new ExposedCodexOSSProvider();
+    const provider = new TestCodexOSSProvider();
     provider.setGatewayServices([
       service(),
       service({ id: "second", label: "", url: "http://127.0.0.1:8002" }),
@@ -803,406 +719,27 @@ if (process.argv.includes("--version")) {
       "second::shared-model",
     ]);
 
-    const args = provider.firstTurnArgs("second::shared-model");
+    const { args, start, resume, turn } = await provider.launch(
+      "second::shared-model",
+    );
     expect(args).toContain(
       'model_providers.ya_second.base_url="http://127.0.0.1:8002/v1"',
     );
-    expect(args[args.indexOf("--model") + 1]).toBe("shared-model");
-  });
-
-  it("launches the literal and qualified models when their ids collide", async () => {
-    vi.stubGlobal("fetch", async (url: string) =>
-      vllmCatalog(url.includes(":8001/") ? ["b::model"] : ["model"]),
-    );
-    const provider = new ExposedCodexOSSProvider();
-    provider.setGatewayServices([
-      service({ id: "a" }),
-      service({ id: "b", url: "http://127.0.0.1:8002" }),
-      service({ id: "c", url: "http://127.0.0.1:8003" }),
-    ]);
-
-    const models = await provider.getAvailableModels();
-    expect(models.map(({ id }) => id)).toEqual([
-      "a::b::model",
-      "b::model",
-      "c::model",
-    ]);
-    for (const [model, serviceId, modelId] of [
-      ["a::b::model", "a", "b::model"],
-      ["b::model", "b", "model"],
-    ] as const) {
-      const route = await provider.launchRoute({ model });
-      expect(route).toMatchObject({ serviceId, modelId });
-      const args = provider.firstTurnArgs(model, {}, route);
-      expect(args).toContain(`model_provider="ya_${serviceId}"`);
-      expect(args[args.indexOf("--model") + 1]).toBe(modelId);
-    }
-    await expect(
-      provider.launchRoute({ model: "b::model", gatewayServiceId: "a" }),
-    ).resolves.toMatchObject({ serviceId: "a", modelId: "b::model" });
-  });
-
-  it.each([
-    { model: "b::model", modelId: "model", native: false },
-    { model: "b::b::model", modelId: "b::model", native: false },
-    { model: "b::model", modelId: "b::model", native: true },
-  ])(
-    "cold-resumes $model (native: $native) as $modelId",
-    async ({ model, modelId, native }) => {
-      vi.stubGlobal("fetch", async (url: string) =>
-        vllmCatalog(url.includes(":8001/") ? ["model"] : ["model", "b::model"]),
-      );
-      const services = [
-        service({ id: "a" }),
-        service({ id: "b", url: "http://127.0.0.1:8002" }),
-      ];
-      if (!native) {
-        const provider = new ExposedCodexOSSProvider();
-        provider.setGatewayServices(services);
-        const launch = await provider.launchRoute({ model });
-        const args = provider.firstTurnArgs(model, {}, launch);
-        expect(args).toContain('model_provider="ya_b"');
-        expect(args[args.indexOf("--model") + 1]).toBe(modelId);
-      }
-
-      const restartedProvider = new ExposedCodexOSSProvider();
-      restartedProvider.setGatewayServices(services);
-      const resume = await restartedProvider.launchRoute({
-        model,
-        resumeSessionId: "thread-1",
-        gatewayProviderKey: "ya_b",
-        gatewayModelIsNative: native,
-      });
-      expect(
-        restartedProvider.resumeTurnArgs(model, "thread-1", {}, resume),
-      ).toEqual(
-        expect.arrayContaining(['model_provider="ya_b"', `model="${modelId}"`]),
-      );
-    },
-  );
-
-  it.skipIf(process.platform === "win32")(
-    "keeps the native model on the next turn after a gateway label change",
-    async () => {
-      const fixture = await gatewayResumeFixture();
-      const { provider, supervisor } = await fixture.newOwner(false);
-      const session = await supervisor.startSession(
-        fixture.cwd,
-        { text: "first turn" },
-        undefined,
-        { model: "b::b::model" },
-      );
-      if (!("sessionId" in session)) throw new Error("start was queued");
-      await vi.waitFor(() => expect(session.state.type).toBe("idle"));
-      const [firstTurn] = await fixture.turnArgs();
-      expect(firstTurn?.[firstTurn.indexOf("--model") + 1]).toBe("b::model");
-
-      provider.setGatewayServices(
-        fixture.services.map((entry) =>
-          entry.id === "b" ? { ...entry, label: "Renamed B" } : entry,
-        ),
-      );
-      expect(session.queueMessage({ text: "second turn" }).success).toBe(true);
-      await vi.waitFor(() => expect(session.state.type).toBe("idle"));
-      const [, secondTurn] = await fixture.turnArgs();
-      expect(secondTurn).toEqual(
-        expect.arrayContaining([
-          'model_providers.ya_b.name="Renamed B"',
-          "-c",
-          'model="b::model"',
-        ]),
-      );
-    },
-  );
-
-  it.skipIf(process.platform === "win32")(
-    "uses the literal rollout model on two cold resumes across a metadata write",
-    async () => {
-      const fixture = await gatewayResumeFixture();
-      await fixture.writeRollout("b::model");
-
-      for (const resumeNumber of [1, 2]) {
-        const { metadata, startSession, supervisor } = await fixture.newOwner();
-        const session = await supervisor.resumeSession(
-          fixture.sessionId,
-          fixture.cwd,
-          { text: `resume ${resumeNumber}` },
-          undefined,
-          { providerName: "codex-oss" },
-        );
-        if (!("sessionId" in session)) throw new Error("resume was queued");
-        await vi.waitFor(() => expect(session.state.type).toBe("idle"));
-        const turns = await fixture.turnArgs();
-        expect(turns).toHaveLength(resumeNumber);
-        expect(turns.at(-1)).toContain('model="b::model"');
-        expect(startSession).toHaveBeenCalledWith(
-          expect.objectContaining({
-            gatewayProviderKey: "ya_b",
-            gatewayModelIsNative: true,
-          }),
-        );
-        expect(
-          metadata.getEffectiveLaunchSettings(session.sessionId),
-        ).toMatchObject({
-          requestedModel: "b::model",
-        });
-        await expect(supervisor.abortProcess(session.id)).resolves.toBe(true);
-      }
-    },
-  );
-
-  it.skipIf(process.platform === "win32").each([true, false])(
-    "keeps the native name behind a saved picker id during a catalog 503 (rollout: %s)",
-    async (hasRollout) => {
-      const fixture = await gatewayResumeFixture();
-      const first = await fixture.newOwner(!hasRollout);
-      const message = { text: "use the qualified picker entry" };
-      const selection = { model: "b::model" };
-      const session = hasRollout
-        ? await first.supervisor.startSession(
-            fixture.cwd,
-            message,
-            undefined,
-            selection,
-          )
-        : await first.supervisor.resumeSession(
-            fixture.sessionId,
-            fixture.cwd,
-            message,
-            undefined,
-            selection,
-          );
-      if (!("sessionId" in session)) throw new Error("start was queued");
-      await vi.waitFor(() => expect(session.state.type).toBe("idle"));
-      const [firstTurn] = await fixture.turnArgs();
-      expect(firstTurn).toContain('model_provider="ya_b"');
-      await expect(first.supervisor.abortProcess(session.id)).resolves.toBe(
-        true,
-      );
-      if (hasRollout) {
-        expect(firstTurn?.[firstTurn.indexOf("--model") + 1]).toBe("model");
-        await fixture.writeRollout("model");
-        await first.metadata.recordEffectiveLaunchSettings(fixture.sessionId, {
-          permissionMode: session.permissionMode,
-          requestedModel: session.requestedModel ?? null,
-          serviceTier: null,
-          effort: null,
-          thinking: null,
-        });
-      } else {
-        expect(firstTurn).toContain('model="model"');
-        expect(
-          first.metadata.getEffectiveLaunchSettings(session.sessionId),
-        ).toMatchObject({
-          requestedModel: "b::model",
-          gatewayServiceId: "b",
-          gatewayModelId: "model",
-        });
-      }
-
-      fixture.failCatalogA();
-      const { startSession, supervisor } = await fixture.newOwner();
-      const resumed = await supervisor.resumeSession(
-        fixture.sessionId,
-        fixture.cwd,
-        { text: "continue with service a offline" },
-        undefined,
-        { providerName: "codex-oss" },
-      );
-      if (!("sessionId" in resumed)) throw new Error("resume was queued");
-      await vi.waitFor(() => expect(resumed.state.type).toBe("idle"));
-      const [, resumeTurn] = await fixture.turnArgs();
-      expect(fixture.fetchCatalog).toHaveBeenCalledWith(
-        "http://127.0.0.1:8001/v1/models",
-        expect.anything(),
-      );
-      expect(resumeTurn).toEqual(
-        expect.arrayContaining(['model_provider="ya_b"', 'model="model"']),
-      );
-      expect(startSession).toHaveBeenCalledWith(
-        expect.objectContaining({ model: "model", gatewayModelIsNative: true }),
-      );
-    },
-  );
-
-  describe.each(["resume", "reactivate"])("cold HTTP /%s", (route) => {
-    it.skipIf(process.platform === "win32").each([
-      {
-        name: "keeps a literal rollout model",
-        rolloutModel: "b::model",
-        actualModel: "b::model",
-      },
-      {
-        name: "prefers the rollout model during a catalog 503",
-        rolloutModel: "model",
-        catalogUnavailable: true,
-        actualModel: "model",
-      },
-      {
-        name: "keeps the saved native name without a rollout during a catalog 503",
-        savedNativeModel: "model",
-        catalogUnavailable: true,
-        actualModel: "model",
-      },
-      {
-        name: "honors an explicit picker selection over the rollout model",
-        rolloutModel: "b::model",
-        modelOverride: "b::model",
-        actualModel: "model",
-      },
-      {
-        name: "honors an explicit picker selection over the saved native name",
-        savedNativeModel: "model",
-        modelOverride: "b::b::model",
-        actualModel: "b::model",
-      },
-    ])(
-      "$name",
-      async ({
-        rolloutModel,
-        savedNativeModel,
-        catalogUnavailable,
-        modelOverride,
-        actualModel,
-      }) => {
-        const fixture = await gatewayResumeFixture();
-        const { cwd, reader, sessionId } = fixture;
-        if (rolloutModel) await fixture.writeRollout(rolloutModel);
-        if (catalogUnavailable) fixture.failCatalogA();
-
-        const { metadata, startSession, supervisor } = await fixture.newOwner();
-        await metadata.setProvider(sessionId, "codex-oss");
-        await metadata.recordEffectiveLaunchSettings(sessionId, {
-          permissionMode: "default",
-          requestedModel: "b::model",
-          serviceTier: null,
-          thinking: null,
-          effort: null,
-          ...(savedNativeModel
-            ? { gatewayServiceId: "b", gatewayModelId: savedNativeModel }
-            : {}),
-        });
-
-        const scanner = new ProjectScanner({
-          projectsDir: join(cwd, "empty"),
-          enableCodex: false,
-          enableGemini: false,
-        });
-        onTestFinished(() => scanner.dispose());
-        const emptyReader = new ClaudeSessionReader({
-          sessionDir: join(cwd, "empty"),
-        });
-        const routes = createSessionsRoutes({
-          supervisor,
-          scanner,
-          readerFactory: (project) =>
-            project.provider === "codex" || project.provider === "codex-oss"
-              ? reader
-              : emptyReader,
-          codexReaderFactory: () => reader,
-          grokSessionsDir: join(cwd, "empty"),
-          piSessionsDir: join(cwd, "empty"),
-          sessionMetadataService: metadata,
-        });
-        const text = "continue over HTTP";
-        const response = await routes.request(
-          `/projects/${encodeProjectId(cwd)}/sessions/${sessionId}/${route}`,
-          {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({
-              ...(route === "resume" ? { message: text } : {}),
-              ...(modelOverride ? { model: modelOverride } : {}),
-            }),
-          },
-        );
-        const body = await response.json();
-        expect(response.status, JSON.stringify(body)).toBe(200);
-        const process = supervisor.getProcess(body.processId);
-        expect(process?.gatewayModelId).toBe(actualModel);
-        expect(startSession).toHaveBeenCalledWith(
-          expect.objectContaining({ gatewayModelIsNative: !modelOverride }),
-        );
-        if (catalogUnavailable) {
-          expect(fixture.fetchCatalog).toHaveBeenCalledWith(
-            "http://127.0.0.1:8001/v1/models",
-            expect.anything(),
-          );
-        }
-
-        if (route === "reactivate") {
-          expect(process?.queueMessage({ text }).success).toBe(true);
-        }
-        await vi.waitFor(() => expect(process?.state.type).toBe("idle"));
-        const [turn] = await fixture.turnArgs();
-        expect(turn).toEqual(
-          expect.arrayContaining([
-            'model_provider="ya_b"',
-            `model="${actualModel}"`,
-          ]),
-        );
-      },
-    );
-  });
-
-  it.skipIf(process.platform === "win32")(
-    "keeps the launch builder's inherited picker id when the supervisor has no saved model or rollout",
-    async () => {
-      const { cwd, sessionId, newOwner } = await gatewayResumeFixture();
-      const { metadata, supervisor } = await newOwner(false);
-      await metadata.setRequestedModel(sessionId, "b::model");
-      const launch = createSessionLaunchSettings({
-        sessionMetadataService: metadata,
-      }).buildResumeLaunch({
-        sessionId,
-        providerName: "codex-oss",
-        workingProjectPath: cwd,
-        request: { resumeMode: "full" },
-      });
-      if ("error" in launch) throw new Error(launch.error);
-
-      const process = await supervisor.reactivateSession(
-        launch.projectPath,
-        sessionId,
-        undefined,
-        launch.settings,
-      );
-      expect(process.requestedModel).toBe("b::model");
-      expect(process.gatewayModelId).toBe("model");
-    },
-  );
-
-  it("keeps a literal model name containing another service's prefix on launch and resume", async () => {
-    vi.stubGlobal("fetch", async (url: string) =>
-      vllmCatalog(url.includes(":8001/") ? ["b::model"] : ["model"]),
-    );
-    const provider = new ExposedCodexOSSProvider();
-    provider.setGatewayServices([
-      service({ id: "a" }),
-      service({ id: "b", url: "http://127.0.0.1:8002" }),
-    ]);
-
-    const model = "b::model";
-    const launch = await provider.launchRoute({ model });
-    expect(launch).toMatchObject({ serviceId: "a", modelId: model });
-    const resume = await provider.launchRoute({
-      model,
-      resumeSessionId: "thread-1",
-      gatewayProviderKey: "ya_a",
+    for (const params of [start, resume, turn])
+      expect(params.model).toBe("shared-model");
+    const session = await provider.startSession({
+      cwd: process.cwd(),
+      model: "second::shared-model",
     });
-    expect(resume).toEqual(launch);
-    await expect(
-      provider.launchRoute({ model: `a::${model}`, gatewayServiceId: "a" }),
-    ).resolves.toEqual(launch);
-    await expect(
-      provider.launchRoute({ model: "b::foreign", gatewayServiceId: "a" }),
-    ).rejects.toThrow("does not belong to the session's bound service a");
-    expect(provider.firstTurnArgs(model, {}, launch)).toContain(
-      'model_provider="ya_a"',
-    );
-    expect(provider.resumeTurnArgs(model, "thread-1", {}, resume)).toEqual(
-      expect.arrayContaining(['model_provider="ya_a"', 'model="b::model"']),
-    );
+    try {
+      await session.setModel!("second::other-model");
+      expect(setNativeModel).toHaveBeenLastCalledWith("other-model");
+      await expect(session.setModel!("vllm::shared-model")).rejects.toThrow(
+        "requires restarting",
+      );
+    } finally {
+      await session.abort();
+    }
   });
 
   it("launches a worker that never read its catalog against the endpoint the server chose", async () => {
@@ -1211,43 +748,21 @@ if (process.argv.includes("--version")) {
       throw new Error("a worker must not read the catalog");
     });
     vi.stubGlobal("fetch", fetchMock);
-    const provider = new ExposedCodexOSSProvider({
-      installationCoordinator: noInstallation,
-    });
+    const provider = new TestCodexOSSProvider();
     provider.setGatewayServices([service()]);
     const chosen = { serviceId: "vllm", modelId: "deepseek-v4-flash" };
-
-    // Resolved from its own empty catalog, the model looks local.
-    expect(provider.firstTurnArgs("deepseek-v4-flash")).toContain("--oss");
-
-    const route = await provider.launchRoute({
-      model: "deepseek-v4-flash",
+    const { args, serviceId } = await provider.launch("deepseek-v4-flash", {
       gatewayRoute: chosen,
     });
-    expect(route).toEqual(chosen);
-    expect(provider.firstTurnArgs("deepseek-v4-flash", {}, route)).toContain(
-      'model_provider="ya_vllm"',
-    );
-    await expect(
-      provider.launchRoute({ model: "llama3.2", gatewayRoute: null }),
-    ).resolves.toBeNull();
-
-    const session = await provider.startSession({
-      cwd: "/tmp",
-      model: "deepseek-v4-flash",
-      gatewayRoute: chosen,
-    });
-    expect(session.gatewayServiceId).toBe("vllm");
-    await session.abort();
+    expect(args).toContain('model_provider="ya_vllm"');
+    expect(serviceId).toBe("vllm");
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
   it("reads its catalog once to place a model it has not seen", async () => {
     const fetchMock = vi.fn(async () => vllmCatalog(["deepseek-v4-flash"]));
     vi.stubGlobal("fetch", fetchMock);
-    const provider = new ExposedCodexOSSProvider({
-      installationCoordinator: noInstallation,
-    });
+    const provider = new TestCodexOSSProvider();
     // Stated levels keep the read from also probing the endpoint's efforts,
     // so every request counted here is a catalog read.
     provider.setGatewayServices([service({ effortLevels: ["low", "high"] })]);
@@ -1262,10 +777,11 @@ if (process.argv.includes("--version")) {
     expect(fetchMock).toHaveBeenCalledTimes(1);
 
     await expect(
-      provider.launchRoute({ model: "deepseek-v4-flash" }),
-    ).resolves.toMatchObject({
+      provider.resolveLaunchGatewayRoute("deepseek-v4-flash"),
+    ).resolves.toEqual({
       serviceId: "vllm",
       modelId: "deepseek-v4-flash",
+      contextWindow: 252_000,
     });
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
@@ -1275,10 +791,10 @@ if (process.argv.includes("--version")) {
       "fetch",
       vi.fn(async () => vllmCatalog(["deepseek-v4-flash"])),
     );
-    const provider = new ExposedCodexOSSProvider();
+    const provider = new TestCodexOSSProvider();
     provider.setGatewayServices([service()]);
     await provider.getAvailableModels();
-    const launched = await provider.launchRoute({ model: "deepseek-v4-flash" });
+    const route = await provider.resolveLaunchGatewayRoute("deepseek-v4-flash");
 
     provider.setGatewayServices([
       service(),
@@ -1291,223 +807,216 @@ if (process.argv.includes("--version")) {
       "vllm::deepseek-v4-flash",
       "second::deepseek-v4-flash",
     ]);
-    expect(provider.resumeTurnArgs("deepseek-v4-flash", "thread-1")).toContain(
-      'model_provider="ollama"',
-    );
+    expect(
+      provider.resolveServiceForModel("deepseek-v4-flash"),
+    ).toBeUndefined();
 
     expect(
-      provider.resumeTurnArgs("deepseek-v4-flash", "thread-1", {}, launched),
-    ).toContain('model_provider="ya_vllm"');
-
-    const coldResume = {
-      model: "deepseek-v4-flash",
-      resumeSessionId: "thread-1",
-      gatewayProviderKey: "ya_vllm",
-    };
-    await expect(provider.launchRoute(coldResume)).resolves.toMatchObject({
-      serviceId: "vllm",
-      modelId: "deepseek-v4-flash",
-    });
-    provider.setGatewayServices([
-      service({ id: "second", url: "http://127.0.0.1:8002" }),
-    ]);
-    await expect(provider.launchRoute(coldResume)).rejects.toThrow(
-      "bound to gateway service ya_vllm",
-    );
+      (await provider.launch("deepseek-v4-flash", { gatewayRoute: route }))
+        .resume.modelProvider,
+    ).toBe("ya_vllm");
   });
 
-  it("waits for a running refresh before resolving a model absent from the previous catalog", async () => {
-    const fetchMock = vi.fn(async () => vllmCatalog(["old-model"]));
+  it("passes a service's key through the environment, not the arguments", async () => {
+    const fetchMock = vi.fn(async () => vllmCatalog(["deepseek-v4-flash"]));
     vi.stubGlobal("fetch", fetchMock);
-    const provider = new ExposedCodexOSSProvider();
-    provider.setGatewayServices([service({ effortLevels: ["low"] })]);
+    const provider = new TestCodexOSSProvider();
+    provider.setGatewayServices([service({ apiKey: "sk-one" })]);
     await provider.getAvailableModels();
-
-    const pending = Promise.withResolvers<Response>();
-    fetchMock.mockReturnValueOnce(pending.promise);
-    const refresh = provider.getAvailableModels({ forceRefresh: true });
-    const launch = provider.launchRoute({ model: "new-model" });
-    pending.resolve(vllmCatalog(["new-model"]));
-
-    await expect(refresh).resolves.toMatchObject([{ id: "new-model" }]);
-    await expect(launch).resolves.toMatchObject({
-      serviceId: "vllm",
-      modelId: "new-model",
-    });
-    expect(fetchMock).toHaveBeenCalledTimes(2);
-  });
-
-  it("routes a start to a gateway that recovered since the previous catalog read", async () => {
-    const fetchMock = vi
-      .fn(async () => vllmCatalog(["recovered-model"]))
-      .mockResolvedValueOnce(new Response(null, { status: 503 }));
-    vi.stubGlobal("fetch", fetchMock);
-    const provider = new ExposedCodexOSSProvider({
-      installationCoordinator: noInstallation,
-    });
-    provider.setGatewayServices([service({ effortLevels: ["low"] })]);
-    await expect(provider.getAvailableModels()).resolves.toEqual([]);
-
-    const session = await provider.startSession({
-      cwd: "/tmp",
-      model: "recovered-model",
-    });
-    try {
-      expect(session.gatewayServiceId).toBe("vllm");
-      expect(fetchMock).toHaveBeenCalledTimes(2);
-    } finally {
-      await session.abort();
-    }
-  });
-
-  it("resumes a qualified model on its bound gateway during a cold catalog outage", async () => {
-    const fetchMock = vi.fn(async () => new Response(null, { status: 503 }));
-    vi.stubGlobal("fetch", fetchMock);
-    const provider = new ExposedCodexOSSProvider();
-    provider.setGatewayServices([service({ id: "b" })]);
-
-    const options = {
-      model: "b::model",
-      resumeSessionId: "thread-1",
-      gatewayServiceId: "b",
-    };
-    const route = await provider.launchRoute(options);
-    expect(route).toMatchObject({ serviceId: "b", modelId: "model" });
-    expect(
-      provider.resumeTurnArgs(options.model, "thread-1", {}, route),
-    ).toEqual(
-      expect.arrayContaining(['model_provider="ya_b"', 'model="model"']),
+    expect(fetchMock).toHaveBeenCalledWith(
+      "http://127.0.0.1:8001/v1/models",
+      expect.objectContaining({ headers: { Authorization: "Bearer sk-one" } }),
     );
-    expect(fetchMock).toHaveBeenCalledTimes(1);
-  });
 
-  it("retains the last launch facts for a failed service when another service is relabeled", async () => {
-    const readA = vi.fn(async () =>
-      Response.json({
-        data: [
-          { id: "a-model", context_window: 64_000, thinking_levels: ["high"] },
-        ],
-      }),
+    const keyed = await provider.launch("deepseek-v4-flash");
+    expect(keyed.args).toContain(
+      'model_providers.ya_vllm.env_key="CODEX_GATEWAY_API_KEY"',
     );
-    vi.stubGlobal("fetch", async (url: string) => {
-      if (url.includes(":8001/")) return readA();
-      if (url.includes(":8002/")) return vllmCatalog(["b-model"]);
-      return new Response(null, { status: 503 });
-    });
-    const provider = new ExposedCodexOSSProvider();
-    const a = service({ id: "a" });
-    const b = service({ id: "b", url: "http://127.0.0.1:8002" });
-    provider.setGatewayServices([a, b]);
-    await provider.getAvailableModels();
+    expect(keyed.args?.join()).not.toContain("sk-one");
+    expect(keyed.env.CODEX_GATEWAY_API_KEY).toBe("sk-one");
+    expect(keyed.secrets).toEqual(["sk-one"]);
 
-    readA.mockImplementation(async () => new Response(null, { status: 503 }));
-    provider.setGatewayServices([a, { ...b, label: "Renamed B" }]);
-    await expect(provider.getAvailableModels()).resolves.toMatchObject([
-      { id: "b-model" },
-    ]);
-    const retained = {
-      serviceId: "a",
-      modelId: "a-model",
-      contextWindow: 64_000,
-      effort: { levels: ["high"] },
-    };
-    await expect(
-      provider.launchRoute({ model: "a-model" }),
-    ).resolves.toMatchObject(retained);
-    await expect(
-      provider.launchRoute({ model: "a-model", gatewayServiceId: "a" }),
-    ).resolves.toMatchObject(retained);
-
-    provider.setGatewayServices([{ ...a, url: "http://127.0.0.1:8003" }, b]);
-    await expect(
-      provider.launchRoute({ model: "a-model" }),
-    ).resolves.toBeNull();
-  });
-
-  it("publishes the newer catalog when an old fetch finishes last", async () => {
-    let finishOld!: (response: Response) => void;
-    const old = new Promise<Response>((resolve) => {
-      finishOld = resolve;
-    });
-    const fetchMock = vi.fn(async (url: string) =>
-      url.includes(":8001/")
-        ? old
-        : Response.json({
-            data: [
-              {
-                id: "new-model",
-                context_window: 128_000,
-                thinking_levels: ["high"],
-              },
-            ],
-          }),
-    );
-    vi.stubGlobal("fetch", fetchMock);
-    const provider = new ExposedCodexOSSProvider({
-      installationCoordinator: noInstallation,
-    });
     provider.setGatewayServices([service()]);
-    const stale = provider.getAvailableModels();
-    expect(fetchMock).toHaveBeenCalledTimes(1);
-
-    provider.setGatewayServices([
-      service({ url: "http://127.0.0.1:8002", effortLevels: ["low"] }),
-    ]);
-    const fresh = await provider.getAvailableModels();
-    expect(fresh).toMatchObject([
-      {
-        id: "new-model",
-        contextWindow: 128_000,
-        supportedEffortLevels: ["low"],
-      },
-    ]);
-    finishOld(
-      Response.json({
-        data: [
-          {
-            id: "old-model",
-            context_window: 500_000,
-            thinking_levels: ["high"],
-          },
-        ],
-      }),
-    );
-    expect(await stale).toEqual(fresh);
-    expect(provider.resolveServiceForModel("old-model")).toBeUndefined();
-    expect(provider.firstTurnArgs("new-model", { effort: "high" })).toContain(
-      'model_reasoning_effort="low"',
-    );
-    expect(fetchMock).toHaveBeenCalledTimes(2);
+    const open = await provider.launch("deepseek-v4-flash");
+    expect(open.args?.join()).not.toContain("env_key");
+    expect(open.env).not.toHaveProperty("CODEX_GATEWAY_API_KEY");
+    expect(open.secrets).toBeUndefined();
   });
 
-  it("resolves launch settings from the new generation before another picker read", async () => {
+  it("refuses to move a built-in provider's thread to a service with a key", async () => {
     vi.stubGlobal(
       "fetch",
-      vi.fn(async () =>
-        Response.json({
-          data: [
-            { id: "model", context_window: 64_000, thinking_levels: ["high"] },
-          ],
-        }),
-      ),
+      vi.fn(async () => vllmCatalog(["deepseek-v4-flash"])),
     );
-    const provider = new ExposedCodexOSSProvider({
-      installationCoordinator: noInstallation,
+    const provider = new TestCodexOSSProvider();
+    provider.setGatewayServices([service({ apiKey: "sk-one" })]);
+    await withRollout("ollama", "gpt-oss:20b", async (options) => {
+      await expect(
+        provider.launch("vllm::deepseek-v4-flash", options),
+      ).rejects.toThrow("cannot send the API key");
     });
-    provider.setGatewayServices([service()]);
-    await provider.getAvailableModels();
+  });
 
-    provider.setGatewayServices([
-      service({ effortLevels: ["low"], contextWindowTokens: 32_000.75 }),
-    ]);
-    const route = await provider.launchRoute({ model: "model" });
-    for (const args of [
-      provider.firstTurnArgs("model", { effort: "high" }, route),
-      provider.resumeTurnArgs("model", "thread-1", { effort: "high" }, route),
-    ]) {
-      expect(args).toContain('model_reasoning_effort="low"');
-      expect(args[args.indexOf("model_context_window=32000") - 1]).toBe("-c");
+  it("routes a forked history_base local rollout to an unqualified gateway model while keeping its own model local", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => vllmCatalog(["deepseek-v4-flash"])),
+    );
+    const provider = new TestCodexOSSProvider();
+    provider.setGatewayServices([service()]);
+
+    const home = await realpath(await mkdtemp(join(tmpdir(), "ya-oss-fork-")));
+    const scope = join(home, "sessions");
+    const parentId = parseNativeSessionId(
+      "11111111-1111-4111-8111-111111111111",
+    );
+    const childId = parseNativeSessionId(
+      "22222222-2222-4222-8222-222222222222",
+    );
+    const timestamp = "2026-11-14T00:00:00.000Z";
+    try {
+      await mkdir(scope);
+      const parentContent = [
+        {
+          ordinal: 0,
+          type: "session_meta",
+          timestamp,
+          payload: {
+            id: parentId,
+            cwd: home,
+            timestamp,
+            model_provider: "ollama",
+            history_mode: "paginated",
+          },
+        },
+        {
+          ordinal: 1,
+          type: "turn_context",
+          timestamp,
+          payload: {
+            cwd: home,
+            model: "gpt-oss:20b",
+            approval_policy: "on-request",
+          },
+        },
+      ]
+        .map((row) => `${JSON.stringify(row)}\n`)
+        .join("");
+      const parentPath = join(
+        scope,
+        `rollout-2026-11-14T00-00-00-${parentId}.jsonl`,
+      );
+      await writeFile(parentPath, parentContent);
+      const childPath = join(
+        scope,
+        `rollout-2026-11-14T00-01-00-${childId}.jsonl`,
+      );
+      await writeFile(
+        childPath,
+        `${JSON.stringify({
+          ordinal: 0,
+          type: "session_meta",
+          timestamp,
+          payload: {
+            id: childId,
+            cwd: home,
+            timestamp,
+            model_provider: "ollama",
+            history_mode: "paginated",
+            history_base: {
+              thread_id: parentId,
+              end_ordinal_exclusive: 2,
+              end_byte_offset: Buffer.byteLength(parentContent, "utf8"),
+            },
+          },
+        })}\n`,
+      );
+      vi.stubEnv("CODEX_HOME", home);
+      const baseOptions: StartSessionOptions = {
+        cwd: home,
+        resumeSessionId: childId,
+        nativeResumeSource: {
+          native: nativeSessionRef("codex", scope, childId),
+          projectId: toUrlProjectId(home),
+          filePath: childPath,
+        },
+      };
+      await expect(
+        provider.resolveLaunchGatewayRoute("deepseek-v4-flash", {
+          ...baseOptions,
+          model: "deepseek-v4-flash",
+        }),
+      ).resolves.toMatchObject({
+        serviceId: "vllm",
+        modelId: "deepseek-v4-flash",
+      });
+      await expect(
+        provider.resolveLaunchGatewayRoute("gpt-oss:20b", {
+          ...baseOptions,
+          model: "gpt-oss:20b",
+        }),
+      ).resolves.toBeNull();
+      await expect(
+        provider.resolveLaunchGatewayRoute(undefined, baseOptions),
+      ).resolves.toBeNull();
+    } finally {
+      vi.unstubAllEnvs();
+      await rm(home, { recursive: true, force: true });
     }
+  });
+
+  it("launches the literal and qualified models when their ids collide", async () => {
+    vi.stubGlobal("fetch", async (url: string) =>
+      vllmCatalog(url.includes(":8001/") ? ["b::model"] : ["model"]),
+    );
+    const provider = new TestCodexOSSProvider();
+    provider.setGatewayServices([
+      service({ id: "a" }),
+      service({ id: "b", url: "http://127.0.0.1:8002" }),
+      service({ id: "c", url: "http://127.0.0.1:8003" }),
+    ]);
+    const models = await provider.getAvailableModels();
+    expect(models.map(({ id }) => id)).toEqual([
+      "a::b::model",
+      "b::model",
+      "c::model",
+    ]);
+    for (const [model, serviceId, modelId] of [
+      ["a::b::model", "a", "b::model"],
+      ["b::model", "b", "model"],
+    ] as const) {
+      const launched = await provider.launch(model);
+      expect(launched.serviceId).toBe(serviceId);
+      expect(launched.start).toMatchObject({
+        model: modelId,
+        modelProvider: `ya_${serviceId}`,
+      });
+    }
+  });
+
+  it("hands the endpoint's window and response patience to Codex", async () => {
+    const fetchMock = vi.fn(async () => vllmCatalog(["gemini-4-neon"]));
+    vi.stubGlobal("fetch", fetchMock);
+    const provider = new TestCodexOSSProvider();
+    provider.setGatewayServices([
+      service({ id: "neon", codexTurnTimeoutSeconds: 900 }),
+    ]);
+    const route = await provider.resolveLaunchGatewayRoute("gemini-4-neon");
+
+    // The worker takes the window from the route and reads no catalog.
+    const worker = new TestCodexOSSProvider();
+    worker.setGatewayServices([
+      service({ id: "neon", codexTurnTimeoutSeconds: 900 }),
+    ]);
+    fetchMock.mockClear();
+    const { args } = await worker.launch("gemini-4-neon", {
+      gatewayRoute: route,
+    });
+    expect(args).toContain("model_context_window=252000");
+    expect(args).toContain(
+      "model_providers.ya_neon.stream_idle_timeout_ms=900000",
+    );
+    expect(fetchMock).not.toHaveBeenCalled();
   });
 
   it.each([
@@ -1525,7 +1034,7 @@ if (process.argv.includes("--version")) {
             : new Response("schema unavailable", { status: 400 }),
         ),
       );
-      const provider = new ExposedCodexOSSProvider();
+      const provider = new TestCodexOSSProvider();
       provider.setGatewayServices([service()]);
       const [model] = await provider.getAvailableModels();
       expect(model?.supportsEffort).toBe(false);
@@ -1533,17 +1042,15 @@ if (process.argv.includes("--version")) {
       expect(model?.supportedReasoningEfforts).toEqual(
         supportsOff ? [{ reasoningEffort: "none" }] : undefined,
       );
-      const args = provider.firstTurnArgs("unknown-model", {
+      const { turn } = await provider.launch("unknown-model", {
         thinking: { type: "disabled" },
       });
-      expect(args.includes('model_reasoning_effort="none"')).toBe(supportsOff);
+      expect(turn.effort).toBe(supportsOff ? "none" : undefined);
     },
   );
 
   it("invalidates getModelCatalogCacheKey when active codexServices change", () => {
-    const provider = new ExposedCodexOSSProvider({
-      installationCoordinator: noInstallation,
-    });
+    const provider = new TestCodexOSSProvider();
     const withoutServices = provider.getModelCatalogCacheKey();
 
     provider.setGatewayServices([service({ codexEnabled: false })]);
@@ -1570,39 +1077,18 @@ if (process.argv.includes("--version")) {
       { ...base, contextWindowTokens: 1_048_576 },
       { ...base, effortLevels: ["low", "high"] },
       { ...base, codexWireApi: "chat" },
+      { ...base, codexTurnTimeoutSeconds: 900 },
+      { ...base, apiKey: "sk-owned-test-key" },
     ];
     for (const variant of variants) {
       provider.setGatewayServices([variant]);
-      expect(provider.getModelCatalogCacheKey()).not.toBe(keyBase);
+      const key = provider.getModelCatalogCacheKey();
+      expect(key).not.toBe(keyBase);
+      expect(key).not.toContain("sk-owned-test-key");
     }
 
     provider.setGatewayServices([]);
     expect(provider.getModelCatalogCacheKey()).toBe(withoutServices);
-  });
-
-  it("passes --skip-git-repo-check on first turn and resume for gateway and local runs", async () => {
-    vi.stubGlobal(
-      "fetch",
-      vi.fn(async () => vllmCatalog(["gemini-4-neon"], 1_048_576)),
-    );
-    const provider = new ExposedCodexOSSProvider();
-    provider.setGatewayServices([service({ id: "neon", label: "Neon" })]);
-    await provider.getAvailableModels();
-
-    expect(provider.firstTurnArgs("gemini-4-neon")).toContain(
-      "--skip-git-repo-check",
-    );
-    expect(provider.resumeTurnArgs("gemini-4-neon", "thread-1")).toContain(
-      "--skip-git-repo-check",
-    );
-
-    provider.setGatewayServices([]);
-    expect(provider.firstTurnArgs("qwen2.5-coder:32b")).toContain(
-      "--skip-git-repo-check",
-    );
-    expect(provider.resumeTurnArgs("qwen2.5-coder:32b", "thread-1")).toContain(
-      "--skip-git-repo-check",
-    );
   });
 
   it("reads 1M+ context windows and advertised reasoning levels for gemini-4-neon with and without configured effortLevels", async () => {
@@ -1635,7 +1121,7 @@ if (process.argv.includes("--version")) {
       }),
     );
 
-    const provider = new ExposedCodexOSSProvider();
+    const provider = new TestCodexOSSProvider();
     provider.setGatewayServices([service({ id: "neon", label: "Neon" })]);
     const advertised = await provider.getAvailableModels();
 
@@ -1668,14 +1154,25 @@ if (process.argv.includes("--version")) {
         supportsAdaptiveThinking: true,
       },
     ]);
+    const launched = await provider.launch("gemini-4-neon", {
+      effort: "xhigh",
+    });
+    expect(launched.turn.effort).toBe("xhigh");
+    expect(launched.args).toContain("model_context_window=1048576");
     expect(
-      provider.firstTurnArgs("gemini-4-neon", { effort: "xhigh" }),
-    ).toContain('model_reasoning_effort="xhigh"');
+      (
+        await provider.launch("gemini-4-neon", {
+          thinking: { type: "disabled" },
+        })
+      ).turn.effort,
+    ).toBe("none");
     expect(
-      provider.firstTurnArgs("gemini-4-neon", {
-        thinking: { type: "disabled" },
-      }),
-    ).toContain('model_reasoning_effort="none"');
+      await provider.sharesLaunchContextWindow(
+        "neon",
+        "gemini-4-neon",
+        "gemini-4-neon-alt",
+      ),
+    ).toBe(false);
 
     provider.setGatewayServices([
       service({

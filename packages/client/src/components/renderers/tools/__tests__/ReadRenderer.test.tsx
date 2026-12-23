@@ -14,20 +14,20 @@ import { SessionMetadataProvider } from "../../../../contexts/SessionMetadataCon
 import { setInlineMediaExpandedPreference } from "../../../../hooks/useInlineMedia";
 import { I18nProvider } from "../../../../i18n";
 import { asClientSummarySourceKey } from "../../../../lib/clientSummaryStore";
-import type { YaSourceRuntime } from "../../../../lib/sourceRuntime";
+import { createSourceRuntimeRegistry } from "../../../../lib/sourceRuntime";
 import { SourceRuntimeProvider } from "../../../../lib/sourceRuntimeReact";
 import { FakeSourceTransport } from "../../../../lib/transport";
 import { readRenderer } from "../ReadRenderer";
 import type { ReadResult } from "../types";
 
-function createRuntime(transport: FakeSourceTransport): YaSourceRuntime {
-  return {
-    sourceKey: asClientSummarySourceKey("test:read-renderer"),
-    transport,
-    api: {} as YaSourceRuntime["api"],
-    summary: {} as YaSourceRuntime["summary"],
-    sessionDetails: {} as YaSourceRuntime["sessionDetails"],
-  };
+function createRuntime(transport: FakeSourceTransport) {
+  const sourceKey = asClientSummarySourceKey("test:read-renderer");
+  const registry = createSourceRuntimeRegistry();
+  registry.registerSourceTransport(sourceKey, {
+    kind: "custom",
+    createTransport: () => transport,
+  });
+  return registry.getOrCreateSourceRuntime(sourceKey);
 }
 
 const PNG_BASE64 =
@@ -465,6 +465,60 @@ describe("ReadRenderer", () => {
       expect(container.querySelector("img[data-read-image]")).not.toBeNull();
     });
 
+    it("opens a grouped image filename from its stored session media handle", async () => {
+      Object.defineProperty(URL, "createObjectURL", {
+        configurable: true,
+        value: vi.fn(() => "blob:stored-read-image"),
+      });
+      Object.defineProperty(URL, "revokeObjectURL", {
+        configurable: true,
+        value: vi.fn(),
+      });
+      const fetchBlob = vi.fn(
+        async () => new Blob(["stored bytes"], { type: "image/png" }),
+      );
+      const runtime = createRuntime(
+        new FakeSourceTransport({
+          capabilities: { sameOriginUrls: true, streamedResponses: false },
+          fetchBlob,
+        }),
+      );
+      const display = readRenderer.prepare(
+        recordFromLegacyArgs(
+          { file_path: "/tmp/screenshot.png" },
+          { ...imageResult, file: { type: "image/png" } },
+          false,
+          "complete",
+        ),
+      );
+      renderInSession(
+        <SourceRuntimeProvider runtime={runtime}>
+          {display.renderInteractiveSummary({
+            ...renderContext,
+            toolResultMedia: [
+              {
+                state: "stored",
+                id: "stored-image",
+                toolCallId: "read-1",
+                mimeType: "image/png",
+                byteLength: 12,
+              },
+            ],
+          })}
+        </SourceRuntimeProvider>,
+      );
+
+      fireEvent.click(
+        screen.getByRole("button", { name: "/tmp/screenshot.png" }),
+      );
+      expect(
+        await screen.findByRole("img", { name: "screenshot.png" }),
+      ).toBeTruthy();
+      expect(fetchBlob).toHaveBeenCalledExactlyOnceWith(
+        `/projects/${projectId}/sessions/session-1/media/stored-image`,
+      );
+    });
+
     // Once YA materializes tool-result media, the stored result keeps its
     // metadata and drops the provider's bytes. The row must still show the
     // image rather than falling back to raw JSON.
@@ -481,11 +535,16 @@ describe("ReadRenderer", () => {
       const fetchBlob = vi.fn(
         async () => new Blob(["png"], { type: "image/png" }),
       );
+      const fetchResponse = vi.fn(
+        async (_path: string) =>
+          new Response("webp", { headers: { "Content-Type": "image/webp" } }),
+      );
       const runtime = createRuntime(
         new FakeSourceTransport({
           kind: "secure",
           capabilities: { sameOriginUrls: false },
           fetchBlob,
+          fetchResponse,
         }),
       );
       const { file, ...rest } = imageResult;
@@ -508,8 +567,8 @@ describe("ReadRenderer", () => {
 
       expect(container.textContent).not.toContain("Rich preview unavailable");
       await waitFor(() => {
-        expect(fetchBlob).toHaveBeenCalledWith(
-          "/local-image?path=%2Ftmp%2Fscreenshot.png",
+        expect(fetchResponse.mock.lastCall?.[0]).toBe(
+          "/local-image?path=%2Ftmp%2Fscreenshot.png&w=720",
         );
       });
       const image = await waitFor(() => {
@@ -518,6 +577,23 @@ describe("ReadRenderer", () => {
         return element;
       });
       expect(image.getAttribute("src")).toBe("blob:read-image");
+
+      const filename = screen.getByRole("button", {
+        name: "/tmp/screenshot.png",
+      });
+      fireEvent.contextMenu(filename);
+      expect(screen.getByRole("menuitem", { name: "Copy image" })).toBeTruthy();
+      fireEvent.keyDown(document, { key: "Escape" });
+      fireEvent.click(filename);
+      expect(
+        await screen.findByRole("img", { name: "screenshot.png" }),
+      ).toBeTruthy();
+      expect(fetchBlob).toHaveBeenCalledExactlyOnceWith(
+        "/local-image?path=%2Ftmp%2Fscreenshot.png",
+      );
+      expect(
+        screen.getByRole("dialog").hasAttribute("data-modal-image-viewer"),
+      ).toBe(true);
     });
   });
 

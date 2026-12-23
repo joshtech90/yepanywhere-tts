@@ -1,3 +1,4 @@
+import { RelayOutboundScheduler } from "./ws-relay-priority-queue.js";
 import * as responsePolicy from "./ws-stream-policy.js";
 import type { ConversationSubscriptions } from "../experimental/conversation-subscriptions.js";
 import { subscribeConversationRelay } from "../experimental/conversation-relay.js";
@@ -104,6 +105,16 @@ import {
   decodeFrameToParsedMessage,
   routeClientMessageSafely,
 } from "./ws-message-router.js";
+import {
+  abortRelayRequests,
+  cancelRelayRequest,
+  finishRelayRequest,
+  trackRelayRequest,
+} from "./ws-relay-request-cancel.js";
+import {
+  cancelOversizedResponseBody,
+  readResponseBody,
+} from "./ws-relay-response-body.js";
 import {
   cleanupSrpConnectionState,
   createInitialSrpLimiterState,
@@ -221,7 +232,6 @@ export interface ConnectionState extends WsTransportAuthState {
   nextOutboundSeq: number;
   /** Next identifier for a complete binary message split across transport chunks. */
   nextOutboundChunkMessageId: number;
-  /** Last accepted inbound encrypted sequence from the peer */
   lastInboundSeq: number | null;
   /** One browser-tab registration shared by this socket's activity streams. */
   browserTabConnection: {
@@ -234,8 +244,8 @@ export interface ConnectionState extends WsTransportAuthState {
     requestId: string;
     controller: AbortController;
   } | null;
-  /** Whether connection teardown has already released owned resources. */
   cleanupStarted: boolean;
+  outbound?: RelayOutboundScheduler;
   /** Streamed response bodies in flight, by request id. */
   responseStreams: Map<string, RelayResponseStreamState>;
   /** Unacknowledged bytes across native connection-window streams, including tails. */
@@ -286,8 +296,8 @@ export interface RelayUploadState {
  * Note: Hono's WSContext.send uses Uint8Array<ArrayBuffer> (not ArrayBufferLike)
  */
 export interface WSAdapter {
-  /** Live transport state for owner-authorized work spanning async requests. */
   isOpen?(): boolean;
+  bufferedAmount?(): number;
   send(data: string | ArrayBuffer | Uint8Array<ArrayBuffer>): void;
   close(code?: number, reason?: string): void;
 }
@@ -317,9 +327,9 @@ export interface SendFn {
     frameMode?: RequestResponseFrameMode,
   ) => void;
   /**
-   * Sends raw bytes of a streamed response body, encrypted and sequenced like
-   * any other message. Returns false when the bytes could not be sent; the
-   * socket is then closing. Available only on an encrypted connection.
+   * Accepts raw body bytes for scheduled encryption and send. Returns false
+   * if the socket is closed or an immediate send fails.
+   * Available only on an encrypted connection.
    */
   sendResponseChunk?: (requestId: string, bytes: Uint8Array) => boolean;
 }
@@ -528,6 +538,8 @@ export function createConnectionState(options?: {
 export function cleanupConnectionState(connState: ConnectionState): void {
   if (connState.cleanupStarted) return;
   connState.cleanupStarted = true;
+  connState.outbound?.close();
+  abortRelayRequests(connState);
   responsePolicy.abortCollections(connState);
   const activeRequest = connState.preauthPublicShareRequest;
   connState.preauthPublicShareRequest = null;
@@ -586,10 +598,10 @@ export function handleResponseStreamCancel(
   id: string,
 ): void {
   const stream = connState.responseStreams.get(id);
-  if (stream) {
-    cancelResponseStream(stream);
-    if (stream.connectionWindow) wakeNativeResponseStreams(connState);
-  }
+  if (!stream) return;
+  cancelResponseStream(stream);
+  if (stream.connectionWindow) wakeNativeResponseStreams(connState);
+  else connState.outbound?.dropChunks(id);
 }
 
 function sendBinaryMessage(
@@ -675,21 +687,19 @@ function reportSendFailure(ws: WSAdapter, error: unknown): void {
   }
 }
 
-/**
- * Create an encryption-aware send function for a connection.
- * Automatically encrypts messages when the connection is authenticated with a session key.
- * Uses binary frames when the client has sent binary frames (Phase 0/1 binary protocol).
- * Compresses large payloads when client supports format 0x03 (Phase 3).
- * Splits large binary messages when client supports format 0x05 (Phase 4).
- */
 export function createSendFn(
   ws: WSAdapter,
   connState: ConnectionState,
 ): SendFn {
-  const send: SendFn = (
-    msg: YepMessage,
-    frameMode?: RequestResponseFrameMode,
-  ) => {
+  connState.outbound ??= new RelayOutboundScheduler(ws, (error) =>
+    reportSendFailure(ws, error),
+  );
+  const outbound = connState.outbound;
+  const send: SendFn = (msg, frameMode) => {
+    if (!connState.cleanupStarted)
+      outbound.enqueueControl(() => emit(msg, frameMode));
+  };
+  const emit: SendFn = (msg, frameMode) => {
     try {
       const encryptResponse =
         frameMode?.kind === "srp_encrypted" ||
@@ -720,27 +730,29 @@ export function createSendFn(
           ? frameMode.useBinaryFrames
           : connState.useBinaryFrames;
       if (useBinaryFrames) {
-        // Client sent binary frames, respond with binary
         sendBinaryMessage(ws, connState, encodeJsonFrame(msg));
       } else {
-        // Text frame fallback (backwards compat)
         ws.send(JSON.stringify(msg));
       }
     } catch (err) {
       // An undeliverable response fails its own request; closing the socket
       // would also drop every other request and subscription on it.
       if (msg.type === "response" && isTransportMessageTooLarge(err)) {
-        send(responseTooLarge(msg.id), frameMode);
+        emit(responseTooLarge(msg.id), frameMode);
         return;
       }
-      reportSendFailure(ws, err);
+      throw err;
     }
   };
 
-  send.sendValidatedJsonResponse = (
-    response: ValidatedJsonRelayResponse,
-    frameMode?: RequestResponseFrameMode,
-  ): void => {
+  send.sendValidatedJsonResponse = (response, frameMode) => {
+    if (!connState.cleanupStarted)
+      outbound.enqueueControl(() => emitValidatedJson(response, frameMode));
+  };
+  const emitValidatedJson: NonNullable<SendFn["sendValidatedJsonResponse"]> = (
+    response,
+    frameMode,
+  ) => {
     try {
       const encryptResponse =
         frameMode?.kind === "srp_encrypted" ||
@@ -787,29 +799,26 @@ export function createSendFn(
     } catch (error) {
       relayResponseSerializationStats.rawSendFailures += 1;
       if (isTransportMessageTooLarge(error)) {
-        send(responseTooLarge(response.id), frameMode);
+        emit(responseTooLarge(response.id), frameMode);
         return;
       }
-      reportSendFailure(ws, error);
+      throw error;
     }
   };
 
-  send.sendResponseChunk = (requestId: string, bytes: Uint8Array): boolean => {
-    if (!hasEstablishedSrpTransport(connState)) return false;
-    try {
-      const seq = connState.nextOutboundSeq;
-      connState.nextOutboundSeq += 1;
+  send.sendResponseChunk = (requestId, bytes) => {
+    if (connState.cleanupStarted || !hasEstablishedSrpTransport(connState))
+      return false;
+    const key = connState.sessionKey;
+    return outbound.enqueueChunk(requestId, () => {
+      const seq = connState.nextOutboundSeq++;
       const envelope = encryptBytesToBinaryEnvelope(
         encodeResponseChunkPayload(seq, requestId, bytes),
         BinaryFormat.RESPONSE_CHUNK,
-        connState.sessionKey,
+        key,
       );
       sendBinaryMessage(ws, connState, envelope);
-      return true;
-    } catch (error) {
-      reportSendFailure(ws, error);
-      return false;
-    }
+    });
   };
 
   return send;
@@ -823,98 +832,6 @@ function isLegacyPublicShareSessionRequest(request: RelayRequest): boolean {
   } catch {
     return false;
   }
-}
-
-class RelayResponseProducerInvariantError extends Error {
-  constructor() {
-    super("Relay response producer emitted an unbounded chunk");
-    this.name = "RelayResponseProducerInvariantError";
-  }
-}
-
-function responseReadAbortError(): Error {
-  const error = new Error("Relay response read aborted");
-  error.name = "AbortError";
-  return error;
-}
-
-async function readResponseBody(
-  response: Response,
-  options: {
-    maxBytes?: number;
-    maxProducerChunkBytes?: number;
-    signal?: AbortSignal;
-  } = {},
-): Promise<{ bytes: Uint8Array; overflow: boolean; observedBytes: number }> {
-  if (options.signal?.aborted) throw responseReadAbortError();
-  if (!response.body) {
-    return {
-      bytes: new Uint8Array(),
-      overflow: false,
-      observedBytes: 0,
-    };
-  }
-
-  const reader = response.body.getReader();
-  const chunks: Uint8Array[] = [];
-  let retainedBytes = 0;
-  let observedBytes = 0;
-  let overflow = false;
-  let cancelPromise: Promise<void> | null = null;
-  const cancelReader = (reason: string): Promise<void> => {
-    cancelPromise ??= reader.cancel(reason).catch(() => undefined);
-    return cancelPromise;
-  };
-  const onAbort = () => {
-    void cancelReader("Relay connection closed");
-  };
-  options.signal?.addEventListener("abort", onAbort, { once: true });
-
-  try {
-    while (true) {
-      const { done, value } = await reader.read();
-      if (options.signal?.aborted) throw responseReadAbortError();
-      if (done) break;
-      const bytes = value instanceof Uint8Array ? value : new Uint8Array(value);
-      observedBytes += bytes.byteLength;
-
-      if (
-        options.maxProducerChunkBytes !== undefined &&
-        bytes.byteLength > options.maxProducerChunkBytes
-      ) {
-        await cancelReader("Relay response producer chunk exceeded limit");
-        throw new RelayResponseProducerInvariantError();
-      }
-      if (
-        options.maxBytes !== undefined &&
-        retainedBytes + bytes.byteLength > options.maxBytes
-      ) {
-        overflow = true;
-        await cancelReader("Relay response exceeded limit");
-        break;
-      }
-
-      if (bytes.byteLength > 0) {
-        chunks.push(bytes);
-        retainedBytes += bytes.byteLength;
-      }
-    }
-  } finally {
-    options.signal?.removeEventListener("abort", onAbort);
-    reader.releaseLock();
-  }
-
-  if (overflow) {
-    return { bytes: new Uint8Array(), overflow, observedBytes };
-  }
-
-  const bytes = new Uint8Array(retainedBytes);
-  let offset = 0;
-  for (const chunk of chunks) {
-    bytes.set(chunk, offset);
-    offset += chunk.byteLength;
-  }
-  return { bytes, overflow, observedBytes };
 }
 
 /** Media types relayed as base64 bytes rather than decoded as text. */
@@ -1162,7 +1079,8 @@ async function streamRelayResponse(
             connState,
             stream,
             piece.byteLength,
-          ))
+          )) ||
+          (stream.cancelled && !connectionWindow)
         ) {
           break reading;
         }
@@ -1178,39 +1096,33 @@ async function streamRelayResponse(
       err instanceof ResponseStreamStalledError
         ? err.message
         : "The file could not be read completely";
-    getLogger().warn(
-      `[WS Relay] Streamed response stopped: bytes=${sentBytes}, reason=${err instanceof Error ? err.message : String(err)}`,
-    );
+    if (!stream.cancelled)
+      getLogger().warn(
+        `[WS Relay] Streamed response stopped: bytes=${sentBytes}, reason=${err instanceof Error ? err.message : String(err)}`,
+      );
   } finally {
     stream.ended = true;
-    if (connectionWindow) wakeNativeResponseStreams(connState);
-    if (
-      !connectionWindow ||
-      stream.ackedBytes === stream.sentBytes ||
-      connState.cleanupStarted
-    ) {
-      connState.responseStreams.delete(id);
-    } else {
-      // Completed/cancelled data may still be queued in the relay. Only receipt
-      // releases its credit; expiry closes the connection rather than guessing.
-      armResponseReceiptDeadline(stream);
+    if (connectionWindow) {
+      wakeNativeResponseStreams(connState);
+      if (stream.ackedBytes === stream.sentBytes || connState.cleanupStarted) {
+        connState.responseStreams.delete(id);
+      } else {
+        armResponseReceiptDeadline(stream);
+      }
     }
     if (!completed) await reader.cancel().catch(() => undefined);
     reader.releaseLock();
   }
 
+  if (!stream.cancelled || connectionWindow)
+    await connState.outbound?.waitForChunks(id);
+  if (!connectionWindow) connState.responseStreams.delete(id);
   if (!connState.cleanupStarted && (!stream.cancelled || connectionWindow)) {
     send(
       { type: "response_stream_end", id, ...(error ? { error } : {}) },
       frameMode,
     );
   }
-}
-
-async function cancelOversizedResponseBody(response: Response): Promise<void> {
-  await response.body
-    ?.cancel("Relay response exceeded declared limit")
-    .catch(() => undefined);
 }
 
 /**
@@ -1243,6 +1155,23 @@ export async function handleRequest(
     return;
   }
 
+  const trackedRequest =
+    isPreauthPublicShareRequest || connState.cleanupStarted
+      ? undefined
+      : trackRelayRequest(connState, request.id);
+  if (trackedRequest === "duplicate") return;
+  if (trackedRequest === "busy") {
+    send(
+      {
+        type: "response",
+        id: request.id,
+        status: 503,
+        body: { error: "Too many active relay requests" },
+      },
+      responseFrameMode,
+    );
+    return;
+  }
   let preauthController: AbortController | null = null;
   if (isPreauthPublicShareRequest) {
     if (connState.cleanupStarted || connState.preauthPublicShareRequest) {
@@ -1256,6 +1185,25 @@ export async function handleRequest(
       controller: preauthController,
     };
   }
+
+  if (connState.cleanupStarted) return;
+  const signal = (preauthController ?? trackedRequest)?.signal;
+  let closeAfterResponse = false;
+  const afterResponseTasks: Array<() => Promise<void> | void> = [];
+  const runAfterResponseTasks = async (): Promise<void> => {
+    if (closeAfterResponse || afterResponseTasks.length)
+      await connState.outbound?.waitForControl();
+    for (const task of afterResponseTasks) {
+      try {
+        await task();
+      } catch (error) {
+        console.error("[WS Relay] After-response task failed:", error);
+      }
+    }
+    if (closeAfterResponse) {
+      ws.close(4004, "Security client revoked");
+    }
+  };
 
   try {
     const url = new URL(request.path, baseUrl);
@@ -1273,7 +1221,7 @@ export async function handleRequest(
     const fetchInit: RequestInit = {
       method: request.method,
       headers: requestHeaders,
-      ...(preauthController ? { signal: preauthController.signal } : {}),
+      signal,
     };
 
     if (
@@ -1287,8 +1235,6 @@ export async function handleRequest(
     const fetchRequest = new Request(url.toString(), fetchInit);
     // Mark requests from authenticated websocket transport as internal auth so
     // cookie middleware does not re-challenge routed API requests.
-    let closeAfterResponse = false;
-    const afterResponseTasks: Array<() => Promise<void> | void> = [];
     const ownerSessionId = connState.sessionId;
     const srpTransport =
       hasEstablishedSrpTransport(connState) &&
@@ -1332,18 +1278,10 @@ export async function handleRequest(
       connState,
       responseFrameMode.kind === "srp_encrypted" && !!send.sendResponseChunk,
     );
-    const runAfterResponseTasks = async (): Promise<void> => {
-      for (const task of afterResponseTasks) {
-        try {
-          await task();
-        } catch (error) {
-          console.error("[WS Relay] After-response task failed:", error);
-        }
-      }
-      if (closeAfterResponse) {
-        ws.close(4004, "Security client revoked");
-      }
-    };
+    if (signal?.aborted) {
+      void response.body?.cancel().catch(() => undefined);
+      return;
+    }
 
     let responseStatus = response.status;
     let body: unknown;
@@ -1383,7 +1321,6 @@ export async function handleRequest(
         request.stream === "connection",
         ws,
       );
-      await runAfterResponseTasks();
       return;
     }
     const maxBytes = isPreauthPublicShareRequest
@@ -1411,9 +1348,10 @@ export async function handleRequest(
                   LEGACY_PUBLIC_SHARE_RESPONSE_CHUNK_MAX_BYTES,
               }
             : {}),
-          signal: preauthController?.signal,
+          signal,
         });
 
+    if (signal?.aborted) return;
     if (responseBody.overflow) {
       responseStatus = 413;
       const kind = !isPreauthPublicShareRequest
@@ -1510,9 +1448,8 @@ export async function handleRequest(
         responseFrameMode,
       );
     }
-    await runAfterResponseTasks();
   } catch (err) {
-    if (preauthController?.signal.aborted) return;
+    if (signal?.aborted) return;
     if (publicShareRequest) {
       getLogger().error(
         `[WS Relay] Public share request failed: method=${request.method}`,
@@ -1530,12 +1467,14 @@ export async function handleRequest(
       responseFrameMode,
     );
   } finally {
+    if (trackedRequest) finishRelayRequest(connState, request.id);
     if (
       preauthController &&
       connState.preauthPublicShareRequest?.controller === preauthController
     ) {
       connState.preauthPublicShareRequest = null;
     }
+    await runAfterResponseTasks();
   }
 }
 
@@ -2827,7 +2766,7 @@ export async function handleMessage(
       },
       onRequest: async (requestMsg) => {
         // Tunneled HTTP requests are independent: each carries its own id and
-        // handleRequest always answers (it never throws). Do not await here —
+        // handleRequest owns the response. Do not await here —
         // the per-connection message queue must keep decrypt/auth/route order,
         // but a slow request (e.g. a session index revalidation behind
         // /api/sessions) must not head-of-line block later tunneled requests
@@ -2841,6 +2780,10 @@ export async function handleMessage(
           connState,
           remoteSessionService,
         );
+      },
+      onRequestCancel: ({ id }) => {
+        if (cancelRelayRequest(connState, id))
+          handleResponseStreamCancel(connState, id);
       },
       onResponseStreamAck: (ackMsg) =>
         handleResponseStreamAck(connState, ackMsg.id, ackMsg.bytes),

@@ -1,5 +1,7 @@
 import * as path from "node:path";
 import { type Context, Hono } from "hono";
+import type { MediaThumbnailService } from "../media/MediaThumbnailService.js";
+import { serveFileThumbnail } from "../media/serveImageThumbnail.js";
 import type { ProjectScanner } from "../projects/scanner.js";
 import { expandHomePath } from "../utils/expandHomePath.js";
 import {
@@ -24,6 +26,8 @@ export interface LocalImageDeps {
   openFile?: MutableFileOpener;
   /** Resolve paths as one session names them (the session-scoped mount). */
   scope?: SessionPathScopeResolver;
+  /** Answers `?w=`; without it every request gets the original. */
+  thumbnails?: MediaThumbnailService;
 }
 
 /**
@@ -86,6 +90,12 @@ export function createLocalImageHandler(deps: LocalImageDeps) {
             }),
           });
         }
+      } else {
+        const thumbnail = await serveFileThumbnail(c, deps.thumbnails, {
+          path: resolvedPath,
+          mimeType: contentType,
+        });
+        if (thumbnail) return thumbnail;
       }
       const snapshot = await openMutableFileSnapshot(
         resolvedPath,

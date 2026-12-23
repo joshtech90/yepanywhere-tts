@@ -25,9 +25,9 @@ Do not infer terminal failure from silence. A terminal status requires an
 explicit provider error or failed-turn signal. Liveness remains a separate
 answer to whether the process is alive, active, idle, or waiting for input.
 
-Codex can carry the only error in its failed `turn/completed` notification.
-YA surfaces that error once, including when Codex skips the separate
-`error` notification.
+Codex and Codex OSS both surface app-server retry and terminal notices.
+A failed `turn/completed` can carry the only error. YA surfaces that error
+once, including when app-server skips the separate `error` notification.
 
 A Codex terminal error asking the user to re-authenticate with a hardware
 key shows an **Action needed** banner above the composer. The server owner
@@ -72,10 +72,14 @@ retains it for later turns. Codex may have already captured child sessions or
 other work under the old settings; an `applied` response promises publication,
 not retroactive replacement. If the turn ends first and answers
 `targetUnavailable`, the selection still applies to the next turn. Clearing a
-model or effort override also takes effect at the next turn because Codex
-treats `null` as "leave this running turn unchanged." Manual stop remains
-independently available; treating a configuration choice as a stop can discard
-nearly completed, already-paid-for reasoning on a high-cost turn.
+model or effort override also takes effect at the next turn. For Auto and
+Codex OSS switches to a model without effort levels, YA uses
+`turn/start.collaborationMode.settings.reasoning_effort: null` to clear the
+retained effort when the connection negotiated experimental API support.
+Fallback connections omit that field and Codex can retain the prior effort.
+Manual stop remains independently available. Treating a configuration choice
+as a stop can discard nearly completed, already-paid-for reasoning on a
+high-cost turn.
 
 If Codex refuses a live effort update with JSON-RPC `-32600` (invalid
 request), YA accepts and retains the effort for the next turn. This includes

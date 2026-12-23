@@ -1,20 +1,36 @@
 import mediaStyles from "../LocalMediaLink.module.css";
-import type { ToolResultMedia } from "@yep-anywhere/shared";
 import { useCallback, useMemo, useState } from "react";
 import { useOptionalSessionMetadata } from "../../contexts/SessionMetadataContext";
 import { useCurrentSourceRuntime } from "../../contexts/SourceRuntimeContext";
 import { useInlineMedia } from "../../hooks/useInlineMedia";
 import { useI18n } from "../../i18n";
 import type { ExplorationParent } from "../../lib/sessionDetail/explorationProjection";
+import {
+  getStoredImageMediaId,
+  sessionImageSource,
+} from "../../lib/sessionImageSource";
 import { getPathBasename } from "../../lib/text";
+import { THUMB_WIDTH } from "../../lib/inlineThumbLoader";
+import { thumbnailApiPath } from "../../lib/localMediaSource";
 import { LocalImageThumbnail } from "../LocalImageThumbnail";
 import {
   fetchLocalMediaBlob,
   LocalMediaModal,
-  type LocalMediaSource,
+  type MediaSlideTarget,
   useLocalFileScope,
 } from "../LocalMediaModal";
-import { IconButton } from "../ui/Button";
+import { InlineMediaToggle } from "../InlineMediaRef";
+import { useSessionMediaGallery } from "../../contexts/sessionMediaGallery";
+import {
+  getTranscriptReadImage,
+  transcriptStoredMediaId,
+  transcriptToolImageId,
+} from "../../lib/sessionTranscriptMedia";
+import {
+  publicTranscriptMediaSource,
+  readImageMediaSource,
+} from "../../lib/transcriptMediaSources";
+import { usePublicShareContext } from "../../contexts/PublicShareContext";
 import styles from "./ExploredImageStrip.module.css";
 
 export interface ExploredImage {
@@ -23,54 +39,8 @@ export interface ExploredImage {
   path: string;
   /** The session's stored copy of the bytes the read returned, when kept. */
   mediaId?: string;
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return !!value && typeof value === "object" && !Array.isArray(value);
-}
-
-function storedImageMediaId(
-  media: readonly ToolResultMedia[] | undefined,
-): string | undefined {
-  for (const entry of media ?? []) {
-    if (entry.state === "stored" && entry.mimeType.startsWith("image/")) {
-      return entry.id;
-    }
-  }
-  return undefined;
-}
-
-/**
- * Where an image's bytes come from. The stored copy is served by the session's
- * own media route, which anyone who may read the session may use, and it is
- * the image the model saw even when the file has since changed, moved, or only
- * ever existed in a sandbox's private scratch space. The host-path read is the
- * fallback for a read the server kept no copy of.
- */
-function useExploredImageSource(
-  image: ExploredImage | null,
-): LocalMediaSource | undefined {
-  const session = useOptionalSessionMetadata();
-  const projectId = session?.projectId;
-  const sessionId = session?.sessionId;
-  const mediaId = image?.mediaId;
-  return useMemo(() => {
-    if (!mediaId || !projectId || !sessionId) return undefined;
-    const apiPath = `/api/projects/${encodeURIComponent(projectId)}/sessions/${encodeURIComponent(sessionId)}/media/${encodeURIComponent(mediaId)}`;
-    return { buildApiPath: () => apiPath };
-  }, [mediaId, projectId, sessionId]);
-}
-
-function imagePathForTool(input: unknown, structured: unknown): string | null {
-  for (const key of ["file_path", "path", "filePath"]) {
-    const value = isRecord(input) ? input[key] : undefined;
-    if (typeof value === "string" && value.trim()) return value.trim();
-  }
-  const file = isRecord(structured) ? structured.file : undefined;
-  const resultPath = isRecord(file) ? file.filePath : undefined;
-  return typeof resultPath === "string" && resultPath.trim()
-    ? resultPath.trim()
-    : null;
+  base64?: string;
+  mimeType?: string;
 }
 
 /**
@@ -85,16 +55,25 @@ export function collectExploredImages(
   const images: ExploredImage[] = [];
   const byPath = new Map<string, ExploredImage>();
   for (const parent of parents) {
-    const structured = parent.item.toolResult?.structured;
-    const isImageResult = isRecord(structured) && structured.type === "image";
-    if (!isImageResult) continue;
-    const path = imagePathForTool(parent.item.toolInput, structured);
+    const result = getTranscriptReadImage(parent.item);
+    const path = result?.path;
     if (!path) continue;
-    const mediaId = storedImageMediaId(parent.item.toolResult?.media);
+    const mediaId = getStoredImageMediaId(parent.item.toolResult?.media);
+    if (!mediaId && parent.item.toolResult?.media?.length) continue;
     const seen = byPath.get(path);
     if (seen) {
-      // One entry per path, showing the latest bytes read from it.
-      if (mediaId) seen.mediaId = mediaId;
+      // Keep the first tile's position and use the latest read's source.
+      if (mediaId || result.base64 || !seen.mediaId) {
+        if (!mediaId) seen.id = parent.item.id;
+        seen.mediaId = mediaId;
+        if (result.base64) {
+          seen.base64 = result.base64;
+          seen.mimeType = result.mimeType;
+        } else {
+          delete seen.base64;
+          delete seen.mimeType;
+        }
+      }
       continue;
     }
     const image: ExploredImage = {
@@ -102,11 +81,32 @@ export function collectExploredImages(
       name: getPathBasename(path),
       path,
       ...(mediaId ? { mediaId } : {}),
+      ...(result.base64
+        ? { base64: result.base64, mimeType: result.mimeType }
+        : {}),
     };
     byPath.set(path, image);
     images.push(image);
   }
   return images;
+}
+
+function imageSource(
+  image: ExploredImage,
+  projectId: string | undefined,
+  sessionId: string | undefined,
+  share: ReturnType<typeof usePublicShareContext>,
+) {
+  return (
+    (share
+      ? undefined
+      : sessionImageSource(projectId, sessionId, image.mediaId)) ??
+    (image.base64
+      ? readImageMediaSource(image.base64, image.mimeType ?? "")
+      : share
+        ? publicTranscriptMediaSource(share)
+        : undefined)
+  );
 }
 
 function ExploredImageThumbnail({
@@ -118,7 +118,14 @@ function ExploredImageThumbnail({
 }) {
   const transport = useCurrentSourceRuntime().transport;
   const fileScope = useLocalFileScope();
-  const source = useExploredImageSource(image);
+  const session = useOptionalSessionMetadata();
+  const projectId = session?.projectId;
+  const sessionId = session?.sessionId;
+  const share = usePublicShareContext();
+  const source = useMemo(
+    () => imageSource(image, projectId, sessionId, share),
+    [image, projectId, sessionId, share],
+  );
   const loadBlob = useCallback(
     () =>
       fetchLocalMediaBlob(image.path, source, "inline", transport, fileScope),
@@ -136,6 +143,8 @@ function ExploredImageThumbnail({
         loadBlob={loadBlob}
         onOpen={onOpen}
         placeholderClassName={styles.placeholder}
+        thumbnailPath={thumbnailApiPath(image.path, source, fileScope)}
+        thumbnailWidth={THUMB_WIDTH.strip}
         title={image.name}
       />
       <span className={styles.caption}>{image.name}</span>
@@ -154,7 +163,25 @@ export function ExploredImageStrip({
   const expanded = override ?? inlineMediaExpandedByDefault;
   const [openIndex, setOpenIndex] = useState<number | null>(null);
   const open = openIndex === null ? null : (images[openIndex] ?? null);
-  const openSource = useExploredImageSource(open);
+  const session = useOptionalSessionMetadata();
+  const projectId = session?.projectId;
+  const sessionId = session?.sessionId;
+  const share = usePublicShareContext();
+  const openSessionMedia = useSessionMediaGallery();
+  const sources = useMemo(
+    () =>
+      images.map((image) => imageSource(image, projectId, sessionId, share)),
+    [images, projectId, sessionId, share],
+  );
+  const openSource = openIndex === null ? undefined : sources[openIndex];
+  const prefetchTargets = useMemo(() => {
+    if (openIndex === null || images.length < 2) return undefined;
+    return [1, -1].flatMap((step): MediaSlideTarget[] => {
+      const index = (openIndex + step + images.length) % images.length;
+      const image = images[index];
+      return image ? [{ path: image.path, mediaSource: sources[index] }] : [];
+    });
+  }, [images, openIndex, sources]);
   const label = t(
     images.length === 1 ? "exploredImagesOne" : "exploredImagesMany",
     { count: images.length },
@@ -163,15 +190,11 @@ export function ExploredImageStrip({
   return (
     <div className={styles.strip} data-explored-images={images.length}>
       <div className={mediaStyles.group}>
-        <IconButton
-          variant="outline"
-          size="dense"
-          aria-expanded={expanded}
+        <InlineMediaToggle
+          expanded={expanded}
           label={expanded ? t("explorationCollapse") : label}
-          onClick={() => setOverride(!expanded)}
-        >
-          {expanded ? "-" : "+"}
-        </IconButton>
+          onToggle={() => setOverride(!expanded)}
+        />
         <span className={mediaStyles.type}>{label}</span>
       </div>
       {expanded && (
@@ -180,7 +203,17 @@ export function ExploredImageStrip({
             <ExploredImageThumbnail
               key={`${image.id}:${image.path}`}
               image={image}
-              onOpen={() => setOpenIndex(index)}
+              onOpen={() => {
+                const galleryId = image.mediaId
+                  ? transcriptStoredMediaId(image.mediaId)
+                  : transcriptToolImageId(image.id);
+                if (
+                  !openSessionMedia?.(galleryId, {
+                    mediaSource: sources[index],
+                  })
+                )
+                  setOpenIndex(index);
+              }}
             />
           ))}
         </div>
@@ -190,6 +223,7 @@ export function ExploredImageStrip({
           path={open.path}
           mediaType="image"
           mediaSource={openSource}
+          prefetchTargets={prefetchTargets}
           imageNavigation={
             images.length > 1 && openIndex !== null
               ? {

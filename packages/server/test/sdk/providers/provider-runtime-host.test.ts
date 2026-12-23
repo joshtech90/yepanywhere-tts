@@ -1,3 +1,6 @@
+import { legacyGatewayServiceEntry } from "@yep-anywhere/shared";
+import { ClaudeGatewayProvider } from "../../../src/sdk/providers/claude-gateway.js";
+import { getProvider } from "../../../src/sdk/providers/index.js";
 import { SessionMetadataService } from "../../../src/metadata/SessionMetadataService.js";
 import { Supervisor } from "../../../src/supervisor/Supervisor.js";
 import {
@@ -6,10 +9,7 @@ import {
   parseYaSessionId,
   toUrlProjectId,
 } from "@yep-anywhere/shared";
-import type {
-  AgentProvider,
-  StartSessionOptions,
-} from "../../../src/sdk/providers/types.js";
+import type { AgentProvider } from "../../../src/sdk/providers/types.js";
 import { openSqliteOrThrow } from "../../../src/storage/sqlite.js";
 import { migrateDiscoveryDatabase } from "../../../src/storage/discovery-sqlite.js";
 import { ApiReceiptStore } from "../../../src/core-api/receipt-store.js";
@@ -71,6 +71,9 @@ import {
 } from "../../../src/sdk/providers/provider-runtime-host.js";
 import { isProviderHostDegraded } from "../../../src/sdk/providers/provider-host-status.js";
 import { CoreApi, CoreApiError } from "../../../src/core-api/service.js";
+import { getLogger } from "../../../src/logging/logger.js";
+import { ProviderMemoryBudget } from "../../../src/sdk/providers/provider-memory-budget.mjs";
+import { controlledProvider } from "../../support/scripted-provider.js";
 
 const temporaryPaths: string[] = [];
 const fixtureWorker = join(
@@ -89,6 +92,7 @@ const expectedProviderHostIdentity = createProviderHostSourceIdentity({
   workerPath: fixtureWorker,
 });
 
+const GiB = 2 ** 30;
 const nativeHostSupported =
   process.platform === "linux" || process.platform === "darwin";
 const runtimeTmpDir = process.platform === "darwin" ? "/tmp" : tmpdir();
@@ -548,6 +552,220 @@ describe.skipIf(!nativeHostSupported)("ProviderRuntimeHost", () => {
     },
   );
 
+  it("admits controlled launches in their tier and headless ones as auxiliary", async () => {
+    const runtimeRoot = await mkdtemp(join(runtimeTmpDir, "ya-tier-"));
+    temporaryPaths.push(runtimeRoot);
+    const host = new ProviderRuntimeHost({
+      runtimeDir: runtimeRoot,
+      controlSocketPath: join(runtimeRoot, "host.sock"),
+      token: "test",
+    });
+    host.registeredServers.set("server", {});
+    const reserve = vi
+      .spyOn(host.memoryBudget, "reserve")
+      .mockRejectedValue(new Error("refused"));
+    const launch = (request: object) =>
+      expect(
+        host.launch({
+          providerName: "claude",
+          projectPath: runtimeRoot,
+          ...request,
+        }),
+      ).rejects.toThrow("refused");
+    const options = { admissionTier: "automated" };
+    await launch({ generation: "server", options });
+    await launch({ auxiliaryOwned: true, options });
+    // A server that predates tiers names none.
+    await launch({ generation: "server" });
+    expect(reserve.mock.calls.map((call) => call[2])).toEqual([
+      { admissionTier: "automated" },
+      { admissionTier: "auxiliary" },
+      { admissionTier: undefined },
+    ]);
+
+    // The new host then treats such a launch as a person's.
+    host.memoryBudget = new ProviderMemoryBudget({
+      limit: "",
+      readHost: () => ({ total: 96 * GiB, available: GiB }),
+    });
+    await expect(
+      host.launch({
+        generation: "server",
+        providerName: "claude",
+        projectPath: runtimeRoot,
+      }),
+    ).rejects.toMatchObject({
+      outcome: "capacity_unavailable",
+      message: expect.stringContaining("interactive launches keep 1024 MiB"),
+    });
+  });
+
+  it("holds a launch's reservation until its provider starts or its startup ends", async () => {
+    const runtimeRoot = await mkdtemp(join(runtimeTmpDir, "ya-reserve-"));
+    temporaryPaths.push(runtimeRoot);
+    vi.stubEnv("YA_LAUNCH_PROBE_ROOT", runtimeRoot);
+    vi.stubEnv("YA_LAUNCH_PROBE_MODE", "hold-ready");
+    const host = new ProviderRuntimeHost({
+      runtimeDir: runtimeRoot,
+      controlSocketPath: join(runtimeRoot, "host.sock"),
+      token: "test",
+      workerPath: join(
+        dirname(fixtureWorker),
+        "negotiating-provider-runtime-worker.mjs",
+      ),
+    });
+    let now = 0;
+    host.memoryBudget = new ProviderMemoryBudget({
+      limit: "",
+      // Stale throughout: room above the helper floor for one start, not two.
+      readHost: () => ({ total: 96 * GiB, available: 6.9 * GiB }),
+      now: () => now,
+    });
+    await host.start();
+    const launch = () =>
+      host.launch({
+        auxiliaryOwned: true,
+        providerName: "claude",
+        projectPath: runtimeRoot,
+      });
+    const refused = { outcome: "capacity_unavailable" };
+    try {
+      const failing = expect(launch()).rejects.toThrow("exited before ready");
+      await waitUntil(() => existsSync(join(runtimeRoot, "effects")));
+      // The worker runs and has its input, but its provider has not started.
+      await expect(launch()).rejects.toMatchObject(refused);
+      const [entry] = host.runtimes.values();
+      await host.terminateRuntime(entry.runtimeId, "startup cancelled");
+      await failing;
+
+      await rm(join(runtimeRoot, "effects"));
+      const starting = launch();
+      await waitUntil(() => existsSync(join(runtimeRoot, "effects")));
+      await expect(launch()).rejects.toMatchObject(refused);
+      await writeFile(join(runtimeRoot, "ready"), "");
+      await starting;
+      // Started, but no reading taken by now can show what it allocates.
+      await expect(launch()).rejects.toMatchObject(refused);
+      now += 2_000;
+      await launch();
+    } finally {
+      await host.shutdown("reservation test complete");
+    }
+  });
+
+  it("does not verify a stop while the host reports a surviving provider group", async () => {
+    const root = await mkdtemp(join(runtimeTmpDir, "ya-survivor-"));
+    temporaryPaths.push(root);
+    vi.spyOn(process.stderr, "write").mockImplementation(() => true);
+    let survives = true;
+    const host = new ProviderRuntimeHost({
+      runtimeDir: root,
+      controlSocketPath: join(root, "host.sock"),
+      token: "survivor",
+      workerPath: fixtureWorker,
+      terminateGroup: async () => {
+        // Report only after the worker's socket has had time to close.
+        await new Promise((resolve) => setTimeout(resolve, 100));
+        if (survives) throw new Error("group survived");
+      },
+    });
+    await host.start();
+    process.env.YEP_PROVIDER_RUNTIME_SOCKET = join(root, "host.sock");
+    process.env.YEP_PROVIDER_RUNTIME_TOKEN = "survivor";
+    process.env.YEP_SERVER_GENERATION = "survivor";
+    const supervisor = new Supervisor({
+      provider: Object.assign(
+        controlledProvider({
+          startSession: (options) =>
+            startHostedProviderSession("claude", options, {}),
+        }),
+        { runtimeOwner: "host" as const },
+      ),
+    });
+    try {
+      expect(await initializeProviderRuntimeHost()).toBe(true);
+      const session = await supervisor.reactivateSession(root, "survivor");
+      await expect(
+        session.terminateAndWait("idle worker reclaimed"),
+      ).rejects.toThrow("survived cleanup");
+      expect(processGroupAlive(session.pid!)).toBe(false);
+      expect(session.isProcessAlive).toBe(true);
+      expect(session.hasUnverifiedProviderOwnership).toBe(true);
+      expect(host.runtimes.size).toBe(1);
+      await expect(
+        supervisor.reactivateSession(root, "survivor"),
+      ).rejects.toThrow(/teardown/);
+
+      // Only the host's own confirmation verifies the stop.
+      survives = false;
+      expect(await session.abort()).toMatchObject({ verifiedStopped: true });
+      expect(session.hasUnverifiedProviderOwnership).toBe(false);
+      expect(host.runtimes.size).toBe(0);
+    } finally {
+      survives = false;
+      await supervisor.stopBackgroundTasks();
+      await host.shutdown("survivor test complete");
+    }
+  });
+
+  it.each(["old", "new"])(
+    "attaches to an %s host and warns only when it lacks admission tiers",
+    async (age) => {
+      const root = await mkdtemp(join(runtimeTmpDir, "ya-tier-host-"));
+      temporaryPaths.push(root);
+      const warn = vi
+        .spyOn(getLogger(), "warn")
+        .mockImplementation(() => undefined);
+      const host = new ProviderRuntimeHost({
+        runtimeDir: root,
+        controlSocketPath: join(root, "host.sock"),
+        token: "tier-host",
+        workerPath: fixtureWorker,
+      });
+      const handle = host.handleRequest.bind(host);
+      const operations: unknown[] = [];
+      vi.spyOn(host, "handleRequest").mockImplementation(
+        async (request: Record<string, unknown>, owner: unknown) => {
+          const result = await handle(request, owner);
+          operations.push(request.op);
+          return age === "old" && request.op === "status"
+            ? {
+                ...result,
+                features: result.features.filter(
+                  (feature: string) => feature !== "admission-tier-v1",
+                ),
+              }
+            : result;
+        },
+      );
+      await host.start();
+      process.env.YEP_PROVIDER_RUNTIME_SOCKET = join(root, "host.sock");
+      process.env.YEP_PROVIDER_RUNTIME_TOKEN = "tier-host";
+      process.env.YEP_SERVER_GENERATION = "tier-host";
+      try {
+        expect(await initializeProviderRuntimeHost()).toBe(true);
+        // Launches still work on either; the old host ignores their tier.
+        const session = await startHostedProviderSession(
+          "claude",
+          { cwd: root, admissionTier: "automated" },
+          {},
+        );
+        await session.abort();
+        await waitUntil(() => operations.includes("status"));
+        await new Promise((resolve) => setTimeout(resolve, 20));
+        expect(
+          warn.mock.calls.filter(
+            ([fields]) =>
+              (fields as { event?: string }).event ===
+              "provider_host_lacks_admission_tiers",
+          ),
+        ).toHaveLength(age === "old" ? 1 : 0);
+      } finally {
+        await host.shutdown("tier host test complete");
+      }
+    },
+  );
+
   it("does not bootstrap or report degradation when explicitly disabled", async () => {
     const runtimeRoot = await mkdtemp(
       join(runtimeTmpDir, "disabled-provider-host-"),
@@ -596,7 +814,9 @@ describe.skipIf(!nativeHostSupported)("ProviderRuntimeHost", () => {
     expect(existsSync(join(runtimeRoot, "host.json"))).toBe(false);
   });
 
-  // The whole test allows 20s; child publication still has a separate 10s
+  // Starting a real host loads and hashes its source graph. On 67 Intel macOS
+  // CI runs through 2026-12-22 this case took up to 15.7s of its former 20s,
+  // so the whole case allows 45s; child publication still has a separate 10s
   // bound. CI36630063508 reached it without child diagnostics. Report a crash
   // immediately with its output so cold identity-probe failures are actionable.
   it("publishes one private stable descriptor for a foreground host", async () => {
@@ -624,6 +844,7 @@ describe.skipIf(!nativeHostSupported)("ProviderRuntimeHost", () => {
           "session-creation-sandbox-v1",
           "session-boot-instructions-v1",
           "session-native-binding-v1",
+          "admission-tier-v1",
           "runtime-control",
           "session-turn",
           "session-turn-await",
@@ -721,7 +942,7 @@ describe.skipIf(!nativeHostSupported)("ProviderRuntimeHost", () => {
     expect(existsSync(paths.controlSocketPath)).toBe(false);
     expect(existsSync(paths.tokenPath)).toBe(false);
     expect(existsSync(paths.lockPath)).toBe(false);
-  }, 20_000);
+  }, 45_000);
 
   it("consumes only fresh private recent-runtime recovery state", async () => {
     const runtimeRoot = await mkdtemp(
@@ -1073,6 +1294,10 @@ describe.skipIf(!nativeHostSupported)("ProviderRuntimeHost", () => {
     }
   }, 15_000);
 
+  // Two host starts take most of this case: 3.7-13.6s on 66 passing Intel
+  // macOS CI runs, and past the former 15s limit in 51024464171. Allow 3x that
+  // limit. Each wait has its own deadline of 10s or less, so a stuck step
+  // still fails first and names itself.
   it("lazily resumes a cleanly stopped runtime for a later turn", async () => {
     const runtimeRoot = await mkdtemp(
       join(runtimeTmpDir, "provider-host-restart-"),
@@ -1209,7 +1434,7 @@ describe.skipIf(!nativeHostSupported)("ProviderRuntimeHost", () => {
       }
       await waitForChildExit(host).catch(() => host.kill("SIGKILL"));
     }
-  }, 15_000);
+  }, 45_000);
 
   it("does not report acceptance before its recovery receipt is durable", async () => {
     const runtimeRoot = await mkdtemp(
@@ -2652,7 +2877,7 @@ describe.skipIf(!nativeHostSupported)("ProviderRuntimeHost", () => {
     }
   }, 20_000);
 
-  it("reattaches the AgentSession proxy to the same worker", async () => {
+  it("reattaches the Claude Gateway proxy to the same worker and service", async () => {
     const runtimeRoot = await mkdtemp(
       join(runtimeTmpDir, "provider-proxy-test-"),
     );
@@ -2670,40 +2895,62 @@ describe.skipIf(!nativeHostSupported)("ProviderRuntimeHost", () => {
     process.env.YEP_SERVER_GENERATION = "one";
     expect(await initializeProviderRuntimeHost()).toBe(true);
 
-    const first = await startHostedProviderSession(
-      "claude",
-      {
-        cwd: runtimeRoot,
-        gatewayRoute: { serviceId: "vllm", modelId: "deepseek-v4-flash" },
-      },
-      {},
+    const model = "shared-model";
+    const services = ["svc-a", "svc-b"].map((id) => ({
+      ...legacyGatewayServiceEntry(`https://${id}.example.test`),
+      id,
+      effortLevels: ["low" as const],
+    }));
+    let defaultAdvertisesModel = false;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string) =>
+        Response.json({
+          data:
+            url.startsWith(services[1]!.url) || defaultAdvertisesModel
+              ? [{ id: model }]
+              : [],
+        }),
+      ),
     );
-    expect(first.gatewayServiceId).toBe("vllm");
-    expect(first.gatewayModelId).toBe("deepseek-v4-flash");
-    const firstEvent = await first.iterator.next();
-    expect(firstEvent.value?.session_id).toBe("fake-session-1");
-    expect(first.initializedSessionId).toBeUndefined();
-    expect(first.getRuntimeUnviewedSince?.()).toBeInstanceOf(Date);
-    await first.setRuntimeViewerPresence?.(true);
-    expect(first.getRuntimeUnviewedSince?.()).toBeUndefined();
-    await first.setRuntimeViewerPresence?.(false);
-    const unviewedSince = first.getRuntimeUnviewedSince?.()?.toISOString();
-    expect(unviewedSince).toBeDefined();
-    const waitingForMore = first.iterator.next();
-    await first.publishAgentctlSessionId?.("canonical-session");
-    await first.detachForServerReload?.();
-    await expect(waitingForMore).resolves.toEqual({
-      done: true,
-      value: undefined,
-    });
+    await ClaudeGatewayProvider.configureGatewayServices({ services });
+    const provider = getProvider("claude-gateway")!;
+    try {
+      const first = await provider.startSession({ cwd: runtimeRoot, model });
+      expect(first.gatewayServiceId).toBe("svc-b");
+      const firstEvent = await first.iterator.next();
+      expect(firstEvent.value).toMatchObject({
+        session_id: "fake-session-1",
+        gatewayRoute: { serviceId: "svc-b", modelId: model },
+      });
+      expect(first.initializedSessionId).toBeUndefined();
+      expect(first.getRuntimeUnviewedSince?.()).toBeInstanceOf(Date);
+      await first.setRuntimeViewerPresence?.(true);
+      expect(first.getRuntimeUnviewedSince?.()).toBeUndefined();
+      await first.setRuntimeViewerPresence?.(false);
+      const unviewedSince = first.getRuntimeUnviewedSince?.()?.toISOString();
+      expect(unviewedSince).toBeDefined();
+      const waitingForMore = first.iterator.next();
+      await first.publishAgentctlSessionId?.("canonical-session");
+      await first.detachForServerReload?.();
+      await expect(waitingForMore).resolves.toEqual({
+        done: true,
+        value: undefined,
+      });
 
-    closeProviderRuntimeHostRegistration();
-    process.env.YEP_SERVER_GENERATION = "two";
-    expect(await initializeProviderRuntimeHost()).toBe(true);
-    const second = await startHostedProviderSession(
-      "claude",
-      {
+      closeProviderRuntimeHostRegistration();
+      process.env.YEP_SERVER_GENERATION = "two";
+      expect(await initializeProviderRuntimeHost()).toBe(true);
+      defaultAdvertisesModel = true;
+      await provider.getAvailableModels();
+      expect(ClaudeGatewayProvider.qualifiedIdsForBareModel(model)).toEqual([
+        `svc-a::${model}`,
+        `svc-b::${model}`,
+      ]);
+      const second = await provider.startSession({
         cwd: runtimeRoot,
+        model,
+        retainedRuntimeOnly: true,
         resumeSessionId: "canonical-session",
         getSessionChildEnv: () => ({
           AGENT_SERVER_URL: "http://127.0.0.1/",
@@ -2713,42 +2960,44 @@ describe.skipIf(!nativeHostSupported)("ProviderRuntimeHost", () => {
           PLANNOTATOR_PORT: "19432",
           AGENT_VHOST_ENV_NAMES: '["PLANNOTATOR_PORT"]',
         }),
-      },
-      {},
-    );
-    // The retained worker acknowledged the first generation's init, so the
-    // reattached proxy reports provider identity without a replayed init.
-    expect(second.initializedSessionId).toBe("canonical-session");
-    // The replacement server resolved no endpoint of its own for this resume;
-    // the worker is still bound to the one it launched against.
-    expect(second.gatewayServiceId).toBe("vllm");
-    expect(second.gatewayModelId).toBe("deepseek-v4-flash");
-    const secondEvent = await second.iterator.next();
-    expect(secondEvent.value?.session_id).toBe("fake-session-2");
-    const environmentEvent = await second.iterator.next();
-    expect(environmentEvent.value).toMatchObject({
-      status: "browser-debug-environment-published",
-      browserDebugEnvironment: {
-        AGENT_SERVER_URL: "http://127.0.0.1/",
-        YEP_BROWSER_DEBUG_AGENT_URL: "http://127.0.0.1/browser-debug/v1",
-        YEP_BROWSER_DEBUG_CALLER_TOKEN: "second-boot-token",
-      },
-    });
-    expect(environmentEvent.value).toHaveProperty(
-      "browserDebugEnvironment.PLANNOTATOR_PORT",
-      "19432",
-    );
-    expect(environmentEvent.value).not.toHaveProperty(
-      "browserDebugEnvironment.UNRELATED_SECRET",
-    );
-    expect(second.getRuntimeUnviewedSince?.()?.toISOString()).toBe(
-      unviewedSince,
-    );
-    expect(host.runtimes.size).toBe(1);
+      });
+      // The retained worker acknowledged the first generation's init, so the
+      // reattached proxy reports provider identity without a replayed init.
+      expect(second.initializedSessionId).toBe("canonical-session");
+      // The replacement server resolved no endpoint of its own for this resume;
+      // the worker is still bound to the one it launched against.
+      expect(second.gatewayServiceId).toBe("svc-b");
+      expect(second.pid).toBe(first.pid);
+      const secondEvent = await second.iterator.next();
+      expect(secondEvent.value?.session_id).toBe("fake-session-2");
+      const environmentEvent = await second.iterator.next();
+      expect(environmentEvent.value).toMatchObject({
+        status: "browser-debug-environment-published",
+        browserDebugEnvironment: {
+          AGENT_SERVER_URL: "http://127.0.0.1/",
+          YEP_BROWSER_DEBUG_AGENT_URL: "http://127.0.0.1/browser-debug/v1",
+          YEP_BROWSER_DEBUG_CALLER_TOKEN: "second-boot-token",
+        },
+      });
+      expect(environmentEvent.value).toHaveProperty(
+        "browserDebugEnvironment.PLANNOTATOR_PORT",
+        "19432",
+      );
+      expect(environmentEvent.value).not.toHaveProperty(
+        "browserDebugEnvironment.UNRELATED_SECRET",
+      );
+      expect(second.getRuntimeUnviewedSince?.()?.toISOString()).toBe(
+        unviewedSince,
+      );
+      expect(host.runtimes.size).toBe(1);
 
-    await second.abort();
-    await waitUntil(() => host.runtimes.size === 0);
-    await host.shutdown("proxy test complete");
+      await second.abort();
+      await waitUntil(() => host.runtimes.size === 0);
+    } finally {
+      await host.shutdown("proxy test complete");
+      await ClaudeGatewayProvider.configureGatewayServices({ services: [] });
+      vi.unstubAllGlobals();
+    }
   });
 
   it("keeps a bound native continuation fenced across controller loss and recent recipes", async () => {
@@ -3100,83 +3349,66 @@ describe.skipIf(!nativeHostSupported)("ProviderRuntimeHost", () => {
     await host.shutdown("router reattachment proof complete");
   });
 
-  it.each(["network boundary", "Codex OSS launch permission mode"] as const)(
-    "replaces a retained runtime when its %s changes",
-    async (changedSetting) => {
-      const runtimeRoot = await mkdtemp(
-        join(runtimeTmpDir, "provider-proxy-test-"),
-      );
-      temporaryPaths.push(runtimeRoot);
-      const controlSocketPath = join(runtimeRoot, "host.sock");
-      const host = new ProviderRuntimeHost({
-        runtimeDir: runtimeRoot,
-        controlSocketPath,
-        token: "sandbox-boundary-token",
-        workerPath: fixtureWorker,
-      });
-      await host.start();
-      process.env.YEP_PROVIDER_RUNTIME_SOCKET = controlSocketPath;
-      process.env.YEP_PROVIDER_RUNTIME_TOKEN = "sandbox-boundary-token";
-      process.env.YEP_SERVER_GENERATION = "sandbox-boundary-one";
-      expect(await initializeProviderRuntimeHost()).toBe(true);
+  it("replaces a retained runtime when its network boundary changes", async () => {
+    const runtimeRoot = await mkdtemp(
+      join(runtimeTmpDir, "provider-proxy-test-"),
+    );
+    temporaryPaths.push(runtimeRoot);
+    const controlSocketPath = join(runtimeRoot, "host.sock");
+    const host = new ProviderRuntimeHost({
+      runtimeDir: runtimeRoot,
+      controlSocketPath,
+      token: "sandbox-boundary-token",
+      workerPath: fixtureWorker,
+    });
+    await host.start();
+    process.env.YEP_PROVIDER_RUNTIME_SOCKET = controlSocketPath;
+    process.env.YEP_PROVIDER_RUNTIME_TOKEN = "sandbox-boundary-token";
+    process.env.YEP_SERVER_GENERATION = "sandbox-boundary-one";
+    expect(await initializeProviderRuntimeHost()).toBe(true);
 
-      const options: StartSessionOptions = { cwd: runtimeRoot };
-      const provider =
-        changedSetting === "network boundary" ? "claude" : "codex-oss";
-      const before: Partial<StartSessionOptions> =
-        provider === "claude"
-          ? {
-              sessionSandboxOptions: {
-                level: "project-write",
-                networkFirewall: false,
-                provider,
-                projectPath: runtimeRoot,
-              },
-            }
-          : { permissionMode: "bypassPermissions" };
-      const after: Partial<StartSessionOptions> = before.sessionSandboxOptions
-        ? {
-            sessionSandboxOptions: {
-              ...before.sessionSandboxOptions,
-              networkFirewall: true,
-            },
-          }
-        : { permissionMode: "default" };
-      const first = await startHostedProviderSession(
-        provider,
-        { ...options, ...before },
-        {},
-      );
-      await first.iterator.next();
-      await first.publishAgentctlSessionId?.("sandbox-boundary-session");
-      const firstRuntimeId = [...host.runtimes.keys()][0];
-      if (provider === "codex-oss") {
-        expect(host.runtimes.get(firstRuntimeId).reattach.permissionMode).toBe(
-          "bypassPermissions",
-        );
-      }
-      await first.detachForServerReload?.();
+    const first = await startHostedProviderSession(
+      "claude",
+      {
+        cwd: runtimeRoot,
+        sessionSandboxOptions: {
+          level: "project-write",
+          networkFirewall: false,
+          provider: "claude",
+          projectPath: runtimeRoot,
+        },
+      },
+      {},
+    );
+    await first.iterator.next();
+    await first.publishAgentctlSessionId?.("sandbox-boundary-session");
+    const firstRuntimeId = [...host.runtimes.keys()][0];
+    await first.detachForServerReload?.();
 
-      closeProviderRuntimeHostRegistration();
-      process.env.YEP_SERVER_GENERATION = "sandbox-boundary-two";
-      expect(await initializeProviderRuntimeHost()).toBe(true);
-      const second = await startHostedProviderSession(
-        provider,
-        { ...options, ...after, resumeSessionId: "sandbox-boundary-session" },
-        {},
-      );
-      try {
-        expect(host.runtimes.size).toBe(1);
-        expect([...host.runtimes.keys()][0]).not.toBe(firstRuntimeId);
-        if (provider === "codex-oss") {
-          expect([...host.runtimes.values()][0].reattach.permissionMode).toBe(
-            "default",
-          );
-        }
-      } finally {
-        await second.abort();
-        await host.shutdown("launch boundary replacement test complete");
-      }
-    },
-  );
+    closeProviderRuntimeHostRegistration();
+    process.env.YEP_SERVER_GENERATION = "sandbox-boundary-two";
+    expect(await initializeProviderRuntimeHost()).toBe(true);
+    const second = await startHostedProviderSession(
+      "claude",
+      {
+        cwd: runtimeRoot,
+        resumeSessionId: "sandbox-boundary-session",
+        sessionSandboxOptions: {
+          level: "project-write",
+          networkFirewall: true,
+          provider: "claude",
+          projectPath: runtimeRoot,
+        },
+      },
+      {},
+    );
+    await second.iterator.next();
+
+    expect(host.runtimes.size).toBe(1);
+    expect([...host.runtimes.keys()][0]).not.toBe(firstRuntimeId);
+
+    await second.abort();
+    await waitUntil(() => host.runtimes.size === 0);
+    await host.shutdown("sandbox boundary replacement test complete");
+  });
 });

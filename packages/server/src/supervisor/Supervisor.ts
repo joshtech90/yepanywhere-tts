@@ -9,6 +9,7 @@ import {
   processWorkerLaunchQueue,
   RetryableSessionLaunchError,
   resumeColdWorker,
+  settleProviderStart,
 } from "./session-worker-launches.js";
 import { validateRouterLaunchSelection } from "../services/router-launch-selection.js";
 import { resolveProviderLaunchModel } from "./providerLaunchModel.js";
@@ -34,16 +35,26 @@ import {
   RouterRefusedBeforeProvider,
   RouterUnavailable,
 } from "../services/AgentAuthRouter.js";
-import { ProviderMemoryCapacityError } from "../sdk/providers/provider-memory-budget.mjs";
+import {
+  IdleWorkerReclaimer,
+  longestIdleWorker,
+} from "./idle-worker-reclaim.js";
+import { whilePreparingInput } from "./input-preparation.js";
+import { queueProcessMessage } from "./queue-process-message.js";
+import {
+  creationAdmissionTier,
+  launchAdmissionTier,
+} from "./launch-admission-tier.js";
 import {
   assertSavedProviderLaunch,
   assertSavedProviderReady,
+  prepareProviderSessionSandbox,
   resolveSavedCreationNamespace,
   recordKnownProviderRefusal,
   reserveLocalMemory,
 } from "./provider-launch-admission.js";
 import { randomUUID } from "node:crypto";
-import { resolveProviderLaunchPermissionMode } from "./standingPermissionMode.js";
+import { resolveProviderPermissionMode } from "./standingPermissionMode.js";
 import {
   boundProcessIdentity,
   creationProcessIdentity,
@@ -68,7 +79,7 @@ import {
 } from "../sdk/providers/creation-runtime-identity.js";
 import { snapshotCreationLaunch } from "../sessions/session-creation-launch.js";
 import { snapshotCreationInput } from "../sessions/session-creation-input.js";
-import { readdir, rm, readFile } from "node:fs/promises";
+import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import {
   DEFAULT_PROMPT_CACHE_KEEPALIVE_INACTIVITY_MINUTES,
@@ -93,6 +104,7 @@ import {
 } from "@yep-anywhere/shared";
 import { RETIRED_COMPUTER_CONTROL_ERROR } from "../machine-control/legacy-retirement.js";
 import type { ClaudeGoalSnapshot } from "../sdk/providers/claude-goal.js";
+import { discardForkedTranscript } from "../sessions/discard-forked-transcript.js";
 import { registerForkedSessionFile } from "../sessions/fork-discovery.js";
 import {
   isResumeDropsTurnRefusal,
@@ -110,14 +122,12 @@ import type {
 import type { ToolResultMediaStore } from "../media/ToolResultMediaStore.js";
 import type { NotificationService } from "../notifications/index.js";
 import {
-  CLAUDE_PROJECTS_DIR,
   getProjectName,
   type ProjectDisplayNameResolver,
 } from "../projects/paths.js";
 import {
   getSessionSandboxSettingsError,
   openClaudeSandboxTranscriptDirectory,
-  prepareSessionSandbox,
   type PrepareSessionSandboxOptions,
 } from "../session-sandbox.js";
 import { getProvider } from "../sdk/providers/index.js";
@@ -129,15 +139,18 @@ import { CacheMissBillingMonitor } from "../services/CacheMissBillingMonitor.js"
 import type { DirtyFileEditorService } from "../services/DirtyFileEditorService.js";
 import type { SessionQueuePersistenceService } from "../services/SessionQueuePersistenceService.js";
 import { SessionViewRegistry } from "../services/SessionViewRegistry.js";
-import type {
-  AgentProvider,
-  ProviderForkBoundary,
-  ProviderForkSource,
-  ProviderSessionSource,
-  SummaryGenerationRequest,
-  SummaryGenerationResult,
+import {
+  type AgentProvider,
+  type ProviderForkBoundary,
+  type ProviderForkResult,
+  type ProviderForkSource,
+  type ProviderSessionSource,
+  resolveInheritedForkModel,
+  type StartSessionOptions,
+  type SummaryGenerationRequest,
+  type SummaryGenerationResult,
 } from "../sdk/providers/types.js";
-import { resolveInheritedForkModel } from "../sdk/providers/types.js";
+import { forkSummarySource } from "./fork-summary-source.js";
 import { formatAgentRecapExcerpt } from "../sessions/agent-excerpt.js";
 import {
   isAwaySummaryMessage,
@@ -155,11 +168,7 @@ import type {
   RecoveredSessionLaunchSettings,
 } from "../sessions/types.js";
 import type { ResumeExemptionResult } from "../sessions/resume-exemption.js";
-import {
-  normalizeSlashCommandName,
-  parseSlashCommandSubmission,
-} from "../sdk/slashCommandEmulation.js";
-import { dispatchProviderCommand } from "./provider-command.js";
+import { normalizeSlashCommandName } from "../sdk/slashCommandEmulation.js";
 import type { PermissionMode, SDKMessage, UserMessage } from "../sdk/types.js";
 import type {
   EventBus,
@@ -189,11 +198,11 @@ import {
   type ModelSettings,
   type ReadSessionProvider,
   SessionActivationCoordinator,
-  SessionConfigurationConflictError,
   type SessionReactivationOptions,
   canApplyThinkingConfigDynamically,
-  changesCodexOssLaunchPermissionMode,
   logResumeThinkingRestart,
+  requiresRetainedScopedRuntime,
+  restartConfiguredProcess,
   thinkingConfigsEqual,
 } from "./SessionActivationCoordinator.js";
 import {
@@ -548,29 +557,6 @@ export interface SupervisorOptions {
 
 export type { SessionDoneResult };
 
-/**
- * Remove a just-forked transcript. Codex reports its rollout path; Claude's
- * fork lands as `<id>.jsonl` in one Claude project directory, and session
- * ids are unique UUIDs, so every project directory is checked.
- */
-async function discardForkedTranscript(
-  sessionId: string,
-  filePath: string | undefined,
-): Promise<void> {
-  if (filePath) {
-    await rm(filePath, { force: true });
-    return;
-  }
-  const projects = await readdir(CLAUDE_PROJECTS_DIR).catch(() => []);
-  await Promise.all(
-    projects.map((project) =>
-      rm(join(CLAUDE_PROJECTS_DIR, project, `${sessionId}.jsonl`), {
-        force: true,
-      }),
-    ),
-  );
-}
-
 /** The provider environment that hands a launch its operator API token. */
 function agentServerEnvironment(
   access: AgentServerAccess | undefined,
@@ -620,11 +606,12 @@ export interface SessionCopyOptions {
   sandboxNetworkFirewall?: boolean;
   sandboxStateKey?: string;
 }
-export interface SessionCopyResult {
+export interface SessionCopyResult
+  extends Pick<ProviderForkResult, "gatewayRoute"> {
   sessionId: string;
   entries?: number;
   sandboxStateKey?: string;
-  sessionSandbox?: Awaited<ReturnType<typeof prepareSessionSandbox>>;
+  sessionSandbox?: Awaited<ReturnType<typeof prepareProviderSessionSandbox>>;
   launchSettings: EffectiveSessionLaunchSettingsValue;
 }
 
@@ -632,7 +619,7 @@ interface ManagedProviderLaunch {
   identity: ManagedProcessIdentity;
   authorize(): Promise<void>;
   runtime?: import("../sdk/providers/types.js").StartSessionOptions["creationRuntime"];
-  sessionSandbox?: Awaited<ReturnType<typeof prepareSessionSandbox>>;
+  sessionSandbox?: Awaited<ReturnType<typeof prepareProviderSessionSandbox>>;
 }
 
 export class Supervisor {
@@ -671,6 +658,7 @@ export class Supervisor {
   private eventBus?: EventBus;
   private maxWorkers: number;
   private idlePreemptThresholdMs: number;
+  private readonly idleReclaimer: IdleWorkerReclaimer;
   private workerQueue: WorkerQueue;
   private pendingCreationStarts = 0;
   private onProcessInventoryChanged?: () => void;
@@ -783,6 +771,10 @@ export class Supervisor {
     this.maxWorkers = options.maxWorkers ?? 0; // 0 = unlimited
     this.idlePreemptThresholdMs =
       options.idlePreemptThresholdMs ?? DEFAULT_IDLE_PREEMPT_THRESHOLD_MS;
+    this.idleReclaimer = new IdleWorkerReclaimer({
+      processes: this.processes,
+      minIdleMs: this.idlePreemptThresholdMs,
+    });
     this.workerQueue = new WorkerQueue({
       eventBus: options.eventBus,
       maxQueueSize: options.maxQueueSize,
@@ -844,11 +836,39 @@ export class Supervisor {
       assertSessionSandboxSettings: (settings) =>
         this.assertSessionSandboxSettings(settings),
       restartProcess: (process, projectPath, mode, settings) =>
-        this.restartProcessWithConfiguration(
+        restartConfiguredProcess(
           process,
-          projectPath,
-          mode,
           settings,
+          this.resolveProvider(settings),
+          {
+            requiresRetainedOwner: () =>
+              this.isSavedHostedSession(process.sessionId) ||
+              this.requiresRetainedHostedRuntime(process.sessionId, settings),
+            hasNativeSource: async (provider) =>
+              !!(
+                await this.providerResumeAddress(
+                  process.sessionId,
+                  projectPath,
+                  provider,
+                )
+              )?.source,
+            restartRefused: () =>
+              new SessionMessageRejectedError(
+                "Saved hosted session cannot replace its provider owner for configuration",
+              ),
+            assertSettings: () => this.assertSessionSandboxSettings(settings),
+            start: (provider) => {
+              this.unregisterProcess(process);
+              return this.createProviderSession(
+                projectPath,
+                process.projectId,
+                mode,
+                settings,
+                provider,
+                process.sessionId,
+              );
+            },
+          },
         ),
       onSuccessfulProviderSession: this.onSuccessfulProviderSession,
     });
@@ -1236,15 +1256,10 @@ export class Supervisor {
     sessionId: string,
     settings?: ModelSettings,
   ): boolean {
-    if (
-      !isYaSessionId(sessionId) ||
-      !this.sessionMetadataService?.identities?.resolveYa(sessionId)
-    )
-      return false;
-    const provider = this.resolveProvider(settings);
-    return (
-      provider?.runtimeOwner === "host" &&
-      provider.supportsNativeResumeSource === true
+    return requiresRetainedScopedRuntime(
+      sessionId,
+      this.sessionMetadataService,
+      () => this.resolveProvider(settings),
     );
   }
 
@@ -1273,6 +1288,7 @@ export class Supervisor {
       store.assertCurrent(fence);
       const modelSettings: ModelSettings = {
         ...launch,
+        admissionTier: creationAdmissionTier(saved.context),
         instructionUsername:
           saved.context.owner.kind === "limited"
             ? saved.context.owner.username
@@ -1301,7 +1317,7 @@ export class Supervisor {
         await provider.getAuthStatus(),
         routed,
       );
-      const sessionSandbox = await prepareSessionSandbox(
+      const sessionSandbox = await prepareProviderSessionSandbox(
         this.newSessionSandboxOptions(
           provider.name,
           request.projectPath,
@@ -1813,7 +1829,7 @@ export class Supervisor {
           undefined,
           resumeSessionId,
           resolved.permissionMode,
-          resolved.modelSettings,
+          { ...resolved.modelSettings, admissionTier: options?.admissionTier },
           provider,
           false,
           false,
@@ -1843,20 +1859,6 @@ export class Supervisor {
     );
     if (goal?.goalStatus !== "paused" || !goal.goalObjective) return null;
     return { objective: goal.goalObjective, status: "paused" };
-  }
-
-  private async settleProviderStart<T>(
-    start: Promise<T>,
-    required: boolean,
-  ): Promise<T> {
-    try {
-      return await start;
-    } catch (error) {
-      if (required && !(error instanceof ProviderMemoryCapacityError)) {
-        throw new RetryableSessionLaunchError(error);
-      }
-      throw error;
-    }
   }
 
   private async settleProviderSessionId(
@@ -1902,36 +1904,6 @@ export class Supervisor {
     }
   }
 
-  private async queueProcessMessage(
-    process: Process,
-    message: UserMessage,
-    options?: { allowSteer?: boolean },
-  ): Promise<ReturnType<Process["queueMessage"]>> {
-    // Record delivery intent before slash-command discovery or any other
-    // awaited preparation. Speculative idle work must yield as soon as input
-    // arrives, even while the process still reports `idle`.
-    process.noteInputIntent();
-    if (message.queuedCompact || process.queuedCompactionBlocksInput)
-      return process.deferMessage(message);
-    await process.primeSupportedCommandsForMessage(message);
-    const command = parseSlashCommandSubmission(message.text);
-    if (command) {
-      const result = await dispatchProviderCommand(
-        process,
-        command,
-        message.tempId,
-        this.sessionMetadataService,
-      );
-      if (result.handled)
-        return result.error
-          ? { success: false, error: result.error }
-          : { success: true };
-    }
-    return process.queueMessage(message, {
-      allowSteer: options?.allowSteer,
-    });
-  }
-
   private async queueInitialProcessMessage(
     process: Process,
     message: UserMessage,
@@ -1943,9 +1915,12 @@ export class Supervisor {
       const result =
         admittedInitialInput || message.metadata?.apiSubmissionId
           ? process.queueMessage(message, { allowSteer: false })
-          : await this.queueProcessMessage(process, message, {
-              allowSteer: false,
-            });
+          : await queueProcessMessage(
+              process,
+              message,
+              this.sessionMetadataService,
+              { allowSteer: false },
+            );
       if (!result.success) {
         throw new SessionMessageRejectedError(
           result.error ?? "Failed to queue initial message",
@@ -2442,9 +2417,12 @@ export class Supervisor {
     try {
       const message = this.postCompactAction(process);
       if (!message) return;
-      const queued = await this.queueProcessMessage(process, message, {
-        allowSteer: false,
-      });
+      const queued = await queueProcessMessage(
+        process,
+        message,
+        this.sessionMetadataService,
+        { allowSteer: false },
+      );
       if (!queued.success) {
         getLogger().info(
           {
@@ -2488,12 +2466,11 @@ export class Supervisor {
       });
     }
 
-    const queued = await this.queueProcessMessage(
+    const queued = await queueProcessMessage(
       params.process,
       params.message,
-      {
-        allowSteer: false,
-      },
+      this.sessionMetadataService,
+      { allowSteer: false },
     );
     if (!queued.success) {
       throw new Error(queued.error ?? "Failed to queue message after compact");
@@ -2647,6 +2624,7 @@ export class Supervisor {
     requireProviderSessionId = false,
     managedLaunch?: ManagedProviderLaunch,
     retainedRuntimeOnly = false,
+    authorizeResume?: () => void | Promise<void>,
   ): Promise<Process> {
     if (
       !resumeSessionId &&
@@ -2674,12 +2652,6 @@ export class Supervisor {
         "This provider does not support one-turn effort modifiers",
       );
     }
-    modelSettings = await resolveProviderLaunchModel(
-      activeProvider,
-      modelSettings,
-      Boolean(resumeSessionId),
-    );
-
     const resume = managedLaunch?.runtime
       ? undefined
       : await this.providerResumeAddress(
@@ -2687,10 +2659,17 @@ export class Supervisor {
           projectPath,
           activeProvider,
         );
+    const retainedOnly = retainedRuntimeOnly || !!resume?.retainedRuntimeOnly;
+    if (!retainedOnly && !(resumeSessionId && managedLaunch?.runtime))
+      modelSettings = await resolveProviderLaunchModel(
+        activeProvider,
+        modelSettings,
+        Boolean(resumeSessionId),
+      );
     const managedIdentity = managedLaunch?.identity ?? resume?.identity;
 
     const processHolder: { process: Process | null } = { process: null };
-    const effectiveMode = resolveProviderLaunchPermissionMode(
+    const effectiveMode = resolveProviderPermissionMode(
       activeProvider.name,
       permissionMode,
       this.getStandingPermissionMode?.(),
@@ -2718,7 +2697,7 @@ export class Supervisor {
     );
     const sessionSandbox =
       managedLaunch?.sessionSandbox ??
-      (await prepareSessionSandbox(sessionSandboxOptions));
+      (await prepareProviderSessionSandbox(sessionSandboxOptions));
 
     const agentServerAccess = this.agentServerAccessForLaunch(
       Boolean(sessionSandbox) ||
@@ -2761,12 +2740,22 @@ export class Supervisor {
           : error;
       });
     let startedProviderAbort: (() => void | Promise<void>) | undefined;
-    let releaseMemory: (() => void) | undefined;
+    let releaseMemory: ((started?: boolean) => void) | undefined;
     try {
-      releaseMemory = await reserveLocalMemory(this.processes, activeProvider);
+      const admissionTier = launchAdmissionTier(modelSettings, message);
+      const authorize = async () => {
+        await managedLaunch?.authorize();
+        await authorizeResume?.();
+      };
+      const admit = this.idleReclaimer.admission({
+        admissionTier,
+        beforeRetry: authorize,
+      });
+      releaseMemory = await admit(() =>
+        reserveLocalMemory(this.processes, activeProvider, admissionTier),
+      );
       const agentApiEpoch = this.agentApiEpoch;
       const peerApiEpoch = this.peerApiEpoch;
-      const retainedOnly = retainedRuntimeOnly || !!resume?.retainedRuntimeOnly;
       const instructions = await instructionLaunchOptions(
         this.instructionOptions,
         activeProvider.name,
@@ -2777,10 +2766,11 @@ export class Supervisor {
         managedIdentity?.sessionId,
         retainedOnly,
       );
-      await managedLaunch?.authorize();
+      await authorize();
       resume?.identity?.assertInputAdmission();
       if (message) managedIdentity?.assertInputAdmission();
-      const start = activeProvider.startSession({
+      const startOptions: StartSessionOptions = {
+        admissionTier,
         creationRuntime: managedLaunch?.runtime,
         onNativeInputConsumed: managedLaunch?.identity
           ? (nativeId, inputId) => {
@@ -2791,7 +2781,6 @@ export class Supervisor {
           : undefined,
         publicSessionId: managedIdentity?.sessionId,
         nativeResumeSource: resume?.source,
-        ...modelSettings?.gatewayResume,
         assertResumeAdmission: resume?.identity
           ? () => resume.identity!.assertInputAdmission()
           : undefined,
@@ -2861,9 +2850,9 @@ export class Supervisor {
             opts,
           );
         },
-      });
-      const result = await this.settleProviderStart(
-        start,
+      };
+      const result = await settleProviderStart(
+        admit(() => activeProvider.startSession(startOptions)),
         retryProviderStartupFailure || requireProviderSessionId,
       );
       startedProviderAbort = result.abort;
@@ -2954,7 +2943,6 @@ export class Supervisor {
         model: modelSettings?.model,
         requestedModel: modelSettings?.requestedModel,
         gatewayServiceId: result.gatewayServiceId,
-        gatewayModelId: result.gatewayModelId,
         compactAtContextPercent: modelSettings?.compactAtContextPercent,
         compactAtContextWindow: modelSettings?.compactAtContextWindow,
         forceYaOrchestratedCompaction:
@@ -3041,11 +3029,20 @@ export class Supervisor {
       }
       throw error;
     } finally {
-      releaseMemory?.();
+      releaseMemory?.(startedProviderAbort !== undefined);
     }
   }
 
-  async resumeSession(
+  /** A live process is held from idle teardown until this input reaches it. */
+  resumeSession(
+    ...args: Parameters<Supervisor["resumeOrDeliver"]>
+  ): Promise<Process | QueuedResponse | QueueFullResponse> {
+    return whilePreparingInput(this.getProcessForSession(args[0]), () =>
+      this.resumeOrDeliver(...args),
+    );
+  }
+
+  private async resumeOrDeliver(
     sessionId: string,
     requestedProjectPath: string,
     message: UserMessage,
@@ -3088,13 +3085,11 @@ export class Supervisor {
         "Session startup has not completed; use creation recovery",
       );
     }
-    const settled = this.withSettledSandbox(
+    const { projectPath, modelSettings } = this.withSettledSandbox(
       sessionId,
       requestedProjectPath,
       requestedModelSettings,
     );
-    const { projectPath } = settled;
-    let { modelSettings } = settled;
     this.assertSessionSandboxSettings(modelSettings);
     await this.activationCoordinator.waitForActivation(sessionId);
 
@@ -3112,10 +3107,6 @@ export class Supervisor {
         } else {
           this.assertProcessSandboxMatches(existingProcess, modelSettings);
           let restartExistingProcess = false;
-          const launchModeChanged = changesCodexOssLaunchPermissionMode(
-            existingProcess,
-            permissionMode,
-          );
           const thinkingWasRequested = modelSettings?.thinking !== undefined;
           const effortWasRequested =
             thinkingWasRequested || modelSettings?.effort !== undefined;
@@ -3148,9 +3139,8 @@ export class Supervisor {
               },
             );
           }
-          if (launchModeChanged || thinkingChanged || effortChanged) {
+          if (thinkingChanged || effortChanged) {
             if (
-              !launchModeChanged &&
               thinkingChanged &&
               !effortChanged &&
               canApplyThinkingConfigDynamically(
@@ -3182,31 +3172,15 @@ export class Supervisor {
                 );
               }
             } else {
-              if (launchModeChanged)
-                modelSettings = {
-                  ...modelSettings,
-                  providerName:
-                    modelSettings?.providerName ?? existingProcess.provider,
-                };
-              const retainsOwner =
-                this.isSavedHostedSession(sessionId) ||
-                this.requiresRetainedHostedRuntime(sessionId, modelSettings);
               if (
-                launchModeChanged &&
-                (retainsOwner || existingProcess.state.type !== "idle")
+                this.isSavedHostedSession(sessionId) ||
+                this.requiresRetainedHostedRuntime(sessionId, modelSettings)
               )
-                throw new SessionConfigurationConflictError([
-                  "permission mode",
-                ]);
-              if (retainsOwner)
                 throw new SessionMessageRejectedError(
                   "Saved hosted session cannot replace its provider owner for configuration",
                 );
-              if (thinkingChanged || effortChanged)
-                logResumeThinkingRestart(existingProcess, modelSettings);
-              await (launchModeChanged
-                ? existingProcess.terminateAndWait("permission mode changed")
-                : existingProcess.abort());
+              logResumeThinkingRestart(existingProcess, modelSettings);
+              await existingProcess.abort();
               this.unregisterProcess(existingProcess);
               restartExistingProcess = true;
             }
@@ -3229,9 +3203,10 @@ export class Supervisor {
               return existingProcess;
             }
 
-            const result = await this.queueProcessMessage(
+            const result = await queueProcessMessage(
               existingProcess,
               message,
+              this.sessionMetadataService,
             );
             if (result.success) {
               if (launchOptions?.requireProviderSessionId) {
@@ -3462,7 +3437,7 @@ export class Supervisor {
     ) => {
       if (saved)
         await options.creation!.authorize(store!.assertCurrent(saved.attempt));
-      const sessionSandbox = await prepareSessionSandbox({
+      const sessionSandbox = await prepareProviderSessionSandbox({
         ...this.newSessionSandboxOptions(
           provider.name,
           options.projectPath,
@@ -3487,7 +3462,7 @@ export class Supervisor {
         await options.creation!.authorize(store!.assertCurrent(fence));
       }
       let entries: number | undefined;
-      const fork: import("../sdk/providers/types.js").ProviderForkResult =
+      const fork: ProviderForkResult =
         kind === "clone"
           ? await (async () => {
               if (!nativeSource)
@@ -3605,6 +3580,7 @@ export class Supervisor {
         sandboxStateKey: sessionSandbox?.stateKey,
         sessionSandbox,
         launchSettings,
+        ...(fork.gatewayRoute ? { gatewayRoute: fork.gatewayRoute } : {}),
       };
     };
     if (!saved) return execute();
@@ -3726,12 +3702,9 @@ export class Supervisor {
       providerName,
     );
     let model = resolveInheritedForkModel(source.requestedModel ?? undefined);
-    if (!model) {
+    if (!model && providerName !== "codex-oss") {
       const summary = await this.onSessionSummary?.(sessionId, projectId);
-      model = resolveInheritedForkModel(
-        source.requestedModel ?? undefined,
-        summary?.model,
-      );
+      model = resolveInheritedForkModel(undefined, summary?.model);
     }
     const launch = inheritSuccessorLaunchSettings(
       source,
@@ -4059,7 +4032,7 @@ export class Supervisor {
         await this.generateSummary(process.provider, {
           purpose: "recap",
           strategy: "fork",
-          generatorSessionId: generator.sessionId,
+          ...forkSummarySource(generator),
           cwd: process.projectPath,
           model:
             generator.launchSettings.requestedModel ??
@@ -4069,7 +4042,6 @@ export class Supervisor {
               process.model,
             ),
           signal: abortController.signal,
-          sessionSandbox: generator.sessionSandbox,
         })
       ).text.trim();
       if (!text) {
@@ -4342,35 +4314,6 @@ export class Supervisor {
     return this.processes.get(processId);
   }
 
-  private async restartProcessWithConfiguration(
-    process: Process,
-    projectPath: string,
-    permissionMode: PermissionMode,
-    settings: ModelSettings,
-  ): Promise<Process | null> {
-    if (
-      this.isSavedHostedSession(process.sessionId) ||
-      this.requiresRetainedHostedRuntime(process.sessionId, settings)
-    )
-      throw new SessionMessageRejectedError(
-        "Saved hosted session cannot replace its provider owner for configuration",
-      );
-    const effectiveProvider = this.resolveProvider(settings);
-    if (!effectiveProvider) return null;
-    this.assertSessionSandboxSettings(settings);
-
-    await process.abort();
-    this.unregisterProcess(process);
-    return this.createProviderSession(
-      projectPath,
-      process.projectId,
-      permissionMode,
-      settings,
-      effectiveProvider,
-      process.sessionId,
-    );
-  }
-
   reconfigureProcess(
     processId: string,
     updates: ModelSettings,
@@ -4463,7 +4406,15 @@ export class Supervisor {
    *
    * @returns The process (possibly new), or an error object
    */
-  async queueMessageToSession(
+  queueMessageToSession(
+    ...args: Parameters<Supervisor["configureAndQueue"]>
+  ): ReturnType<Supervisor["configureAndQueue"]> {
+    return whilePreparingInput(this.getProcessForSession(args[0]), () =>
+      this.configureAndQueue(...args),
+    );
+  }
+
+  private async configureAndQueue(
     sessionId: string,
     projectPath: string,
     message: UserMessage,
@@ -4695,7 +4646,11 @@ export class Supervisor {
         requestedCompactSettings.forceYaOrchestratedCompaction,
     });
 
-    const result = await this.queueProcessMessage(process, message);
+    const result = await queueProcessMessage(
+      process,
+      message,
+      this.sessionMetadataService,
+    );
     if (result.success) {
       return { success: true, process, restarted: false };
     }
@@ -5384,8 +5339,10 @@ export class Supervisor {
       if (message.mode) {
         result.setPermissionMode(message.mode);
       }
-      await result.primeSupportedCommandsForMessage(message);
-      const queued = result.deferMessage(message, { promoteIfReady: false });
+      const queued = await whilePreparingInput(result, async () => {
+        await result.primeSupportedCommandsForMessage(message);
+        return result.deferMessage(message, { promoteIfReady: false });
+      });
       if (!queued.success) {
         log.warn(
           {
@@ -5483,9 +5440,7 @@ export class Supervisor {
   }
 
   private observeProcessEvents(process: Process): void {
-    if (this.observedProcessIds.has(process.id)) {
-      return;
-    }
+    if (this.observedProcessIds.has(process.id)) return;
     this.observedProcessIds.add(process.id);
     const harnessContext = {
       id: process.id,
@@ -5495,6 +5450,7 @@ export class Supervisor {
       confined: !!process.sandboxEnforcement,
     };
     this.harnessRelationships?.registerProcess(harnessContext);
+    this.toolResultMediaStore?.observeGalleryProcess(process);
     process.subscribe((event) => {
       if (
         event.type === "state-change" ||
@@ -6438,22 +6394,10 @@ export class Supervisor {
    * Does not preempt workers waiting for input.
    */
   private findPreemptableWorker(): Process | undefined {
-    let oldest: Process | undefined;
-    let oldestIdleTime = 0;
-    const now = Date.now();
-
-    for (const process of this.processes.values()) {
-      // Only preempt idle processes, not waiting-input
-      if (process.state.type !== "idle") continue;
-
-      const idleMs = now - process.state.since.getTime();
-      if (idleMs >= this.idlePreemptThresholdMs && idleMs > oldestIdleTime) {
-        oldest = process;
-        oldestIdleTime = idleMs;
-      }
-    }
-
-    return oldest;
+    return longestIdleWorker(
+      this.processes.values(),
+      this.idlePreemptThresholdMs,
+    );
   }
 
   /**
@@ -6489,6 +6433,7 @@ export class Supervisor {
     modelSettings?: ModelSettings,
     retryProviderStartupFailure = false,
     requireProviderSessionId = false,
+    authorizeResume?: () => void | Promise<void>,
   ): Promise<Process> {
     const resolved = resumeSessionId
       ? await this.activationCoordinator.resolveColdLaunchSettings(
@@ -6535,6 +6480,8 @@ export class Supervisor {
       retryProviderStartupFailure,
       requireProviderSessionId,
       managed,
+      undefined,
+      authorizeResume,
     );
   }
 

@@ -160,7 +160,6 @@ const {
       authenticated: boolean;
       enabled?: boolean;
       supportsPermissionMode?: boolean;
-      supportsLaunchPermissionMode?: boolean;
       supportsThinkingToggle?: boolean;
       supportsRecaps?: boolean;
       supportsNativeRecaps?: boolean;
@@ -1355,22 +1354,15 @@ describe("NewSessionForm", () => {
     },
   );
 
-  it.each([
-    { supportsLaunchPermissionMode: undefined, workspaceOverride: false },
-    { supportsLaunchPermissionMode: true, workspaceOverride: false },
-    { supportsLaunchPermissionMode: true, workspaceOverride: true },
-  ])(
-    "gates Codex OSS launch permissions on server support ($supportsLaunchPermissionMode, workspace override $workspaceOverride)",
-    async ({ supportsLaunchPermissionMode, workspaceOverride }) => {
+  it.each([{ override: false }, { override: true }])(
+    "starts Codex OSS in the default or explicitly chosen permission mode (override $override)",
+    async ({ override }) => {
       providersState.providers.push({
         name: "codex-oss",
         displayName: "Codex OSS",
         installed: true,
         authenticated: true,
-        supportsPermissionMode: false,
-        ...(supportsLaunchPermissionMode
-          ? { supportsLaunchPermissionMode }
-          : {}),
+        supportsPermissionMode: true,
         models: [{ id: "gemini-4-neon", name: "Gemini 4 Neon" }],
       });
       serverSettingsState.isLoading = false;
@@ -1389,23 +1381,13 @@ describe("NewSessionForm", () => {
         />,
       );
       openAdvancedOptions();
-      if (supportsLaunchPermissionMode) {
-        expect(selectedDropdownValue("codexOssLaunchPermissions")).toBe(
-          "bypassPermissions",
-        );
-      } else {
-        expect(
-          screen.queryByTestId("filter-codexOssLaunchPermissions"),
-        ).toBeNull();
-      }
-      if (workspaceOverride) {
+      expect(selectedDropdownValue("newSessionModeTitle")).toBe(
+        "bypassPermissions",
+      );
+      if (override)
         fireEvent.click(
-          dropdownOption(
-            "codexOssLaunchPermissions",
-            "codexOssWorkspaceWriteLabel",
-          ),
+          dropdownOption("newSessionModeTitle", "modeDefaultLabel"),
         );
-      }
       fireEvent.change(screen.getByPlaceholderText("newSessionPlaceholder"), {
         target: { value: "hello" },
       });
@@ -1415,7 +1397,7 @@ describe("NewSessionForm", () => {
       await waitFor(() => expect(mockStartSession).toHaveBeenCalledOnce());
       expect(mockStartSession.mock.calls[0]?.[2]).toMatchObject({
         provider: "codex-oss",
-        mode: workspaceOverride ? "default" : "bypassPermissions",
+        mode: override ? "default" : "bypassPermissions",
       });
     },
   );
@@ -6223,21 +6205,6 @@ describe("NewSessionForm", () => {
       expect(mockStartSession).not.toHaveBeenCalled();
     });
 
-    it("refuses a one-turn modifier the server cannot carry", async () => {
-      renderForm();
-      typeDraft("/slow careful review");
-      fireEvent.click(startButton());
-
-      await waitFor(() =>
-        expect(mockShowToast).toHaveBeenCalledWith(
-          "turnEffortUnavailable",
-          "error",
-        ),
-      );
-      expect(mockStartSession).not.toHaveBeenCalled();
-      expect(composer().value).toBe("/slow careful review");
-    });
-
     it("refuses a one-turn modifier with no message", async () => {
       versionState.version = {
         capabilities: [PROJECT_QUEUE_CAPABILITY, "turn-effort-modifiers"],
@@ -6560,7 +6527,7 @@ describe("NewSessionForm", () => {
         mockConnectionFetch.mock.calls
           .filter(([, init]) => init?.method === "DELETE")
           .map(([path]) => path);
-      typeDraft("/slow review");
+      typeDraft("/slow");
       openMemo();
       await screen.findByTestId("audio-memo");
       await act(async () => {
@@ -6569,7 +6536,7 @@ describe("NewSessionForm", () => {
         ).rejects.toThrow("composerMemoCannotStart");
       });
       expect(mockShowToast).toHaveBeenCalledWith(
-        "turnEffortUnavailable",
+        "turnEffortNeedsMessage",
         "error",
       );
       // The refused start keeps the uploaded memo, saved in the draft.

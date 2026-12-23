@@ -149,8 +149,6 @@ export function createSessionLaunchSettings(deps: SessionLaunchSettingsDeps) {
       settings: {
         model,
         requestedModel,
-        requestedModelInherited:
-          request.model === undefined && requestedModel !== undefined,
         serviceTier: request.serviceTier,
         thinking: request.thinking,
         effort: request.effort,

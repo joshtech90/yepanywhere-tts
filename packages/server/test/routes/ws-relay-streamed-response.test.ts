@@ -511,8 +511,9 @@ describe("streamed relay responses", () => {
     const { state, received, request } = setup(body);
 
     const done = request();
-    await settle();
-    expect(chunkBytes(received)).toBe(RELAY_RESPONSE_STREAM_WINDOW_BYTES);
+    await vi.waitFor(() =>
+      expect(chunkBytes(received)).toBe(RELAY_RESPONSE_STREAM_WINDOW_BYTES),
+    );
     handleResponseStreamCancel(state, REQUEST_ID);
     await done;
     const pullsAtCancel = pulls;
@@ -537,6 +538,43 @@ describe("streamed relay responses", () => {
     cleanupConnectionState(state as ConnectionState);
     await done;
     expect(state.responseStreams.size).toBe(0);
+  });
+
+  it("keeps an expected read failure quiet when the client cancels", async () => {
+    const warning = vi.spyOn(getLogger(), "warn").mockImplementation(() => {});
+    const reading =
+      Promise.withResolvers<ReadableStreamDefaultController<Uint8Array>>();
+    const { state, request, received } = setup(
+      () =>
+        new Response(
+          new ReadableStream<Uint8Array>(
+            {
+              pull(controller) {
+                reading.resolve(controller);
+              },
+            },
+            { highWaterMark: 0 },
+          ),
+          { headers: { "Content-Type": "application/octet-stream" } },
+        ),
+    );
+    const pending = request();
+    try {
+      const controller = await reading.promise;
+      controller.error(new Error("producer aborted"));
+      handleResponseStreamCancel(state, REQUEST_ID);
+      await pending;
+      expect(warning).not.toHaveBeenCalled();
+      expect(messages(received)).toEqual([
+        expect.objectContaining({
+          type: "response_stream_start",
+          id: REQUEST_ID,
+        }),
+      ]);
+    } finally {
+      cleanupConnectionState(state);
+      await pending;
+    }
   });
 
   it("ends with an error when the client stops consuming", async () => {

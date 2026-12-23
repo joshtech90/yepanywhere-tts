@@ -983,23 +983,6 @@ describe("MessageInput", () => {
     await waitFor(() => expect(screen.getAllByRole("option")).toHaveLength(1));
   });
 
-  it("makes no completion request to a server without the capability", async () => {
-    const fetch = vi.spyOn(
-      getSourceRuntimeRegistry().getCurrentSourceRuntime().transport,
-      "fetch",
-    );
-    const textarea = renderMessageInput(undefined, {
-      projectId: "completion-old-server",
-    });
-    fireEvent.focus(textarea);
-    fireEvent.change(textarea, { target: { value: "@writing" } });
-    await act(async () => {
-      await new Promise((resolve) => setTimeout(resolve, 150));
-    });
-    expect(fetch).not.toHaveBeenCalled();
-    expect(screen.queryByRole("listbox")).toBeNull();
-  });
-
   it("grows the expanded composer until the draft reaches half the viewport", () => {
     const restoreInnerHeight = installWindowNumberProperty("innerHeight", 400);
     const textarea = renderMessageInput() as HTMLTextAreaElement;
@@ -3475,7 +3458,6 @@ describe("MessageInput", () => {
     const onQueue = vi.fn();
     const textarea = renderMessageInput(vi.fn(), {
       onQueue,
-      supportsSteering: true,
       primaryActionKind: "queue",
     }) as HTMLTextAreaElement;
 
@@ -5963,25 +5945,7 @@ describe("MessageInput", () => {
     expectSubmission(onQueue, "patient fallback", "patient");
   });
 
-  it("keeps queue available when the primary steer action downgrades", () => {
-    const onQueue = vi.fn();
-    const textarea = renderMessageInput(
-      vi.fn(() => true),
-      {
-        supportsSteering: true,
-        onQueue,
-        primaryActionKind: "queue",
-      },
-    );
-
-    fireEvent.change(textarea, { target: { value: "queue fallback" } });
-    fireEvent.click(screen.getByLabelText("toolbarQueueLabel"));
-
-    expect(screen.getAllByLabelText("toolbarQueueLabel")).toHaveLength(1);
-    expectSubmission(onQueue, "queue fallback", "deferred");
-  });
-
-  it("routes the primary downgraded steer action to queue", () => {
+  it("keeps a downgraded primary steer a steer while showing Queue", () => {
     const onQueue = vi.fn();
     const onSend = vi.fn();
     const textarea = renderMessageInput(
@@ -5994,11 +5958,12 @@ describe("MessageInput", () => {
       },
     );
 
-    fireEvent.change(textarea, { target: { value: "queue from primary" } });
+    fireEvent.change(textarea, { target: { value: "after compaction" } });
+    expect(screen.getAllByLabelText("toolbarQueueLabel")).toHaveLength(1);
     fireEvent.click(screen.getByLabelText("toolbarQueueLabel"));
 
-    expect(onSend).not.toHaveBeenCalled();
-    expectSubmission(onQueue, "queue from primary", "deferred");
+    expect(onQueue).not.toHaveBeenCalled();
+    expectSubmission(onSend, "after compaction", "steer");
   });
 
   it("routes the explicit project queue action with deferred metadata", () => {

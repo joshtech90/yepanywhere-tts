@@ -113,7 +113,8 @@ typing is an ordinary unsent draft.
 Normal startup, including queued work, renders no creation notice, saved-prompt
 panel, reserved space or completion animation. Failed, uncertain or
 still-unconfirmed startup after the bounded check window exposes the saved prompt
-and Copy/Refresh.
+and Copy/Refresh, plus **Start fresh**, which opens a new-session form holding
+the saved prompt and sends nothing. A Refresh that finds no change says so.
 Hidden presentation does not stop status checks or durable recovery. Confirmation
 removes recovery UI immediately, and a new attempt starts hidden with its own
 check budget.
@@ -346,7 +347,13 @@ An optimistic user echo or SDK queue pull does not establish consumed initial
 input. Matching native user echoes, or the pinned Claude main-thread reply's
 input-UUID stamps, supply that evidence. Error-result send echoes and subagent
 stamps do not. Unconfirmed owner exit retains uncertainty and never automatically
-resends the prompt. Retained Processes that do not opt into this boundary keep
+resends the prompt. An uncertain startup settles when a session read finds the
+saved prompt stored as a main-thread user turn in the session's own bound native
+history: the provider has the input, so the session continues normally. The
+prompt's absence proves nothing and leaves the state alone, and live owners'
+attempts are never settled this way. Before this, a prompt that reached a slow
+model and then lost its owner stayed locked with its transcript in plain view
+(2026-12-23). Retained Processes that do not opt into this boundary keep
 their existing launch/remap behavior while callers migrate.
 
 ## Selected ownership boundary
@@ -1007,10 +1014,9 @@ allocation. Internal admission eligibility uses that adapter contract rather
 than the public text-capability ledger. Claude, Gateway and Ollama explicitly
 accept a chosen native spelling; allocated providers return N which binds to P.
 Native input acceptance is separate: ACP confirms only after successful
-`session/prompt`; Codex OSS confirms the immutable exec input on native
-`turn.started`. Their earlier YA user echo is never confirmation. The first
-Codex OSS echo waits for `thread.started` so no invented pending native id can
-bind. Lost acceptance proof preserves uncertainty and refuses fresh allocation
+`session/prompt`. Codex and Codex OSS confirm input after the native
+`turn/start` reply and bind the native id from `thread/start` or
+`thread/resume`. The earlier YA user echo is never confirmation. Lost acceptance proof preserves uncertainty and refuses fresh allocation
 on continuation; confirmed cold continuation addresses only the bound N/store.
 
 The frozen Gemini ACP protocol, target versions and model defaults are retained.

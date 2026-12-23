@@ -6,6 +6,7 @@ import {
 import type { Hono } from "hono";
 import { getLogger } from "../logging/logger.js";
 import type { SessionMetadataService } from "../metadata/index.js";
+import { memoryRefusalResponse } from "../middleware/error-handler.js";
 import { missingProjectFolder } from "../projects/launch-project.js";
 import type { ProjectScanner } from "../projects/scanner.js";
 import {
@@ -31,13 +32,14 @@ import { parseSessionSandboxLevel } from "./session-sandbox-settings.js";
 import type { UserMessage } from "../sdk/types.js";
 import { getSessionSandboxSettingsError } from "../session-sandbox.js";
 import type { ProjectQueueScheduler } from "../services/ProjectQueueScheduler.js";
-import { CodexOssGatewayBindingError } from "../sdk/providers/codex-oss-gateway-catalog.js";
 import { getProvider } from "../sdk/providers/index.js";
+import { ProviderMemoryCapacityError } from "../sdk/providers/provider-memory-budget.mjs";
 import {
   isRetiredProvider,
   RETIRED_GEMINI_MESSAGE,
   RetiredProviderError,
 } from "../sdk/providers/retired-provider.js";
+import { requestAdmissionTier } from "../supervisor/launch-admission-tier.js";
 import type { Process } from "../supervisor/Process.js";
 import type {
   ModelSettings,
@@ -440,7 +442,10 @@ export function registerSessionResumeRoutes(
         resumeProjectPath,
         userMessage,
         body.mode,
-        resumeSettings,
+        {
+          ...resumeSettings,
+          admissionTier: requestAdmissionTier(c.req.raw.headers),
+        },
         { requireProviderSessionId: true },
       );
     } catch (error) {
@@ -470,7 +475,6 @@ export function registerSessionResumeRoutes(
       if (
         error instanceof SessionMessageRejectedError ||
         error instanceof SessionConfigurationConflictError ||
-        error instanceof CodexOssGatewayBindingError ||
         error instanceof RetiredProviderError
       ) {
         return c.json({ error: error.message, reason: error.message }, 409);
@@ -700,7 +704,6 @@ export function registerSessionResumeRoutes(
       const coldSettings: ModelSettings = {
         model,
         requestedModel,
-        requestedModelInherited: !hasModel && requestedModel !== undefined,
         ...(hasServiceTier ? { serviceTier } : {}),
         ...thinkingOptions,
         providerName,
@@ -814,9 +817,14 @@ export function registerSessionResumeRoutes(
           sessionId,
           body.mode,
           coldSettings,
-          { requestedOverrides },
+          {
+            requestedOverrides,
+            admissionTier: requestAdmissionTier(c.req.raw.headers),
+          },
         );
       } catch (error) {
+        if (error instanceof ProviderMemoryCapacityError)
+          return memoryRefusalResponse(error, c);
         return c.json(
           {
             error:
@@ -824,10 +832,7 @@ export function registerSessionResumeRoutes(
                 ? error.message
                 : "Failed to reactivate session",
           },
-          error instanceof SessionConfigurationConflictError ||
-            error instanceof CodexOssGatewayBindingError
-            ? 409
-            : 503,
+          error instanceof SessionConfigurationConflictError ? 409 : 503,
         );
       } finally {
         release?.();

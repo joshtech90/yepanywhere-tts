@@ -32,6 +32,7 @@ export interface ProcessViewerLifecycleOptions {
   getLiveDeltaSubscriberCount: () => number;
   getRuntimeUnviewedSince?: () => Date | undefined;
   setRuntimeViewerPresence?: (hasViewers: boolean) => void | Promise<void>;
+  isPreparingInput?: () => boolean;
   onIdleReap: () => void;
 }
 
@@ -93,6 +94,26 @@ export class ProcessViewerLifecycle {
 
   registerViewer(): () => void {
     return this.viewerPresence.registerViewer();
+  }
+
+  /**
+   * Since when this process has been idle and unviewed, or null while anything
+   * protects it from an idle reap. Ignores only how long the grace still runs.
+   */
+  reapEligibleSince(): Date | null {
+    if (!this.isIdleReapEligible() || this.state.type !== "idle") return null;
+    const { since } = this.state;
+    return this.unviewedSince && this.unviewedSince > since
+      ? this.unviewedSince
+      : since;
+  }
+
+  /** Start the idle reap before its deadline; false if it is not eligible. */
+  reapNow(): boolean {
+    if (!this.isIdleReapEligible()) return false;
+    this.beginTeardownVerification();
+    this.options.onIdleReap();
+    return true;
   }
 
   observeProcessState(state: ProcessState): void {
@@ -259,6 +280,7 @@ export class ProcessViewerLifecycle {
       this.options.shouldRetainIdleProcess?.(this.options.getSessionId()) ===
         true ||
       this.options.hasPromptCacheKeepaliveLease() ||
+      this.options.isPreparingInput?.() ||
       this.options.getProviderRetention().retained
     ) {
       return false;

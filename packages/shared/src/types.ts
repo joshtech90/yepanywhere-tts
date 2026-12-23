@@ -129,6 +129,8 @@ export interface ModelInfo {
   size?: number;
   /** Context window size in tokens (for local models) */
   contextWindow?: number;
+  /** Maximum generated tokens, when advertised separately from the context window. */
+  maxOutputTokens?: number;
   /** Parameter count string, e.g. "30.5B" (for local models) */
   parameterSize?: string;
   /** Base model this preset was derived from, e.g. "qwen3-coder:30b" */
@@ -527,8 +529,6 @@ export interface ProviderInfo extends ProviderDescriptor {
   imageSizing?: ProviderImageSizing;
   /** Whether this provider supports permission modes (default: true for backward compat) */
   supportsPermissionMode?: boolean;
-  /** Whether the server supports selecting a permission mode at launch only. */
-  supportsLaunchPermissionMode?: boolean;
   /** Whether this provider supports extended thinking toggle (default: true for backward compat) */
   supportsThinkingToggle?: boolean;
   /** Whether this provider supports slash commands (default: false) */

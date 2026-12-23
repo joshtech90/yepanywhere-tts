@@ -55,7 +55,6 @@ import {
 } from "./core-api/production-sources.js";
 import { createV0Routes } from "./routes/v0/index.js";
 import { startScheduleRuntime } from "./schedules/runtime.js";
-import { PRINCIPAL_VARIABLE, SUPERUSER } from "./auth/principal.js";
 import { readClaudeAiLogin } from "./sdk/providers/claude-executable.js";
 import { mountAgentAuthRouterRoutes } from "./routes/agent-auth-router.js";
 import { DraftStore } from "./drafts/DraftStore.js";
@@ -154,7 +153,10 @@ import { readPublicSessionRows } from "./sessions/public-session-catalog.js";
 import { SessionAccessResolver } from "./auth/sessionAccess.js";
 import type { SubscriptionAccessTarget } from "./routes/ws-relay-handlers.js";
 import type { SrpLimitedUserLookup } from "./routes/ws-srp-handlers.js";
-import { createLimitedUsersMiddleware } from "./middleware/limited-users.js";
+import {
+  createLimitedUsersMiddleware,
+  operatorPrincipal,
+} from "./middleware/limited-users.js";
 import { createUsersRoutes } from "./routes/users.js";
 import { createPdfjsRoutes } from "./routes/pdfjs.js";
 import { createProjectTemplateSourceRoutes } from "./routes/project-template-source.js";
@@ -324,16 +326,15 @@ import { createNewSessionBootstrapRead } from "./routes/new-session-bootstrap.js
 import { readAuthenticatedJson } from "./routes/authenticated-json-read.js";
 import { createSharingRoutes } from "./routes/sharing.js";
 import { createSupervisorQueueRoutes } from "./routes/supervisor-queue.js";
-import { createToolResultMediaRoutes } from "./routes/tool-result-media.js";
 import { ClaudeGatewayProvider } from "./sdk/providers/claude-gateway.js";
 import { gatewayEffortProbeCache } from "./services/GatewayEffortProbe.js";
 import { ClaudeOllamaProvider } from "./sdk/providers/claude-ollama.js";
 import { grokACPProvider } from "./sdk/providers/grok-acp.js";
 
-import { createLocalFileRoutes } from "./routes/local-file.js";
 import { createFileEditRoutes } from "./routes/file-edit.js";
 import { ArtifactRebuildService } from "./services/ArtifactRebuildService.js";
-import { createLocalImageRoutes } from "./routes/local-image.js";
+import { createMediaThumbnailService } from "./media/MediaThumbnailService.js";
+import { createMediaGalleryRuntime } from "./media/media-gallery-runtime.js";
 import {
   createLocalResourcePathPolicy,
   isPathInsideDirectory,
@@ -639,6 +640,7 @@ export interface AppResult {
   focusedSessionWatchManager: FocusedSessionWatchManager;
   conversationSubscriptions: ConversationSubscriptions;
   artifactServer: ArtifactServer;
+  mediaThumbnails: ReturnType<typeof createMediaThumbnailService>;
   app: Hono<{ Bindings: HttpBindings }>;
   /** Supervisor instance for debug API access */
   supervisor: Supervisor;
@@ -823,6 +825,7 @@ export function createApp(options: AppOptions): AppResult {
   const effectiveDataDir =
     options.dataDir ??
     join(process.env.HOME ?? process.env.USERPROFILE ?? ".", ".yep-anywhere");
+  const mediaThumbnails = createMediaThumbnailService(effectiveDataDir);
   const projectAppStore = new ProjectAppStore(effectiveDataDir);
   const legacyRetirement = options.serverSettingsService
     ? retireLegacyComputerControl(
@@ -1084,12 +1087,10 @@ export function createApp(options: AppOptions): AppResult {
   }
 
   if (!limitedUsersService || !options.authService) {
-    const operatorPrincipal: MiddlewareHandler = async (c, next) => {
-      c.set(PRINCIPAL_VARIABLE, SUPERUSER);
-      await next();
-    };
     app.use("/v0/*", operatorPrincipal);
     app.use("/api/peers/*", operatorPrincipal);
+    app.use("/api/media", operatorPrincipal);
+    app.use("/api/media/*", operatorPrincipal);
   }
 
   // Mount /api routers only after the security and auth middleware above:
@@ -1467,6 +1468,7 @@ export function createApp(options: AppOptions): AppResult {
       includeProjects: shouldIncludeProjects,
       scanner,
       scope: sessionPathScope,
+      thumbnails: mediaThumbnails,
       artifactServer,
       onArtifactCreated: async (sessionId, path) => {
         const session = await sessionAccessResolver.resolve(sessionId);
@@ -1778,6 +1780,7 @@ export function createApp(options: AppOptions): AppResult {
     sessionReadersDisposal ??= (async () => {
       await autoSessionTitleService?.stop();
       sessionReadLifetime.abort();
+      await mediaGallery.close();
       providerObservations.dispose();
       await providerChildRelationships.close();
       authorizedRelationships.dispose();
@@ -1839,6 +1842,13 @@ export function createApp(options: AppOptions): AppResult {
   );
   const readCatalogRows = async () =>
     (await retainedCollections?.read())?.rows ?? [];
+  const createPiReader = (sessionsDir: string, projectPath: string) =>
+    new PiSessionReader({
+      sessionsDir,
+      projectPath,
+      getContextWindow: (model) =>
+        options.modelInfoService?.getContextWindow(model, "pi"),
+    });
   const readerFactory = (
     project: Project,
     native?: NativeSessionRef,
@@ -1929,11 +1939,7 @@ export function createApp(options: AppOptions): AppResult {
         case "pi":
           return getOrCreateReader(
             `pi-bound::${native.storageScope}::${project.path}`,
-            () =>
-              new PiSessionReader({
-                sessionsDir: native.storageScope,
-                projectPath: project.path,
-              }),
+            () => createPiReader(native.storageScope, project.path),
           );
         case "copilot":
           return new CopilotSessionReader(project.path, native.storageScope);
@@ -2091,13 +2097,8 @@ export function createApp(options: AppOptions): AppResult {
             }),
         );
       case "pi":
-        return getOrCreateReader(
-          `pi::${piSessionsDir}::${project.path}`,
-          () =>
-            new PiSessionReader({
-              sessionsDir: piSessionsDir,
-              projectPath: project.path,
-            }),
+        return getOrCreateReader(`pi::${piSessionsDir}::${project.path}`, () =>
+          createPiReader(piSessionsDir, project.path),
         );
     }
   };
@@ -2134,13 +2135,8 @@ export function createApp(options: AppOptions): AppResult {
         }),
     );
   const piReaderFactory = (projectPath: string): PiSessionReader =>
-    getOrCreateReader(
-      `pi-extra::${piSessionsDir}::${projectPath}`,
-      () =>
-        new PiSessionReader({
-          sessionsDir: piSessionsDir,
-          projectPath,
-        }),
+    getOrCreateReader(`pi-extra::${piSessionsDir}::${projectPath}`, () =>
+      createPiReader(piSessionsDir, projectPath),
     );
   const getSessionSummary = async (
     sessionId: string,
@@ -3260,13 +3256,6 @@ export function createApp(options: AppOptions): AppResult {
       createSessionViewRoutes({ sessionViews: supervisor.sessionViews }),
     );
   app.route(
-    "/api",
-    createToolResultMediaRoutes({
-      scanner,
-      store: toolResultMediaStore,
-    }),
-  );
-  app.route(
     "/api/processes",
     createProcessesRoutes({
       providerChildRelationships,
@@ -3345,7 +3334,6 @@ export function createApp(options: AppOptions): AppResult {
     );
   }
 
-  // Inbox routes (cross-project session aggregation)
   retainedCollections = new RetainedSessionCollections({
     dataDir: effectiveDataDir,
     database: discoverySqlite.getDatabase(),
@@ -3382,6 +3370,22 @@ export function createApp(options: AppOptions): AppResult {
       antigravitySessionsDir: options.antigravitySessionsDir,
     }),
   });
+  const mediaGallery = createMediaGalleryRuntime({
+    serverSettingsService: options.serverSettingsService,
+    thumbnails: mediaThumbnails,
+    database: discoverySqlite.getCacheDatabase(),
+    catalog: retainedCollections,
+    metadata: options.sessionMetadataService,
+    supervisor,
+    codexSessionsDir,
+    scope: sessionPathScope,
+    sessionAccess: sessionAccessResolver,
+    scanner,
+    media: toolResultMediaStore,
+    storagePolicy: projectStoragePolicy,
+    hiddenProjects: (username) => projectAppStore.hiddenProjectIds(username),
+  });
+  app.route("/api", mediaGallery.routes);
   providerObservations.attachRetainedCollections(retainedCollections);
   conversationSubscriptions = new ConversationSubscriptions(
     createProviderConversationSource({
@@ -3970,12 +3974,12 @@ export function createApp(options: AppOptions): AppResult {
     }),
   );
 
-  // Server settings routes
   if (options.serverSettingsService) {
     app.route(
       "/api/settings",
       createSettingsRoutes({
         serverSettingsService: options.serverSettingsService,
+        onMediaGallerySettingsChanged: mediaGallery.applySettings,
         newSessionBootstrap: createNewSessionBootstrapRead(app),
         projectStoragePolicy,
         hostAwakeService: options.hostAwakeService,
@@ -4137,6 +4141,7 @@ export function createApp(options: AppOptions): AppResult {
         attachmentStagingService,
         rendezDraftDelivery,
         storagePolicy: projectStoragePolicy,
+        thumbnails: mediaThumbnails,
       }),
     );
   }
@@ -4163,26 +4168,6 @@ export function createApp(options: AppOptions): AppResult {
   if (options.ttsService) {
     app.route("/api/tts", createTtsRoutes({ ttsService: options.ttsService }));
   }
-
-  // Local media/file serving — both doors enforce the live file-access
-  // allow-set (uploads ∪ temp ∪ home ∪ custom, plus projects). Always mounted;
-  // the policy denies anything outside the set.
-  app.route(
-    "/api/local-image",
-    createLocalImageRoutes({
-      allowedPaths: getAllowedFilePaths,
-      includeProjects: shouldIncludeProjects,
-      scanner,
-    }),
-  );
-  app.route(
-    "/api/local-file",
-    createLocalFileRoutes({
-      allowedPaths: getAllowedFilePaths,
-      includeProjects: shouldIncludeProjects,
-      scanner,
-    }),
-  );
 
   // Push notification routes
   if (options.pushService) {
@@ -4252,6 +4237,7 @@ export function createApp(options: AppOptions): AppResult {
     safeRestartService,
     focusedSessionWatchManager,
     artifactServer,
+    mediaThumbnails,
     supervisor,
     scanner,
     readerFactory,

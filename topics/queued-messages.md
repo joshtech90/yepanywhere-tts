@@ -101,10 +101,10 @@ minutes.
 ## Explicit queued compaction
 
 On a server advertising `queued-session-compaction`, Queueing `/compact`
-creates one separately identified operation for an existing Claude or Codex
-session. It follows the selected regular or patient boundary. Earlier regular
+creates one separately identified operation for an existing Claude, Codex,
+Antigravity or Pi session. It follows the selected regular or patient boundary. Earlier regular
 work keeps its order; waiting patient work retains its existing readiness
-policy. Native Codex compaction uses its RPC, while Claude receives its exact
+policy. Native Codex and Pi compaction use their RPCs, while Claude receives its exact
 command and optional instructions. The command never joins prose batches,
 steers into an active turn, or becomes text on an interrupt-drain batch.
 Queue the follow-up as a separate message. Agents queue the same operation
@@ -121,8 +121,10 @@ Claude's own queue and runs after it (live Claude Haiku runs, 2026-11-17).
 Claude's fallback ignores results until its exact command input has been
 consumed.
 After compact reserves execution, later input is held in YA, including an
-ordinary Send; sending cannot restart the compacting provider. The composer keeps Queue
-available while compaction is running. A compact boundary alone is insufficient:
+ordinary Send; sending cannot restart the compacting provider. The composer's primary
+action is Queue while a queued compaction is waiting or running. An automatic compaction
+keeps Queue available but leaves the primary action
+[a steer](message-control-steer-queue-btw-later-interrupt.md#compact-aware-state-transitions). A compact boundary alone is insufficient:
 YA waits for provider turn completion and a successful compact observation
 before releasing later work. A provider whose compaction is one atomic command
 that no turn result follows (Antigravity without instructions) marks its
@@ -147,6 +149,26 @@ reports **Compaction outcome unconfirmed; waiting**; it neither retries nor
 releases input. Later successful completion releases work normally. If the
 provider never settles, Stop/Kill ends that owner. Failed operation recovery
 never means sending `/compact` as a model prompt.
+
+### Sends behind a queued compaction
+
+A Send is input with `steer` or `direct` intent and no effort modifier. Sends
+reach the agent in the order sent:
+
+- A Send waits behind any compaction queued before it, regular or patient, and
+  keeps its own intent, so the patient default never applies to it. An explicit
+  Queue press still follows that default.
+- Delivery follows queue order. Adjacent waiting Sends go together as one turn,
+  whatever the join window; a queued message between them keeps its own turn.
+  Later Sends join the waiting ones and never pass them.
+- Cancelling the compaction mid-turn steers its waiting Sends into that turn.
+- With no Send waiting, a new Send may still pass ordinary queued or patient
+  messages, which wait by choice.
+
+The client submits such a Send as `deferred: true` with
+`deliveryIntent: "steer"`. This needs no capability: older servers already
+accept the pair and deliver it as an ordinary queued message, which may run
+before a patient compaction and goes one per turn unless joined.
 
 Regular entries retain their process-local lifetime. Pending patient compact
 commands use the existing patient persistence and resume paused after restart.

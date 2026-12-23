@@ -1,5 +1,6 @@
 import { execFile } from "node:child_process";
 import { readFileSync } from "node:fs";
+import { readFile } from "node:fs/promises";
 import { freemem, totalmem } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { promisify } from "node:util";
@@ -7,6 +8,20 @@ import { promisify } from "node:util";
 const MiB = 2 ** 20;
 const exec = promisify(execFile);
 const SNAPSHOT_MS = 1_000;
+/**
+ * How long a started provider's estimate still counts against headroom. A
+ * reading shared by this request can be SNAPSHOT_MS old and take as long to
+ * read, and a provider that just reported ready is still allocating.
+ */
+const SETTLE_MS = 2 * SNAPSHOT_MS;
+/** Outlives every bounded sample, so no check can miss a release. */
+const RELEASED_RETENTION_MS = 30_000;
+/** Memory left available after a launch: the cap, or the share if smaller. */
+const TIER_HEADROOM = new Map([
+  ["interactive", { cap: 1024 * MiB, share: 16 }],
+  ["automated", { cap: 4 * 1024 * MiB, share: 8 }],
+  ["auxiliary", { cap: 6 * 1024 * MiB, share: 6 }],
+]);
 const WINDOWS_PROCESS_QUERY = `
 Get-CimInstance Win32_Process -Property ProcessId,ParentProcessId,WorkingSetSize,CreationDate | ForEach-Object {
   $started = if ($_.CreationDate) { $_.CreationDate.ToUniversalTime().Ticks } else { 0 }
@@ -172,17 +187,17 @@ async function processMemory() {
     });
 }
 
-function cachedSample(read, fallback) {
+function cachedSample(read, fallback, now = () => performance.now()) {
   let promise;
-  let until = 0;
+  let until = -Infinity;
   return () => {
-    if (Date.now() >= until) {
+    if (now() >= until) {
       until = Infinity;
       promise = Promise.resolve()
         .then(read)
         .catch(fallback)
         .finally(() => {
-          until = Date.now() + SNAPSHOT_MS;
+          until = now() + SNAPSHOT_MS;
         });
     }
     return promise;
@@ -193,7 +208,8 @@ function startupBytes(provider) {
   return (provider.startsWith("claude") ? 512 : 384) * MiB;
 }
 
-function liveBytes(roots, rows) {
+/** Group rows by the root that owns them; a process counts once. */
+function providerTrees(roots, rows) {
   const children = new Map();
   const groups = new Map();
   const byPid = new Map();
@@ -210,36 +226,58 @@ function liveBytes(roots, rows) {
     groups.get(row.group).push(row);
   }
   const counted = new Set();
-  let total = 0;
-  for (const { provider, pid, processGroupIds = [] } of roots) {
+  return roots.map((owner) => {
+    const { provider, pid, processGroupIds = [] } = owner;
     const pending = [...(children.get(pid) ?? [])];
     const root = byPid.get(pid);
     if (root) pending.push(root);
     for (const group of processGroupIds)
       pending.push(...(groups.get(group) ?? []));
-    let measured = 0;
+    const tree = [];
     while (pending.length) {
       const row = pending.pop();
       if (counted.has(row.pid)) continue;
       counted.add(row.pid);
-      measured += row.bytes;
+      tree.push(row);
       pending.push(...(children.get(row.pid) ?? []));
     }
-    total += Math.max(measured, provider ? startupBytes(provider) : 0);
-  }
-  return total;
+    return { provider, startupReserved: owner.startupReserved, rows: tree };
+  });
+}
+
+/** Proportional set size, which splits shared pages between their users. */
+async function linuxProportionalBytes(pid) {
+  if (process.platform !== "linux") return undefined;
+  const value = /^Pss:\s+(\d+) kB$/m.exec(
+    await readFile(`/proc/${pid}/smaps_rollup`, "utf8"),
+  )?.[1];
+  return value ? Number(value) * 1024 : undefined;
+}
+
+export function admissionHeadroom(total, admissionTier) {
+  const { cap, share } =
+    TIER_HEADROOM.get(admissionTier) ?? TIER_HEADROOM.get("interactive");
+  return Math.min(cap, Math.ceil(total / share));
 }
 
 export class ProviderMemoryBudget {
-  #reserved = 0;
+  /** Startup estimates; `releasedAt` is set once the provider has started. */
+  #reservations = new Set();
+  /** Operator budget in bytes; undefined gates on system headroom alone. */
   #budget;
   #readHost;
   #readProcesses;
+  #readProportionalBytes;
+  #now;
+  /** Keyed by snapshot row, so launches sharing a snapshot share the reads. */
+  #proportional = new WeakMap();
 
   constructor({
     limit = process.env.YEP_PROVIDER_MEMORY_LIMIT_MIB,
     readHost = hostMemory,
     readProcesses = processMemory,
+    readProportionalBytes = linuxProportionalBytes,
+    now = () => performance.now(),
   } = {}) {
     const value = limit?.trim();
     if (
@@ -249,35 +287,89 @@ export class ProviderMemoryBudget {
     )
       this.#budget = Number(value) * MiB;
     this.#readHost = readHost;
-    this.#readProcesses = cachedSample(readProcesses, () => []);
+    this.#readProcesses = cachedSample(readProcesses, () => [], now);
+    this.#readProportionalBytes = readProportionalBytes;
+    this.#now = now;
   }
 
-  async reserve(provider, readRoots) {
-    if (this.#budget === 0) return () => {};
-    const [{ total, available }, rows] = await Promise.all([
-      this.#readHost(),
-      readRoots().some(({ pid, processGroupIds }) => pid || processGroupIds)
-        ? this.#readProcesses()
-        : [],
-    ]);
-    const budget = Math.min(total, this.#budget ?? Math.floor(total / 2));
-    const headroom = Math.min(2 * 1024 * MiB, Math.ceil(total / 8));
-    const reservation = startupBytes(provider);
-    const pending = this.#reserved + reservation;
-    const live = liveBytes(readRoots(), rows);
-    if (live + pending > budget || available - pending < headroom) {
-      const reason =
-        live + pending > budget ? "provider budget" : "system headroom";
-      throw new ProviderMemoryCapacityError(
-        `Provider launch refused for ${reason} (live estimate ${Math.ceil(live / MiB)} MiB, reserved with request ${Math.ceil(pending / MiB)} MiB, budget ${Math.floor(budget / MiB)} MiB, available ${Math.floor(available / MiB)} MiB)`,
-      );
+  /** Estimates of providers still starting, and of those just started. */
+  #outstanding(requestedAt) {
+    let starting = 0;
+    let settling = 0;
+    for (const entry of this.#reservations) {
+      if (entry.releasedAt === undefined) starting += entry.bytes;
+      else if (requestedAt < entry.releasedAt + SETTLE_MS)
+        settling += entry.bytes;
+      else if (requestedAt >= entry.releasedAt + RELEASED_RETENTION_MS)
+        this.#reservations.delete(entry);
     }
-    this.#reserved += reservation;
-    let released = false;
-    return () => {
-      if (released) return;
-      released = true;
-      this.#reserved -= reservation;
+    return { starting, settling };
+  }
+
+  async #sampleTrees(readRoots) {
+    const sample = { rows: [], bytes: new Map() };
+    if (!readRoots().some(({ pid, processGroupIds }) => pid || processGroupIds))
+      return sample;
+    sample.rows = await this.#readProcesses();
+    await Promise.all(
+      providerTrees(readRoots(), sample.rows)
+        .flatMap((tree) => tree.rows)
+        .map(async (row) => {
+          let read = this.#proportional.get(row);
+          if (!read) {
+            read = Promise.resolve(row.pid)
+              .then(this.#readProportionalBytes)
+              .catch(() => undefined);
+            this.#proportional.set(row, read);
+          }
+          sample.bytes.set(row.pid, (await read) ?? row.bytes);
+        }),
+    );
+    return sample;
+  }
+
+  async reserve(provider, readRoots, { admissionTier = "interactive" } = {}) {
+    if (this.#budget === 0) return () => {};
+    const limited = this.#budget !== undefined;
+    const requestedAt = this.#now();
+    const [{ total, available }, sample] = await Promise.all([
+      this.#readHost(),
+      limited ? this.#sampleTrees(readRoots) : undefined,
+    ]);
+    // No await from here to the reservation: roots registered during the
+    // samples and competing reservations must both be visible to this check.
+    const reservation = startupBytes(provider);
+    const { starting, settling } = this.#outstanding(requestedAt);
+    const pending = starting + reservation;
+    const headroom = admissionHeadroom(total, admissionTier);
+    if (sample) {
+      const budget = Math.min(total, this.#budget);
+      let live = 0;
+      for (const tree of providerTrees(readRoots(), sample.rows)) {
+        const measured = tree.rows.reduce(
+          (sum, row) => sum + (sample.bytes.get(row.pid) ?? row.bytes),
+          0,
+        );
+        const estimate = tree.provider ? startupBytes(tree.provider) : 0;
+        live +=
+          Math.max(measured, estimate) - (tree.startupReserved ? estimate : 0);
+      }
+      if (live + pending > budget)
+        throw new ProviderMemoryCapacityError(
+          `Provider launch refused for provider budget (live estimate ${Math.ceil(live / MiB)} MiB, reserved with request ${Math.ceil(pending / MiB)} MiB, budget ${Math.floor(budget / MiB)} MiB)`,
+        );
+    }
+    const claimed = pending + settling;
+    if (available - claimed < headroom)
+      throw new ProviderMemoryCapacityError(
+        `Provider launch refused for system headroom (available ${Math.floor(available / MiB)} MiB, reserved with request ${Math.ceil(claimed / MiB)} MiB, ${admissionTier} launches keep ${Math.ceil(headroom / MiB)} MiB available)`,
+      );
+    const entry = { bytes: reservation, releasedAt: undefined };
+    this.#reservations.add(entry);
+    return (started = true) => {
+      if (entry.releasedAt !== undefined) return;
+      entry.releasedAt = this.#now();
+      if (!started) this.#reservations.delete(entry);
     };
   }
 }

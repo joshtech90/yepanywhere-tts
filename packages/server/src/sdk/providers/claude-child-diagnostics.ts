@@ -1,4 +1,6 @@
 import type { RouterLaunch } from "../../services/AgentAuthRouter.js";
+import { claudeGatewayLaunchKey } from "../../services/gatewayServiceAuth.js";
+import { secretForms } from "../../utils/secretRedaction.js";
 
 const MAX_STDERR = 64 * 1024;
 
@@ -7,17 +9,15 @@ export function claudeChildDiagnostics(
   route: RouterLaunch | undefined,
   env: NodeJS.ProcessEnv,
 ) {
+  const gatewayKey = route ? undefined : claudeGatewayLaunchKey(env);
+  /** Whether this child holds a credential YA supplied. */
+  const sensitive = Boolean(route || gatewayKey);
   const secrets = new Set<string>();
   function add(value: string | undefined) {
     if (!value?.trim()) return;
-    secrets.add(value);
-    secrets.add(JSON.stringify(value).slice(1, -1));
-    try {
-      secrets.add(encodeURIComponent(value));
-    } catch {
-      // An unpaired surrogate still has literal and JSON representations.
-    }
+    for (const form of secretForms(value)) secrets.add(form);
   }
+  add(gatewayKey);
   if (route) {
     add(route.token);
     const endpoints = [
@@ -51,7 +51,7 @@ export function claudeChildDiagnostics(
 
   const values = [...secrets].sort((left, right) => right.length - left.length);
   const redact = (message: string): string => {
-    if (route) {
+    if (sensitive) {
       message = message.replace(
         /(\b(?:authorization|x-api-key|x-aar-gateway-token)["']?\s*[:=]\s*)[^\r\n]*/gi,
         "$1[redacted]",
@@ -64,9 +64,10 @@ export function claudeChildDiagnostics(
   let stderr = "";
   let overflowed = false;
   return {
+    sensitive,
     redact,
     append(chunk: string) {
-      if (!route) {
+      if (!sensitive) {
         stderr = (stderr + chunk).slice(-4000);
         return;
       }

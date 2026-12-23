@@ -36,28 +36,25 @@ export function applyStandingPermissionMode(
   requested: PermissionMode | undefined,
   provider?: ProviderName,
 ): PermissionMode {
-  return provider === "codex-oss"
-    ? resolveCodexOssLaunchPermissionMode(requested)
-    : resolveStandingPermissionMode(requested, standingSource?.(), "default");
+  return resolveProviderPermissionMode(
+    provider,
+    requested,
+    standingSource?.(),
+    "default",
+  );
 }
 
-/** Codex OSS fixes its permission mode when the CLI session is launched. */
-export function resolveCodexOssLaunchPermissionMode(
-  requested: PermissionMode | undefined,
-  fallback: PermissionMode = "default",
-): PermissionMode {
-  return (requested ?? fallback) === "bypassPermissions"
-    ? "bypassPermissions"
-    : "default";
-}
-
-export function resolveProviderLaunchPermissionMode(
-  provider: ProviderName,
+/**
+ * Codex OSS offers "default" as its deliberate Workspace-write choice, so only
+ * an absent request inherits the standing mode there.
+ */
+export function resolveProviderPermissionMode(
+  provider: ProviderName | undefined,
   requested: PermissionMode | undefined,
   standing: PermissionMode | undefined,
   fallback: PermissionMode,
 ): PermissionMode {
   return provider === "codex-oss"
-    ? resolveCodexOssLaunchPermissionMode(requested, standing ?? fallback)
+    ? (requested ?? standing ?? fallback)
     : resolveStandingPermissionMode(requested, standing, fallback);
 }

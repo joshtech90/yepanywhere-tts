@@ -1,6 +1,5 @@
 import { createReadStream } from "node:fs";
 import { stat } from "node:fs/promises";
-import { join } from "node:path";
 import {
   type UploadClientMessage,
   type UploadCompleteMessage,
@@ -14,16 +13,20 @@ import type { Context } from "hono";
 import { Hono } from "hono";
 import { stream } from "hono/streaming";
 import type { WSContext, WSEvents } from "hono/ws";
+import type { MediaThumbnailService } from "../media/MediaThumbnailService.js";
+import { serveFileThumbnail } from "../media/serveImageThumbnail.js";
 import type { ProjectScanner } from "../projects/scanner.js";
 import { getDataDir } from "../config.js";
 import { ProjectStoragePolicy } from "../projects/projectStoragePolicy.js";
 import {
   type AttachmentStagingService,
   UploadManager,
-  getLegacyProjectAttachmentDir,
   isSafeUploadPathSegment,
-  resolveUploadStoragePath,
 } from "../uploads/index.js";
+import {
+  resolveAttachmentFile,
+  sessionAttachmentDirectories,
+} from "../uploads/attachmentAccess.js";
 import { createUntrustedFileResponseHeaders } from "./untrusted-file-response.js";
 import { actingUsername } from "../auth/limitedLaunchPolicy.js";
 import type { RendezDraftDelivery } from "../services/RendezDraftDelivery.js";
@@ -41,6 +44,8 @@ export interface UploadDeps {
   attachmentStagingService?: AttachmentStagingService;
   storagePolicy?: ProjectStoragePolicy;
   rendezDraftDelivery?: RendezDraftDelivery;
+  /** Answers `?w=`; without it every request gets the original. */
+  thumbnails?: MediaThumbnailService;
 }
 
 interface DraftAttachmentRefsBody {
@@ -536,40 +541,19 @@ export function createUploadRoutes(deps: UploadDeps): Hono {
         return c.json({ error: "Unknown project" }, 404);
       }
 
-      const policyFilePaths = storagePolicy.readPaths(
-        project.path,
-        "attachments",
-        sessionId,
-        filename,
-      );
-      const legacyProjectFilePath = join(
-        getLegacyProjectAttachmentDir(project.path, sessionId),
-        filename,
-      );
-      const legacyFilePath = resolveUploadStoragePath(
-        join(storagePolicy.dataDir, "uploads"),
-        projectId,
-        sessionId,
-        filename,
-      );
-
       try {
-        const candidates = [
-          ...policyFilePaths,
-          legacyProjectFilePath,
-          legacyFilePath,
-        ].filter((candidate): candidate is string => Boolean(candidate));
-
         let found: { path: string; size: number } | null = null;
-        for (const candidate of candidates) {
-          const stats = await stat(candidate).catch((err) => {
-            if ((err as NodeJS.ErrnoException).code === "ENOENT") {
-              return null;
-            }
-            throw err;
-          });
-          if (stats?.isFile()) {
-            found = { path: candidate, size: stats.size };
+        for (const location of sessionAttachmentDirectories(
+          storagePolicy,
+          project.path,
+          projectId,
+          sessionId,
+        )) {
+          const path = await resolveAttachmentFile(location, filename);
+          if (!path) continue;
+          const stats = await stat(path);
+          if (stats.isFile()) {
+            found = { path, size: stats.size };
             break;
           }
         }
@@ -595,6 +579,11 @@ export function createUploadRoutes(deps: UploadDeps): Hono {
           json: "application/json",
         };
         const contentType = mimeTypes[ext] ?? "application/octet-stream";
+        const thumbnail = await serveFileThumbnail(c, deps.thumbnails, {
+          path: foundPath,
+          mimeType: contentType,
+        });
+        if (thumbnail) return thumbnail;
 
         const headers = createUntrustedFileResponseHeaders({
           baseHeaders: {

@@ -1,4 +1,5 @@
 import { extractRawPatchFromEditInput } from "../../augments/edit-raw-patch.js";
+import { attachToolResultMediaCandidates } from "../../media/inlineImageData.js";
 
 /**
  * Normalize pi tool calls to YA's canonical tool renderer contract.
@@ -95,8 +96,8 @@ function textFromContent(content: unknown): string {
   return "";
 }
 
-function imageFromContent(content: unknown): PiImageBlock | undefined {
-  if (!Array.isArray(content)) return undefined;
+function* imagesFromContent(content: unknown): Generator<PiImageBlock> {
+  if (!Array.isArray(content)) return;
   for (const block of content) {
     const record = maybeRecord(block);
     if (
@@ -106,10 +107,23 @@ function imageFromContent(content: unknown): PiImageBlock | undefined {
       typeof record.mimeType === "string" &&
       record.mimeType.startsWith("image/")
     ) {
-      return { data: record.data, mimeType: record.mimeType };
+      yield { data: record.data, mimeType: record.mimeType };
     }
   }
-  return undefined;
+}
+
+export function attachPiToolResultImages(
+  message: object,
+  rawResult: unknown,
+): void {
+  const images = imagesFromContent(resultPayload(rawResult).content);
+  attachToolResultMediaCandidates(
+    message,
+    Array.from(images, ({ data, mimeType }) => ({
+      dataUrl: `data:${mimeType};base64,${data}`,
+      claimedMimeType: mimeType,
+    })),
+  );
 }
 
 export function stringifyPiToolResult(result: unknown): string {
@@ -284,20 +298,38 @@ export function normalizePiToolResult(
   const payload = resultPayload(rawResult);
   const text = stringifyPiToolResult(payload.content);
 
-  if (isError) {
-    return text;
+  if (canonicalName === "Bash") {
+    const details = maybeRecord(payload.details);
+    const detailCode = details?.exitCode ?? details?.exit_code;
+    const reportedCode =
+      typeof detailCode === "number" && Number.isSafeInteger(detailCode)
+        ? detailCode
+        : undefined;
+    // Pi appends this status after two newlines, or alone for empty output.
+    const status = isError
+      ? /(?:^|\n\n)Command exited with code (-?\d+)$/.exec(text)
+      : null;
+    const statusCode = status ? Number(status[1]) : undefined;
+    const hasExitStatus =
+      statusCode !== undefined &&
+      Number.isSafeInteger(statusCode) &&
+      statusCode !== 0 &&
+      (reportedCode === undefined || statusCode === reportedCode);
+    const exitCode = reportedCode ?? (hasExitStatus ? statusCode : undefined);
+    return {
+      stdout: status && hasExitStatus ? text.slice(0, status.index) : text,
+      stderr: "",
+      interrupted: false,
+      isImage: false,
+      ...(exitCode !== undefined ? { exitCode } : {}),
+    };
   }
 
+  if (isError) return text;
+
   switch (canonicalName) {
-    case "Bash":
-      return {
-        stdout: text,
-        stderr: "",
-        interrupted: false,
-        isImage: false,
-      };
     case "Read": {
-      const image = imageFromContent(payload.content);
+      const image = imagesFromContent(payload.content).next().value;
       if (image) {
         return {
           type: "image",

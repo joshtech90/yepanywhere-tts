@@ -10,6 +10,7 @@ import {
   paperKatexMacros,
   parseLineColumn,
 } from "@yep-anywhere/shared";
+import { attachTexSource } from "@yep-anywhere/shared/tex-source";
 import MarkdownIt, {
   type Env,
   type Renderer,
@@ -32,6 +33,7 @@ export { escapeHtml } from "./markdown-html-escaping.js";
 import type { ProjectPathIndex } from "../projects/projectPathIndex.js";
 import { expandHomePath, isHomeRelativePath } from "../utils/expandHomePath.js";
 import { sourceLineStartOffsets } from "./source-lines.js";
+import { MATHML_LAYOUT_ATTRIBUTES, MATHML_TAGS } from "./mathml-allowlist.js";
 import { installTableMathPipes } from "./table-math-pipes.js";
 import { renderUnicodeScripts } from "./unicode-math.js";
 import {
@@ -969,68 +971,6 @@ function resolveLocalMarkdownHref(
   return { ...parsed, filePath: resolved };
 }
 
-// Presentation MathML, which browsers render natively. Paper extracts keep
-// MathML inside raw HTML tables, where TeX delimiters would not be rendered.
-// `annotation` holds only text and is hidden inside `semantics`;
-// `annotation-xml` is excluded because it can carry arbitrary markup.
-const MATHML_TAGS = [
-  "math",
-  "semantics",
-  "annotation",
-  "mrow",
-  "mi",
-  "mn",
-  "mo",
-  "ms",
-  "mtext",
-  "mspace",
-  "msub",
-  "msup",
-  "msubsup",
-  "munder",
-  "mover",
-  "munderover",
-  "mmultiscripts",
-  "mprescripts",
-  "none",
-  "mfrac",
-  "msqrt",
-  "mroot",
-  "mstyle",
-  "mpadded",
-  "mphantom",
-  "menclose",
-  "mtable",
-  "mtr",
-  "mtd",
-  "merror",
-];
-const MATHML_LAYOUT_ATTRIBUTES = [
-  "display",
-  "displaystyle",
-  "scriptlevel",
-  "mathvariant",
-  "stretchy",
-  "fence",
-  "separator",
-  "form",
-  "largeop",
-  "movablelimits",
-  "accent",
-  "accentunder",
-  "lspace",
-  "rspace",
-  "width",
-  "height",
-  "depth",
-  "linethickness",
-  "notation",
-  "columnalign",
-  "rowalign",
-  "columnspan",
-  "rowspan",
-];
-
 const MARKDOWN_SANITIZE_OPTIONS = {
   allowedTags: [
     ...MATHML_TAGS,
@@ -1711,7 +1651,20 @@ function preserveEmptyMath(
       const original = token.content;
       token.content = normalizeTexForKatex(original);
       try {
-        return rendererRule(tokens, index, options, environment, renderer);
+        const html = rendererRule(
+          tokens,
+          index,
+          options,
+          environment,
+          renderer,
+        );
+        const last = katexBuffer.length - 1;
+        katexBuffer[last] = attachTexSource(
+          katexBuffer[last] ?? "",
+          token.markup,
+          original,
+        );
+        return html;
       } finally {
         token.content = original;
       }

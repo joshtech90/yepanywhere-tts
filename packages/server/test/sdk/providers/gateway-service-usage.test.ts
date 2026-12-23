@@ -97,7 +97,9 @@ describe("gateway service usage", () => {
     const counts = gatewayServiceUsage(
       supervisorWith([
         liveProcess("claude-gateway", "deepseek-v4-flash"),
-        liveProcess("codex-oss", "deepseek-v4-flash"),
+        liveProcess("codex-oss", "deepseek-v4-flash", {
+          gatewayServiceId: "vllm",
+        }),
       ]),
     );
 
@@ -123,7 +125,11 @@ describe("gateway service usage", () => {
     await codexOSSProvider.getAvailableModels();
 
     const counts = gatewayServiceUsage(
-      supervisorWith([liveProcess("codex-oss", "deepseek-v4-flash")]),
+      supervisorWith([
+        liveProcess("codex-oss", "deepseek-v4-flash", {
+          gatewayServiceId: "vllm",
+        }),
+      ]),
     );
 
     expect(counts.get("vllm")).toBe(1);
@@ -160,11 +166,9 @@ describe("gateway service usage", () => {
     });
     await readCodexCatalog(services);
 
-    // Ollama serves this one, so the session holds no endpoint open and must
-    // not keep one running. This is where CodexOSS differs from Claude
-    // Gateway, whose unresolved models fall back to the default service.
+    // A catalog may begin serving the same model after a local launch.
     const counts = gatewayServiceUsage(
-      supervisorWith([liveProcess("codex-oss", "llama3.2")]),
+      supervisorWith([liveProcess("codex-oss", "deepseek-v4-flash")]),
     );
 
     expect(counts.get("vllm")).toBe(0);
@@ -190,7 +194,11 @@ describe("gateway service usage", () => {
 
     noteGatewayServiceUsage(
       gatewayServiceUsage(
-        supervisorWith([liveProcess("codex-oss", "deepseek-v4-flash")]),
+        supervisorWith([
+          liveProcess("codex-oss", "deepseek-v4-flash", {
+            gatewayServiceId: "vllm",
+          }),
+        ]),
       ),
     );
 
@@ -198,5 +206,61 @@ describe("gateway service usage", () => {
     // absence instead of by running the clock out: a fired timer would spawn
     // the configured stop command.
     expect(vi.getTimerCount()).toBe(0);
+  });
+  it("keeps the non-default Claude Gateway service open across a model ID collision", async () => {
+    const services = [
+      service({ id: "svc-a", url: "http://127.0.0.1:8002" }),
+      service({
+        id: "svc-b",
+        serviceCommand: "vllm-serve start",
+        autoStop: true,
+        autoStopAfterSeconds: 300,
+      }),
+    ];
+    await ClaudeGatewayProvider.configureGatewayServices({
+      services,
+      defaultServiceId: "svc-a",
+    });
+    const provider = new ClaudeGatewayProvider({
+      ensureReady: async () => null,
+    });
+    const model = "shared-model";
+    let defaultModels: string[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string) =>
+        vllmCatalog(url.startsWith(services[0]!.url) ? defaultModels : [model]),
+      ),
+    );
+    await provider.getAvailableModels();
+    const route = await provider.resolveLaunchGatewayRoute(model);
+    expect(route?.serviceId).toBe("svc-b");
+    const session = {
+      ...liveProcess("claude-gateway", model, {
+        gatewayServiceId: route?.serviceId,
+      }),
+      state: "in-turn" as const,
+    };
+    const supervisor = supervisorWith([session]);
+
+    defaultModels = [model];
+    expect((await provider.getAvailableModels()).map((row) => row.id)).toEqual([
+      `svc-a::${model}`,
+      `svc-b::${model}`,
+    ]);
+    expect(ClaudeGatewayProvider.resolveServiceForModel(model)).toBeUndefined();
+
+    vi.useFakeTimers();
+    const counts = gatewayServiceUsage(supervisor);
+    expect(counts).toEqual(
+      new Map([
+        ["svc-a", 0],
+        ["svc-b", 1],
+      ]),
+    );
+    noteGatewayServiceUsage(counts);
+    expect(vi.getTimerCount()).toBe(0);
+    noteGatewayServiceUsage(gatewayServiceUsage(supervisorWith([])));
+    expect(vi.getTimerCount()).toBe(1);
   });
 });

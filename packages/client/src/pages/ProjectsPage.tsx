@@ -2,8 +2,6 @@ import pageStyles from "../layouts/PageLayout.module.css";
 import collectionStyles from "../components/CollectionLayout.module.css";
 import {
   projectDisplayName,
-  PROJECT_CAPTIONS_CAPABILITY,
-  PROJECT_NAMES_CAPABILITY,
   type ProjectQueueMessage,
   serverHasCapability,
   SERVER_CAPABILITIES,
@@ -28,6 +26,7 @@ import { Banner } from "../components/ui/Banner";
 import { Button } from "../components/ui/Button";
 import { confirmDialog, promptDialog } from "../components/ui/ConfirmDialog";
 import { useActingPrincipal } from "../hooks/useActingPrincipal";
+import { useMediaGalleryEnabled } from "../hooks/useMediaGalleryEnabled";
 import { useProjectCodeNamePreferences } from "../hooks/useProjectCodeNamePreferences";
 import { useProjectQueues } from "../hooks/useProjectQueues";
 import { useProjects } from "../hooks/useProjects";
@@ -52,19 +51,12 @@ export function ProjectsPage() {
   const { t } = useI18n();
   const { projects, loading, error, refetch } = useProjects();
   const { version } = useVersion();
+  const mediaGalleryEnabled = useMediaGalleryEnabled();
 
   const supportsProjectSettings =
     serverHasCapability(version, SERVER_CAPABILITIES.projectService) ||
     serverHasCapability(version, SERVER_CAPABILITIES.projectAccessSharing);
 
-  const supportsProjectCaptions = serverHasCapability(
-    version,
-    PROJECT_CAPTIONS_CAPABILITY,
-  );
-  const supportsProjectNames = serverHasCapability(
-    version,
-    PROJECT_NAMES_CAPABILITY,
-  );
   const { projectCodeNamesEnabled } = useProjectCodeNamePreferences();
   const { principal } = useActingPrincipal();
   const personalRemoval =
@@ -442,10 +434,8 @@ export function ProjectsPage() {
                   <AddProjectForm
                     projects={projects}
                     pathBase={newProjectBase}
-                    chooseName={supportsProjectNames}
-                    chooseCodeName={
-                      supportsProjectNames && projectCodeNamesEnabled
-                    }
+                    chooseName
+                    chooseCodeName={projectCodeNamesEnabled}
                     adding={adding || templateProjectBusy}
                     error={addError}
                     onSubmit={(request) => void handleAddProject(request)}
@@ -547,6 +537,7 @@ export function ProjectsPage() {
               {sortedProjects.map((project) => (
                 <ProjectCard
                   appEnabled={projectsWithApps.has(project.id)}
+                  mediaEnabled={mediaGalleryEnabled}
                   key={project.id}
                   project={project}
                   needsAttentionCount={
@@ -579,11 +570,7 @@ export function ProjectsPage() {
                       ? handleUpdateProjectCodeName
                       : undefined
                   }
-                  onUpdateCaption={
-                    supportsProjectCaptions
-                      ? handleUpdateProjectCaption
-                      : undefined
-                  }
+                  onUpdateCaption={handleUpdateProjectCaption}
                   isDeleting={deletingProjectId === project.id}
                 />
               ))}

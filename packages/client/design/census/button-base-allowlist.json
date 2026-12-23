@@ -1,4 +1,8 @@
 {
+  "cockpit/CockpitLiveBlock.tsx": {
+    "count": 1,
+    "reason": "The full-width live row folds the running steps in the transcript; its hover tint marks the whole row as the target instead of a standalone action button."
+  },
   "cockpit/CockpitNavigation.tsx": {
     "count": 1,
     "reason": "The sidebar search entry opens a panel instead of navigating, but it sits between the sidebar's link rows; it shares their row style so its icon, label and selected state line up with the neighbouring links."
@@ -60,8 +64,8 @@
     "reason": "Timeline marker, explored-group summary row and parent-details disclosure contain tool status and rich content; retain their transcript geometry."
   },
   "components/blocks/UserPromptBlock.tsx": {
-    "count": 1,
-    "reason": "Delivery marker is a transcript timestamp/status disclosure anchored to the bubble baseline, with muted inherited text and underline only on interaction."
+    "count": 2,
+    "reason": "Delivery marker is a transcript timestamp/status disclosure anchored to the bubble baseline, with muted inherited text and underline only on interaction; the steer timing pill matches the transcript age pill's geometry and column."
   },
   "components/renderers/blocks/ThinkingRenderer.tsx": {
     "count": 1,

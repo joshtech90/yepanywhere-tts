@@ -15,6 +15,7 @@ import {
 import type { SDKMessage } from "../types.js";
 import { PI_EFFORT_RETRY_COMMAND } from "./pi-effort-retry.js";
 import type { PiRpcClient } from "./pi-rpc-client.js";
+import { PI_USER_TURN_COMMAND } from "./pi-user-turns.js";
 import type { StartSessionOptions } from "./types.js";
 
 /** Subset of pi's `Model` read from get_available_models / get_state. */
@@ -65,6 +66,9 @@ export function mapPiModels(models: PiModel[]): ModelInfo[] {
         name: model.name ?? id,
         ...(isPositiveCount(model.contextWindow)
           ? { contextWindow: model.contextWindow }
+          : {}),
+        ...(isPositiveCount(model.maxTokens)
+          ? { maxOutputTokens: model.maxTokens }
           : {}),
         ...(input?.length ? { inputModalities: input } : {}),
         ...(model.reasoning === false
@@ -246,7 +250,8 @@ export async function piSlashCommands(
     if (
       !name ||
       seen.has(name) ||
-      (name === PI_EFFORT_RETRY_COMMAND && source === "extension")
+      (source === "extension" &&
+        (name === PI_EFFORT_RETRY_COMMAND || name === PI_USER_TURN_COMMAND))
     )
       continue;
     seen.add(name);

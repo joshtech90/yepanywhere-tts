@@ -231,6 +231,30 @@ Clarified intent (2026-06-10, from the originating request):
   disappears at delivery; per-chunk icons on the delivered turn are the
   intended extension, not yet implemented.
 
+### Where a delivered steer is shown
+
+A delivered steer is shown directly above the reply that could first answer it,
+by default (2026-12-23). **Settings → Message Delivery → Show Steers Where the
+Agent Received Them** (browser-local) turns this off, leaving each steer where
+it was sent. Several steers sent during one long command then sit together
+above their answer rather than scattered through the command's output.
+
+The server already sends the provider's own evidence on each Claude row:
+`queueDeliveredAfterId`, the last visible row before the agent took the message,
+and `queueDeliveredAt`. The client places by the first and falls back to the
+second when the loaded window lacks that row. No provider or protocol change is
+involved. Steers taken together keep their send order. An undelivered steer
+stays at its send position and moves once, when the agent takes it. Only the
+rendered order changes: stored order, ids and paging cursors do not.
+
+The send moment is kept on the bubble, not as a second row in the transcript. A
+pill in the transcript age pill's column, such as `+2m35s`, says how long the message waited; opening it shows both
+times and the end of the last reply visible when it was sent, for the reader who
+no longer remembers what the message referred to.
+
+Other providers' rows carry no such delivery evidence, so their steers keep
+their existing positions.
+
 Observed bug (2026-06-10, diagnosed and fixed): the reader's scroll was
 repeatedly pulled to the first merged send's compose context without the
 affordance being knowingly clicked. It was not a scroll-writer at all: the
@@ -256,6 +280,16 @@ advance it past never-fetched connector rows.
   compact boundary event or the attempt fails/aborts.
 - While compacting, show compacting copy and keep regular action constraints from
   the underlying turn/owner state (stop/queue/steer should follow those rules).
+- An automatic compaction inside a turn never changes the primary action. On a
+  steering provider Send still steers: the provider holds the message until the
+  summary is done, then takes it at its next boundary, in order with steers
+  sent before and after. YA must not turn it into a queued or patient message,
+  which later steers would overtake. **Now** is dropped for such a steer, since
+  it would abort the request writing the summary.
+- Only a `/compact` in YA's own queue makes the primary action Queue. Such a
+  press is still a Send: it waits for that compaction, never as a patient
+  message, and keeps its place among other Sends. See
+  [Sends behind a queued compaction](queued-messages.md#sends-behind-a-queued-compaction).
 - If compaction is non-interruptible in the provider and blocks continuation,
   manual retry should remain a conscious user action, not automatic polling
   forever.
@@ -295,6 +329,14 @@ Subsequent visible thinking growth continues that follow until an explicit
 wheel, touch, keyboard, or scrollbar gesture cancels it; confirming the
 optimistic row must not make the accepted turn appear to vanish above the
 viewport.
+
+The echo is published, and replayed to the web client, where the steer was sent.
+When a provider reports in its output that a turn took an input, `Process` emits
+`inputs-placed` and `getInputOrderedHistory()` puts the echo there; the adapter's
+notice itself is never published and does not count as provider activity.
+Cancelling a queued input emits `inputs-cancelled`. Both events are internal: no
+web client receives them. v0 conversation reads
+[use that order](http-api-v0.md#compact-conversation-reads).
 
 `sent` is server acceptance, not proof that the provider consumed the message.
 If Codex rejects a steer because YA's cached active-turn ID is stale, the

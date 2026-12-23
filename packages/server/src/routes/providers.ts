@@ -172,7 +172,6 @@ export function createProvidersRoutes(deps: ProviderRouteDeps = {}): Hono {
         additionalModelOptions: provider.getAdditionalModelOptions?.(),
         imageSizing: getProviderImageSizing(provider.name),
         supportsPermissionMode: provider.supportsPermissionMode,
-        supportsLaunchPermissionMode: provider.supportsLaunchPermissionMode,
         supportsThinkingToggle: provider.supportsThinkingToggle,
         supportsSlashCommands: provider.supportsSlashCommands,
         supportsSteering: provider.supportsSteering,
@@ -187,9 +186,9 @@ export function createProvidersRoutes(deps: ProviderRouteDeps = {}): Hono {
           provider.supportsLaunchCompactPercentOverride,
         promptCacheKeepalive: provider.promptCacheKeepalive,
         supportsForkSession: typeof provider.forkSession === "function",
-        supportsBoundedTurnSearch: providerSupportsBoundedTurnSearch(
-          provider.name,
-        ),
+        supportsBoundedTurnSearch:
+          provider.name === "pi" ||
+          providerSupportsBoundedTurnSearch(provider.name),
       } satisfies ProviderInfo,
     };
   };

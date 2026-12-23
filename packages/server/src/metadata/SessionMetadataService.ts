@@ -89,6 +89,8 @@ export interface SessionMetadata {
   bootInstructions?: BootInstructions;
   /** Retain the acknowledged receipt so replay cannot raise it again. */
   nonHumanUserTurn?: NonHumanUserTurn & { acknowledged?: boolean };
+  /** Senders of recent cross-session turns, oldest first; bounded on write. */
+  deliveredUserTurns?: NonHumanUserTurn[];
   /** Custom title that overrides auto-generated title */
   customTitle?: string;
   /** Whether the session is archived (hidden from default list) */
@@ -217,6 +219,8 @@ export interface SessionMetadataServiceOptions {
 import {
   nonHumanUserTurnField,
   pendingNonHumanUserTurn,
+  withRecordedUserTurn,
+  withResolvedUserTurnId,
 } from "./non-human-user-turn.js";
 export { nonHumanUserTurnField, pendingNonHumanUserTurn };
 
@@ -428,17 +432,9 @@ export class SessionMetadataService {
     sessionId: string,
     turn: NonHumanUserTurn,
   ): Promise<void> {
-    const previous = this.getMetadata(sessionId)?.nonHumanUserTurn;
-    if (
-      previous?.messageId !== turn.messageId &&
-      (!previous ||
-        Date.parse(turn.timestamp) >= Date.parse(previous.timestamp))
-    ) {
-      this.updateSessionMetadata(sessionId, (metadata) => ({
-        ...metadata,
-        nonHumanUserTurn: { ...turn },
-      }));
-    }
+    const current = this.getMetadata(sessionId) ?? {};
+    const next = withRecordedUserTurn(current, turn);
+    if (next !== current) this.updateSessionMetadata(sessionId, () => next);
     await this.metadataSaver.flush();
   }
 
@@ -456,25 +452,23 @@ export class SessionMetadataService {
     return true;
   }
 
+  /** True only when the pending receipt changed; history upgrades are silent. */
   async resolveNonHumanUserTurnMessageId(
     sessionId: string,
     inputMessageId: string,
     durableMessageId: string,
   ): Promise<boolean> {
-    const turn = this.getMetadata(sessionId)?.nonHumanUserTurn;
-    if (
-      !turn ||
-      turn.acknowledged ||
-      turn.messageId !== inputMessageId ||
-      turn.messageId === durableMessageId
-    )
-      return false;
-    this.updateSessionMetadata(sessionId, (metadata) => ({
-      ...metadata,
-      nonHumanUserTurn: { ...turn, messageId: durableMessageId },
-    }));
+    const current = this.getMetadata(sessionId);
+    if (!current) return false;
+    const next = withResolvedUserTurnId(
+      current,
+      inputMessageId,
+      durableMessageId,
+    );
+    if (next === current) return false;
+    this.updateSessionMetadata(sessionId, () => next);
     await this.metadataSaver.flush();
-    return true;
+    return next.nonHumanUserTurn !== current.nonHumanUserTurn;
   }
 
   getTranscriptDisplayObjects(sessionId: string): TranscriptDisplayObject[] {
@@ -976,8 +970,6 @@ export class SessionMetadataService {
       existing &&
       existing.permissionMode === value.permissionMode &&
       existing.requestedModel === value.requestedModel &&
-      existing.gatewayServiceId === value.gatewayServiceId &&
-      existing.gatewayModelId === value.gatewayModelId &&
       existing.serviceTier === value.serviceTier &&
       JSON.stringify(existing.thinking) === JSON.stringify(value.thinking) &&
       existing.effort === value.effort &&
@@ -1342,6 +1334,8 @@ export class SessionMetadataService {
     if (boot) cleaned.bootInstructions = boot;
     if (updated.nonHumanUserTurn)
       cleaned.nonHumanUserTurn = updated.nonHumanUserTurn;
+    if (updated.deliveredUserTurns?.length)
+      cleaned.deliveredUserTurns = updated.deliveredUserTurns;
     if (updated.customTitle) cleaned.customTitle = updated.customTitle;
     if (updated.isArchived) cleaned.isArchived = updated.isArchived;
     if (updated.isStarred) cleaned.isStarred = updated.isStarred;
@@ -1362,17 +1356,14 @@ export class SessionMetadataService {
     if (updated.transcriptDisplayObjects?.length) {
       cleaned.transcriptDisplayObjects = updated.transcriptDisplayObjects;
     }
-    if (updated.recapMessages?.length) {
+    if (updated.recapMessages?.length)
       cleaned.recapMessages = updated.recapMessages;
-    }
-    if (updated.localCommandMessages?.length) {
+    if (updated.localCommandMessages?.length)
       cleaned.localCommandMessages = updated.localCommandMessages;
-    }
     if (updated.interruptSources)
       cleaned.interruptSources = updated.interruptSources;
-    if (updated.rewindRecords?.length) {
+    if (updated.rewindRecords?.length)
       cleaned.rewindRecords = updated.rewindRecords;
-    }
     if (updated.pendingRewind) cleaned.pendingRewind = updated.pendingRewind;
     if (updated.clearloop) cleaned.clearloop = updated.clearloop;
     if (updated.goalCommand) cleaned.goalCommand = updated.goalCommand;
@@ -1421,9 +1412,7 @@ export class SessionMetadataService {
       cleaned.automationPausedUntilUserTurn =
         updated.automationPausedUntilUserTurn;
     }
-    if (updated.sandboxLevel) {
-      cleaned.sandboxLevel = updated.sandboxLevel;
-    }
+    if (updated.sandboxLevel) cleaned.sandboxLevel = updated.sandboxLevel;
     if (
       existing.sandboxEverConfined === true ||
       updated.sandboxEverConfined === true

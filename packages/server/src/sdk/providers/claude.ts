@@ -15,9 +15,11 @@ import { resolveNativeSessionRef } from "../../sessions/SessionIdentityStore.js"
 import { routerModelSupportsThinking } from "@yep-anywhere/shared";
 import { claudeRouterEnvironment } from "./router-transport.js";
 import { claudeChildDiagnostics } from "./claude-child-diagnostics.js";
+import { extractPromptCacheRefreshUsage } from "./claude-prompt-cache-usage.js";
 import { spawnCliProcess } from "../../utils/cliProcessLaunch.js";
 import {
   type ClaudeBootLaunch,
+  type GatewayRoute,
   claudeRouterSettings,
   claudeSessionToolOptions,
   claudeSettingSources,
@@ -386,53 +388,6 @@ function extractClaudeAssistantText(content: unknown): string {
     }
   }
   return text;
-}
-
-function numericField(source: unknown, field: string): number | undefined {
-  if (!source || typeof source !== "object") {
-    return undefined;
-  }
-  const value = (source as Record<string, unknown>)[field];
-  return typeof value === "number" && Number.isFinite(value)
-    ? value
-    : undefined;
-}
-
-function extractPromptCacheRefreshUsage(
-  message: AgentSDKMessage,
-): PromptCacheRefreshResult["usage"] | undefined {
-  const record = message as {
-    usage?: unknown;
-    modelUsage?: unknown;
-    message?: { usage?: unknown };
-  };
-  const usage =
-    record.usage ?? record.modelUsage ?? record.message?.usage ?? null;
-  if (!usage) {
-    return undefined;
-  }
-
-  const result: NonNullable<PromptCacheRefreshResult["usage"]> = {};
-  const inputTokens =
-    numericField(usage, "input_tokens") ?? numericField(usage, "inputTokens");
-  const outputTokens =
-    numericField(usage, "output_tokens") ?? numericField(usage, "outputTokens");
-  const cacheReadTokens =
-    numericField(usage, "cache_read_input_tokens") ??
-    numericField(usage, "cached_input_tokens") ??
-    numericField(usage, "cacheReadTokens");
-  const cacheCreationTokens =
-    numericField(usage, "cache_creation_input_tokens") ??
-    numericField(usage, "cacheCreationTokens");
-
-  if (inputTokens !== undefined) result.inputTokens = inputTokens;
-  if (outputTokens !== undefined) result.outputTokens = outputTokens;
-  if (cacheReadTokens !== undefined) result.cacheReadTokens = cacheReadTokens;
-  if (cacheCreationTokens !== undefined) {
-    result.cacheCreationTokens = cacheCreationTokens;
-  }
-
-  return Object.keys(result).length > 0 ? result : undefined;
 }
 
 async function* withCleanup<T>(
@@ -965,31 +920,46 @@ export class ClaudeProvider implements AgentProvider {
         };
   }
 
-  protected getEnv(_model?: string): Record<string, string | undefined> {
+  protected getEnv(
+    _model?: string,
+    _route?: GatewayRoute,
+  ): Record<string, string | undefined> {
     return {
       ...filterEnvForChildProcess(),
       ...this.getSubagentDepthEnvironment(),
     };
   }
 
-  /**
-   * Supplementary flag-layer settings for this Claude launch. These merge over
-   * user/project/local settings without replacing the lower layers.
-   */
-  protected getSettings(_model?: string): Settings | undefined {
+  /** Supplementary settings layered over user, project and local settings. */
+  protected getSettings(
+    _model?: string,
+    _route?: GatewayRoute,
+  ): Settings | undefined {
     return undefined;
   }
 
-  /** Built-in tools removed from this Claude launch before model context. */
-  protected getDisallowedTools(_model?: string): string[] | undefined {
-    return undefined;
-  }
-
-  protected getDisallowedToolOptions(
+  /** Claude Code's model id can differ from the YA id used for routing. */
+  protected modelForClaudeCode(
     model?: string,
-  ): Pick<Options, "disallowedTools"> {
-    const disallowedTools = this.getDisallowedTools(model);
-    return disallowedTools ? { disallowedTools } : {};
+    _route?: GatewayRoute,
+  ): string | undefined {
+    return normalizeClaudeLaunchModel(model);
+  }
+
+  protected getDisallowedTools(
+    _model?: string,
+    _route?: GatewayRoute,
+  ): string[] | undefined {
+    return undefined;
+  }
+
+  /** Settings and tool limits for a query that belongs to no session. */
+  protected getHelperToolOptions(model?: string) {
+    return claudeSessionToolOptions(
+      this.getSettings(model),
+      this.getDisallowedTools(model),
+      undefined,
+    );
   }
 
   /** Apply at every confined query, including resumes and helper forks. */
@@ -998,8 +968,8 @@ export class ClaudeProvider implements AgentProvider {
     sandbox: SessionSandboxRuntime | undefined,
   ): ReturnType<typeof claudeSessionToolOptions> {
     return claudeSessionToolOptions(
-      this.getSettings(launch.model),
-      this.getDisallowedTools(launch.model),
+      this.getSettings(launch.model, launch.gatewayRoute),
+      this.getDisallowedTools(launch.model, launch.gatewayRoute),
       sandbox,
       launch.bootInstructions,
     );
@@ -1077,8 +1047,7 @@ export class ClaudeProvider implements AgentProvider {
           persistSession: false,
           pathToClaudeCodeExecutable: resolveLocalClaudeCodeExecutable(),
           env: this.getEnv(),
-          settings: this.getSettings(),
-          ...this.getDisallowedToolOptions(),
+          ...this.getHelperToolOptions(),
         },
       });
 
@@ -1138,9 +1107,8 @@ export class ClaudeProvider implements AgentProvider {
           baseOptions: DEFAULT_CLAUDE_PROVIDER_GENERATION_OPTIONS,
           extractAssistantText: extractClaudeAssistantText,
           getEnv: (model) => this.getEnv(model),
-          getSettings: (model) => this.getSettings(model),
-          getDisallowedToolOptions: (model) =>
-            this.getDisallowedToolOptions(model),
+          getToolOptions: (model) => this.getHelperToolOptions(model),
+          modelForClaudeCode: (model) => this.modelForClaudeCode(model),
         });
       case "fork":
         return await this.generateForkBackedSummary(request);
@@ -1210,17 +1178,16 @@ export class ClaudeProvider implements AgentProvider {
       },
       this.name,
     );
-    const summaryEnv = this.getEnv(request.model);
-    let nativeCwd = request.nativeSource
-      ? fromUrlProjectId(request.nativeSource.projectId)
+    const { model, nativeSource, sessionSandbox } = request;
+    const summaryEnv = this.getEnv(model);
+    const nativeCwd = nativeSource
+      ? await this.nativeSourceEnvironment(
+          nativeSource,
+          fromUrlProjectId(nativeSource.projectId),
+          sessionSandbox,
+          summaryEnv,
+        )
       : request.cwd;
-    if (request.nativeSource)
-      nativeCwd = await this.nativeSourceEnvironment(
-        request.nativeSource,
-        nativeCwd,
-        request.sessionSandbox,
-        summaryEnv,
-      );
     if (request.signal?.aborted)
       throw new DOMException("Summary generation cancelled", "AbortError");
     const userPrompt =
@@ -1267,8 +1234,8 @@ export class ClaudeProvider implements AgentProvider {
           permissionMode: "default",
           pathToClaudeCodeExecutable: resolveLocalClaudeCodeExecutable(),
           env: summaryEnv,
-          ...this.getSessionToolOptions(request, request.sessionSandbox),
-          model: normalizeClaudeLaunchModel(request.model),
+          ...this.getSessionToolOptions({ model }, sessionSandbox),
+          model: this.modelForClaudeCode(model),
           resume: request.generatorSessionId,
           maxTurns: 1,
           spawnClaudeCodeProcess: request.sessionSandbox
@@ -1375,6 +1342,7 @@ export class ClaudeProvider implements AgentProvider {
     sessionId: string;
     cwd: string;
     model?: string;
+    gatewayRoute?: GatewayRoute;
     thinking?: StartSessionOptions["thinking"];
     effort?: StartSessionOptions["effort"];
     globalInstructions?: string;
@@ -1434,7 +1402,7 @@ export class ClaudeProvider implements AgentProvider {
           persistSession: false,
           maxTurns: 1,
           maxBudgetUsd: CLAUDE_PROMPT_CACHE_KEEPALIVE_MAX_BUDGET_USD,
-          model: normalizeClaudeLaunchModel(options.model),
+          model: this.modelForClaudeCode(options.model, options.gatewayRoute),
           thinking: options.thinking,
           effort: options.effort,
           pathToClaudeCodeExecutable: options.pathToClaudeCodeExecutable,
@@ -1558,9 +1526,6 @@ export class ClaudeProvider implements AgentProvider {
     }
   }
 
-  /**
-   * Start a new Claude session.
-   */
   async startSession(options: StartSessionOptions): Promise<AgentSession> {
     return startAgentSelfSession(this.name, options, (resolved) =>
       this.startSessionInternal(resolved),
@@ -1580,7 +1545,7 @@ export class ClaudeProvider implements AgentProvider {
       options.launchCompactPercentOverride,
     );
     const baseClaudeEnv = {
-      ...this.getEnv(options.model),
+      ...this.getEnv(options.model, options.gatewayRoute),
       ...options.agentEnvironment,
       // The Supervisor never mints one for a sandboxed or remote launch;
       // refusing here too keeps the token out if that ever changes.
@@ -1726,7 +1691,7 @@ export class ClaudeProvider implements AgentProvider {
             event: "claude_child_spawn_start",
             command: spawnOpts.command,
             args:
-              sandboxed || options.routerLaunch ? undefined : spawnOpts.args,
+              sandboxed || diagnostics.sensitive ? undefined : spawnOpts.args,
             cwd: spawnOpts.cwd,
             resolvedExecutable: pathToClaudeCodeExecutable,
             sandboxed: Boolean(sandboxed),
@@ -1778,7 +1743,7 @@ export class ClaudeProvider implements AgentProvider {
         proc.stderr?.setEncoding("utf8").on("data", (stderr: string) => {
           diagnostics.append(stderr);
           const trimmed = stderr.trim();
-          if (trimmed && !options.routerLaunch) {
+          if (trimmed && !diagnostics.sensitive) {
             log.debug(
               {
                 event: "claude_child_stderr",
@@ -1874,18 +1839,16 @@ export class ClaudeProvider implements AgentProvider {
           promptSuggestions: providerSessionOptions.sdk.promptSuggestions,
           agentProgressSummaries:
             providerSessionOptions.sdk.agentProgressSummaries,
-          // Model, thinking, and effort options
-          model: normalizeClaudeLaunchModel(options.model),
+          model: this.modelForClaudeCode(options.model, options.gatewayRoute),
           thinking: options.thinking,
           effort: options.effort,
           pathToClaudeCodeExecutable,
-          // Filter env to exclude npm_*, yep-anywhere specific, and other irrelevant vars
           env: claudeEnv,
           ...this.getSessionToolOptions(options, sessionSandbox),
           ...(options.routerLaunch
             ? {
                 settings: claudeRouterSettings(
-                  this.getSettings(options.model),
+                  this.getSettings(options.model, options.gatewayRoute),
                   options.routerLaunch,
                   claudeEnv.ANTHROPIC_CUSTOM_HEADERS,
                   options.bootInstructions,
@@ -2025,7 +1988,8 @@ export class ClaudeProvider implements AgentProvider {
         this.refreshPromptCache({
           sessionId: options.nativeResumeSource?.native.id ?? sessionId,
           cwd: effectiveCwd,
-          model: normalizeClaudeLaunchModel(options.model),
+          model: options.model,
+          gatewayRoute: options.gatewayRoute,
           thinking: options.thinking,
           effort: options.effort,
           globalInstructions: options.globalInstructions,
@@ -2120,7 +2084,7 @@ export class ClaudeProvider implements AgentProvider {
           !options.routerLaunch.models.some((m) => m.id === model)
         )
           throw new Error("Model unavailable for the pinned account");
-        await sdkQuery.setModel(normalizeClaudeLaunchModel(model));
+        await sdkQuery.setModel(this.modelForClaudeCode(model));
         selectedModel = model;
       },
     };

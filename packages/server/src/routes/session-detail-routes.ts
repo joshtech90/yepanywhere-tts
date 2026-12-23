@@ -1,6 +1,7 @@
 import { principalFor } from "../auth/limitedLaunchPolicy.js";
 import { interruptionText } from "../codex/turn-interruption.js";
 import { createdSessionParentField } from "../sessions/created-session-parent-read.js";
+import { projectDeliveredTurnSenders } from "../sessions/delivered-turn-senders.js";
 import type { Context, Hono } from "hono";
 import { performance } from "node:perf_hooks";
 import {
@@ -35,6 +36,10 @@ import {
 import type { NotificationService } from "../notifications/index.js";
 import { tryClaimProjectPathIndex } from "../projects/projectPathIndex.js";
 import type { ProjectScanner } from "../projects/scanner.js";
+import {
+  DEFAULT_SESSION_DETAIL_TAIL_COMPACTIONS,
+  sessionDetailLoadOptions,
+} from "./session-detail-load-options.js";
 import { snapshotReusingScanner } from "./session-project-routing.js";
 import { getStaticSlashCommandsForProvider } from "../sdk/providers/staticSlashCommands.js";
 import type { ClearloopService } from "../services/ClearloopService.js";
@@ -80,6 +85,7 @@ import {
   mergeLocalCommandMessages,
   mergeSessionOverlayMessages,
 } from "../sessions/recap-overlays.js";
+import { confirmCreationFromHistory } from "../sessions/creation-history-evidence.js";
 import {
   creationStatusForSession,
   savedCreationView,
@@ -115,7 +121,6 @@ import {
 } from "./session-sdk-history.js";
 
 const SESSION_DETAIL_SLOW_LOG_MS = 250;
-const DEFAULT_SESSION_DETAIL_TAIL_COMPACTIONS = 2;
 const LARGE_FULL_HISTORY_MESSAGE_THRESHOLD = 1000;
 
 export function effectiveModelSettingsFromMetadata(
@@ -384,6 +389,9 @@ export function registerSessionDetailRoute(
     };
   }> => {
     if (deps.signal?.aborted) return { session: null };
+    const { tailTurns, ...otherOptions } = options ?? {};
+    const readerOptions = (provider: ProviderName) =>
+      tailTurns === undefined || provider === "pi" ? options : otherOptions;
     const identity = selectStoredIdentity(sessionId, lookup, storedIdentityFor);
     if (identity) {
       const resolved = await resolveExistingSessionIdentity({
@@ -417,7 +425,7 @@ export function registerSessionDetailRoute(
               transcriptProject: resolved.transcriptProject,
               projectId,
               afterMessageId,
-              options,
+              options: readerOptions(resolved.provider),
             })
           : null,
       };
@@ -461,13 +469,14 @@ export function registerSessionDetailRoute(
               source.reader,
             )))
           : null;
+      const readOptions = readerOptions(source.provider);
       const loaded = await source.reader.getSession(
         legacy.nativeSessionId,
         projectId,
         isClaudeSdkProviderName(source.provider) && !options?.tailCompactions
           ? undefined
           : afterMessageId,
-        summaryHint ? { ...options, summaryHint } : options,
+        summaryHint ? { ...readOptions, summaryHint } : readOptions,
       );
       if (loaded) {
         return {
@@ -542,26 +551,26 @@ export function registerSessionDetailRoute(
       return c.json({ error: "Invalid project ID format" }, 400);
     }
 
+    const unroutable = (
+      failed: Exclude<SessionProjectRouting, { workingProject: unknown }>,
+    ) =>
+      "error" in failed
+        ? c.json({ error: failed.error }, failed.status)
+        : c.redirect(
+            buildSessionProjectRedirectPath(
+              failed.redirectProjectId,
+              sessionId,
+              "",
+              c.req.url,
+            ),
+            307,
+          );
     const routing = await resolveSessionProjectRouting(
       projectId as UrlProjectId,
       sessionId,
-      // Fork: reuse the project snapshot; a miss below retries fresh.
       { allowStaleSnapshot: true },
     );
-    if ("redirectProjectId" in routing) {
-      return c.redirect(
-        buildSessionProjectRedirectPath(
-          routing.redirectProjectId,
-          sessionId,
-          "",
-          c.req.url,
-        ),
-        307,
-      );
-    }
-    if ("error" in routing) {
-      return c.json({ error: routing.error }, routing.status);
-    }
+    if (!("workingProject" in routing)) return unroutable(routing);
     if (
       routing.identityLookup.kind === "stored" &&
       !routing.identityLookup.identity.native
@@ -580,10 +589,6 @@ export function registerSessionDetailRoute(
         });
     }
     let activeRouting = routing;
-    let project = routing.workingProject;
-    let effectiveProjectId = routing.workingProjectId;
-    let transcriptProject = routing.transcriptProject;
-    let transcriptProjectId = routing.transcriptProjectId;
     const projectResolvedMs = performance.now();
 
     // Check if session is actively owned by a process
@@ -617,91 +622,54 @@ export function registerSessionDetailRoute(
     const rewindRecords =
       deps.sessionMetadataService?.getRewindRecords?.(sessionId);
 
-    const loadOptions = {
-      ...(rewindRecords?.length ? { rewindRecords } : {}),
-      // Only include orphaned tool info if:
-      // 1. We previously owned this session (not external)
-      // 2. No active process (tools aren't potentially in progress)
-      // When we own the session, tools without results might be pending approval
+    const loadOptions = sessionDetailLoadOptions({
+      rewindRecords,
       includeOrphans: wasEverOwned && !process,
-      ...(process?.state.type === "in-turn" ||
-      process?.state.type === "waiting-input"
-        ? { ownedTurnInProgress: true }
-        : {}),
-      // A catch-up from a durable overlay's ID: a provider that pages its
-      // own log reads its newest window; others read as before.
-      ...(!fullHistory && overlayCursor
-        ? {
-            boundedCatchUp:
-              effectiveTailCompactions ??
-              DEFAULT_SESSION_DETAIL_TAIL_COMPACTIONS,
-          }
-        : {}),
-      ...(!fullHistory &&
-      ((!afterMessageId && effectiveTailCompactions !== undefined) ||
-        providerAfterMessageId)
-        ? {
-            tailCompactions:
-              effectiveTailCompactions ??
-              DEFAULT_SESSION_DETAIL_TAIL_COMPACTIONS,
-            ...(!afterMessageId && beforeMessageId ? { beforeMessageId } : {}),
-          }
-        : {}),
-    };
-    let {
-      session: loadedSession,
-      identity: resolvedIdentity,
-      nativeSource,
-    } = await loadProviderSession(
-      transcriptProject,
-      sessionId,
-      transcriptProjectId,
-      metadataProvider ?? process?.provider,
+      processState: process?.state.type,
+      fullHistory,
+      overlayCursor: Boolean(overlayCursor),
+      afterMessageId,
+      beforeMessageId,
       providerAfterMessageId,
-      loadOptions,
-      routing.identityLookup,
-      true,
-    );
-    // Fork: the reused snapshot may predate a newly merged session directory;
-    // a miss repeats the lookup against a fresh scan before reporting it.
-    if (!loadedSession) {
+      tailCompactions: effectiveTailCompactions,
+      tailTurns: tailFrom ? undefined : requestedTailTurns,
+    });
+    const loadRouted = (
+      from: Extract<SessionProjectRouting, { workingProject: unknown }>,
+      reuseProjectSnapshot: boolean,
+    ) =>
+      loadProviderSession(
+        from.transcriptProject,
+        sessionId,
+        from.transcriptProjectId,
+        metadataProvider ?? process?.provider,
+        providerAfterMessageId,
+        loadOptions,
+        from.identityLookup,
+        reuseProjectSnapshot,
+      );
+    let loaded = await loadRouted(routing, true);
+    // Fork: a reused snapshot may be outdated, so a miss looks again fresh.
+    if (!loaded.session) {
       const fresh = await resolveSessionProjectRouting(
         projectId as UrlProjectId,
         sessionId,
       );
-      if ("redirectProjectId" in fresh) {
-        return c.redirect(
-          buildSessionProjectRedirectPath(
-            fresh.redirectProjectId,
-            sessionId,
-            "",
-            c.req.url,
-          ),
-          307,
-        );
-      }
-      if ("error" in fresh) {
-        return c.json({ error: fresh.error }, fresh.status);
-      }
+      if (!("workingProject" in fresh)) return unroutable(fresh);
       activeRouting = fresh;
-      project = fresh.workingProject;
-      effectiveProjectId = fresh.workingProjectId;
-      transcriptProject = fresh.transcriptProject;
-      transcriptProjectId = fresh.transcriptProjectId;
-      ({
-        session: loadedSession,
-        identity: resolvedIdentity,
-        nativeSource,
-      } = await loadProviderSession(
-        transcriptProject,
-        sessionId,
-        transcriptProjectId,
-        metadataProvider ?? process?.provider,
-        providerAfterMessageId,
-        loadOptions,
-        fresh.identityLookup,
-      ));
+      loaded = await loadRouted(fresh, false);
     }
+    const {
+      session: loadedSession,
+      identity: resolvedIdentity,
+      nativeSource,
+    } = loaded;
+    const {
+      workingProject: project,
+      workingProjectId: effectiveProjectId,
+      transcriptProject,
+      transcriptProjectId,
+    } = activeRouting;
 
     const readEndMs = performance.now();
     const indexedHistoryRows =
@@ -740,6 +708,12 @@ export function registerSessionDetailRoute(
     if (session && explicitProvider) {
       session = { ...session, provider: explicitProvider };
     }
+    if (session && !publicShare)
+      confirmCreationFromHistory(
+        deps.sessionMetadataService,
+        resolvedIdentity,
+        session.messages,
+      );
     const normalizedMessageCount = session?.messages.length ?? 0;
     const normalizeEndMs = performance.now();
     if (
@@ -752,7 +726,7 @@ export function registerSessionDetailRoute(
         messages: projectTaskListSnapshots(session.messages),
       };
     }
-    let incrementalAnchorFound = false;
+    let incrementalAnchorFound = loadedSession?.afterAnchor === "found";
     // A provider's deliberate miss replaces the window even where it holds
     // the cursor.
     if (session && providerAfterMessageId && !loadedSession?.afterAnchor) {
@@ -820,6 +794,12 @@ export function registerSessionDetailRoute(
       ),
       sessionId,
     );
+    const turnSenders = {
+      sessionId,
+      service: deps.sessionMetadataService,
+      principal: principalFor(c),
+      publicShare,
+    };
     const createdBy = publicShare
       ? {}
       : createdSessionParentField(
@@ -842,6 +822,7 @@ export function registerSessionDetailRoute(
         const processMessages = sdkMessagesToClientMessages(
           structuredClone(sdkMessages),
         );
+        projectDeliveredTurnSenders(processMessages, turnSenders);
         if (isClaudeSdkProviderName(process.provider)) {
           augmentTaskListSnapshots(processMessages);
         }
@@ -1150,6 +1131,7 @@ export function registerSessionDetailRoute(
         session.messages,
         loadedSession.readWindow.omittedPrefix,
         paginationInfo,
+        loadedSession.readWindow.cut === "turns" ? "user_turn" : undefined,
       );
     if (paginationInfo && loadedSession.projectionTotals) {
       const totals = loadedSession.projectionTotals;
@@ -1200,6 +1182,7 @@ export function registerSessionDetailRoute(
       ...session,
       messages: detachSessionMessageProjection(session.messages),
     };
+    projectDeliveredTurnSenders(session.messages, turnSenders);
     if (isClaudeSdkProviderName(session.provider)) {
       pruneTaskListSnapshotsToLatest(session.messages);
     }

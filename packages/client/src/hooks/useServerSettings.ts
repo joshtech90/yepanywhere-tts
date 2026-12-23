@@ -15,6 +15,7 @@ import {
   withImpactConfirmation,
 } from "../api/connectionImpact";
 import type { NewSessionDefaults } from "@yep-anywhere/shared";
+import type { MediaGallerySettings } from "@yep-anywhere/shared/media-gallery";
 import { useOptionalRemoteConnection } from "../contexts/RemoteConnectionContext";
 import {
   ensureClientQuery,
@@ -34,6 +35,15 @@ import { isConnectionReconnectingError } from "../lib/connection/types";
 import { getSourceRuntimeRegistry } from "../lib/sourceRuntime";
 import { useRetainedClientQuery } from "./useRetainedClientQuery";
 
+/**
+ * A settings write. `mediaGallery` may name only the fields being changed;
+ * the server merges them into the stored value.
+ */
+export type ServerSettingsUpdate = Omit<
+  Partial<ServerSettings>,
+  "mediaGallery"
+> & { mediaGallery?: Partial<MediaGallerySettings> };
+
 interface UseServerSettingsResult {
   settings: ServerSettings | null;
   displayDefaults: NewSessionDefaults | undefined;
@@ -46,7 +56,7 @@ interface UseServerSettingsResult {
    * disconnecting this client (topics/connection-safe-settings.md).
    */
   updateSettings: (
-    updates: Partial<ServerSettings>,
+    updates: ServerSettingsUpdate,
     options?: { confirmedConnectionImpact?: boolean },
   ) => Promise<ServerSettings>;
   updateSetting: <K extends keyof ServerSettings>(
@@ -97,18 +107,25 @@ export async function primeLocalServerSettings() {
   return getServerSettingsSnapshot(LOCAL_CLIENT_SUMMARY_SOURCE_KEY).settings;
 }
 
+/** A write's body, stating each cleared setting as null for the server. */
+export function serializeServerSettingsUpdate(
+  updates: ServerSettingsUpdate,
+): string {
+  return JSON.stringify(updates, (_key, value) =>
+    value === undefined ? null : value,
+  );
+}
+
 function updateServerSettingsForSource(
   sourceKey: ClientSummarySourceKey,
-  updates: Partial<ServerSettings>,
+  updates: ServerSettingsUpdate,
   confirmedConnectionImpact: boolean,
 ): Promise<ServerSettingsResponse> {
   return getSourceTransport(sourceKey).fetch<ServerSettingsResponse>(
     withImpactConfirmation("/settings", confirmedConnectionImpact),
     {
       method: "PUT",
-      body: JSON.stringify(updates, (_key, value) =>
-        value === undefined ? null : value,
-      ),
+      body: serializeServerSettingsUpdate(updates),
     },
   );
 }
@@ -172,7 +189,7 @@ export function useServerSettings(): UseServerSettingsResult {
 
   const updateSettings = useCallback(
     async (
-      updates: Partial<ServerSettings>,
+      updates: ServerSettingsUpdate,
       options?: { confirmedConnectionImpact?: boolean },
     ): Promise<ServerSettings> => {
       const requestSourceKey = sourceKey;

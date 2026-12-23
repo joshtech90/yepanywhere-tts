@@ -11,6 +11,7 @@ import { ProviderBadge } from "./ProviderBadge";
 import { RecentSessionsDropdown } from "./RecentSessionsDropdown";
 import sessionHeaderStyles from "./SessionHeader.module.css";
 import { SessionIssuesLink } from "./SessionIssuesLink";
+import { SessionMediaGalleryAction } from "./SessionMediaGalleryAction";
 import { SessionMenu } from "./SessionMenu";
 import {
   SessionPublicShareControls,
@@ -828,6 +829,12 @@ export function SessionHeader({
             </svg>
           </IconButton>
           <ClientLogRecordingBadge inline />
+          {!loading && !isDomLingerParked && actualSessionId && (
+            <SessionMediaGalleryAction
+              projectId={projectId}
+              sessionId={actualSessionId}
+            />
+          )}
           <SessionPublicShareControls
             indicatorVisible={!hideHeaderSecondary}
             enabled={publicSharesEnabled}

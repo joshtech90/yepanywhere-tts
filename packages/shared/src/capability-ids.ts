@@ -18,6 +18,36 @@ export interface CapabilityIdAllocation {
  * before the general 0.7.1 ID contract.
  */
 export const CAPABILITY_ID_ALLOCATIONS = {
+  gatewayServiceApiKey: {
+    id: 174,
+    direction: "server",
+    name: "gateway-service-api-key",
+    introducedIn: "0.15.2",
+  },
+  relayRequestCancel: {
+    id: 173,
+    direction: "server",
+    name: "relay-request-cancel",
+    introducedIn: "0.15.2",
+  },
+  inboxHierarchy: {
+    id: 172,
+    direction: "server",
+    name: "inbox-hierarchy",
+    introducedIn: "0.15.2",
+  },
+  gatewayServiceSupportsVision: {
+    id: 171,
+    direction: "server",
+    name: "gateway-service-supports-vision",
+    introducedIn: "0.15.2",
+  },
+  mediaGallery: {
+    id: 170,
+    direction: "server",
+    name: "media-gallery",
+    introducedIn: "0.15.2",
+  },
   agentAuthRouterDashboard: {
     id: 169,
     direction: "server",

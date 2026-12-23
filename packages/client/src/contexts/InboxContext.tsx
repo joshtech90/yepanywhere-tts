@@ -35,7 +35,7 @@ import {
   catalogLoadState,
   type InboxSnapshotView,
 } from "../lib/clientSummaryCollections";
-import { resolveCollectionRequestMode } from "../lib/collectionRequestMode";
+import { collectionRequestMode } from "../lib/collectionRequestMode";
 import { selectInboxResponse } from "../lib/clientSummaryQueries";
 import { useClientSummaryState } from "../lib/clientSummaryStore";
 import {
@@ -45,6 +45,11 @@ import {
   INBOX_QUERY_KEY,
   INBOX_REVALIDATE_EVENTS,
 } from "../lib/inboxQuery";
+import {
+  EMPTY_INBOX_LINEAGE,
+  inboxLineageFields,
+  type InboxLineage,
+} from "../lib/inboxLineage";
 import { INBOX_TIERS, type InboxTier } from "../lib/inboxTiers";
 import { useOptionalRemoteConnection } from "./RemoteConnectionContext";
 import { useCurrentSourceRuntime } from "./SourceRuntimeContext";
@@ -95,6 +100,7 @@ function mergeWithStableOrder(
 ): InboxResponse {
   const result: InboxResponse = {
     ...(newData.catalog ? { catalog: newData.catalog } : {}),
+    ...inboxLineageFields(newData),
     needsAttention: [],
     active: [],
     recentActivity: [],
@@ -199,6 +205,13 @@ function getEventSessionId(data: unknown): string | null {
 interface InboxContextValue {
   /** Sessions requiring immediate user input (tool approval or question) */
   needsAttention: InboxItem[];
+  /**
+   * The rows that tell whether a request is still waiting: `needsAttention`
+   * once the shown view has accepted a snapshot. Until then Show hidden shows
+   * the rows it had when last on, so the default view's stand in; they list the
+   * same requests, since visibility never hides those.
+   */
+  settledNeedsAttention: InboxItem[];
   /** Sessions with running processes (no pending input) */
   active: InboxItem[];
   /** Sessions updated in the last 30 minutes */
@@ -207,6 +220,13 @@ interface InboxContextValue {
   unread8h: InboxItem[];
   /** Unread sessions from the last 24 hours */
   unread24h: InboxItem[];
+  /**
+   * Unarchived ancestors of tier rows that are in no tier, by session id;
+   * empty when none are known or the server predates `inbox-hierarchy`.
+   */
+  parents: InboxLineage["parents"];
+  /** Unarchived created children in no tier, by creator; empty like `parents`. */
+  hiddenChildCounts: InboxLineage["hiddenChildCounts"];
   /** Full inbox response (all tiers) */
   inbox: InboxResponse;
   /** True while loading initial data */
@@ -401,12 +421,10 @@ export function InboxProvider({
   );
 
   const fetchInbox = (hidden: boolean) => async () => {
-    const mode = await resolveCollectionRequestMode(sourceKey, {
+    collectionRequestMode(sourceKey, {
       currentSourceKey: () => sourceKeyRef.current,
     });
-    return mode === "retained"
-      ? api.getInbox(undefined, "retained", hidden)
-      : api.getInbox(undefined, undefined, hidden);
+    return api.getInbox(undefined, "retained", hidden);
   };
 
   const defaultQuery = useRetainedClientQuery<InboxResponse>({
@@ -518,10 +536,17 @@ export function InboxProvider({
     <InboxContext.Provider
       value={{
         needsAttention: inbox.needsAttention,
+        settledNeedsAttention:
+          includeHidden && !loadedViews.includeHidden
+            ? defaultInbox.needsAttention
+            : inbox.needsAttention,
         active: inbox.active,
         recentActivity: inbox.recentActivity,
         unread8h: inbox.unread8h,
         unread24h: inbox.unread24h,
+        parents: inbox.parents ?? EMPTY_INBOX_LINEAGE.parents,
+        hiddenChildCounts:
+          inbox.hiddenChildCounts ?? EMPTY_INBOX_LINEAGE.hiddenChildCounts,
         inbox,
         loading: loading || (queryEnabled && catalogState.awaitingFirstRows),
         error,

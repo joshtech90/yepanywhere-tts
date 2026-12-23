@@ -7,24 +7,29 @@ import {
   waitFor,
 } from "@testing-library/react";
 import { toUrlProjectId } from "@yep-anywhere/shared";
-import { useRef } from "react";
+import { IDBFactory } from "fake-indexeddb";
+import { useMemo, useRef, useState } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { SessionMetadataProvider } from "../../contexts/SessionMetadataContext";
 import { I18nProvider } from "../../i18n";
+import { asClientSummarySourceKey } from "../../lib/clientSummaryStore";
+import { mediaThumbCache, mediaThumbCacheKey } from "../../lib/mediaThumbCache";
 import {
   clearCurrentSessionViewer,
   presentSessionViewer,
   useSessionViewerController,
 } from "../../lib/sessionViewerController";
+import type { YaSourceRuntime } from "../../lib/sourceRuntime";
+import { SourceRuntimeProvider } from "../../lib/sourceRuntimeReact";
+import { FakeSourceTransport } from "../../lib/transport";
 import { ImageViewer } from "../ImageViewer";
 import imageViewerStyles from "../ImageViewer.module.css";
 import {
   LocalFileModal,
   LocalMediaModal,
   type LocalMediaSource,
-  useLocalMediaInlinePreviews,
 } from "../LocalMediaModal";
-import localMediaStyles from "../LocalMediaModal.module.css";
+import { useLocalMediaInlinePreviews } from "../localMediaInlinePreviews";
 import { SessionViewerProvider } from "../SessionManagedViewer";
 
 const originalCreateObjectUrlDescriptor = Object.getOwnPropertyDescriptor(
@@ -80,17 +85,50 @@ function InlineMediaPreviewHarness({
   source,
 }: {
   html: string;
-  source: LocalMediaSource;
+  source?: LocalMediaSource;
 }) {
   const rootRef = useRef<HTMLDivElement>(null);
   useLocalMediaInlinePreviews(rootRef, "stable-file-version", source);
+  // React replaces the elements whenever this object changes.
+  const markup = useMemo(() => ({ __html: html }), [html]);
   return (
     <div
       ref={rootRef}
       // biome-ignore lint/security/noDangerouslySetInnerHtml: test fixture mirrors sanitized Markdown output
-      dangerouslySetInnerHTML={{ __html: html }}
+      dangerouslySetInnerHTML={markup}
     />
   );
+}
+
+function relayRuntime(
+  sourceKey: string,
+  transport: FakeSourceTransport,
+): YaSourceRuntime {
+  return {
+    sourceKey: asClientSummarySourceKey(sourceKey),
+    transport,
+    api: {} as YaSourceRuntime["api"],
+    summary: {} as YaSourceRuntime["summary"],
+    sessionDetails: {} as YaSourceRuntime["sessionDetails"],
+  };
+}
+
+function trackObjectUrls() {
+  const live = new Map<string, Blob>();
+  let created = 0;
+  Object.defineProperty(URL, "createObjectURL", {
+    configurable: true,
+    value: (blob: Blob) => {
+      const url = `blob:${++created}`;
+      live.set(url, blob);
+      return url;
+    },
+  });
+  Object.defineProperty(URL, "revokeObjectURL", {
+    configurable: true,
+    value: (url: string) => live.delete(url),
+  });
+  return live;
 }
 
 describe("LocalMediaModal loading transitions", () => {
@@ -144,11 +182,7 @@ describe("LocalMediaModal loading transitions", () => {
     expect(
       screen.getByRole("dialog").hasAttribute("data-modal-image-viewer"),
     ).toBe(true);
-    expect(
-      screen
-        .getByRole("dialog")
-        .querySelector(`.${localMediaStyles.imagePlaceholder}`),
-    ).toBeTruthy();
+    expect(screen.getByText("Loading image…")).toBeTruthy();
 
     imageBlob.resolve(new Blob(["png"], { type: "image/png" }));
     expect(await screen.findByRole("img", { name: "first.png" })).toBeTruthy();
@@ -201,6 +235,222 @@ describe("LocalMediaModal loading transitions", () => {
     ).toEqual(["blob:shared-plot", "blob:shared-plot"]);
   });
 
+  it("shows a cached thumbnail until the original loads", async () => {
+    vi.stubGlobal("indexedDB", new IDBFactory());
+    const live = trackObjectUrls();
+    const original = deferred<Blob>();
+    const fetchBlob = vi.fn(() => original.promise);
+    await mediaThumbCache.store(
+      mediaThumbCacheKey(
+        "relay:modal",
+        "/api/local-image?path=%2Ftmp%2Fplot.png",
+        720,
+      ),
+      new Blob(["thumbnail"], { type: "image/webp" }),
+    );
+    const { unmount } = render(
+      <SourceRuntimeProvider
+        runtime={relayRuntime(
+          "relay:modal",
+          new FakeSourceTransport({ kind: "secure", fetchBlob }),
+        )}
+      >
+        <I18nProvider>
+          <LocalMediaModal
+            path="/tmp/plot.png"
+            mediaType="image"
+            onClose={() => {}}
+          />
+        </I18nProvider>
+      </SourceRuntimeProvider>,
+    );
+
+    const placeholder = await waitFor(() => {
+      const image = screen.getByRole("dialog").querySelector("img");
+      if (!image) throw new Error("placeholder not rendered");
+      return image;
+    });
+    expect(live.has(placeholder.src)).toBe(true);
+    // Zoom and download act on the original, so they wait for it.
+    expect(screen.queryByRole("toolbar")).toBeNull();
+    expect(fetchBlob).toHaveBeenCalledExactlyOnceWith(
+      "/local-image?path=%2Ftmp%2Fplot.png",
+    );
+
+    const blob = new Blob(["original image"], { type: "image/png" });
+    original.resolve(blob);
+    const image = await screen.findByRole("img", { name: "plot.png" });
+    expect(live.get((image as HTMLImageElement).src)).toBe(blob);
+    expect(screen.getByRole("dialog").querySelectorAll("img")).toHaveLength(1);
+    await waitFor(() => expect(live.size).toBe(1));
+    unmount();
+    expect(live.size).toBe(0);
+  });
+
+  it("hides the cached thumbnail when the original is refused", async () => {
+    vi.stubGlobal("indexedDB", new IDBFactory());
+    const live = trackObjectUrls();
+    const original = deferred<Blob>();
+    await mediaThumbCache.store(
+      mediaThumbCacheKey(
+        "relay:refused",
+        "/api/local-image?path=%2Ftmp%2Fgone.png",
+        720,
+      ),
+      new Blob(["thumbnail"], { type: "image/webp" }),
+    );
+    render(
+      <SourceRuntimeProvider
+        runtime={relayRuntime(
+          "relay:refused",
+          new FakeSourceTransport({
+            kind: "secure",
+            fetchBlob: () => original.promise,
+          }),
+        )}
+      >
+        <I18nProvider>
+          <LocalMediaModal
+            path="/tmp/gone.png"
+            mediaType="image"
+            onClose={() => {}}
+          />
+        </I18nProvider>
+      </SourceRuntimeProvider>,
+    );
+    const dialog = screen.getByRole("dialog");
+    await waitFor(() => expect(dialog.querySelector("img")).toBeTruthy());
+
+    original.reject(new Error("Access denied"));
+    expect(await screen.findByText("Access denied")).toBeTruthy();
+    expect(dialog.querySelector("img")).toBeNull();
+    expect(live.size).toBe(0);
+  });
+
+  it("releases a Markdown image once its last preview is removed", async () => {
+    const live = trackObjectUrls();
+    const source = {
+      fetchBlob: vi.fn(async () => new Blob(["png"], { type: "image/png" })),
+    };
+    const preview = (name: string) =>
+      `<span class="local-media-inline-preview" data-media-path="/tmp/${name}.png" data-media-type="image" data-expanded="true"></span>`;
+    const { container } = render(
+      <I18nProvider>
+        <InlineMediaPreviewHarness
+          html={preview("shared") + preview("shared") + preview("other")}
+          source={source}
+        />
+      </I18nProvider>,
+    );
+    await waitFor(() =>
+      expect(container.querySelectorAll("img")).toHaveLength(3),
+    );
+    expect(live.size).toBe(2);
+
+    const [first, second, other] = container.querySelectorAll(
+      ".local-media-inline-preview",
+    );
+    const root = first!.parentElement!;
+    first!.remove();
+    other!.remove();
+    await waitFor(() => expect(live.size).toBe(1));
+    expect(live.has(second!.querySelector("img")!.src)).toBe(true);
+    second!.remove();
+    await waitFor(() => expect(live.size).toBe(0));
+
+    root.append(first!);
+    await waitFor(() => expect(live.size).toBe(1));
+    expect(live.has(first!.querySelector("img")!.src)).toBe(true);
+    expect(source.fetchBlob).toHaveBeenCalledTimes(3);
+  });
+
+  it("loads surviving Markdown previews again when the source changes", async () => {
+    const live = trackObjectUrls();
+    const html =
+      '<span class="local-media-inline-preview" data-media-path="/tmp/plot.png" data-media-type="image" data-expanded="true"></span>';
+    const view = (source: LocalMediaSource) => (
+      <I18nProvider>
+        <InlineMediaPreviewHarness html={html} source={source} />
+      </I18nProvider>
+    );
+    const source = () => ({
+      fetchBlob: async () => new Blob(["png"], { type: "image/png" }),
+    });
+    const { container, rerender } = render(view(source()));
+    const element = container.querySelector(".local-media-inline-preview")!;
+    await waitFor(() => expect(element.querySelector("img")).toBeTruthy());
+    const before = element.querySelector("img")!.src;
+
+    rerender(view(source()));
+    await waitFor(() => expect(element.querySelector("img")).toBeTruthy());
+    const after = element.querySelector("img")!.src;
+    expect(after).not.toBe(before);
+    expect([...live.keys()]).toEqual([after]);
+  });
+
+  it("loads relayed Markdown images as thumbnails near the viewport", async () => {
+    vi.stubGlobal("indexedDB", new IDBFactory());
+    const observed: Element[] = [];
+    let visibility!: IntersectionObserverCallback;
+    vi.stubGlobal(
+      "IntersectionObserver",
+      class {
+        constructor(callback: IntersectionObserverCallback) {
+          visibility = callback;
+        }
+        observe(element: Element) {
+          observed.push(element);
+        }
+        unobserve() {}
+        disconnect() {}
+      },
+    );
+    const live = trackObjectUrls();
+    const fetchResponse = vi.fn(
+      async (_path: string) =>
+        new Response("webp", {
+          headers: { "Content-Type": "image/webp", "X-Yep-Thumbnail": "1" },
+        }),
+    );
+    const { container, unmount } = render(
+      <SourceRuntimeProvider
+        runtime={relayRuntime(
+          "relay:markdown",
+          new FakeSourceTransport({ kind: "secure", fetchResponse }),
+        )}
+      >
+        <I18nProvider>
+          <InlineMediaPreviewHarness
+            html={["near", "far"]
+              .map(
+                (name) =>
+                  `<span class="local-media-inline-preview" data-media-path="/tmp/${name}.png" data-media-type="image" data-expanded="true"></span>`,
+              )
+              .join("")}
+          />
+        </I18nProvider>
+      </SourceRuntimeProvider>,
+    );
+    expect(observed).toHaveLength(2);
+    act(() =>
+      visibility(
+        observed.map(
+          (target, index) => ({ target, isIntersecting: index === 0 }) as never,
+        ),
+        {} as IntersectionObserver,
+      ),
+    );
+    await waitFor(() =>
+      expect(container.querySelectorAll("img")).toHaveLength(1),
+    );
+    expect(fetchResponse.mock.calls.map(([path]) => path)).toEqual([
+      "/local-image?path=%2Ftmp%2Fnear.png&w=720",
+    ]);
+    expect(live.size).toBe(1);
+    unmount();
+    expect(live.size).toBe(0);
+  });
+
   it("keeps the decoded image visible until its replacement is ready", async () => {
     const nextImageDecoded = deferred<void>();
     const createObjectUrl = vi
@@ -216,7 +466,10 @@ describe("LocalMediaModal loading transitions", () => {
       configurable: true,
       value: revokeObjectUrl,
     });
-    const decode = vi.fn(() => nextImageDecoded.promise);
+    const decode = vi
+      .fn()
+      .mockResolvedValueOnce(undefined)
+      .mockReturnValueOnce(nextImageDecoded.promise);
     Object.defineProperty(HTMLImageElement.prototype, "decode", {
       configurable: true,
       value: decode,
@@ -247,10 +500,10 @@ describe("LocalMediaModal loading transitions", () => {
     expect(firstImage.getAttribute("src")).toBe("blob:first-image");
     rerender(renderModal("/tmp/second.png", 2));
 
-    await waitFor(() => expect(decode).toHaveBeenCalledTimes(1));
+    expect(screen.getByText("2 of 2 · Loading second.png…")).toBeTruthy();
+    await waitFor(() => expect(decode).toHaveBeenCalledTimes(2));
     expect(screen.getByRole("img", { name: "first.png" })).toBe(firstImage);
     expect(screen.getByRole("link", { name: "first.png" })).toBeTruthy();
-    expect(screen.getByText("1 of 2")).toBeTruthy();
     expect(
       screen.getByRole("dialog").hasAttribute("data-modal-image-viewer"),
     ).toBe(true);
@@ -263,9 +516,117 @@ describe("LocalMediaModal loading transitions", () => {
     expect(secondImage.getAttribute("src")).toBe("blob:second-image");
     expect(screen.getByRole("link", { name: "second.png" })).toBeTruthy();
     expect(screen.getByText("2 of 2")).toBeTruthy();
-    await waitFor(() =>
-      expect(revokeObjectUrl).toHaveBeenCalledWith("blob:first-image"),
+    rerender(renderModal("/tmp/first.png", 1));
+    expect(screen.getByRole("img", { name: "first.png" })).toBe(firstImage);
+    expect(createObjectUrl).toHaveBeenCalledTimes(2);
+    expect(revokeObjectUrl).not.toHaveBeenCalled();
+  });
+
+  it("promotes a prefetched request, cancels superseded loads, and clears the cache on close", async () => {
+    const createObjectUrl = vi
+      .fn()
+      .mockReturnValueOnce("blob:one")
+      .mockReturnValueOnce("blob:three");
+    const revokeObjectUrl = vi.fn();
+    Object.defineProperty(URL, "createObjectURL", {
+      configurable: true,
+      value: createObjectUrl,
+    });
+    Object.defineProperty(URL, "revokeObjectURL", {
+      configurable: true,
+      value: revokeObjectUrl,
+    });
+    const paths = ["one.png", "two.png", "three.png", "four.png"];
+    const requests = new Map<
+      string,
+      {
+        blob: ReturnType<typeof deferred<Blob>>;
+        signal: AbortSignal | undefined;
+      }
+    >();
+    const fetchBlob = vi.fn(
+      (
+        path: string,
+        _apiPath: string,
+        _purpose: string,
+        signal?: AbortSignal,
+      ) => {
+        if (path === "one.png")
+          return Promise.resolve(new Blob(["one"], { type: "image/png" }));
+        const blob = deferred<Blob>();
+        requests.set(path, { blob, signal });
+        return blob.promise;
+      },
     );
+    const source = { fetchBlob };
+    const neighbors = paths.map((_, index) =>
+      [1, -1].map((step) => ({
+        path: paths[(index + step + paths.length) % paths.length] ?? "",
+        mediaSource: source,
+      })),
+    );
+
+    function Slideshow() {
+      const [index, setIndex] = useState(0);
+      return (
+        <LocalMediaModal
+          path={paths[index] ?? ""}
+          mediaType="image"
+          mediaSource={source}
+          prefetchTargets={neighbors[index]}
+          imageNavigation={{
+            count: paths.length,
+            current: index + 1,
+            onNext: () => setIndex((current) => (current + 1) % paths.length),
+            onPrevious: () =>
+              setIndex(
+                (current) => (current - 1 + paths.length) % paths.length,
+              ),
+          }}
+          onClose={() => {}}
+        />
+      );
+    }
+
+    const { unmount } = render(
+      <I18nProvider>
+        <Slideshow />
+      </I18nProvider>,
+    );
+    const first = await screen.findByRole("img", { name: "one.png" });
+    await waitFor(() => expect(requests.size).toBe(2));
+    const next = screen.getByRole("button", { name: "Next image" });
+    const prefetched = requests.get("two.png");
+    next.focus();
+    fireEvent.click(next);
+    expect(screen.getByText("2 of 4 · Loading two.png…")).toBeTruthy();
+    expect(prefetched?.signal?.aborted).toBe(false);
+    expect(requests.get("four.png")?.signal?.aborted).toBe(true);
+    expect(
+      fetchBlob.mock.calls.filter(([path]) => path === "two.png"),
+    ).toHaveLength(1);
+
+    fireEvent.keyDown(next, { key: "ArrowRight" });
+    expect(screen.getByText("3 of 4 · Loading three.png…")).toBeTruthy();
+    expect(screen.getByRole("img", { name: "one.png" })).toBe(first);
+    expect(document.activeElement).toBe(next);
+    expect(prefetched?.signal?.aborted).toBe(true);
+    await waitFor(() => expect(requests.has("three.png")).toBe(true));
+
+    prefetched?.blob.resolve(new Blob(["obsolete"]));
+    requests.get("three.png")?.blob.resolve(new Blob(["three"]));
+    expect(await screen.findByRole("img", { name: "three.png" })).toBe(first);
+    expect(document.activeElement).toBe(next);
+    expect(createObjectUrl).toHaveBeenCalledTimes(2);
+    unmount();
+    expect(requests.get("four.png")?.signal?.aborted).toBe(true);
+    requests.get("four.png")?.blob.resolve(new Blob(["after close"]));
+    await act(async () => {});
+    expect(createObjectUrl).toHaveBeenCalledTimes(2);
+    expect(revokeObjectUrl.mock.calls.sort()).toEqual([
+      ["blob:one"],
+      ["blob:three"],
+    ]);
   });
 
   it("keeps the displayed image when a replacement fails", async () => {
@@ -307,10 +668,10 @@ describe("LocalMediaModal loading transitions", () => {
 
     rerender(renderModal("/tmp/second.png", 2));
     expect((await screen.findByRole("alert")).textContent).toBe(
-      "Replacement failed",
+      "Could not load second.png. Replacement failed",
     );
     expect(screen.getByRole("img", { name: "first.png" })).toBe(firstImage);
-    expect(screen.getByText("1 of 2")).toBeTruthy();
+    expect(screen.getByText("2 of 2")).toBeTruthy();
     expect(revokeObjectUrl).not.toHaveBeenCalledWith("blob:first-image");
   });
 
@@ -331,6 +692,7 @@ describe("LocalMediaModal loading transitions", () => {
     Object.defineProperty(HTMLImageElement.prototype, "decode", {
       configurable: true,
       value: vi.fn(function (this: HTMLImageElement) {
+        if (this.src === "blob:first-image") return Promise.resolve();
         const pendingDecode = deferred<void>();
         decodedByUrl.set(this.src, pendingDecode);
         return pendingDecode.promise;
@@ -701,6 +1063,7 @@ describe("LocalMediaModal", () => {
       "/tmp/plot.png",
       "/api/local-image?path=%2Ftmp%2Fplot.png",
       "modal",
+      expect.any(AbortSignal),
     );
   });
 
@@ -754,7 +1117,10 @@ describe("LocalMediaModal", () => {
       ),
     ).toBe(true);
     expect(
-      hasClass(screen.getByText("2 of 4"), imageViewerStyles.visible),
+      hasClass(
+        screen.getByText("2 of 4").parentElement as Element,
+        imageViewerStyles.visible,
+      ),
     ).toBe(true);
     fireEvent.keyDown(document, { key: "ArrowRight" });
     fireEvent.keyDown(document, { key: "ArrowRight", repeat: true });
@@ -799,11 +1165,11 @@ describe("LocalMediaModal", () => {
     const navigation = screen.getByRole("group", {
       name: "Gallery image navigation",
     });
-    const position = screen.getByText("2 of 4");
+    const position = screen.getByText("2 of 4").closest("output");
     expect(viewer).toBeTruthy();
     expect(stageShell).toBeTruthy();
     expect(stage).toBeTruthy();
-    if (!viewer || !stageShell || !stage) return;
+    if (!viewer || !stageShell || !stage || !position) return;
 
     expect(hasClass(navigation, imageViewerStyles.visible)).toBe(true);
     expect(hasClass(position, imageViewerStyles.visible)).toBe(true);

@@ -1,8 +1,4 @@
-import type {
-  ModelInfo,
-  PermissionMode,
-  ProviderName,
-} from "@yep-anywhere/shared";
+import type { ModelInfo, PermissionMode } from "@yep-anywhere/shared";
 
 export const BASE_PERMISSION_MODE_ORDER: readonly PermissionMode[] = [
   "default",
@@ -40,14 +36,4 @@ export function getPermissionModeOptions(params?: {
     modes.push(currentMode);
   }
   return modes;
-}
-
-/** Launch-only choices are separate from the live permission controls. */
-export function newSessionPermissionModeOptions(
-  provider: ProviderName | null | undefined,
-  model: ModelInfo | undefined,
-): PermissionMode[] {
-  return provider === "codex-oss"
-    ? ["default", "bypassPermissions"]
-    : getPermissionModeOptions({ model });
 }

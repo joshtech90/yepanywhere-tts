@@ -85,105 +85,109 @@ describe.each(
     expect(f.diagnostics).toEqual([]);
   });
 
-  it.skipIf(provider === "pi")("delivers Cockpit and Machine Control instructions on start and cold resume", {
-    timeout: 20_000,
-  }, async () => {
-    const context = (
-      command: string,
-      cockpitVisualizations?: boolean,
-    ): Partial<StartSessionOptions> => {
-      const fragment = machineControlInstructions("0.7.2", `'${command}'`);
-      return {
-        globalInstructions: buildEffectiveAgentContext({
-          globalInstructions: provider === "codex" ? undefined : fragment,
-          hints: { cockpitVisualizations },
-        }),
-        ...(provider === "codex" && { machineControlInstructions: fragment }),
+  it.skipIf(provider === "pi")(
+    "delivers Cockpit and Machine Control instructions on start and cold resume",
+    {
+      timeout: 20_000,
+    },
+    async () => {
+      const context = (
+        command: string,
+        cockpitVisualizations?: boolean,
+      ): Partial<StartSessionOptions> => {
+        const fragment = machineControlInstructions("0.7.2", `'${command}'`);
+        return {
+          globalInstructions: buildEffectiveAgentContext({
+            globalInstructions: provider === "codex" ? undefined : fragment,
+            hints: { cockpitVisualizations },
+          }),
+          ...(provider === "codex" && { machineControlInstructions: fragment }),
+        };
       };
-    };
-    const launch = { agentSelf: false, ...context("/owned/initial-command") };
-    const f = await nativeFixture(provider, "gentle", { launch });
-    fixture = f;
-    const initial = await f.model.next();
-    const initialRequest = JSON.stringify(initial.body);
-    expect(initialRequest).toContain("/owned/initial-command");
-    expect(initialRequest).not.toContain("yep-visualize");
-    initial.finish("INITIAL_MC_DONE");
-    await f.idle();
-    const nativeId = f.nativeId();
-    await f.stop();
-    await f.restart({
-      agentSelf: false,
-      ...context("/owned/current-command", true),
-      resumeSessionId: nativeId,
-      initialMessage: {
-        text: "MC_RESUME_REQUEST",
-        uuid: "33333333-3333-4333-8333-333333333333",
-      },
-    });
-    const resumed = await f.model.next();
-    const text = JSON.stringify(
-      provider === "codex" ? resumed.body.input : resumed.body.system,
-    );
-    expect(text).toContain("/owned/current-command");
-    expect(text).toContain("yep-visualize");
-    expect(text).not.toContain("[Yep Anywhere API]");
-    const user =
-      provider === "codex"
-        ? (resumed.body.input as Array<{ role?: string }>).filter(
-            (item) => item.role === "user",
-          )
-        : resumed.body.messages;
-    expect(JSON.stringify(user)).not.toContain("[Installed Machine Control]");
-    expect(JSON.stringify(user)).not.toContain("yep-visualize");
-    resumed.finish("RESUMED_MC_DONE");
-    await f.idle();
-    await f.stop();
-    await f.restart({
-      agentSelf: false,
-      globalInstructions: buildEffectiveAgentContext({
-        hints: { cockpitVisualizations: false },
-      }),
-      resumeSessionId: nativeId,
-      initialMessage: {
-        text: "COCKPIT_HINT_DISABLED",
-        uuid: "44444444-4444-4444-8444-444444444444",
-      },
-    });
-    const disabled = await f.model.next();
-    const disabledInstructions =
-      provider === "codex" ? disabled.body.input : disabled.body.system;
-    const disabledText = JSON.stringify(disabledInstructions);
-    expect(disabledText).toContain(
-      "This supersedes any earlier Cockpit visualization hint.",
-    );
-    if (provider === "codex") {
-      // The enabled hint also says it supersedes; only the full opt-out
-      // directive after the last enabled hint proves the opt-out arrived.
-      expect(
-        disabledText.lastIndexOf(
-          JSON.stringify(COCKPIT_VISUALIZATION_DISABLED).slice(1, -1),
-        ),
-      ).toBeGreaterThan(disabledText.lastIndexOf("yep-visualize"));
-      const userItems = (
-        disabled.body.input as Array<{
-          role?: string;
-          content?: Array<{ type: string; text?: string }>;
-        }>
-      ).filter((item) => item.role === "user");
-      expect(userItems.at(-1)?.content).toEqual([
-        { type: "input_text", text: "COCKPIT_HINT_DISABLED" },
-      ]);
-      expect(JSON.stringify(userItems)).not.toContain(
-        "[Cockpit visualizations]",
+      const launch = { agentSelf: false, ...context("/owned/initial-command") };
+      const f = await nativeFixture(provider, "gentle", { launch });
+      fixture = f;
+      const initial = await f.model.next();
+      const initialRequest = JSON.stringify(initial.body);
+      expect(initialRequest).toContain("/owned/initial-command");
+      expect(initialRequest).not.toContain("yep-visualize");
+      initial.finish("INITIAL_MC_DONE");
+      await f.idle();
+      const nativeId = f.nativeId();
+      await f.stop();
+      await f.restart({
+        agentSelf: false,
+        ...context("/owned/current-command", true),
+        resumeSessionId: nativeId,
+        initialMessage: {
+          text: "MC_RESUME_REQUEST",
+          uuid: "33333333-3333-4333-8333-333333333333",
+        },
+      });
+      const resumed = await f.model.next();
+      const text = JSON.stringify(
+        provider === "codex" ? resumed.body.input : resumed.body.system,
       );
-    }
-    disabled.finish("DISABLED_MC_DONE");
-    await f.idle();
-    expect(f.errors).toEqual([]);
-    expect(f.model.failures).toEqual([]);
-    expect(f.diagnostics).toEqual([]);
-  });
+      expect(text).toContain("/owned/current-command");
+      expect(text).toContain("yep-visualize");
+      expect(text).not.toContain("[Yep Anywhere API]");
+      const user =
+        provider === "codex"
+          ? (resumed.body.input as Array<{ role?: string }>).filter(
+              (item) => item.role === "user",
+            )
+          : resumed.body.messages;
+      expect(JSON.stringify(user)).not.toContain("[Installed Machine Control]");
+      expect(JSON.stringify(user)).not.toContain("yep-visualize");
+      resumed.finish("RESUMED_MC_DONE");
+      await f.idle();
+      await f.stop();
+      await f.restart({
+        agentSelf: false,
+        globalInstructions: buildEffectiveAgentContext({
+          hints: { cockpitVisualizations: false },
+        }),
+        resumeSessionId: nativeId,
+        initialMessage: {
+          text: "COCKPIT_HINT_DISABLED",
+          uuid: "44444444-4444-4444-8444-444444444444",
+        },
+      });
+      const disabled = await f.model.next();
+      const disabledInstructions =
+        provider === "codex" ? disabled.body.input : disabled.body.system;
+      const disabledText = JSON.stringify(disabledInstructions);
+      expect(disabledText).toContain(
+        "This supersedes any earlier Cockpit visualization hint.",
+      );
+      if (provider === "codex") {
+        // The enabled hint also says it supersedes; only the full opt-out
+        // directive after the last enabled hint proves the opt-out arrived.
+        expect(
+          disabledText.lastIndexOf(
+            JSON.stringify(COCKPIT_VISUALIZATION_DISABLED).slice(1, -1),
+          ),
+        ).toBeGreaterThan(disabledText.lastIndexOf("yep-visualize"));
+        const userItems = (
+          disabled.body.input as Array<{
+            role?: string;
+            content?: Array<{ type: string; text?: string }>;
+          }>
+        ).filter((item) => item.role === "user");
+        expect(userItems.at(-1)?.content).toEqual([
+          { type: "input_text", text: "COCKPIT_HINT_DISABLED" },
+        ]);
+        expect(JSON.stringify(userItems)).not.toContain(
+          "[Cockpit visualizations]",
+        );
+      }
+      disabled.finish("DISABLED_MC_DONE");
+      await f.idle();
+      expect(f.errors).toEqual([]);
+      expect(f.model.failures).toEqual([]);
+      expect(f.diagnostics).toEqual([]);
+    },
+  );
 
   it("keeps user input/title clean through compaction and grants-changing cold resume", {
     timeout: 20_000,

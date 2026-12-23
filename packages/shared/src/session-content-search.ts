@@ -6,6 +6,8 @@ export function providerSupportsBoundedTurnSearch(
   provider: ProviderName | undefined,
   advertised?: boolean,
 ): boolean {
+  // Pi was available on servers that did not support its bounded search.
+  if (provider === "pi") return advertised === true;
   return (
     advertised ??
     (isClaudeProviderName(provider) ||

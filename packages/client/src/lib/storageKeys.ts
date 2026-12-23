@@ -20,6 +20,7 @@ export const UI_KEYS = {
   fontSize: "yep-anywhere-font-size",
   sidebarSpacing: "yep-anywhere-sidebar-spacing",
   panelSlideAnimations: "yep-anywhere-panel-slide-animations",
+  mediaGalleryViewMode: "yep-anywhere-media-gallery-view-mode",
   diffViewMode: "yep-anywhere-diff-view-mode",
   outputProseFont: "yep-anywhere-output-prose-font",
   outputProseWebFont: "yep-anywhere-output-prose-webfont",
@@ -81,6 +82,7 @@ export const UI_KEYS = {
   speechMessagePrefixMode: "yep-anywhere-speech-message-prefix-mode",
   speechMessageCustomPrefix: "yep-anywhere-speech-message-custom-prefix",
   speechMicDeviceId: "yep-anywhere-speech-mic-device-id",
+  steersWhereReceived: "yep-anywhere-steers-where-received",
   keepMobileKeyboardOpenAfterDelivery:
     "yep-anywhere-keep-mobile-keyboard-open-after-delivery",
   questionAsides: "yep-anywhere-question-asides",

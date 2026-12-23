@@ -1,3 +1,4 @@
+import { codexReasoningText } from "../../codex/reasoning-text.js";
 import {
   CODEX_TOOL_CORRELATION_FIELD,
   createCodexToolCorrelation,
@@ -21,6 +22,7 @@ import {
   type LiveToolOutput,
   renderLiveToolOutput,
 } from "./live-tool-output.js";
+import { inputTakenNotice } from "../input-taken.js";
 import type { SDKMessage } from "../types.js";
 import { interruptedTurnId } from "../../codex/turn-interruption.js";
 import type { RawResponseItemCompletedNotification } from "./codex-protocol/index.js";
@@ -33,7 +35,7 @@ import {
   asCodexItemStartedNotification,
   asCodexPlanDeltaNotification,
   asCodexRawResponseItemCompletedNotification,
-  asCodexReasoningSummaryTextDeltaNotification,
+  asCodexReasoningDeltaNotification,
   asCodexThreadTokenUsageUpdatedNotification,
   asCodexTurnCompletedNotification,
   asCodexTurnPlanUpdatedNotification,
@@ -73,7 +75,14 @@ export interface TokenUsageSnapshot {
 
 export interface CodexLiveEventState {
   streamingTextByItemKey: Map<string, string>;
-  streamingReasoningSummaryByItemKey: Map<string, string[]>;
+  streamingReasoningByItemKey: Map<
+    string,
+    {
+      summary: Record<number, string>;
+      content: Record<number, string>;
+      thinking: string;
+    }
+  >;
   streamingToolOutputByItemKey: Map<string, CodexLiveToolOutput>;
   toolCallContexts: Map<string, CodexToolCallContext>;
   resultBackedToolItemsByTurnId: Map<string, Set<string>>;
@@ -117,7 +126,7 @@ export function appendCodexLiveToolOutput(
 export function createLiveEventState(): CodexLiveEventState {
   return {
     streamingTextByItemKey: new Map(),
-    streamingReasoningSummaryByItemKey: new Map(),
+    streamingReasoningByItemKey: new Map(),
     streamingToolOutputByItemKey: new Map(),
     toolCallContexts: new Map(),
     resultBackedToolItemsByTurnId: new Map(),
@@ -471,6 +480,12 @@ export function convertNotificationToSDKMessages(
           ? asCodexItemStartedNotification(notification.params)
           : asCodexItemCompletedNotification(notification.params);
       if (!params) return [];
+      // Codex reports an input as an item once the turn takes it, not when
+      // `turn/steer` accepts it.
+      if (params.item.type === "userMessage")
+        return notification.method === "item/completed" && params.item.clientId
+          ? [inputTakenNotice(sessionId, [params.item.clientId])]
+          : [];
 
       const normalized = normalizeThreadItem(params.item);
       if (!normalized) {
@@ -527,21 +542,24 @@ export function convertNotificationToSDKMessages(
       ];
     }
 
-    case "item/reasoning/summaryTextDelta": {
-      const params = asCodexReasoningSummaryTextDeltaNotification(
+    case "item/reasoning/summaryTextDelta":
+    case "item/reasoning/textDelta": {
+      const part =
+        notification.method === "item/reasoning/summaryTextDelta"
+          ? "summary"
+          : "content";
+      const params = asCodexReasoningDeltaNotification(
         notification.params,
+        part,
       );
       if (!params?.delta) return [];
-      return [
-        buildStreamingReasoningSummaryMessage(
-          sessionId,
-          params.turnId,
-          params.itemId,
-          params.summaryIndex,
-          params.delta,
-          liveEventState,
-        ),
-      ];
+      return buildStreamingReasoningMessage(
+        sessionId,
+        params,
+        part,
+        notification.method,
+        liveEventState,
+      );
     }
 
     case "item/commandExecution/outputDelta": {
@@ -667,21 +685,33 @@ function buildStreamingAssistantMessage(
   return message;
 }
 
-function buildStreamingReasoningSummaryMessage(
+function buildStreamingReasoningMessage(
   sessionId: string,
-  turnId: string,
-  itemId: string,
-  summaryIndex: number,
-  delta: string,
+  {
+    turnId,
+    itemId,
+    delta,
+    index,
+  }: NonNullable<ReturnType<typeof asCodexReasoningDeltaNotification>>,
+  part: "summary" | "content",
+  sourceEvent: string,
   liveEventState: CodexLiveEventState,
-): SDKMessage {
+): SDKMessage[] {
   const key = buildItemEventKey(turnId, itemId);
-  const parts =
-    liveEventState.streamingReasoningSummaryByItemKey.get(key) ?? [];
-  parts[summaryIndex] = `${parts[summaryIndex] ?? ""}${delta}`;
-  liveEventState.streamingReasoningSummaryByItemKey.set(key, parts);
+  const parts = liveEventState.streamingReasoningByItemKey.get(key) ?? {
+    summary: {},
+    content: {},
+    thinking: "",
+  };
+  parts[part][index] = (parts[part][index] ?? "") + delta;
+  liveEventState.streamingReasoningByItemKey.set(key, parts);
 
-  const thinking = parts.filter(Boolean).join("\n");
+  const thinking = codexReasoningText({
+    summary: Object.values(parts.summary),
+    content: Object.values(parts.content),
+  });
+  if (thinking === parts.thinking) return [];
+  parts.thinking = thinking;
   const message = withCodexTimestamp({
     type: "assistant",
     session_id: sessionId,
@@ -693,13 +723,14 @@ function buildStreamingReasoningSummaryMessage(
     },
   } as SDKMessage);
   logSdkCorrelationDebug(sessionId, message, {
-    eventKind: "reasoning_summary_delta",
+    eventKind:
+      part === "summary" ? "reasoning_summary_delta" : "reasoning_text_delta",
     turnId,
     itemId,
     phase: "delta",
-    sourceEvent: "item/reasoning/summaryTextDelta",
+    sourceEvent,
   });
-  return message;
+  return [message];
 }
 
 function buildStreamingToolResultMessage(
@@ -761,7 +792,7 @@ function clearLiveEventStateForItem(
 ): void {
   const key = buildItemEventKey(turnId, itemId);
   liveEventState.streamingTextByItemKey.delete(key);
-  liveEventState.streamingReasoningSummaryByItemKey.delete(key);
+  liveEventState.streamingReasoningByItemKey.delete(key);
   liveEventState.streamingToolOutputByItemKey.delete(key);
 }
 

@@ -132,7 +132,7 @@ export function NewSessionOptionsPanel({
     sessionSandboxUnavailableReason,
     showThinkingControls,
     subscriptionUsage,
-    supportsLaunchPermissionMode,
+    supportsPermissionMode,
     supportsSessionSandboxing,
     thinkingModeOptions,
     visibleModels,
@@ -144,14 +144,11 @@ export function NewSessionOptionsPanel({
       localStorage.getItem(UI_KEYS.newSessionAdvancedOptionsExpanded) ===
       "true",
   );
-  const codexOss = selectedProvider === "codex-oss";
   const modeLabels: Record<PermissionMode, string> = {
-    default: t(codexOss ? "codexOssWorkspaceWriteLabel" : "modeDefaultLabel"),
+    default: t("modeDefaultLabel"),
     acceptEdits: t("modeAcceptEditsLabel"),
     plan: t("modePlanLabel"),
-    bypassPermissions: t(
-      codexOss ? "codexOssFullAccessLabel" : "modeBypassPermissionsLabel",
-    ),
+    bypassPermissions: t("modeBypassPermissionsLabel"),
     auto: t("modeAutoLabel"),
   };
   const modeDescriptions: Record<PermissionMode, string> = {
@@ -836,17 +833,14 @@ export function NewSessionOptionsPanel({
       />
     </NewSessionOptionSection>
   ) : null;
-  const permissionTitle = codexOss
-    ? t("codexOssLaunchPermissions")
-    : sessionDefaultCopy.permission.title;
-  const permissionSection = supportsLaunchPermissionMode ? (
+  const permissionSection = supportsPermissionMode ? (
     <NewSessionOptionSection
       className={optionStyles.newSessionModeSection}
-      title={permissionTitle}
+      title={sessionDefaultCopy.permission.title}
       showCaption={showOptionCaptions}
     >
       <FilterDropdown<PermissionMode>
-        label={permissionTitle}
+        label={sessionDefaultCopy.permission.title}
         options={permissionModeOptions.map((permissionMode) => ({
           value: permissionMode,
           label: modeLabels[permissionMode],
@@ -856,13 +850,7 @@ export function NewSessionOptionsPanel({
               data-mode-option-dot
             />
           ),
-          description: codexOss
-            ? t(
-                permissionMode === "bypassPermissions"
-                  ? "codexOssFullAccessDescription"
-                  : "codexOssWorkspaceWriteDescription",
-              )
-            : modeDescriptions[permissionMode],
+          description: modeDescriptions[permissionMode],
           disabled: isStarting,
         }))}
         selected={[effectivePermissionMode]}
@@ -1001,8 +989,8 @@ export function NewSessionOptionsPanel({
     />
   ) : null;
   const activeAdvancedOptions = [
-    codexOss || effectivePermissionMode !== "default"
-      ? `${permissionTitle}: ${modeLabels[effectivePermissionMode]}`
+    effectivePermissionMode !== "default"
+      ? `${sessionDefaultCopy.permission.title}: ${modeLabels[effectivePermissionMode]}`
       : null,
     effectiveServiceTier
       ? `${t("newSessionServiceTierTitle")}: ${serviceTierLabel(effectiveServiceTier, serviceTierOptions, t)}`

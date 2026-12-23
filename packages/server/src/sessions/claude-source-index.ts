@@ -16,7 +16,13 @@ import {
   type TaskListAugmenter,
 } from "../augments/task-list-augments.js";
 import { collectVisibleClaudeEntries } from "./claude-messages.js";
-import { convertClaudeMessage } from "./claude-message-conversion.js";
+import {
+  claudeQueueCommandUuid,
+  claudeQueueContentKey,
+  convertClaudeMessage,
+  stampClaudeQueueDelivery,
+  takePendingClaudeQueue,
+} from "./claude-message-conversion.js";
 import { buildDag } from "./dag.js";
 import {
   addEntryToState,
@@ -75,6 +81,29 @@ function blocks(row: ClaudeSessionEntry): Record<string, unknown>[] {
         (b): b is Record<string, unknown> => !!b && typeof b === "object",
       )
     : [];
+}
+
+/**
+ * Whether a queued input was delivered at or after a window's first row. Its
+ * position decides; times serve only when the row it followed is unknown.
+ */
+export function deliveredFrom(
+  first: ClaudeVisibleRef | undefined,
+  positionOf: (id: string) => number | undefined,
+): (ref: ClaudeVisibleRef) => boolean {
+  const start = Date.parse(first ? timestamp(first.raw) : "");
+  return ({ raw }) => {
+    const { queueDeliveredAt, queueDeliveredAfterId } = raw as {
+      queueDeliveredAt?: string;
+      queueDeliveredAfterId?: string;
+    };
+    const after = queueDeliveredAfterId
+      ? positionOf(queueDeliveredAfterId)
+      : undefined;
+    return first && after !== undefined
+      ? after >= first.position
+      : Date.parse(queueDeliveredAt ?? "") > start;
+  };
 }
 /** Metadata/source offsets own history; decoded payload is retained only for the served window. */
 export class ClaudeSourceIndex {
@@ -259,6 +288,8 @@ export class ClaudeSourceIndex {
         : {}),
       ...(raw.type === "queue-operation"
         ? {
+            commandUuid: claudeQueueCommandUuid(raw),
+            queueContentKey: claudeQueueContentKey(raw),
             content:
               typeof r.content === "string"
                 ? r.content.trim()
@@ -330,7 +361,7 @@ export class ClaudeSourceIndex {
       return;
     }
     if (!uuid) {
-      if (raw.type === "queue-operation") this.queue(record, raw);
+      if (raw.type === "queue-operation") this.queue(record);
       return;
     }
     const parent =
@@ -425,10 +456,11 @@ export class ClaudeSourceIndex {
       );
     if (compact(ref.raw)) this.boundaries.push(ref.position);
   }
-  private queue(record: ClaudeRecordRef, raw: ClaudeSessionEntry) {
+  private queue(record: ClaudeRecordRef) {
+    const raw = record.raw;
     if (raw.type !== "queue-operation") return;
     if (raw.operation === "enqueue") {
-      const content = (record.raw as { content?: unknown }).content;
+      const content = raw.content;
       if (
         (typeof content === "string" && content.trim()) ||
         (Array.isArray(content) && content.length)
@@ -438,17 +470,23 @@ export class ClaudeSourceIndex {
       (raw.operation === "remove" || raw.operation === "dequeue") &&
       this.pendingQueues.length
     ) {
-      const pending = this.pendingQueues.shift()!;
+      const pending = takePendingClaudeQueue(
+        this.pendingQueues,
+        raw,
+        (entry) => entry.record.raw,
+      )!;
       if (raw.operation === "dequeue") return;
       const position = pending.position;
       if (position === undefined || this.visible.length - position > 256) {
         this.dirty = true;
         return;
       }
-      const queued = {
-        ...pending.record.raw,
-        queueDeliveredAt: timestamp(raw),
-      } as unknown as ClaudeSessionEntry;
+      const queued = stampClaudeQueueDelivery(
+        pending.record.raw,
+        raw,
+        this.tip,
+        this.rows.length - 1,
+      );
       const ref: ClaudeVisibleRef = {
         raw: queued,
         record: pending.record,
@@ -491,7 +529,10 @@ export class ClaudeSourceIndex {
       }
       for (let i = lo; i < this.boundaries.length; i++) this.boundaries[i]!++;
       for (const queued of this.pendingQueues)
-        if (queued.position !== undefined && queued.position >= position)
+        if (
+          queued.position !== undefined &&
+          queued.record.offset > pending.record.offset
+        )
           queued.position++;
       const time = Date.parse(timestamp(raw));
       if (Number.isFinite(time)) {
@@ -548,8 +589,13 @@ export class ClaudeSourceIndex {
           (Array.isArray(c) && c.length)
         )
           this.pendingQueues.push({ record });
-      } else if (row.operation === "remove" || row.operation === "dequeue")
-        this.pendingQueues.shift();
+      } else if (row.operation === "remove" || row.operation === "dequeue") {
+        takePendingClaudeQueue(
+          this.pendingQueues,
+          row,
+          (entry) => entry.record.raw,
+        );
+      }
     }
     this.deliveredQueues = this.deliveredQueues
       .filter((q) => Number.isFinite(q.time))
@@ -741,6 +787,7 @@ export class ClaudeSourceIndex {
       generation: number;
       afterMessageId?: string;
       beforeMessageId?: string;
+      includeLateDeliveries?: boolean;
       rewindRecords?: readonly SessionRewindRecord[];
       maxBytes?: number;
       fence?: TranscriptAppendFence;
@@ -828,6 +875,17 @@ export class ClaudeSourceIndex {
           : [];
         selected = [...late, ...selected];
       }
+    } else if (request.includeLateDeliveries && !before) {
+      const late = deliveredFrom(
+        this.visible[start],
+        (id) => this.byId.get(id)?.position,
+      );
+      selected = [
+        ...this.visible
+          .slice(0, start)
+          .filter((ref) => ref.raw.type === "queue-operation" && late(ref)),
+        ...selected,
+      ];
     }
     if (
       this.retainedBytes +
@@ -939,14 +997,20 @@ export class ClaudeSourceIndex {
         if (ref.turn !== undefined) message.turnIndex = ref.turn;
         for (const key of [
           "queueDeliveredAt",
+          "queueDeliveredAfterId",
+          "queueDeliveredOrder",
+          "commandUuid",
           "rewoundGroupId",
           "rewoundParentGroupId",
         ])
           if (key in overlay)
             (message as Record<string, unknown>)[key] = overlay[key];
         // Queue IDs depend on their position in the complete visible sequence.
-        if (ref.raw.type === "queue-operation")
+        if (ref.raw.type === "queue-operation") {
           message.id = `queue-operation-${ref.position}-${timestamp(ref.raw)}`;
+          const commandUuid = claudeQueueCommandUuid(ref.raw);
+          message.inputMessageIds = commandUuid ? [commandUuid] : undefined;
+        }
         if (ref.projected) {
           const targetBlocks = blocks(message as unknown as ClaudeSessionEntry);
           const originalBlocks = blocks(

@@ -226,7 +226,6 @@ export function limitExistingSessionLaunch(
   if (lock.model) {
     settings.model = lock.model;
     settings.requestedModel = lock.model;
-    settings.requestedModelInherited = undefined;
   }
   if (lock.effort) {
     const { thinking, effort } = thinkingOptionToConfig(

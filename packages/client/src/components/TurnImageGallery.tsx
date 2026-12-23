@@ -16,8 +16,8 @@ import { usePublicShareContext } from "../contexts/PublicShareContext";
 import { useCurrentSourceRuntime } from "../contexts/SourceRuntimeContext";
 import { useInlineMedia } from "../hooks/useInlineMedia";
 import { useI18n } from "../i18n";
-import { buildPublicShareRawFileApiPath } from "../lib/publicShareFiles";
-import { fetchPublicShareBlobViaRelay } from "../lib/publicShareRelay";
+import { publicTranscriptMediaSource } from "../lib/transcriptMediaSources";
+import { useSessionMediaGallery } from "../contexts/sessionMediaGallery";
 import {
   collectTurnInlineImages,
   findTurnInlineImageAnchor,
@@ -30,8 +30,11 @@ import {
   fetchLocalMediaBlob,
   LocalMediaModal,
   type LocalMediaSource,
+  type MediaSlideTarget,
   useLocalFileScope,
 } from "./LocalMediaModal";
+import { THUMB_WIDTH } from "../lib/inlineThumbLoader";
+import { thumbnailApiPath } from "../lib/localMediaSource";
 import { LocalImageThumbnail } from "./LocalImageThumbnail";
 import { Button } from "./ui/Button";
 import styles from "./TurnImageGallery.module.css";
@@ -74,18 +77,7 @@ interface GalleryThumbnailProps {
 function useGalleryMediaSource(): LocalMediaSource | undefined {
   const publicShare = usePublicShareContext();
   return useMemo(() => {
-    if (!publicShare) {
-      return undefined;
-    }
-    return {
-      buildApiPath: (path) => buildPublicShareRawFileApiPath(publicShare, path),
-      fetchBlob: async (_path, apiPath) =>
-        await fetchPublicShareBlobViaRelay({
-          path: apiPath,
-          relayUrl: publicShare.relayUrl,
-          relayUsername: publicShare.relayUsername,
-        }),
-    };
+    return publicShare ? publicTranscriptMediaSource(publicShare) : undefined;
   }, [publicShare]);
 }
 
@@ -142,6 +134,8 @@ function GalleryThumbnail({
         }}
         onOpen={() => onOpen(candidate)}
         placeholderClassName={styles.placeholder}
+        thumbnailPath={thumbnailApiPath(candidate.path, mediaSource, fileScope)}
+        thumbnailWidth={THUMB_WIDTH.inline}
       />
     </div>
   );
@@ -205,6 +199,8 @@ export function AssistantTurnImageGallery({
   const featuredIdRef = useRef(featuredId);
   featuredIdRef.current = featuredId;
   const mediaSource = useGalleryMediaSource();
+  const openSessionMedia = useSessionMediaGallery();
+  const [sessionViewerOpen, setSessionViewerOpen] = useState(false);
   const galleryActive =
     galleryAvailable &&
     !dismissed &&
@@ -352,12 +348,44 @@ export function AssistantTurnImageGallery({
 
   const openViewer = useCallback(
     (candidate: TurnInlineImage, origin: "gallery" | "source") => {
+      if (
+        openSessionMedia?.(candidate.id, {
+          mediaSource,
+          trigger:
+            origin === "gallery"
+              ? thumbnailElementsRef.current.get(candidate.id)
+              : findSourceAnchor(candidate),
+          onClose: (selectedId, jumped) => {
+            setSessionViewerOpen(false);
+            if (jumped) return;
+            requestAnimationFrame(() => {
+              if (origin === "gallery" && galleryActive) {
+                centerGalleryImage(
+                  candidateIds.has(selectedId) ? selectedId : candidate.id,
+                );
+              } else {
+                findSourceAnchor(candidate)?.focus({ preventScroll: true });
+              }
+            });
+          },
+        })
+      ) {
+        setFeaturedId(candidate.id);
+        setSessionViewerOpen(true);
+        return;
+      }
       viewerOriginRef.current = origin;
       viewerReturnIdRef.current = origin === "source" ? candidate.id : null;
-      setFeaturedId(candidate.id);
       setSelectedImage(candidate);
     },
-    [],
+    [
+      candidateIds,
+      centerGalleryImage,
+      findSourceAnchor,
+      galleryActive,
+      mediaSource,
+      openSessionMedia,
+    ],
   );
 
   const openSourceImage = useCallback(
@@ -372,26 +400,25 @@ export function AssistantTurnImageGallery({
 
   const selectRelativeViewerImage = useCallback(
     (offset: number) => {
-      if (!selectedImage || candidates.length < 2) {
-        return;
-      }
-      const currentIndex = candidates.findIndex(
-        (candidate) => candidate.id === selectedImage.id,
-      );
-      if (currentIndex < 0) {
-        return;
-      }
-      const nextIndex =
-        (currentIndex + offset + candidates.length) % candidates.length;
-      const nextCandidate = candidates[nextIndex];
-      if (!nextCandidate) {
-        return;
-      }
-      setFeaturedId(nextCandidate.id);
-      setSelectedImage(nextCandidate);
+      setSelectedImage((current) => {
+        if (!current || candidates.length < 2) return current;
+        const index = candidates.findIndex(
+          (candidate) => candidate.id === current.id,
+        );
+        if (index < 0) return current;
+        return (
+          candidates[
+            (index + offset + candidates.length) % candidates.length
+          ] ?? current
+        );
+      });
     },
-    [candidates, selectedImage],
+    [candidates],
   );
+
+  useEffect(() => {
+    if (selectedImage) setFeaturedId(selectedImage.id);
+  }, [selectedImage]);
 
   const closeViewer = useCallback(() => {
     const selectedId = selectedImage?.id ?? null;
@@ -424,6 +451,16 @@ export function AssistantTurnImageGallery({
   const selectedImageIndex = selectedImage
     ? candidates.findIndex((candidate) => candidate.id === selectedImage.id)
     : -1;
+  const prefetchTargets = useMemo(() => {
+    if (selectedImageIndex < 0 || candidates.length < 2) return undefined;
+    return [1, -1].flatMap((step): MediaSlideTarget[] => {
+      const candidate =
+        candidates[
+          (selectedImageIndex + step + candidates.length) % candidates.length
+        ];
+      return candidate ? [{ path: candidate.path, mediaSource }] : [];
+    });
+  }, [candidates, mediaSource, selectedImageIndex]);
   const imageNavigation =
     selectedImageIndex >= 0 && candidates.length > 1
       ? {
@@ -570,7 +607,7 @@ export function AssistantTurnImageGallery({
   );
 
   useEffect(() => {
-    if (!galleryActive || selectedImage) {
+    if (!galleryActive || selectedImage || sessionViewerOpen) {
       return;
     }
     const handlePointerMove = (event: PointerEvent) => {
@@ -582,7 +619,12 @@ export function AssistantTurnImageGallery({
       passive: true,
     });
     return () => window.removeEventListener("pointermove", handlePointerMove);
-  }, [galleryActive, scheduleNearestPointerImage, selectedImage]);
+  }, [
+    galleryActive,
+    scheduleNearestPointerImage,
+    selectedImage,
+    sessionViewerOpen,
+  ]);
 
   useEffect(
     () => () => {
@@ -721,6 +763,7 @@ export function AssistantTurnImageGallery({
             mediaType="image"
             mediaSource={mediaSource}
             imageNavigation={imageNavigation}
+            prefetchTargets={prefetchTargets}
             onClose={closeViewer}
           />
         ) : null}

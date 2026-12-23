@@ -5,9 +5,9 @@ import {
 } from "@yep-anywhere/shared";
 import {
   LocalMediaModal,
-  useLocalMediaInlinePreviews,
   useLocalResourceClick,
 } from "../components/LocalMediaModal";
+import { useLocalMediaInlinePreviews } from "../components/localMediaInlinePreviews";
 import { InnerHtml } from "../components/ui/InnerHtml";
 import { SessionMetadataProvider } from "../contexts/SessionMetadataContext";
 import {

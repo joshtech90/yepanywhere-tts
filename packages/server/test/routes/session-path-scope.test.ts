@@ -1,5 +1,4 @@
 import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Hono } from "hono";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -39,7 +38,9 @@ describe("session-scoped local files", () => {
   });
 
   async function fixture() {
-    const root = await mkdtemp(join(tmpdir(), "ya-session-path-scope-"));
+    // Literally /tmp: that is what a sandbox replaces, and tmpdir() is
+    // elsewhere on macOS.
+    const root = await mkdtemp("/tmp/ya-session-path-scope-");
     roots.push(root);
     const projectPath = join(root, "project");
     const stateRoot = join(root, "session-sandboxes");

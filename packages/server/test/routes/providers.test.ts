@@ -46,29 +46,6 @@ function deferred<T>(): {
 }
 
 describe("Providers Routes", () => {
-  it("advertises Codex OSS launch permissions separately from live permissions", async () => {
-    const provider = new CodexOSSProvider();
-    vi.spyOn(provider, "getAuthStatus").mockResolvedValue({
-      installed: true,
-      authenticated: true,
-      enabled: true,
-    });
-    vi.spyOn(provider, "getAvailableModels").mockResolvedValue([]);
-    const routes = createProvidersRoutes({ providers: [provider] });
-    const permissions = {
-      name: "codex-oss",
-      supportsPermissionMode: false,
-      supportsLaunchPermissionMode: true,
-    };
-
-    expect(await (await routes.request("/")).json()).toMatchObject({
-      providers: [permissions],
-    });
-    expect(await (await routes.request("/codex-oss")).json()).toMatchObject({
-      provider: permissions,
-    });
-  });
-
   it("keeps Antigravity in discovery when stale allowlists include Gemini", async () => {
     const routes = createProvidersRoutes({
       enabledProviders: ["gemini", "gemini-acp", "antigravity"],
@@ -175,7 +152,7 @@ describe("Providers Routes", () => {
         ["grok", false],
         ["gemini", false],
         ["opencode", false],
-        ["pi", false],
+        ["pi", true],
       ],
     );
   });

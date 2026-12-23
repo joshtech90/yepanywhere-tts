@@ -66,6 +66,25 @@ describe.each(providers)("native lifecycle: %s", (provider) => {
       initial.finish("BEFORE_MODEL_CHANGE");
       await f.output("BEFORE_MODEL_CHANGE");
       await f.idle();
+      if (provider === "codex") {
+        await f.proc.setEffort("xhigh");
+        expect(f.proc.queueMessage({ text: "EXPLICIT_EFFORT" }).success).toBe(
+          true,
+        );
+        const explicit = await f.model.next();
+        expect(explicit.body.reasoning).toMatchObject({ effort: "xhigh" });
+        explicit.finish("EXPLICIT_EFFORT_DONE");
+        await f.idle();
+
+        await f.proc.setEffort(undefined);
+        expect(f.proc.queueMessage({ text: "CLEAR_EFFORT" }).success).toBe(
+          true,
+        );
+        const automatic = await f.model.next();
+        expect(automatic.body.reasoning).toEqual(initial.body.reasoning);
+        automatic.finish("AUTO_EFFORT_DONE");
+        await f.idle();
+      }
       if (provider === "pi") {
         await expect(f.proc.setModel("owned/does-not-exist")).rejects.toThrow();
         expect(f.proc.requestedModel).not.toBe("owned/does-not-exist");
@@ -241,7 +260,7 @@ describe.each(providers)("native lifecycle: %s", (provider) => {
       : 5_000,
   }, async () => {
     const f = await nativeFixture(provider, "gentle", {
-      // Pair the queued bypass scenario with real non-bypass exec resumes.
+      // Pair the queued bypass scenario with the non-bypass app-server policy.
       ...(provider === "codex-oss" ? { permissionMode: "default" } : {}),
     });
     fixture = f;
@@ -292,7 +311,7 @@ describe.each(providers)("native lifecycle: %s", (provider) => {
       expect(contexts.length).toBeGreaterThanOrEqual(3);
       for (const row of contexts)
         expect(row.payload).toMatchObject({
-          approval_policy: "never",
+          approval_policy: "on-request",
           sandbox_policy: { type: "workspace-write" },
         });
     }

@@ -1,6 +1,6 @@
 {
   "$comment": "Line budgets for production source files over the threshold fixed in scripts/check-source-file-budgets.mjs. Owned by topics/typescript-module-boundary-refactor.md#growth-guard. Lower with `pnpm source:budgets --record`; never raise without maintainer approval and a raise record.",
-  "updated": "2026-12-19",
+  "updated": "2026-12-23",
   "files": {
     "packages/client/src/api/client.ts": {
       "maxLines": 1848
@@ -11,17 +11,14 @@
     "packages/client/src/components/FileViewer.tsx": {
       "maxLines": 2440
     },
-    "packages/client/src/components/LocalMediaModal.tsx": {
-      "maxLines": 1899
-    },
     "packages/client/src/components/MessageInput.tsx": {
-      "maxLines": 3176
+      "maxLines": 3172
     },
     "packages/client/src/components/MessageInputToolbar.tsx": {
       "maxLines": 3771
     },
     "packages/client/src/components/MessageList.tsx": {
-      "maxLines": 5517,
+      "maxLines": 5506,
       "raise": {
         "from": 5702,
         "reason": "Removing the export-star renderSelectors barrel splits its one import into per-module imports from the owning sessionDetail concern modules. Maintainer-approved 2026-11-06."
@@ -43,16 +40,16 @@
       "maxLines": 1735
     },
     "packages/client/src/lib/clientSummaryState.ts": {
-      "maxLines": 1892
+      "maxLines": 1888
     },
     "packages/client/src/lib/connection/RelayProtocol.ts": {
-      "maxLines": 1620
+      "maxLines": 1587
     },
     "packages/client/src/lib/connection/SecureConnection.ts": {
       "maxLines": 2081
     },
     "packages/client/src/lib/draftSyncStorage.ts": {
-      "maxLines": 1729
+      "maxLines": 1695
     },
     "packages/client/src/lib/speechProviders/YaServerProvider.ts": {
       "maxLines": 1883
@@ -67,7 +64,7 @@
       "maxLines": 1730
     },
     "packages/server/src/app.ts": {
-      "maxLines": 4339
+      "maxLines": 4325
     },
     "packages/server/src/augments/safe-markdown.ts": {
       "maxLines": 1922
@@ -91,13 +88,10 @@
       "maxLines": 5185
     },
     "packages/server/src/routes/ws-relay-handlers.ts": {
-      "maxLines": 3066
+      "maxLines": 3009
     },
     "packages/server/src/sdk/providers/claude.ts": {
-      "maxLines": 2428
-    },
-    "packages/server/src/sdk/providers/codex-oss.ts": {
-      "maxLines": 1553
+      "maxLines": 2392
     },
     "packages/server/src/sdk/providers/grok-acp.ts": {
       "maxLines": 1853
@@ -118,10 +112,10 @@
       "maxLines": 1753
     },
     "packages/server/src/sessions/codex-reader.ts": {
-      "maxLines": 3714
+      "maxLines": 3713
     },
     "packages/server/src/sessions/normalization.ts": {
-      "maxLines": 2283
+      "maxLines": 2248
     },
     "packages/server/src/sessions/opencode-reader.ts": {
       "maxLines": 1877
@@ -130,7 +124,7 @@
       "maxLines": 6244
     },
     "packages/server/src/supervisor/Supervisor.ts": {
-      "maxLines": 6697
+      "maxLines": 6671
     },
     "packages/shared/src/index.ts": {
       "maxLines": 1905,

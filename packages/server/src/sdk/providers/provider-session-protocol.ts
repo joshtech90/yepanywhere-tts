@@ -86,7 +86,8 @@ export interface ProviderSessionStartHooks {
   onPermissionModeApplied: (mode: PermissionMode) => void;
   onProviderRetentionChange: () => void;
   shouldEmitLiveDeltas: () => boolean;
-  getBrowserDebugEnvironment: () => Record<string, string>;
+  /** Without a session id, only the server-wide names. */
+  getBrowserDebugEnvironment: (sessionId?: string) => Record<string, string>;
 }
 
 export interface ProviderSessionStartResult {
@@ -119,6 +120,8 @@ export interface ProviderSessionAttachedState {
   acknowledgedSequence: number;
   activeProviderTurn: boolean;
   queueDepth: number;
+  /** The provider has reported taking an input; older workers omit it. */
+  reportsTakenInputs?: boolean;
   providerAlive: boolean;
   providerActivity: ProviderActivitySnapshot;
   providerRetention: ProviderRetentionSnapshot;

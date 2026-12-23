@@ -79,7 +79,7 @@ export const observedDisplayCases = [
         },
       },
     },
-    text: "10x20",
+    text: "10×20",
   },
   {
     id: "claude/Edit/observed-replacement",
@@ -147,7 +147,7 @@ export const observedDisplayCases = [
         dimensions: { originalWidth: 10, originalHeight: 20 },
       },
     },
-    text: "10x20",
+    text: "10×20",
   },
   {
     id: "claude/Edit/declined",
@@ -225,7 +225,7 @@ export const observedDisplayCases = [
       tool,
       nativeName: "Bash",
       provenance:
-        "Synthetic Codex OSS command_execution at pinned rust-v0.154.0; production OSS adapter paired with rollout normalization.",
+        "Synthetic Codex OSS app-server commandExecution paired with rollout normalization.",
       expectedKind: "rich",
       expectedOperation: "renderToolResult",
       input: {

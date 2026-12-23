@@ -72,6 +72,7 @@ import {
   SESSION_CONTENT_SEARCH_CAPABILITY,
   SESSION_CREATION_PROVENANCE_CAPABILITY,
   SESSION_LABELS_CAPABILITY,
+  INBOX_HIERARCHY_CAPABILITY,
   PROJECT_QUEUE_CAPABILITY,
   PROJECT_QUEUE_ATTACHMENT_EDITING_CAPABILITY,
   PROJECT_QUEUE_READINESS_CHECK_CAPABILITY,
@@ -577,6 +578,8 @@ const BASE_CAPABILITIES: string[] = [
   SESSION_CONTENT_SEARCH_CAPABILITY,
   SESSION_CREATION_PROVENANCE_CAPABILITY,
   SESSION_LABELS_CAPABILITY,
+  INBOX_HIERARCHY_CAPABILITY,
+  SERVER_CAPABILITIES.relayRequestCancel.name,
   PROJECT_FILE_COMPLETION_CAPABILITY,
   ATTACHMENT_ONLY_SESSION_MESSAGES_CAPABILITY,
   CACHE_MISS_BILLING_EXPECTED_EXPIRY_CAPABILITY,
@@ -822,7 +825,12 @@ export function getServerCapabilities(options?: VersionRouteOptions): string[] {
     capabilities.push(SERVER_CAPABILITIES.agentApiBootstrap.name);
     capabilities.push(SERVER_CAPABILITIES.agentApiManagement.name);
   }
-  capabilities.push(SERVER_CAPABILITIES.claudeGatewayServices.name);
+  capabilities.push(
+    SERVER_CAPABILITIES.claudeGatewayServices.name,
+    SERVER_CAPABILITIES.gatewayServiceApiKey.name,
+    SERVER_CAPABILITIES.gatewayServiceSupportsVision.name,
+    SERVER_CAPABILITIES.mediaGallery.name,
+  );
   if (options?.getExperimentalConversationAvailable?.())
     capabilities.push(SERVER_CAPABILITIES.experimentalConversation.name);
   if (options?.getSqliteStatus?.().state === "ready") {

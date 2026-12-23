@@ -5,11 +5,10 @@ import type { Message } from "../../types";
 import {
   hasEquivalentJsonlMessage,
   reconcileClaudeQueueOperationEchoes,
-  reconcileCodexSteerEchoes,
   reconcileLinearMessages,
   reconcileSelfSendUserEchoes,
 } from "../linearMessageDedup";
-import { mergeStreamMessage } from "../mergeMessages";
+import { mergeJSONLMessages, mergeStreamMessage } from "../mergeMessages";
 import { reduceSessionDetailActions } from "../sessionDetail/transcriptReducer";
 
 describe("hasEquivalentJsonlMessage", () => {
@@ -683,6 +682,29 @@ describe("reconcileClaudeQueueOperationEchoes", () => {
     expect(result[0]?.id).toBe("queue-operation-217-2026-07-03T20:30:24.635Z");
   });
 
+  it("keeps same-text SDK echoes that the queue operation did not name", () => {
+    const timestamp = "2026-07-03T20:30:24.635Z";
+    const named = optimisticEcho({
+      timestamp: "2026-07-03T20:30:24.500Z",
+    });
+    const unrelated = optimisticEcho({
+      uuid: "other-input",
+      timestamp,
+    });
+    const row = queueOperationRow({
+      timestamp,
+      inputMessageIds: ["ya-queue-uuid-1"],
+    });
+    const { messages } = mergeJSONLMessages([named, unrelated], [row]);
+    expect(messages).toHaveLength(2);
+    expect(messages.find((message) => message.id === row.id)?.tempId).toBe(
+      named.tempId,
+    );
+    expect(reconcileClaudeQueueOperationEchoes(messages)).toBe(messages);
+    const withoutEcho = [row, unrelated];
+    expect(reconcileClaudeQueueOperationEchoes(withoutEcho)).toBe(withoutEcho);
+  });
+
   it("pairs two identical steers one-to-one", () => {
     const echo1 = optimisticEcho({
       uuid: "ya-queue-uuid-1",
@@ -922,75 +944,6 @@ describe("reconcileClaudeQueueOperationEchoes", () => {
   });
 });
 
-describe("reconcileCodexSteerEchoes", () => {
-  const STEER = "answer this after the long-running command";
-
-  function steerEcho(
-    overrides: Partial<Message> & { timestamp: string },
-  ): Message {
-    return {
-      uuid: "ya-steer-uuid",
-      type: "user",
-      tempId: "temp-steer",
-      _source: "sdk",
-      messageMetadata: { deliveryIntent: "steer" },
-      message: { role: "user", content: STEER },
-      ...overrides,
-    } as Message;
-  }
-
-  function durableRow(
-    overrides: Partial<Message> & { timestamp: string },
-  ): Message {
-    return {
-      uuid: "codex-durable-user",
-      type: "user",
-      _source: "jsonl",
-      codexUserTurnProvenance: "paired",
-      message: { role: "user", content: STEER },
-      ...overrides,
-    } as Message;
-  }
-
-  it("pairs an old optimistic steer with its durable user row", () => {
-    const echo = steerEcho({ timestamp: "2026-07-23T03:10:00.000Z" });
-    const row = durableRow({ timestamp: "2026-07-23T03:19:08.210Z" });
-
-    const result = reconcileCodexSteerEchoes([echo, row]);
-
-    expect(result).toHaveLength(1);
-    expect(result[0]?._source).toBe("jsonl");
-    expect(result[0]?.uuid).toBe("codex-durable-user");
-    expect(result[0]?.tempId).toBe("temp-steer");
-  });
-
-  it("does not pair direct sends or provider stream copies", () => {
-    const direct = steerEcho({
-      uuid: "ya-direct-uuid",
-      timestamp: "2026-07-23T03:10:00.000Z",
-      messageMetadata: { deliveryIntent: "direct" },
-    });
-    const providerCopy = steerEcho({
-      uuid: "codex-stream-user",
-      tempId: undefined,
-      timestamp: "2026-07-23T03:19:08.200Z",
-      messageMetadata: undefined,
-    });
-    const row = durableRow({ timestamp: "2026-07-23T03:19:08.210Z" });
-
-    expect(reconcileCodexSteerEchoes([direct, providerCopy, row])).toHaveLength(
-      3,
-    );
-  });
-
-  it("does not pair a steer composed after an older identical row", () => {
-    const row = durableRow({ timestamp: "2026-07-23T03:10:00.000Z" });
-    const echo = steerEcho({ timestamp: "2026-07-23T03:10:03.000Z" });
-
-    expect(reconcileCodexSteerEchoes([row, echo])).toHaveLength(2);
-  });
-});
-
 describe("reconcileSelfSendUserEchoes", () => {
   const PROMPT = "check the relay health before the handoff";
 
@@ -1118,6 +1071,25 @@ describe("reconcileSelfSendUserEchoes", () => {
     expect(
       reconcileSelfSendUserEchoes([providerCopy, row, laterResend]),
     ).toHaveLength(3);
+  });
+
+  it("keeps a second identical turn apart from a row that names its input", () => {
+    const row = durableRow({
+      uuid: "ya-first",
+      inputMessageIds: ["ya-first"],
+      timestamp: "2026-12-22T14:00:00.000Z",
+    });
+    const second = echo({
+      uuid: "ya-second",
+      tempId: "temp-second",
+      timestamp: "2026-12-22T14:00:01.000Z",
+    });
+
+    const messages = [row, second];
+    expect(reconcileSelfSendUserEchoes(messages)).toBe(messages);
+    // The same pair without a named input is an older session's one turn.
+    const { inputMessageIds: _, ...unnamed } = row;
+    expect(reconcileSelfSendUserEchoes([unnamed, second])).toHaveLength(1);
   });
 
   it("confirms two Grok interjects one-to-one against split durable rows", () => {

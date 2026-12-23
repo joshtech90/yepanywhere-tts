@@ -186,6 +186,11 @@ Queue data still loads conservatively paused. Only after retained workers
 reattach and all startup/listener binding succeeds does recovery restore patient
 queues and then enable Project Queue. Browser and provider Agent API admission
 remain closed through that recovery, and shutdown joins their admitted writes.
+Provider Agent API admission also stays closed (`503 controller_unavailable`)
+across `reattachProviderRuntimes` on every startup even when no queue-restart
+handoff record is present, so an early-reattached hosted supervisor cannot
+observe a false `not-running` state for a sibling worker still reattaching in a
+later wave.
 A generation that never finishes startup cannot publish another continuation
 handoff.
 It preserves already paused patient work, explicit Kill and automation-pause
@@ -812,7 +817,7 @@ armed in bounded chunks, so a long legacy `IDLE_TIMEOUT` cannot overflow into
 near-immediate teardown.
 
 An idle process that is temporarily ineligible because another owner retains
-it is rechecked periodically. An explicit retention-release signal starts a
+it, or because input for it is being prepared, is rechecked periodically. An explicit retention-release signal starts a
 fresh full grace; the periodic check is the backstop for retention sources
 without such a signal. Rechecks use a nonzero interval even when the configured
 grace is zero, avoiding a busy timer loop.

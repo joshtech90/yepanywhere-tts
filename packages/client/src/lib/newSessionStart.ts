@@ -412,7 +412,6 @@ export async function startNewSession(
     projectPending,
     serverCapabilitiesPending,
     selectedProvider,
-    version: versionInfo,
   });
   if (plan.kind === "refuse") {
     showToast(t(plan.toastKey), "error");
@@ -462,10 +461,12 @@ export async function startNewSession(
   let capturedAttachmentState = JSON.stringify(
     draftControls.getAttachmentState(),
   );
-  let capturedSubmission =
-    draftControls.getDraft().trimEnd() === finalMessage
-      ? draftControls.captureSubmission?.()
-      : undefined;
+  // Speech can add words after the text was fixed; they stay in the draft.
+  const draftIsSubmission = () =>
+    draftControls.getDraft().trimEnd() === finalMessage;
+  let capturedSubmission = draftIsSubmission()
+    ? draftControls.captureSubmission?.()
+    : undefined;
   const confirmLaunch = () => {
     if (!ownsForm() || !unchangedSince(submissionFiles)) {
       capturedSubmission?.cancel();
@@ -526,7 +527,7 @@ export async function startNewSession(
       effectiveLaunchLock,
     );
     if (durableText) {
-      if (!capturedSubmission) {
+      if (!capturedSubmission && draftIsSubmission()) {
         capturedSubmission = draftControls.captureSubmission?.();
         capturedAttachmentState = JSON.stringify(
           draftControls.getAttachmentState(),
@@ -686,10 +687,11 @@ export async function startNewSession(
       if (
         cleared ||
         !unchangedFiles ||
-        (capturedSubmission &&
-          (draftControls.getDraft() !== capturedSubmission.text ||
+        (capturedSubmission
+          ? draftControls.getDraft() !== capturedSubmission.text ||
             JSON.stringify(draftControls.getAttachmentState()) !==
-              capturedAttachmentState))
+              capturedAttachmentState
+          : !draftIsSubmission())
       )
         settleSessionCreation(
           `ya-text-creation:${clientSummarySourceKey}:${effectivePrincipalUsername}:${newSessionDraftKey}`,

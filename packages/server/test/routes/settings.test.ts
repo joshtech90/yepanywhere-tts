@@ -15,6 +15,7 @@ import {
 import type { ProjectStoragePolicy } from "../../src/projects/projectStoragePolicy.js";
 import { createSettingsRoutes } from "../../src/routes/settings.js";
 import { reconcileGatewaySettings } from "../../src/services/gatewayServiceSettings.js";
+import { gatewayTokenCounter } from "../../src/services/GatewayTokenCounter.js";
 import type { PublicShareService } from "../../src/services/PublicShareService.js";
 import type { HostAwakeService } from "../../src/services/host-awake/HostAwakeService.js";
 import type {
@@ -100,6 +101,79 @@ describe("Settings Routes", () => {
 
   afterEach(() => {
     vi.unstubAllGlobals();
+  });
+
+  it("merges media gallery patches and invokes the runtime with committed settings", async () => {
+    const onMediaGallerySettingsChanged = vi.fn((gallery) => {
+      expect(settings.mediaGallery).toEqual(gallery);
+    });
+    const routes = createSettingsRoutes({
+      serverSettingsService: mockServerSettingsService,
+      onMediaGallerySettingsChanged,
+    });
+    const put = (mediaGallery: unknown) =>
+      routes.request("/", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ mediaGallery }),
+      });
+    expect((await put({ enabled: true })).status).toBe(200);
+    expect(onMediaGallerySettingsChanged).toHaveBeenLastCalledWith({
+      enabled: true,
+      backfill: "off",
+      recentDays: 14,
+      videoThumbnails: false,
+    });
+    const response = await put({
+      backfill: "recent",
+      recentDays: 1,
+      videoThumbnails: true,
+    });
+    expect(response.status).toBe(200);
+    const gallery = {
+      enabled: true,
+      backfill: "recent",
+      recentDays: 1,
+      videoThumbnails: true,
+    };
+    expect(await response.json()).toMatchObject({
+      settings: { mediaGallery: gallery },
+    });
+    expect(onMediaGallerySettingsChanged).toHaveBeenLastCalledWith(gallery);
+    expect(onMediaGallerySettingsChanged).toHaveBeenCalledTimes(2);
+  });
+
+  it("rejects malformed media gallery patches without committing or notifying the runtime", async () => {
+    const onMediaGallerySettingsChanged = vi.fn();
+    const routes = createSettingsRoutes({
+      serverSettingsService: mockServerSettingsService,
+      onMediaGallerySettingsChanged,
+    });
+    for (const mediaGallery of [
+      null,
+      [],
+      true,
+      { extra: true },
+      { enabled: "true" },
+      { backfill: "all" },
+      { recentDays: 0 },
+      { recentDays: 91 },
+      { recentDays: 1.5 },
+      { recentDays: "14" },
+      { videoThumbnails: "yes" },
+    ]) {
+      const response = await routes.request("/", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ mediaGallery }),
+      });
+      expect(response.status, JSON.stringify(mediaGallery)).toBe(400);
+      expect(await response.json()).toMatchObject({
+        error: expect.stringContaining("mediaGallery"),
+      });
+    }
+    expect(mockServerSettingsService.updateSettings).not.toHaveBeenCalled();
+    expect(onMediaGallerySettingsChanged).not.toHaveBeenCalled();
   });
 
   it("applies committed file access and completes a storage transition before reporting durability failure", async () => {
@@ -3032,6 +3106,192 @@ describe("Settings Routes", () => {
     });
   });
 
+  describe("gateway services with a key", () => {
+    const post = (path: string, body: unknown) =>
+      createSettingsRoutes({
+        serverSettingsService: mockServerSettingsService,
+      }).request(`/gateway-services/${path}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      });
+    /** Answers every request, recording where each went and with what key. */
+    function recordRequests(answer: () => Response) {
+      const sent: [url: string, authorization: string | null, body: unknown][] =
+        [];
+      vi.stubGlobal(
+        "fetch",
+        vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
+          sent.push([
+            String(input),
+            new Headers(init?.headers).get("authorization"),
+            init?.body ? JSON.parse(String(init.body)) : undefined,
+          ]);
+          return answer();
+        }),
+      );
+      return sent;
+    }
+
+    beforeEach(() => {
+      settings = {
+        ...settings,
+        gatewayServices: parseGatewayServices([
+          { id: "remote", url: "http://ml.example:8080", apiKey: "sk-stored" },
+          { id: "open", url: "http://127.0.0.1:8001" },
+        ])!,
+      };
+      gatewayTokenCounter.forget();
+    });
+
+    it("asks about effort with the stored key unless a draft is stated", async () => {
+      const sent = recordRequests(() => new Response("", { status: 503 }));
+      const url = "http://ml.example:8080";
+      await post("effort", { url });
+      await post("effort", { url, apiKey: " sk-draft " });
+      await post("effort", { url, apiKey: "" });
+      await post("effort", { url: "http://127.0.0.1:9999" });
+      expect(sent.map(([, authorization]) => authorization)).toEqual([
+        "Bearer sk-stored",
+        "Bearer sk-draft",
+        "Bearer dummy",
+        "Bearer dummy",
+      ]);
+      const refused = await post("effort", { url, apiKey: "sk\nx" });
+      expect(refused.status).toBe(400);
+      expect(sent).toHaveLength(4);
+    });
+
+    it("keeps a service's URL and key when it becomes the default", async () => {
+      const put = (body: unknown) =>
+        createSettingsRoutes({
+          serverSettingsService: mockServerSettingsService,
+        }).request("/", {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(body),
+        });
+      await put({ defaultGatewayServiceId: "open" });
+      expect(settings.claudeGatewayUrl).toBe("http://127.0.0.1:8001");
+      await put({ defaultGatewayServiceId: "remote" });
+      expect(settings.gatewayServices).toMatchObject([
+        { id: "remote", url: "http://ml.example:8080", apiKey: "sk-stored" },
+        { id: "open", url: "http://127.0.0.1:8001" },
+      ]);
+      expect(settings.claudeGatewayUrl).toBe("http://ml.example:8080");
+
+      await put({ claudeGatewayUrl: "http://127.0.0.1:9000" });
+      expect(settings.gatewayServices![0]).toMatchObject({
+        id: "remote",
+        url: "http://127.0.0.1:9000",
+      });
+      expect(settings.gatewayServices![0]).not.toHaveProperty("apiKey");
+    });
+
+    it("clears a key an entry omits and rejects one sent as null", async () => {
+      const put = (entry: object) =>
+        createSettingsRoutes({
+          serverSettingsService: mockServerSettingsService,
+        }).request("/", {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ gatewayServices: [entry] }),
+        });
+      const entry = { id: "remote", url: "http://ml.example:8080" };
+      expect((await put({ ...entry, apiKey: null })).status).toBe(400);
+      expect(settings.gatewayServices![0]!.apiKey).toBe("sk-stored");
+      expect((await put(entry)).status).toBe(200);
+      expect(settings.gatewayServices).toHaveLength(1);
+      expect(settings.gatewayServices![0]).not.toHaveProperty("apiKey");
+    });
+
+    it("rejects an unusable key without repeating it", async () => {
+      const response = await createSettingsRoutes({
+        serverSettingsService: mockServerSettingsService,
+      }).request("/", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          gatewayServices: [
+            { id: "a", url: "http://127.0.0.1:1", apiKey: "sk-a\nb" },
+          ],
+        }),
+      });
+      expect(response.status).toBe(400);
+      expect(await response.text()).not.toContain("sk-a");
+    });
+
+    it("counts tokens on the configured service a request names", async () => {
+      const sent = recordRequests(
+        () => new Response(JSON.stringify({ input_tokens: 29 })),
+      );
+      const messages = [{ role: "user", content: "hi" }];
+      const expected = {
+        counted: true,
+        serviceId: "remote",
+        model: "m",
+        inputTokens: 29,
+        source: "anthropic-count-tokens",
+      };
+      for (const body of [
+        { serviceId: "remote", model: "m", messages },
+        { serviceId: "remote", model: "remote::m", messages },
+        { model: "remote::m", messages },
+      ]) {
+        const response = await post("count-tokens", body);
+        expect(response.status).toBe(200);
+        expect(await response.json()).toEqual(expected);
+      }
+      expect(sent).toEqual(
+        Array(3).fill([
+          "http://ml.example:8080/v1/messages/count_tokens",
+          "Bearer sk-stored",
+          { model: "m", messages },
+        ]),
+      );
+    });
+
+    it("says when the service has no count to give", async () => {
+      recordRequests(() => new Response("", { status: 404 }));
+      const response = await post("count-tokens", {
+        serviceId: "open",
+        model: "m",
+        prompt: "hi",
+      });
+      expect(await response.json()).toEqual({
+        counted: false,
+        serviceId: "open",
+        model: "m",
+      });
+    });
+
+    it.each([
+      [
+        "an unconfigured service",
+        { serviceId: "gone", model: "m", prompt: "x" },
+      ],
+      ["an unroutable model", { model: "m", prompt: "x" }],
+      ["an address", { url: "http://127.0.0.1:1", model: "m", prompt: "x" }],
+      ["no input", { serviceId: "open", model: "m" }],
+      [
+        "both inputs",
+        { serviceId: "open", model: "m", prompt: "x", messages: [] },
+      ],
+      [
+        "a malformed message",
+        { serviceId: "open", model: "m", messages: [{}] },
+      ],
+      [
+        "a system prompt beside a raw prompt",
+        { serviceId: "open", model: "m", prompt: "x", system: "s" },
+      ],
+    ])("refuses to count for %s without a request", async (_, body) => {
+      const sent = recordRequests(() => new Response("{}"));
+      expect((await post("count-tokens", body)).status).toBe(400);
+      expect(sent).toEqual([]);
+    });
+  });
+
   describe("GET / by principal", () => {
     const limited: Principal = {
       kind: "limited",
@@ -3081,6 +3341,12 @@ describe("Settings Routes", () => {
           lastCodexModelProvider: "alternate",
         },
         clientDefaults: { steerNowDefault: true },
+        mediaGallery: {
+          enabled: true,
+          backfill: "recent",
+          recentDays: 7,
+          videoThumbnails: true,
+        },
       };
     });
 
@@ -3133,6 +3399,12 @@ describe("Settings Routes", () => {
       expect(read).toMatchObject({
         clientDefaults: { steerNowDefault: true },
         serviceWorkerEnabled: true,
+        mediaGallery: {
+          enabled: true,
+          backfill: "recent",
+          recentDays: 7,
+          videoThumbnails: true,
+        },
       });
       for (const withheld of [
         "lifecycleWebhookUrl",

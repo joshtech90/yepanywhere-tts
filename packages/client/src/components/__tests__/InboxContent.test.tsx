@@ -6,8 +6,10 @@ import {
   fireEvent,
   render,
   screen,
+  within,
 } from "@testing-library/react";
 import {
+  INBOX_HIERARCHY_CAPABILITY,
   PROJECT_QUEUE_CAPABILITY,
   SESSION_CREATION_PROVENANCE_CAPABILITY,
   SESSION_LABELS_CAPABILITY,
@@ -76,10 +78,14 @@ const {
   },
   inboxState: {
     needsAttention: [] as Array<Record<string, unknown>>,
+    /** What settles dismissals, when it is not the shown view yet. */
+    settledNeedsAttention: null as Array<Record<string, unknown>> | null,
     active: [] as Array<Record<string, unknown>>,
     recentActivity: [] as Array<Record<string, unknown>>,
     unread8h: [] as Array<Record<string, unknown>>,
     unread24h: [] as Array<Record<string, unknown>>,
+    parents: {} as Record<string, Record<string, unknown>>,
+    hiddenChildCounts: {} as Record<string, number>,
     loading: false,
     error: null as Error | null,
     warning: null as Error | null,
@@ -105,7 +111,11 @@ vi.mock("../../contexts/SourceRuntimeContext", async (importOriginal) => ({
 }));
 
 vi.mock("../../lib/activityBus", () => ({
-  activityBus: { on: () => () => {}, emitLocal: vi.fn() },
+  activityBus: {
+    on: () => () => {},
+    onSource: () => () => {},
+    emitLocal: vi.fn(),
+  },
 }));
 
 vi.mock("../ui/ConfirmDialog", () => ({
@@ -115,6 +125,8 @@ vi.mock("../ui/ConfirmDialog", () => ({
 vi.mock("../../contexts/InboxContext", () => ({
   useInboxContext: () => ({
     ...inboxState,
+    settledNeedsAttention:
+      inboxState.settledNeedsAttention ?? inboxState.needsAttention,
     inbox: {
       needsAttention: inboxState.needsAttention,
       active: inboxState.active,
@@ -208,6 +220,7 @@ vi.mock("../SessionListItem", () => ({
     sessionId,
     showActivityIndicator,
     title,
+    titleContent,
   }: {
     activity?: string;
     cardMetadata?: ReactNode;
@@ -223,6 +236,7 @@ vi.mock("../SessionListItem", () => ({
     sessionId: string;
     showActivityIndicator?: boolean;
     title: string;
+    titleContent?: ReactNode;
   }) => (
     <li
       data-testid={`session-${sessionId}`}
@@ -243,7 +257,7 @@ vi.mock("../SessionListItem", () => ({
           onClick={() => onStartSelect(sessionId)}
         />
       ) : null}
-      {title}
+      {titleContent ?? title}
       {showActivityIndicator && activity === "in-turn" ? (
         <span data-testid={`thinking-${sessionId}`}>Thinking</span>
       ) : null}
@@ -341,10 +355,13 @@ describe("InboxContent", () => {
     invalidateLocalStorageValues();
     setCurrentClientSummarySourceKey(LOCAL_CLIENT_SUMMARY_SOURCE_KEY);
     inboxState.needsAttention = [];
+    inboxState.settledNeedsAttention = null;
     inboxState.active = [];
     inboxState.recentActivity = [];
     inboxState.unread8h = [];
     inboxState.unread24h = [];
+    inboxState.parents = {};
+    inboxState.hiddenChildCounts = {};
     inboxState.loading = false;
     inboxState.error = null;
     inboxState.warning = null;
@@ -930,6 +947,449 @@ describe("InboxContent", () => {
     });
     expect(mockMarkSessionUnread).toHaveBeenCalledTimes(1);
     expect(mockMarkSessionUnread).toHaveBeenCalledWith("ok-1");
+  });
+
+  describe("grouped view", () => {
+    const MODE_KEY = "yep-anywhere-inbox-hierarchy-mode:local";
+    const row = (
+      sessionId: string,
+      createdBySessionId?: string,
+      extra: Record<string, unknown> = {},
+    ) => ({
+      ...makeInboxItem(sessionId, "one"),
+      ...(createdBySessionId ? { createdBySessionId } : {}),
+      ...extra,
+    });
+    const inTurn = { activity: "in-turn" };
+    const approval = { pendingInputType: "tool-approval" };
+    const radio = (name: string) => screen.getByRole("radio", { name });
+    const tree = (rootId: string) => {
+      const card = document.querySelector<HTMLElement>(
+        `[data-inbox-tree="${rootId}"]`,
+      );
+      if (!card) throw new Error(`no tree for ${rootId}`);
+      return card;
+    };
+    const disclosure = (rootId: string) =>
+      within(tree(rootId)).getByRole("button", { name: /inboxChildrenOf/ });
+    const children = () =>
+      [...document.querySelectorAll("[data-inbox-tree-child]")].map((child) =>
+        child.getAttribute("data-inbox-tree-child"),
+      );
+    const topLevel = () =>
+      screen
+        .queryAllByTestId(/^session-/)
+        .map((element) => element.getAttribute("data-testid"));
+    const rerenderInbox = (
+      view: ReturnType<typeof renderInbox>,
+      ui: ReactElement = <InboxContent />,
+    ) => view.rerender(<MemoryRouter>{ui}</MemoryRouter>);
+
+    beforeEach(() => {
+      versionState.version = { capabilities: [INBOX_HIERARCHY_CAPABILITY] };
+    });
+
+    it("ships Flat, then remembers Grouped for this source only", () => {
+      inboxState.active = [row("child", "boss", inTurn)];
+      inboxState.parents = { boss: row("boss") };
+      const view = renderInbox(<InboxContent />);
+      expect(radio("inboxLayoutFlat").getAttribute("aria-checked")).toBe(
+        "true",
+      );
+      expect(topLevel()).toEqual(["session-child"]);
+      expect(localStorage.getItem(MODE_KEY)).toBeNull();
+      expect(
+        screen.queryByRole("button", { name: "inboxExpandAll" }),
+      ).toBeNull();
+
+      fireEvent.click(radio("inboxLayoutGrouped"));
+      expect(topLevel()).toEqual(["session-boss"]);
+      expect(tree("boss").textContent).toContain("inboxParentIdle");
+      expect(localStorage.getItem(MODE_KEY)).toBe("grouped");
+      view.unmount();
+      renderInbox(<InboxContent />);
+      expect(topLevel()).toEqual(["session-boss"]);
+
+      act(() =>
+        setCurrentClientSummarySourceKey(
+          createClientSummaryHostSourceKey("second"),
+        ),
+      );
+      expect(topLevel()).toEqual(["session-child"]);
+    });
+
+    it("stays Flat without the capability and keeps the saved choice", () => {
+      localStorage.setItem(MODE_KEY, "grouped");
+      invalidateLocalStorageValues();
+      versionState.version = { capabilities: [] };
+      inboxState.active = [
+        row("boss", undefined, inTurn),
+        row("child", "boss"),
+      ];
+      renderInbox(<InboxContent />);
+      expect(topLevel()).toEqual(["session-boss", "session-child"]);
+      expect(
+        screen.queryByRole("radio", { name: "inboxLayoutGrouped" }),
+      ).toBeNull();
+      expect(localStorage.getItem(MODE_KEY)).toBe("grouped");
+    });
+
+    it("opens trees singly and together, with real links to the children", () => {
+      localStorage.setItem(MODE_KEY, "grouped");
+      invalidateLocalStorageValues();
+      inboxState.active = [
+        row("a", undefined, inTurn),
+        row("a1", "a", inTurn),
+        row("b", undefined, inTurn),
+        row("b1", "b", inTurn),
+        row("alone", undefined, inTurn),
+      ];
+      inboxState.recentActivity = [row("a2", "a")];
+      inboxState.hiddenChildCounts = { a: 3 };
+      renderInbox(<InboxContent />);
+      expect(children()).toEqual([]);
+      expect(document.querySelectorAll("[data-inbox-tree]")).toHaveLength(2);
+
+      fireEvent.click(disclosure("a"));
+      expect(disclosure("a").getAttribute("aria-expanded")).toBe("true");
+      expect(children()).toEqual(["a1", "a2"]);
+      expect(tree("a").textContent).toContain("inboxChildDoneUnread");
+      expect(tree("a").textContent).toContain("inboxChildrenHiddenNoteMany");
+      expect(
+        within(tree("a"))
+          .getByRole("link", { name: /Session a1/ })
+          .getAttribute("href"),
+      ).toBe("/projects/one/sessions/a1");
+      // The finished child also keeps its own Recent Activity row.
+      expect(topLevel()).toContain("session-a2");
+
+      fireEvent.click(screen.getByRole("button", { name: "inboxExpandAll" }));
+      expect(children()).toEqual(["a1", "a2", "b1"]);
+      fireEvent.click(screen.getByRole("button", { name: "inboxCollapseAll" }));
+      expect(children()).toEqual([]);
+    });
+
+    it("opens a tree whose child needs input, until collapsed for that child", () => {
+      localStorage.setItem(MODE_KEY, "grouped");
+      invalidateLocalStorageValues();
+      inboxState.active = [
+        row("boss", undefined, inTurn),
+        row("one", "boss", inTurn),
+        row("two", "boss", inTurn),
+      ];
+      const view = renderInbox(<InboxContent />);
+      expect(children()).toEqual([]);
+
+      const [boss, one, two] = inboxState.active;
+      inboxState.needsAttention = [{ ...one, ...approval }];
+      inboxState.active = [boss!, two!];
+      rerenderInbox(view);
+      expect(children()).toEqual(["one", "two"]);
+
+      fireEvent.click(disclosure("boss"));
+      expect(children()).toEqual([]);
+      rerenderInbox(view);
+      expect(children()).toEqual([]);
+
+      const asking = (...rows: Array<Record<string, unknown>>) => {
+        inboxState.needsAttention = rows.map((item) => ({
+          ...item,
+          ...approval,
+        }));
+        inboxState.active = [boss!, one!, two!].filter(
+          (item) => !rows.includes(item),
+        );
+        rerenderInbox(view);
+      };
+      // Another child asking is news. One of two being answered is not.
+      asking(one!, two!);
+      expect(children()).toEqual(["one", "two"]);
+      fireEvent.click(disclosure("boss"));
+      asking(one!);
+      expect(children()).toEqual([]);
+      // The same child asking again is.
+      asking();
+      expect(children()).toEqual([]);
+      asking(one!);
+      expect(children()).toEqual(["one", "two"]);
+    });
+
+    it("keeps a dismissal while the request waits, whatever hides the child", () => {
+      localStorage.setItem(MODE_KEY, "grouped");
+      invalidateLocalStorageValues();
+      inboxState.needsAttention = [row("one", "boss", approval)];
+      inboxState.parents = { boss: row("boss") };
+      const view = renderInbox(<InboxContent />);
+      expect(children()).toEqual(["one"]);
+      fireEvent.click(disclosure("boss"));
+      expect(children()).toEqual([]);
+
+      rerenderInbox(view, <InboxContent projectId="two" />);
+      expect(topLevel()).toEqual([]);
+      rerenderInbox(view);
+      expect(children()).toEqual([]);
+
+      fireEvent.click(radio("inboxLayoutFlat"));
+      expect(topLevel()).toEqual(["session-one"]);
+      fireEvent.click(radio("inboxLayoutGrouped"));
+      expect(children()).toEqual([]);
+
+      // Show hidden starts from the rows it had when last on.
+      const asking = inboxState.needsAttention;
+      inboxState.settledNeedsAttention = asking;
+      inboxState.needsAttention = [];
+      inboxState.includeHidden = true;
+      rerenderInbox(view);
+      inboxState.needsAttention = asking;
+      rerenderInbox(view);
+      expect(children()).toEqual([]);
+
+      // An approval that turns straight into a question is a new request.
+      inboxState.settledNeedsAttention = null;
+      inboxState.needsAttention = [
+        row("one", "boss", { pendingInputType: "user-question" }),
+      ];
+      rerenderInbox(view);
+      expect(children()).toEqual(["one"]);
+    });
+
+    it("shows a running creator past its tier's cap as running, and confirms archiving it", async () => {
+      mockConfirmDialog.mockClear();
+      mockConfirmDialog.mockResolvedValueOnce(false);
+      localStorage.setItem(MODE_KEY, "grouped");
+      invalidateLocalStorageValues();
+      inboxState.active = [
+        ...Array.from({ length: 19 }, (_, index) =>
+          row(`busy-${index}`, undefined, inTurn),
+        ),
+        row("child", "boss", inTurn),
+      ];
+      inboxState.parents = {
+        boss: row("boss", undefined, {
+          ...inTurn,
+          providerPhase: { phase: "generating" },
+        }),
+      };
+      const view = renderInbox(<InboxContent />);
+      expect(tree("boss").textContent).not.toContain("inboxParentIdle");
+
+      fireEvent.click(
+        screen.getByRole("button", { name: "Start select boss" }),
+      );
+      await act(async () => {
+        fireEvent.click(screen.getByRole("button", { name: "bulkArchive" }));
+      });
+      expect(mockConfirmDialog).toHaveBeenCalledTimes(1);
+      expect(mockUpdateSessionMetadata).not.toHaveBeenCalled();
+
+      const phase = { ...inTurn, providerPhase: { phase: "background" } };
+      inboxState.parents = { boss: row("boss", undefined, phase) };
+      rerenderInbox(view);
+      expect(tree("boss").textContent).toContain("inboxParentBackground");
+      inboxState.parents = { boss: row("boss", undefined, approval) };
+      rerenderInbox(view);
+      expect(tree("boss").textContent).toContain("inboxBadgeApproval");
+      expect(tree("boss").textContent).not.toContain("inboxParent");
+    });
+
+    it("keeps a creator that Inbox visibility hides out, unless it asks or hidden rows show", () => {
+      localStorage.setItem(MODE_KEY, "grouped");
+      invalidateLocalStorageValues();
+      const parent = (extra: Record<string, unknown>) => {
+        inboxState.parents = { boss: row("boss", undefined, extra) };
+      };
+      inboxState.active = [row("child", "boss", inTurn)];
+      parent({ inboxVisibility: "attention-only" });
+      const view = renderInbox(<InboxContent />);
+      expect(topLevel()).toEqual(["session-child"]);
+      // Running does not make it eligible; only asking for input does.
+      parent({ inboxVisibility: "attention-only", ...inTurn });
+      rerenderInbox(view);
+      expect(topLevel()).toEqual(["session-child"]);
+      parent({ inboxVisibility: "attention-only", ...approval });
+      rerenderInbox(view);
+      expect(topLevel()).toEqual(["session-boss"]);
+
+      parent({ inboxVisibility: "attention-only" });
+      inboxState.includeHidden = true;
+      rerenderInbox(view);
+      expect(topLevel()).toEqual(["session-boss"]);
+
+      // Hide when done: a running child does not bring an idle creator back.
+      inboxState.includeHidden = false;
+      parent({ inboxVisibility: "active-only", activity: "idle" });
+      rerenderInbox(view);
+      expect(topLevel()).toEqual(["session-child"]);
+      inboxState.includeHidden = true;
+      rerenderInbox(view);
+      expect(topLevel()).toEqual(["session-boss"]);
+      // One still working, but past its tier's cap, is not done.
+      inboxState.includeHidden = false;
+      for (const own of [
+        inTurn,
+        { ...inTurn, providerPhase: { phase: "background" } },
+        approval,
+      ]) {
+        parent({ inboxVisibility: "active-only", ...own });
+        rerenderInbox(view);
+        expect(topLevel()).toEqual(["session-boss"]);
+      }
+    });
+
+    it("filters parents like any row and shows none without its children", () => {
+      localStorage.setItem(MODE_KEY, "grouped");
+      invalidateLocalStorageValues();
+      inboxState.active = [
+        row("child", "boss", inTurn),
+        { ...makeInboxItem("elsewhere", "two"), createdBySessionId: "boss" },
+      ];
+      inboxState.parents = { boss: row("boss") };
+      const view = renderInbox(<InboxContent projectId="two" />);
+      expect(topLevel()).toEqual(["session-elsewhere"]);
+      rerenderInbox(view, <InboxContent projectId="one" />);
+      expect(topLevel()).toEqual(["session-boss"]);
+      expect(tree("boss").textContent).toContain("Session child");
+      inboxState.active = [];
+      rerenderInbox(view, <InboxContent projectId="one" />);
+      expect(topLevel()).toEqual([]);
+      expect(screen.getByText("inboxEmptyTitle")).toBeTruthy();
+    });
+
+    it("selects cards but not nested children, once per session", async () => {
+      mockMarkSessionSeen.mockClear();
+      mockMarkSessionSeen.mockImplementation(async () => ({ marked: true }));
+      mockConfirmDialog.mockClear();
+      localStorage.setItem(MODE_KEY, "grouped");
+      invalidateLocalStorageValues();
+      inboxState.active = [row("child", "boss", inTurn)];
+      inboxState.recentActivity = [row("done", "boss")];
+      inboxState.parents = { boss: row("boss") };
+      renderInbox(<InboxContent />);
+      fireEvent.click(screen.getByRole("button", { name: "inboxSelect" }));
+      expect(screen.getAllByRole("checkbox")).toHaveLength(2);
+      for (const button of screen.getAllByRole("button", {
+        name: "inboxSelectTier",
+      }))
+        fireEvent.click(button);
+      await act(async () => {
+        fireEvent.click(screen.getByRole("button", { name: "bulkMarkRead" }));
+      });
+      expect(mockMarkSessionSeen.mock.calls).toEqual([["boss"], ["done"]]);
+
+      // Archiving the idle parent stops no process, so it needs no warning.
+      fireEvent.click(
+        screen.getByRole("button", { name: "Start select boss" }),
+      );
+      await act(async () => {
+        fireEvent.click(screen.getByRole("button", { name: "bulkArchive" }));
+      });
+      expect(mockConfirmDialog).not.toHaveBeenCalled();
+      expect(mockUpdateSessionMetadata).toHaveBeenCalledWith("boss", {
+        archived: true,
+      });
+    });
+  });
+
+  describe("active project pills", () => {
+    const projects = ["one", "two", "three"].map(makeProject);
+    const pills = () =>
+      within(
+        screen.getByRole("radiogroup", { name: "inboxProjectPills" }),
+      ).getAllByRole("radio");
+
+    it("offers projects with sessions, whatever is selected, beside the dropdown", () => {
+      const onProjectChange = vi.fn();
+      inboxState.active = [makeInboxItem("a", "two")];
+      inboxState.unread24h = [makeInboxItem("b", "one")];
+      const view = renderInbox(
+        <InboxContent projects={projects} onProjectChange={onProjectChange} />,
+      );
+      expect(pills().map((pill) => pill.textContent)).toEqual([
+        "inboxProjectPillsAll",
+        "Project one",
+        "Project two",
+      ]);
+      expect(
+        screen.getByRole("button", { name: "filterByLabel" }),
+      ).toBeTruthy();
+      fireEvent.click(pills()[2]!);
+      expect(onProjectChange).toHaveBeenLastCalledWith("two");
+
+      // The selected project stays, with no rows, until it is cleared.
+      view.rerender(
+        <MemoryRouter>
+          <InboxContent
+            projects={projects}
+            projectId="three"
+            onProjectChange={onProjectChange}
+          />
+        </MemoryRouter>,
+      );
+      expect(pills().map((pill) => pill.textContent)).toEqual([
+        "inboxProjectPillsAll",
+        "Project one",
+        "Project three",
+        "Project two",
+      ]);
+      expect(pills()[2]!.getAttribute("aria-checked")).toBe("true");
+      fireEvent.click(pills()[0]!);
+      expect(onProjectChange).toHaveBeenLastCalledWith(undefined);
+    });
+
+    it("offers no project that only an idle parent belongs to", () => {
+      localStorage.setItem(
+        "yep-anywhere-inbox-hierarchy-mode:local",
+        "grouped",
+      );
+      invalidateLocalStorageValues();
+      versionState.version = { capabilities: [INBOX_HIERARCHY_CAPABILITY] };
+      inboxState.active = [
+        { ...makeInboxItem("child", "two"), createdBySessionId: "boss" },
+      ];
+      inboxState.parents = { boss: makeInboxItem("boss", "one") };
+      const labels = () => pills().map((pill) => pill.textContent);
+      const view = renderInbox(
+        <InboxContent projects={projects} onProjectChange={vi.fn()} />,
+      );
+      expect(document.querySelector('[data-inbox-tree="boss"]')).toBeTruthy();
+      expect(labels()).toEqual(["inboxProjectPillsAll", "Project two"]);
+
+      // Selected some other way, it stays on offer and says why it is empty.
+      view.rerender(
+        <MemoryRouter>
+          <InboxContent
+            projects={projects}
+            projectId="one"
+            onProjectChange={vi.fn()}
+          />
+        </MemoryRouter>,
+      );
+      expect(labels()).toEqual([
+        "inboxProjectPillsAll",
+        "Project one",
+        "Project two",
+      ]);
+      expect(screen.getByText("inboxEmptyTitle")).toBeTruthy();
+      expect(screen.getByText("inboxEmptyDescriptionProject")).toBeTruthy();
+    });
+
+    it("keeps the busiest projects past the limit and hides on a project's own Inbox", () => {
+      inboxState.active = Array.from({ length: 12 }, (_, index) =>
+        makeInboxItem(`s${index}`, `p${String(index).padStart(2, "0")}`),
+      );
+      inboxState.recentActivity = [makeInboxItem("busy", "p11")];
+      const view = renderInbox(
+        <InboxContent projects={projects} onProjectChange={vi.fn()} />,
+      );
+      expect(pills()).toHaveLength(9);
+      expect(pills().at(-1)!.textContent).toBe("Project p11");
+      view.rerender(
+        <MemoryRouter>
+          <InboxContent projectId="p01" />
+        </MemoryRouter>,
+      );
+      expect(screen.queryByRole("radiogroup")).toBeNull();
+    });
   });
 
   describe("session labels", () => {

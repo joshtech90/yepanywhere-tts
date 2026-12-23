@@ -1,5 +1,6 @@
 import type { SDKMessage } from "../types.js";
 import type { JsonRpcNotification } from "./codex-json-rpc.js";
+import { log } from "./codex-log.js";
 import { getOptionalString, normalizeStatus } from "./codex-item-conversion.js";
 import {
   extractErrorRecord,
@@ -84,6 +85,28 @@ export function snapshotCodexFailureTrace(
   };
 }
 
+/** Log an app-server session loop that ended early; returns its error message. */
+export function reportCodexProcessExit(
+  error: unknown,
+  sessionId: string,
+  trace: CodexFailureTrace,
+): SDKMessage {
+  const codexFailureTrace = snapshotCodexFailureTrace(trace);
+  log.error({ error, codexFailureTrace }, "Error in codex app-server session");
+  return {
+    type: "error",
+    // The session loop exits and closes app-server, including after a rejected
+    // thread/start while the RPC process is alive.
+    uuid: `codex-error-${sessionId || "unknown"}-process-exit`,
+    codexWillRetry: false,
+    codexErrorScope: "app_server_process",
+    session_id: sessionId,
+    error: error instanceof Error ? error.message : String(error),
+    codexFailureTrace,
+    codexFailureSummary: formatCodexFailureTrace(codexFailureTrace),
+  } as SDKMessage;
+}
+
 export function formatCodexFailureTrace(trace: CodexFailureTrace): string {
   const lastNotification = trace.lastNotification
     ? formatCodexTraceEvent(trace.lastNotification)
@@ -150,6 +173,7 @@ export function describeNotificationForFailureTrace(
     case "item/agentMessage/delta":
     case "item/plan/delta":
     case "item/reasoning/summaryTextDelta":
+    case "item/reasoning/textDelta":
     case "item/commandExecution/outputDelta":
     case "item/fileChange/outputDelta": {
       const params =

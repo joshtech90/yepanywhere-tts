@@ -1,5 +1,11 @@
-import type { AppContentBlock, AppMessageExtensions } from "../app-types.js";
+import type {
+  AppContentBlock,
+  AppMessageExtensions,
+  DeliveredBySession,
+} from "../app-types.js";
 import type { ToolResultMedia } from "../tool-result-media.js";
+
+export type { DeliveredBySession };
 
 export type ContentBlock = AppContentBlock;
 
@@ -31,6 +37,8 @@ export interface Message {
   uuid?: string;
   /** Authoritative user-input identities represented by this row, including its primary ID. */
   inputMessageIds?: string[];
+  /** Local session that sent this user turn, when the server reports one. */
+  deliveredBySession?: DeliveredBySession;
   /** Entry type - use for discrimination (user/assistant/system/summary/etc.) */
   type?: string;
   /** Legacy role field (use type instead) */
@@ -86,7 +94,7 @@ export interface Message {
 }
 
 /** Canonical normalized record identity; callers decide how to handle absence. */
-export function getMessageId(message: Message): string {
+export function getMessageId(message: Pick<Message, "uuid" | "id">): string {
   return message.uuid ?? message.id ?? "";
 }
 
@@ -107,7 +115,10 @@ export function getMessageIds(message: Message): string[] {
 }
 
 /** Lookups retain the canonical row ID while accepting proven contributing inputs. */
-export function messageHasId(message: Message, id: string): boolean {
+export function messageHasId(
+  message: Pick<Message, "uuid" | "id" | "type" | "inputMessageIds">,
+  id: string,
+): boolean {
   if (!id) return false;
   if (getMessageId(message) === id) return true;
   if (message.type !== "user" || !Array.isArray(message.inputMessageIds))

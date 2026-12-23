@@ -1,6 +1,11 @@
 import { describe, expect, it, vi } from "vitest";
-import { toUrlProjectId } from "@yep-anywhere/shared";
+import {
+  legacyGatewayServiceEntry,
+  toUrlProjectId,
+} from "@yep-anywhere/shared";
 import { MessageQueue } from "../../src/sdk/messageQueue.js";
+import { ClaudeGatewayProvider } from "../../src/sdk/providers/claude-gateway.js";
+import { codexOSSProvider } from "../../src/sdk/providers/index.js";
 import { Process } from "../../src/supervisor/Process.js";
 import {
   SessionActivationCoordinator,
@@ -391,6 +396,139 @@ describe("SessionActivationCoordinator", () => {
       effort: "medium",
     });
     expect(restarted).toBe(true);
+  });
+
+  it.each(["qualified legacy ID", "bare ID that later collides"] as const)(
+    "switches live only within the Claude Gateway service for a %s",
+    async (launch) => {
+      const model = "org/shared-model";
+      const startedBare = launch === "bare ID that later collides";
+      const services = ["svc-a", "svc-b"].map((id) => ({
+        ...legacyGatewayServiceEntry(`https://${id}.example.test`),
+        id,
+        effortLevels: ["low" as const],
+      }));
+      await ClaudeGatewayProvider.configureGatewayServices({
+        services,
+        defaultServiceId: "svc-a",
+      });
+      let defaultModels = startedBare ? ["other"] : ["other", model];
+      vi.stubGlobal(
+        "fetch",
+        vi.fn(async (url: string) =>
+          Response.json({
+            data: (url.startsWith(services[0]!.url)
+              ? defaultModels
+              : ["other", model]
+            ).map((id) => ({ id })),
+          }),
+        ),
+      );
+      const provider = new ClaudeGatewayProvider({
+        ensureReady: async () => null,
+      });
+      try {
+        await provider.getAvailableModels();
+        const requestedModel = startedBare ? model : `svc-b::${model}`;
+        const route = await provider.resolveLaunchGatewayRoute(requestedModel);
+        expect(route?.serviceId).toBe("svc-b");
+        if (startedBare) {
+          defaultModels = ["other", model];
+          await provider.getAvailableModels();
+          expect(ClaudeGatewayProvider.qualifiedIdsForBareModel(model)).toEqual(
+            [`svc-a::${model}`, `svc-b::${model}`],
+          );
+        }
+
+        const live: Array<string | undefined> = [];
+        const restarts: Array<string | undefined> = [];
+        const gatewayProcess = {
+          id: "gateway-1",
+          sessionId: "session-gateway",
+          projectPath: "/tmp/proj",
+          provider: "claude-gateway",
+          permissionMode: "default",
+          state: { type: "idle" },
+          isTerminated: false,
+          hasUnverifiedProviderOwnership: false,
+          gatewayServiceId: startedBare ? route?.serviceId : undefined,
+          requestedModel,
+          resolvedModel: model,
+          model: requestedModel,
+          supportsSetModel: true,
+          supportsEffortChange: true,
+          supportsThinkingModeChange: false,
+          supportsServiceTierChange: false,
+          supportsInterrupt: true,
+          getProviderRuntimeStatus: () => null,
+          setModel: async (next?: string) => {
+            live.push(next);
+            return true;
+          },
+        } as unknown as Process;
+        const gatewayCoordinator = coordinator({
+          getProcess: () => gatewayProcess,
+          restartProcess: async (_process, _path, _mode, settings) => {
+            restarts.push(settings.model);
+            return gatewayProcess;
+          },
+        });
+
+        await gatewayCoordinator.reconfigureProcess("gateway-1", {
+          model: "svc-b::other",
+        });
+        await gatewayCoordinator.reconfigureProcess("gateway-1", {
+          model: "svc-a::other",
+        });
+        expect({ live, restarts }).toEqual({
+          live: ["svc-b::other"],
+          restarts: ["svc-a::other"],
+        });
+      } finally {
+        await ClaudeGatewayProvider.configureGatewayServices({ services: [] });
+        vi.unstubAllGlobals();
+      }
+    },
+  );
+
+  it("restarts Codex OSS to resolve a default model from its resume source", async () => {
+    const process = {
+      id: "codex-oss-1",
+      sessionId: "session-local",
+      projectPath: "/tmp/project",
+      provider: "codex-oss",
+      permissionMode: "default",
+      state: { type: "idle" },
+      requestedModel: "vllm::prior-model",
+      gatewayServiceId: "vllm",
+      supportsSetModel: true,
+      getProviderRuntimeStatus: () => null,
+      setModel: vi.fn(),
+    } as unknown as Process;
+    const restartProcess = vi.fn(async () => process);
+    const state = coordinator({ getProcess: () => process, restartProcess });
+    const resolveRoute = vi
+      .spyOn(codexOSSProvider, "resolveLaunchGatewayRoute")
+      .mockRejectedValue(new Error("No gateway route without the saved model"));
+    try {
+      await state.reconfigureProcess(process.id, {
+        model: undefined,
+        requestedModel: "default",
+      });
+      expect(resolveRoute).not.toHaveBeenCalled();
+      expect(process.setModel).not.toHaveBeenCalled();
+      expect(restartProcess).toHaveBeenCalledWith(
+        process,
+        process.projectPath,
+        "default",
+        expect.objectContaining({
+          model: undefined,
+          requestedModel: "default",
+        }),
+      );
+    } finally {
+      resolveRoute.mockRestore();
+    }
   });
 
   it("validates Antigravity reset-to-default against the default catalog entry and allows active-turn fixed-effort switch", async () => {

@@ -301,9 +301,10 @@ complete context menu.
 **Source means pre-render input, not Markdown specifically.** A registered
 renderer supplies the authored representation it transformed. For prose this
 is usually Markdown; for rendered math it includes the original delimiters and
-TeX expression; for fixed-font and tool content it may be plain source text.
+TeX expression; a formula is quoted whole even when partly selected; for fixed-font and tool content it may be plain source text.
 When YA cannot align a transformed sub-range confidently, copy/quote falls back
-to selected visible text and never invents source syntax.
+to selected visible text, with formulas still as delimited TeX, and otherwise
+never invents source syntax.
 
 **New-session transfer.** Transcript selections prefill the same-project
 composer with the selected text as a `>` blockquote. A file-viewer selection
@@ -653,10 +654,12 @@ already covers whole-paragraph quoting on those platforms.
 Double-clicking inline fixed-font text in native YA Markdown selects the whole
 item, including hyphens, spaces and path separators. Fenced/multiline code keeps
 ordinary selection. With no live selection, an unlinked inline code item offers
-Copy text on right-click; selected ranges retain the existing copy/quote menu,
-and known file links retain their richer file menu. No inline copy icon is
-added. Known path menus offer Comment on path when the containing session draft
-is available; it inserts the path and focuses the composer without sending.
+Copy text on fine-pointer right-click; links wrapping or nested inside inline
+code (such as auto-linkified URLs), touch/coarse-pointer context menus, selected
+ranges, and known file links keep their browser, quote, or richer file menu. No
+inline copy icon is added. Known path menus offer Comment on path when the
+containing session draft is available; it inserts the path and focuses the
+composer without sending.
 
 The repo-view project browser follows the same inline-code selection rule.
 Its breadcrumb copy action copies the current source file/directory's

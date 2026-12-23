@@ -2,12 +2,18 @@ import { createReadStream } from "node:fs";
 import { isUrlProjectId } from "@yep-anywhere/shared";
 import { Hono } from "hono";
 import { stream } from "hono/streaming";
+import type { MediaThumbnailService } from "../media/MediaThumbnailService.js";
+import {
+  handleThumbnailValidator,
+  serveHandleThumbnail,
+} from "../media/serveImageThumbnail.js";
 import type { ToolResultMediaStore } from "../media/ToolResultMediaStore.js";
 import type { ProjectScanner } from "../projects/scanner.js";
 
 interface ToolResultMediaRoutesDeps {
   scanner: ProjectScanner;
   store: ToolResultMediaStore;
+  thumbnails?: MediaThumbnailService;
 }
 
 export function createToolResultMediaRoutes(
@@ -30,15 +36,23 @@ export function createToolResultMediaRoutes(
         return c.json({ error: "Media not found" }, 404);
       }
 
+      const { sessionId, mediaId } = c.req.param();
       const media = await deps.store.getMediaFile(
         project.path,
         projectId,
-        c.req.param("sessionId"),
-        c.req.param("mediaId"),
+        sessionId,
+        mediaId,
       );
       if (!media) {
         return c.json({ error: "Media not found" }, 404);
       }
+      const thumbnail = await serveHandleThumbnail(
+        c,
+        deps.thumbnails,
+        handleThumbnailValidator(projectId, sessionId, mediaId),
+        media,
+      );
+      if (thumbnail) return thumbnail;
 
       c.header("Content-Type", media.mimeType);
       c.header("Content-Length", media.byteLength.toString());

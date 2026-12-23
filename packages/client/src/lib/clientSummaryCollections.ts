@@ -21,6 +21,11 @@ import type {
   InboxResponse,
 } from "../api/client";
 import type { Project, SessionStatus } from "../types";
+import {
+  acceptInboxLineage,
+  inboxSessionsSettledBy,
+  type InboxLineage,
+} from "./inboxLineage";
 import { INBOX_TIERS, type InboxTier } from "./inboxTiers";
 
 export type SessionCollectionObservationKind =
@@ -206,6 +211,8 @@ export interface InboxCollectionState {
    * it.
    */
   rowDetails?: ReadonlyMap<string, InboxRowDetails>;
+  /** Creation lineage from accepted snapshots; its ids resolve on read. */
+  lineage?: InboxLineage;
   requestStartedAt?: number;
   fetchedAt?: number;
 }
@@ -257,23 +264,23 @@ export function inboxCollectionForView(
     : state.inbox;
 }
 
-/** Each tier with remapped ids resolved; a session keeps its first tier. */
-export function remapInboxTiers(
+/** `inbox` with remapped tier ids resolved; a session keeps its first tier. */
+export function remapInboxCollection(
   state: ClientSummaryState,
-  tiers: InboxCollectionState["tiers"],
-): Record<InboxTier, string[]> {
+  inbox: InboxCollectionState,
+): InboxCollectionState {
   const seen = new Set<string>();
   const remapped = {} as Record<InboxTier, string[]>;
   for (const tier of INBOX_TIERS) {
     remapped[tier] = [];
-    for (const sessionId of tiers[tier]) {
+    for (const sessionId of inbox.tiers[tier]) {
       const resolved = resolveSessionCollectionId(state, sessionId);
       if (seen.has(resolved)) continue;
       seen.add(resolved);
       remapped[tier].push(resolved);
     }
   }
-  return remapped;
+  return { ...inbox, tiers: remapped };
 }
 
 export interface InboxCounts {
@@ -284,19 +291,31 @@ export interface InboxCounts {
 
 /** Accept proved rows from an incomplete read without treating omissions as deletion. */
 export function acceptInboxRows(
+  state: ClientSummaryState,
   previous: InboxCollectionState,
   incomingTiers: InboxCollectionState["tiers"],
   incomingDetails: InboxCollectionState["rowDetails"],
-  catalog?: RetainedSessionCollectionState,
-): Pick<InboxCollectionState, "tiers" | "rowDetails"> {
+  snapshot: InboxCollectionSnapshot,
+): Pick<InboxCollectionState, "tiers" | "rowDetails" | "lineage"> {
   const incoming = { tiers: incomingTiers, rowDetails: incomingDetails };
-  if (catalog?.complete !== false) return incoming;
-  const observed = new Set(INBOX_TIERS.flatMap((tier) => incoming.tiers[tier]));
+  const resolveId = (id: string) => resolveSessionCollectionId(state, id);
+  const lineageBeside = (tiers: InboxCollectionState["tiers"]) =>
+    acceptInboxLineage(previous.lineage, snapshot, {
+      tiers,
+      resolveId,
+      creatorOf: (id) => state.sessions.entities.get(id)?.createdBySessionId,
+    });
+  if (snapshot.catalog?.complete !== false)
+    return {
+      ...incoming,
+      lineage: lineageBeside(incomingTiers),
+    };
+  const settled = inboxSessionsSettledBy(snapshot, resolveId);
   const tiers = { ...incoming.tiers };
   for (const tier of INBOX_TIERS)
     tiers[tier] = [
       ...incoming.tiers[tier],
-      ...previous.tiers[tier].filter((id) => !observed.has(id)),
+      ...previous.tiers[tier].filter((id) => !settled.has(resolveId(id))),
     ].slice(0, 20); // Match the server's bounded tier window; fresh rows win.
   const rowDetails = new Map<string, InboxRowDetails>();
   for (const id of INBOX_TIERS.flatMap((tier) => tiers[tier])) {
@@ -311,7 +330,11 @@ export function acceptInboxRows(
         : old?.providerRuntimeStatus,
     });
   }
-  return { tiers, rowDetails };
+  return {
+    tiers,
+    rowDetails,
+    lineage: lineageBeside(tiers),
+  };
 }
 
 export interface SessionCollectionState {

@@ -6,7 +6,6 @@ import type {
 } from "@yep-anywhere/shared";
 import { SERVER_CAPABILITIES } from "@yep-anywhere/shared";
 import { PROJECT_CODE_NAMES_CAPABILITY } from "@yep-anywhere/shared";
-import { PROJECT_NAMES_CAPABILITY } from "@yep-anywhere/shared";
 import {
   act,
   cleanup,
@@ -58,6 +57,7 @@ const state = vi.hoisted(() => ({
     capabilities?: string[];
     remoteCompatibilityLevel?: number;
   },
+  mediaGalleryEnabled: false,
   isRemoteClient: false,
   loading: false,
   error: null as Error | null,
@@ -139,6 +139,19 @@ vi.mock("../../hooks/useProjectQueues", () => ({
 
 vi.mock("../../hooks/useVersion", () => ({
   useVersion: () => ({ version: state.version }),
+}));
+
+vi.mock("../../hooks/useServerSettings", () => ({
+  useServerSettings: () => ({
+    settings: {
+      mediaGallery: {
+        enabled: state.mediaGalleryEnabled,
+        backfill: "off",
+        recentDays: 14,
+      },
+    },
+    isLoading: false,
+  }),
 }));
 
 vi.mock("../../hooks/useActingPrincipal", async (importOriginal) => ({
@@ -246,6 +259,7 @@ describe("ProjectsPage", () => {
     state.deleteRecoveredItem.mockReset();
     state.inboxCountsByProject = new Map();
     state.version = { capabilities: [PROJECT_QUEUE_CAPABILITY] };
+    state.mediaGalleryEnabled = false;
     state.isRemoteClient = false;
     state.loading = false;
     state.error = null;
@@ -275,6 +289,25 @@ describe("ProjectsPage", () => {
     expect(screen.getByRole("link", { name: /Alpha/ })).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Retry" }));
     expect(state.refetch).toHaveBeenCalledTimes(1);
+  });
+
+  it("links project cards to Media only once the gallery is enabled", () => {
+    state.mediaGalleryEnabled = true;
+    const unsupported = renderProjectsPage();
+    expect(screen.queryByRole("link", { name: "Alpha media" })).toBeNull();
+    unsupported.unmount();
+
+    state.mediaGalleryEnabled = false;
+    state.version = { capabilities: [SERVER_CAPABILITIES.mediaGallery.name] };
+    const disabled = renderProjectsPage();
+    expect(screen.queryByRole("link", { name: "Alpha media" })).toBeNull();
+    disabled.unmount();
+
+    state.mediaGalleryEnabled = true;
+    renderProjectsPage();
+    expect(
+      screen.getByRole("link", { name: "Alpha media" }).getAttribute("href"),
+    ).toBe("/projects/project-1/media");
   });
 
   it("mounts the page header during cold loading", () => {
@@ -313,8 +346,6 @@ describe("ProjectsPage", () => {
     });
     renderProjectsPage();
     fireEvent.click(screen.getByRole("button", { name: "Add Project" }));
-    // Without the server capability the form is path-only.
-    expect(screen.queryByRole("textbox", { name: "Name" })).toBe(null);
     fireEvent.change(screen.getByRole("textbox", { name: "Project path" }), {
       target: { value: "/tmp/beta-repo" },
     });
@@ -333,11 +364,7 @@ describe("ProjectsPage", () => {
 
   it("lets the user choose a name and code that follow the path until edited", async () => {
     state.version = {
-      capabilities: [
-        PROJECT_QUEUE_CAPABILITY,
-        PROJECT_CODE_NAMES_CAPABILITY,
-        PROJECT_NAMES_CAPABILITY,
-      ],
+      capabilities: [PROJECT_QUEUE_CAPABILITY, PROJECT_CODE_NAMES_CAPABILITY],
     };
     act(() => {
       localStorage.setItem(UI_KEYS.projectCodeNamesEnabled, "true");
@@ -384,11 +411,7 @@ describe("ProjectsPage", () => {
 
   it("lets the user erase a default name and type a replacement key by key", async () => {
     state.version = {
-      capabilities: [
-        PROJECT_QUEUE_CAPABILITY,
-        PROJECT_CODE_NAMES_CAPABILITY,
-        PROJECT_NAMES_CAPABILITY,
-      ],
+      capabilities: [PROJECT_QUEUE_CAPABILITY, PROJECT_CODE_NAMES_CAPABILITY],
     };
     act(() => {
       localStorage.setItem(UI_KEYS.projectCodeNamesEnabled, "true");
@@ -430,7 +453,7 @@ describe("ProjectsPage", () => {
 
   it("submits an emptied name as the path's default", async () => {
     state.version = {
-      capabilities: [PROJECT_QUEUE_CAPABILITY, PROJECT_NAMES_CAPABILITY],
+      capabilities: [PROJECT_QUEUE_CAPABILITY],
     };
     state.addProject.mockResolvedValue({
       project: { id: "project-2", name: "beta-repo", path: "/tmp/beta-repo" },
@@ -455,11 +478,7 @@ describe("ProjectsPage", () => {
 
   it("rejects an invalid code before sending anything", () => {
     state.version = {
-      capabilities: [
-        PROJECT_QUEUE_CAPABILITY,
-        PROJECT_CODE_NAMES_CAPABILITY,
-        PROJECT_NAMES_CAPABILITY,
-      ],
+      capabilities: [PROJECT_QUEUE_CAPABILITY, PROJECT_CODE_NAMES_CAPABILITY],
     };
     act(() => {
       localStorage.setItem(UI_KEYS.projectCodeNamesEnabled, "true");

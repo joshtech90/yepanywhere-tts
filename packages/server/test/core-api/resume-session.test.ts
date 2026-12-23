@@ -14,6 +14,7 @@ import {
   parseAgentCatalogReply,
 } from "../../src/agent-api/controller-protocol.js";
 import { SUPERUSER } from "../../src/auth/principal.js";
+import { getLogger } from "../../src/logging/logger.js";
 import { ApiAttachmentUploads } from "../../src/core-api/attachment-uploads.js";
 import { receiptSchema } from "../../src/core-api/command-contracts.js";
 import type {
@@ -45,6 +46,7 @@ import {
   RetryableSessionLaunchError,
   Supervisor,
 } from "../../src/supervisor/Supervisor.js";
+import { AutomatedLaunchGuard } from "../../src/supervisor/automated-launch-guard.js";
 import { ProviderStartupUnavailable } from "../../src/supervisor/provider-launch-admission.js";
 import { encodeProjectId } from "../../src/supervisor/types.js";
 import { getProjectAttachmentUploadDir } from "../../src/uploads/manager.js";
@@ -73,6 +75,7 @@ const savedSettings = {
 } as const;
 
 afterEach(async () => {
+  vi.restoreAllMocks();
   try {
     for (const close of cleanup.splice(0).reverse()) await close();
   } finally {
@@ -86,10 +89,13 @@ async function setup(
     provider?: ProviderName;
     router?: AgentAuthRouter;
     maxWorkers?: number;
+    launchGuard?: AutomatedLaunchGuard;
     reportNativeId?: (sessionId: string) => string;
     beforeProviderStart?: (
       options: StartSessionOptions,
     ) => void | Promise<void>;
+    idlePreemptThresholdMs?: number;
+    onProviderStop?: () => void;
   } = {},
 ) {
   const providerName = options.provider ?? "claude";
@@ -129,7 +135,10 @@ async function setup(
     return {
       queue,
       iterator: native.iterator,
-      abort: async () => native.finish(),
+      abort: async () => {
+        options.onProviderStop?.();
+        native.finish();
+      },
     };
   });
   const provider = Object.assign(controlledProvider({ startSession }), {
@@ -144,7 +153,7 @@ async function setup(
     provider,
     sessionMetadataService: metadata,
     maxWorkers: options.maxWorkers,
-    idlePreemptThresholdMs: 60_000,
+    idlePreemptThresholdMs: options.idlePreemptThresholdMs ?? 60_000,
     agentAuthRouter: options.router,
   });
   const db = openSqliteOrThrow(":memory:");
@@ -176,6 +185,7 @@ async function setup(
     undefined,
     undefined,
     new ApiAttachmentUploads(root),
+    options.launchGuard,
   );
   cleanup.push(async () => {
     commands.close();
@@ -490,7 +500,15 @@ it.skipIf(process.platform === "win32")(
     ).toMatchObject({ routerId: "replacement", poolId: pool });
 
     home.offerPools([pool]);
+    const warn = vi.spyOn(getLogger(), "warn").mockImplementation(() => {});
     const ambiguous = await create("ambiguous-pool");
+    expect(warn).toHaveBeenCalledWith(
+      expect.objectContaining({
+        event: "agent_auth_router_refused",
+        routerStatus: 409,
+      }),
+      "Agent Auth Router refused a new session before provider start",
+    );
     expect(ambiguous).toMatchObject({
       state: "failed",
       failure: {
@@ -624,7 +642,7 @@ it("advertises resume and enforces management and peer session grants", async ()
     await f.app.request(`${server}/capabilities`)
   ).json();
   expect(capabilities).toMatchObject({
-    revision: "2026-12-16.3",
+    revision: "2026-12-22.1",
     operations: expect.arrayContaining(["resumeSession"]),
   });
   const schema = await (
@@ -724,6 +742,43 @@ it("advertises resume and enforces management and peer session grants", async ()
       peers.close();
     }
   }
+});
+
+it("starts API resumes in the automated tier and limits their rate per caller", async () => {
+  let now = 0;
+  const f = await setup({
+    launchGuard: new AutomatedLaunchGuard({ limit: "1,1", now: () => now }),
+  });
+  const first = await f.submit("rate-first");
+  await f.commands.idle();
+  expect(await f.receipt(first.id)).toMatchObject({ state: "accepted" });
+  expect(f.startSession.mock.calls[0]![0].admissionTier).toBe("automated");
+  await f.supervisor.abortSessionWithVerification(sessionId);
+
+  const refused = await f.submit("rate-second");
+  expect(refused).toMatchObject({
+    state: "failed",
+    failure: { code: "automated_launch_rate_limited" },
+  });
+  // Replaying a refused key returns its receipt and spends nothing.
+  now += 60_000;
+  expect((await f.submit("rate-second")).id).toBe(refused.id);
+  expect(f.startSession).toHaveBeenCalledTimes(1);
+  const retried = await f.submit("rate-third");
+  await f.commands.idle();
+  expect(await f.receipt(retried.id)).toMatchObject({ state: "accepted" });
+
+  // A person resuming the same session is never counted.
+  for (let i = 0; i < 3; i++) {
+    await f.supervisor.abortSessionWithVerification(sessionId);
+    await f.supervisor.resumeSession(sessionId, f.projectPath, {
+      text: "typed in the browser",
+    });
+  }
+  expect(f.startSession).toHaveBeenCalledTimes(5);
+  expect(f.startSession.mock.calls.at(-1)![0].admissionTier).toBe(
+    "interactive",
+  );
 });
 
 it("reports safe failed receipts and discards staged files on pre-spawn memory refusal", async () => {
@@ -1013,6 +1068,59 @@ it("fails a queued peer resume and removes its attachments if the grant is revok
   }
 });
 
+it("does not start a refused resume whose grant ended while memory was reclaimed", async () => {
+  const token = "reclaimed-peer-resume".repeat(2);
+  let revoke = () => {};
+  const f = await setup({
+    idlePreemptThresholdMs: 0,
+    onProviderStop: () => revoke(),
+    beforeProviderStart: (launch) => {
+      if (launch.resumeSessionId === sessionId)
+        throw new ProviderMemoryCapacityError();
+    },
+  });
+  const idle = await f.supervisor.reactivateSession(f.projectPath, "idle");
+  await vi.waitFor(() =>
+    expect(
+      idle.viewerLifecycle.reapEligibleSince()?.getTime() ?? Infinity,
+    ).toBeLessThan(Date.now()),
+  );
+  const grant = fixturePeerGrant(
+    "peer",
+    token,
+    [f.projectId],
+    ["session", "resumeSession", "receipt"],
+  );
+  const peers = new PeerDirectory([grant]);
+  const auth = peers.authenticate(token, {
+    sessionId: "peer-parent",
+    launchId: "peer-launch",
+  });
+  revoke = () => {
+    auth.release();
+    peers.revoke(grant.id);
+  };
+  try {
+    f.authenticate(auth.principal);
+    const admitted = await f.submit("reclaimed-peer-resume");
+    await f.commands.idle();
+    f.authenticate(SUPERUSER);
+    expect(await f.receipt(admitted.id)).toMatchObject({
+      state: "failed",
+      failure: { code: "unauthorized" },
+    });
+    // The idle worker stopped, but the refused start was never repeated.
+    expect(idle.isTerminated || !f.supervisor.getProcess(idle.id)).toBe(true);
+    expect(f.startSession.mock.calls.map(([o]) => o.resumeSessionId)).toEqual([
+      "idle",
+      sessionId,
+    ]);
+  } finally {
+    auth.release();
+    peers.close();
+  }
+});
+
 it("bounds concurrent native resume admission while retaining the rejected retry key", async () => {
   const { promise, resolve } = Promise.withResolvers<boolean>();
   const f = await setup();
@@ -1065,5 +1173,44 @@ it("fails a resume that loses the activation race without sending to the incumbe
   } finally {
     release();
     await incumbent;
+  }
+});
+
+it("exposes launching state to session reads and follow while a resume receipt is dispatching", async () => {
+  const { promise: gate, resolve: release } = Promise.withResolvers<void>();
+  const f = await setup({ beforeProviderStart: () => gate });
+  try {
+    const admitted = await f.submit("resume-launching-follow");
+    expect(admitted.state).toBe("dispatching");
+
+    // Immediate session detail & follow observe launching rather than stale not-running
+    const detailRes = await f.app.request(sessionPath);
+    expect(detailRes.status).toBe(200);
+    expect(await detailRes.json()).toMatchObject({
+      id: sessionId,
+      state: "launching",
+    });
+
+    const initialFollowRes = await f.app.request(`${sessionPath}/follow`);
+    expect(initialFollowRes.status).toBe(200);
+    const initialFollow = await initialFollowRes.json();
+    expect(initialFollow).toMatchObject({
+      changed: true,
+      session: { id: sessionId, state: "launching" },
+    });
+
+    const waitingFollow = f.app.request(
+      `${sessionPath}/follow?after=${initialFollow.cursor}&waitMs=4000`,
+    );
+    release();
+    const wokenRes = await waitingFollow;
+    expect(wokenRes.status).toBe(200);
+    expect(await wokenRes.json()).toMatchObject({
+      changed: true,
+      session: { id: sessionId, state: "in-turn" },
+    });
+    await f.commands.idle();
+  } finally {
+    release();
   }
 });

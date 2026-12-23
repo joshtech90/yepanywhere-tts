@@ -76,8 +76,12 @@ function assertHistoryPosition(
 
 export async function readCodexSessionMeta(
   filePath: string,
+  readLine: (
+    path: string,
+    maxBytes: number,
+  ) => Promise<string | null> = readFirstLine,
 ): Promise<CodexSessionMetaEntry> {
-  const firstLine = await readFirstLine(filePath, CODEX_META_READ_MAX_BYTES);
+  const firstLine = await readLine(filePath, CODEX_META_READ_MAX_BYTES);
   const entry = firstLine ? parseCodexSessionEntry(firstLine) : null;
   if (entry?.type !== "session_meta") {
     throw new Error(`Codex rollout has no readable session_meta: ${filePath}`);
@@ -124,9 +128,11 @@ export async function resolveCodexRolloutLineage(options: {
   resolveRolloutPath: ResolveCodexRolloutPath;
   maxSegments?: number;
   signal?: AbortSignal;
+  readMeta?: (path: string) => Promise<CodexSessionMetaEntry>;
 }): Promise<CodexRolloutLineage> {
   const { requestedSessionId, leafFilePath, resolveRolloutPath } = options;
-  const canonicalMeta = await readCodexSessionMeta(leafFilePath);
+  const readMeta = options.readMeta ?? readCodexSessionMeta;
+  const canonicalMeta = await readMeta(leafFilePath);
   if (canonicalMeta.payload.id !== requestedSessionId) {
     throw new CodexRolloutLineageError(
       requestedSessionId,
@@ -172,9 +178,7 @@ export async function resolveCodexRolloutLineage(options: {
     }
 
     const meta =
-      filePath === leafFilePath
-        ? canonicalMeta
-        : await readCodexSessionMeta(filePath);
+      filePath === leafFilePath ? canonicalMeta : await readMeta(filePath);
     const metadataOwnerId = fileIdentity?.threadId ?? rolloutId;
     if (meta.payload.id !== metadataOwnerId) {
       throw new CodexRolloutLineageError(
