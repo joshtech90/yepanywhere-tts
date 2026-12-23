@@ -55,6 +55,9 @@ export default defineConfig(({ command }) => ({
           "react-runtime": ["react", "react-dom/client"],
           "react-router": ["react-router-dom"],
           katex: ["katex"],
+          // Fork: the English catalog is most of the entry chunk; as its own
+          // file it loads beside the entry and survives code-only updates.
+          "i18n-en": ["./src/i18n/en.json"],
         },
       },
     },
