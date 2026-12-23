@@ -350,7 +350,13 @@ export class CodexOSSProvider implements AgentProvider {
     return (await this.refreshModelCatalogs(this.codexServices())).models;
   }
 
-  private async refreshModelCatalogs(services: readonly GatewayService[]) {
+  private async refreshModelCatalogs(
+    services: readonly GatewayService[],
+  ): Promise<{
+    models: ModelInfo[];
+    routes: Map<string, CodexModelRoute>;
+    refreshed: ReadonlySet<string | undefined>;
+  }> {
     const perSource = await Promise.all([
       ...services.map(async (service) => ({
         serviceId: service.id,
@@ -365,6 +371,11 @@ export class CodexOSSProvider implements AgentProvider {
           ]
         : []),
     ]);
+
+    // The endpoints changed while they were read: publish the new ones only.
+    const current = this.codexServices();
+    if (JSON.stringify(current) !== JSON.stringify(services))
+      return this.refreshModelCatalogs(current);
 
     const read = perSource.filter(
       (
@@ -529,7 +540,8 @@ export class CodexOSSProvider implements AgentProvider {
     const services = this.codexServices();
     const requested = model === "default" ? undefined : model;
     const qualified = requested ? this.qualifiedModelRoute(requested) : null;
-    if (qualified) return qualified;
+    if (requested && qualified)
+      return (await this.literalModelRoute(requested, qualified)) ?? qualified;
 
     const savedKey = resume?.modelProvider;
     const gatewayResume = savedKey?.startsWith("ya_");
@@ -621,6 +633,26 @@ export class CodexOSSProvider implements AgentProvider {
     return parseGatewayModelId(model, (serviceId) =>
       this.codexServices().some((service) => service.id === serviceId),
     );
+  }
+
+  /**
+   * The route of a model another endpoint literally names `<serviceId>::<id>`.
+   * Only the catalog can tell the two readings apart, and only when there is
+   * another endpoint at all.
+   */
+  private async literalModelRoute(
+    model: string,
+    qualified: ModelCatalogRoute,
+  ): Promise<ModelCatalogRoute | null> {
+    const services = this.codexServices();
+    if (services.every((service) => service.id === qualified.serviceId))
+      return null;
+    const known =
+      this.modelRoutes.get(model) ??
+      (await this.refreshModelCatalogs(services)).routes.get(model);
+    return known?.serviceId && this.serviceById(known.serviceId)
+      ? { serviceId: known.serviceId, modelId: known.modelId }
+      : null;
   }
 
   private serviceById(serviceId: string | undefined) {
@@ -871,11 +903,13 @@ export class CodexOSSProvider implements AgentProvider {
   private async ensureModelDetails(
     service: GatewayService | undefined,
     model: string | undefined,
+    thinkingDisabled = false,
   ): Promise<void> {
     if (
       service &&
       model &&
-      service.effortLevels === undefined &&
+      // Configured levels do not say whether the model accepts "none".
+      (service.effortLevels === undefined || thinkingDisabled) &&
       !this.modelDetails.get(service)?.has(model)
     )
       await this.readServiceModels(service);
@@ -909,21 +943,6 @@ export class CodexOSSProvider implements AgentProvider {
     return this.modelContextWindow(service, model);
   }
 
-  /**
-   * Whether a running session's launch configuration also fits another model on
-   * its endpoint: the context window is fixed when the app-server starts.
-   */
-  async sharesLaunchContextWindow(
-    serviceId: string | undefined,
-    current: string | undefined,
-    next: string | undefined,
-  ): Promise<boolean> {
-    const service = this.serviceById(serviceId);
-    const windowOf = (model: string | undefined) =>
-      this.launchContextWindow(service, this.resolveModelRoute(model).modelId);
-    return (await windowOf(current)) === (await windowOf(next));
-  }
-
   private endpointHost(
     service: GatewayService | undefined,
     model: string,
@@ -943,6 +962,11 @@ export class CodexOSSProvider implements AgentProvider {
     if (builtin && service?.apiKey)
       throw new ProviderStartupUnavailable(
         `This Codex thread was created with the built-in ${modelProvider} provider, which cannot send the API key ${gatewayServiceDisplayName(service)} requires; start a new session on that service`,
+      );
+    if (builtin && service?.codexTurnTimeoutSeconds)
+      log.warn(
+        { serviceId: service.id, modelProvider },
+        "Codex cannot apply the configured response timeout to a thread created with a built-in provider",
       );
     const providerArgs = builtin
       ? []
@@ -1026,7 +1050,10 @@ export class CodexOSSProvider implements AgentProvider {
       requested !== HELPER_SIDE_MODEL_CHEAPEST
     ) {
       // A qualified selection remains qualified after the service is removed.
-      route = parseGatewayModelId(requested, () => true) ?? undefined;
+      const qualified = parseGatewayModelId(requested, () => true);
+      if (qualified)
+        route =
+          (await this.literalModelRoute(requested, qualified)) ?? qualified;
     }
 
     if (
@@ -1120,8 +1147,9 @@ export class CodexOSSProvider implements AgentProvider {
           selection,
           source,
         );
-        if (settings?.effort || settings?.thinking?.type === "disabled")
-          await this.ensureModelDetails(service, model);
+        const thinkingDisabled = settings?.thinking?.type === "disabled";
+        if (settings?.effort || thinkingDisabled)
+          await this.ensureModelDetails(service, model, thinkingDisabled);
         const fork = await forkCodexThread(host, host.configSource, {
           ...options,
           ...(options.nativeSource
@@ -1271,14 +1299,17 @@ export class CodexOSSProvider implements AgentProvider {
       route?.modelId ??
       (options.model === "default" ? undefined : options.model) ??
       LOCAL_DEFAULT_MODEL;
+    const contextWindow =
+      route?.contextWindow ?? this.modelContextWindow(service, model);
     const endpoint = this.endpointHost(
       service,
       model,
       resume?.modelProvider,
-      route?.contextWindow ?? this.modelContextWindow(service, model),
+      contextWindow,
     );
-    if (options.effort || options.thinking?.type === "disabled")
-      await this.ensureModelDetails(service, model);
+    const thinkingDisabled = options.thinking?.type === "disabled";
+    if (options.effort || thinkingDisabled)
+      await this.ensureModelDetails(service, model, thinkingDisabled);
 
     const steeringMode = this.getSteeringMode();
     const installationLease =
@@ -1314,6 +1345,7 @@ export class CodexOSSProvider implements AgentProvider {
       });
       const agent = session.toAgentSession();
       if (service) agent.gatewayServiceId = service.id;
+      agent.gatewayContextWindow = contextWindow;
       agent.supportedModels = () => this.getAvailableModels();
       agent.setModel = async (selected) => {
         const qualified =
@@ -1329,11 +1361,8 @@ export class CodexOSSProvider implements AgentProvider {
         const nativeModel =
           (qualified ? qualified.modelId : selected) ??
           (service ? undefined : LOCAL_DEFAULT_MODEL);
-        if (
-          session.runtimeState.turnEffortOverride ||
-          options.thinking?.type === "disabled"
-        )
-          await this.ensureModelDetails(service, nativeModel);
+        if (session.runtimeState.turnEffortOverride || thinkingDisabled)
+          await this.ensureModelDetails(service, nativeModel, thinkingDisabled);
         await session.setModel(nativeModel);
       };
       agent.setEffort = async (effort) => {

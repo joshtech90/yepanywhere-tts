@@ -57,12 +57,15 @@ export async function reattachProviderRuntimes(
             continue;
           }
           try {
+            // Saved settings follow live changes; the host only knows how the
+            // worker was launched. Left out, they are restored from the save.
+            const saved = sessionMetadataService.getEffectiveLaunchSettings(
+              runtime.sessionId,
+            );
             await supervisor.reactivateSession(
               runtime.projectPath,
               runtime.sessionId,
-              sessionMetadataService.getEffectiveLaunchSettings(
-                runtime.sessionId,
-              )?.permissionMode ?? runtime.reattach.permissionMode,
+              saved?.permissionMode ?? runtime.reattach.permissionMode,
               {
                 permissions: handoff?.permissionRulesForSession(
                   runtime.sessionId,
@@ -71,10 +74,14 @@ export async function reattachProviderRuntimes(
                     ?.permissionRules,
                 ),
                 providerName: runtime.providerName,
-                model: runtime.reattach.model,
-                serviceTier: runtime.reattach.serviceTier,
-                thinking: runtime.reattach.thinking,
-                effort: runtime.reattach.effort,
+                ...(saved
+                  ? {}
+                  : {
+                      model: runtime.reattach.model,
+                      serviceTier: runtime.reattach.serviceTier,
+                      thinking: runtime.reattach.thinking,
+                      effort: runtime.reattach.effort,
+                    }),
                 clientName: runtime.reattach.clientName,
                 executor: runtime.reattach.executor,
                 sandboxLevel: runtime.reattach.sandboxLevel,

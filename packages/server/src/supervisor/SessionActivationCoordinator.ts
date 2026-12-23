@@ -266,6 +266,7 @@ export type ReadSessionProvider = (
 
 export interface SessionActivationCoordinatorOptions {
   defaultPermissionMode: PermissionMode;
+  getStandingPermissionMode?: () => PermissionMode | undefined;
   sessionMetadataService?: SessionMetadataService;
   readSessionProvider?: ReadSessionProvider;
   recoverSessionLaunchSettings?: (
@@ -530,9 +531,11 @@ export class SessionActivationCoordinator {
       permissionMode:
         permissionMode ??
         (durable ? durable.permissionMode : recovered?.permissionMode) ??
+        // Codex OSS reads "default" as a choice, so name the owner's own mode.
         (providerName === "codex-oss"
-          ? "default"
-          : this.options.defaultPermissionMode),
+          ? this.options.getStandingPermissionMode?.()
+          : undefined) ??
+        this.options.defaultPermissionMode,
       modelSettings: {
         ...modelSettings,
         permissions:
@@ -1062,6 +1065,15 @@ export class SessionActivationCoordinator {
       hasEffortUpdate && nextEffort !== process.appliedEffort;
 
     let dynamicChange: ProcessModelConfiguration["dynamicChange"] = null;
+    // The endpoint and the context window are fixed when Codex starts.
+    const keepsCodexOssLaunch = async () => {
+      if (nextModel === undefined || nextModel === "default") return false;
+      const route = await codexOSSProvider.resolveLaunchGatewayRoute(nextModel);
+      return (
+        route?.serviceId === process.gatewayServiceId &&
+        route?.contextWindow === process.gatewayContextWindow
+      );
+    };
     const canSwitchModelNow =
       process.supportsSetModel &&
       (process.getProviderRuntimeStatus()?.kind !== "retrying" ||
@@ -1070,15 +1082,7 @@ export class SessionActivationCoordinator {
       // model is reached by restarting, never by a live switch.
       (process.provider !== "codex-oss" ||
         !modelChanged ||
-        (nextModel !== undefined &&
-          nextModel !== "default" &&
-          (await codexOSSProvider.resolveLaunchGatewayRoute(nextModel))
-            ?.serviceId === process.gatewayServiceId &&
-          (await codexOSSProvider.sharesLaunchContextWindow(
-            process.gatewayServiceId,
-            codexOSSModelSelection(process),
-            nextModel,
-          )))) &&
+        (await keepsCodexOssLaunch())) &&
       (process.provider !== "claude-gateway" ||
         ClaudeGatewayProvider.serviceIdForModel(nextModel) ===
           (process.gatewayServiceId ??

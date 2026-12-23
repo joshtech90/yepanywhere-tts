@@ -141,6 +141,8 @@ export interface HostedProviderReattachSpec {
    * field returns no value, and usage falls back to resolving the model.
    */
   gatewayServiceId?: string;
+  /** Context window fixed when the gateway session's app-server started. */
+  gatewayContextWindow?: number;
 }
 
 export interface HostedProviderRuntimeInfo {
@@ -842,7 +844,10 @@ function reattachSpec(
         : undefined,
     sandboxStateKey: options.sessionSandboxOptions?.stateKey,
     ...(options.gatewayRoute
-      ? { gatewayServiceId: options.gatewayRoute.serviceId }
+      ? {
+          gatewayServiceId: options.gatewayRoute.serviceId,
+          gatewayContextWindow: options.gatewayRoute.contextWindow,
+        }
       : {}),
   };
 }
@@ -1669,7 +1674,10 @@ class HostedAgentSession {
       pid: this.runtime.pid,
       sessionId: this.runtime.worker.sessionId,
       ...(this.runtime.reattach.gatewayServiceId
-        ? { gatewayServiceId: this.runtime.reattach.gatewayServiceId }
+        ? {
+            gatewayServiceId: this.runtime.reattach.gatewayServiceId,
+            gatewayContextWindow: this.runtime.reattach.gatewayContextWindow,
+          }
         : {}),
       initializedSessionId: this.initializedSessionId,
       initialSteering: this.steering,

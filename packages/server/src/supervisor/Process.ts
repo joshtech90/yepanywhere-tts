@@ -859,6 +859,7 @@ export class Process {
   readonly compactAtContextTokenLimit: number | undefined;
   readonly launchCompactPercentOverride: number | undefined;
   readonly gatewayServiceId: string | undefined;
+  readonly gatewayContextWindow: number | undefined;
 
   /** Deferred message queue — messages queued while agent is in-turn, auto-sent when turn ends */
   private deferredQueue: DeferredQueueEntry[] = [];
@@ -929,6 +930,7 @@ export class Process {
     this.compactAtContextTokenLimit = options.compactAtContextTokenLimit;
     this.launchCompactPercentOverride = options.launchCompactPercentOverride;
     this.gatewayServiceId = options.gatewayServiceId;
+    this.gatewayContextWindow = options.gatewayContextWindow;
     this._serviceTier = options.serviceTier;
     this.executor = options.executor;
     this.sandboxEnforcement = options.sandboxEnforcement;

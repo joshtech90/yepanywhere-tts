@@ -26,6 +26,7 @@ import {
 import {
   type createSessionLaunchSettings,
   parseOptionalExecutor,
+  requestedModelForResume,
 } from "../sessions/session-launch-settings.js";
 import { persistedSandboxNetworkFirewall } from "../sessions/session-sandbox-inheritance.js";
 import { parseSessionSandboxLevel } from "./session-sandbox-settings.js";
@@ -668,7 +669,14 @@ export function registerSessionResumeRoutes(
       const executor = hasExecutor
         ? parsedBodyExecutor.executor
         : metadata?.executor;
-      const requestedModel = hasModel ? body.model : metadata?.requestedModel;
+      const requestedModel = hasModel
+        ? requestedModelForResume(
+            providerName,
+            body.model,
+            metadata?.effectiveLaunchSettings?.requestedModel ??
+              metadata?.requestedModel,
+          )
+        : metadata?.requestedModel;
       const model =
         requestedModel && requestedModel !== "default"
           ? requestedModel
@@ -730,7 +738,7 @@ export function registerSessionResumeRoutes(
         }),
       };
       const overrideModelSettings: ModelSettings = {
-        ...(hasModel ? { model, requestedModel: body.model } : {}),
+        ...(hasModel ? { model, requestedModel } : {}),
         ...(hasServiceTier ? { serviceTier } : {}),
         ...thinkingOptions,
         ...(hasProvider ? { providerName } : {}),

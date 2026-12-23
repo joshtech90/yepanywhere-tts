@@ -4,11 +4,13 @@ import {
   type SessionSandboxLevel,
   type ThinkingOption,
   buildEffectiveAgentContext,
+  parseGatewayModelId,
 } from "@yep-anywhere/shared";
 import type {
   SessionMetadata,
   SessionMetadataService,
 } from "../metadata/index.js";
+import { codexOSSProvider } from "../sdk/providers/codex-oss.js";
 import { getSessionSandboxSettingsError } from "../session-sandbox.js";
 import type { ModelSettings } from "../supervisor/Supervisor.js";
 import {
@@ -93,6 +95,27 @@ export interface SessionLaunchSettingsDeps extends CompactModelSettingsDeps {
 }
 
 /**
+ * A client resumes with the model name its transcript shows, which names no
+ * gateway service. When several services offer that name, the saved choice
+ * still says which one the session belongs to.
+ */
+export function requestedModelForResume(
+  provider: ProviderName | undefined,
+  requested: string | undefined,
+  saved: string | undefined,
+): string | undefined {
+  if (!requested) return requested ?? saved;
+  const savedModel =
+    provider === "codex-oss" && saved
+      ? parseGatewayModelId(saved, () => true)?.modelId
+      : undefined;
+  return savedModel === requested &&
+    !codexOSSProvider.resolveServiceForModel(requested)
+    ? saved
+    : requested;
+}
+
+/**
  * The launch-settings closures a host shares across everything that
  * launches or resumes a session: today the sessions routes and `/clearloop`.
  * Stateless; they read `deps` at call time.
@@ -121,7 +144,11 @@ export function createSessionLaunchSettings(deps: SessionLaunchSettingsDeps) {
     const { sessionId, providerName, request } = input;
     const saved = deps.sessionMetadataService;
     const metadata = saved?.getMetadata?.(sessionId);
-    const requestedModel = request.model ?? saved?.getRequestedModel(sessionId);
+    const requestedModel = requestedModelForResume(
+      providerName,
+      request.model,
+      saved?.getRequestedModel(sessionId),
+    );
     const model =
       requestedModel && requestedModel !== "default"
         ? requestedModel

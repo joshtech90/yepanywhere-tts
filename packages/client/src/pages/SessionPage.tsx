@@ -1,4 +1,5 @@
 import { sessionSplitAppearance } from "./sessionSplitAppearance";
+import { isCodexProvider } from "../lib/bashCommand";
 import chromeBtwAsidePaneStyles from "../components/BtwAsidePane.module.css";
 import {
   SessionPageInvalidRoute,
@@ -825,7 +826,7 @@ function SessionPageContent({
     [effectiveModel, effectiveProvider, projectId, startNewSessionWithPrefill],
   );
   const codexPermissionModeChangePending =
-    effectiveProvider === "codex" &&
+    isCodexProvider(effectiveProvider) &&
     status.owner === "self" &&
     status.appliedPermissionMode !== undefined &&
     permissionMode !== status.appliedPermissionMode;

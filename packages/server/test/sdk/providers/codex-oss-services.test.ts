@@ -8,7 +8,11 @@ import {
   parseNativeSessionId,
   toUrlProjectId,
 } from "@yep-anywhere/shared";
-import { CodexOSSProvider } from "../../../src/sdk/providers/codex-oss.js";
+import {
+  CodexOSSProvider,
+  codexOSSProvider,
+} from "../../../src/sdk/providers/codex-oss.js";
+import { requestedModelForResume } from "../../../src/sessions/session-launch-settings.js";
 import { gatewayEffortProbeCache } from "../../../src/services/GatewayEffortProbe.js";
 import type {
   AgentSession,
@@ -1166,13 +1170,9 @@ describe("CodexOSS gateway services", () => {
         })
       ).turn.effort,
     ).toBe("none");
-    expect(
-      await provider.sharesLaunchContextWindow(
-        "neon",
-        "gemini-4-neon",
-        "gemini-4-neon-alt",
-      ),
-    ).toBe(false);
+    await expect(
+      provider.resolveLaunchGatewayRoute("gemini-4-neon-alt"),
+    ).resolves.toMatchObject({ contextWindow: 1_000_000 });
 
     provider.setGatewayServices([
       service({
@@ -1192,5 +1192,106 @@ describe("CodexOSS gateway services", () => {
       defaultEffortLevel: "high",
       defaultReasoningEffort: "high",
     });
+  });
+
+  it("keeps a literal model name containing another service's prefix", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string) =>
+        vllmCatalog(
+          url.startsWith("http://127.0.0.1:8001") ? ["b::model"] : ["model"],
+        ),
+      ),
+    );
+    const services = [
+      service({ id: "a" }),
+      service({ id: "b", url: "http://127.0.0.1:8002" }),
+    ];
+    const provider = new TestCodexOSSProvider();
+    provider.setGatewayServices(services);
+    const literal = { serviceId: "a", modelId: "b::model" };
+    await expect(
+      provider.resolveLaunchGatewayRoute("b::model"),
+    ).resolves.toMatchObject(literal);
+    await withRollout("ya_a", "b::model", async (options) => {
+      await expect(
+        provider.resolveLaunchGatewayRoute("b::model", {
+          ...options,
+          model: "b::model",
+        }),
+      ).resolves.toMatchObject(literal);
+    });
+    await expect(
+      provider.resolveLaunchGatewayRoute("a::b::model"),
+    ).resolves.toMatchObject(literal);
+  });
+
+  it("publishes the newer catalog when an old read finishes last", async () => {
+    let finishOld!: (response: Response) => void;
+    const old = new Promise<Response>((resolve) => {
+      finishOld = resolve;
+    });
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string) =>
+        url.startsWith("http://127.0.0.1:8001")
+          ? old
+          : vllmCatalog(["new-model"]),
+      ),
+    );
+    const provider = new TestCodexOSSProvider();
+    provider.setGatewayServices([service()]);
+    const stale = provider.getAvailableModels();
+    provider.setGatewayServices([service({ url: "http://127.0.0.1:8002" })]);
+    const fresh = await provider.getAvailableModels();
+    finishOld(vllmCatalog(["old-model"]));
+    expect(await stale).toEqual(fresh);
+    expect(provider.resolveServiceForModel("old-model")).toBeUndefined();
+    expect(provider.resolveServiceForModel("new-model")).toBeDefined();
+  });
+
+  it("turns thinking off in a worker whose service configures effort levels", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () =>
+        Response.json({
+          data: [{ id: "m", thinking_levels: ["none", "low", "high"] }],
+        }),
+      ),
+    );
+    const worker = new TestCodexOSSProvider();
+    worker.setGatewayServices([service({ effortLevels: ["low", "high"] })]);
+    const { turn } = await worker.launch("m", {
+      gatewayRoute: { serviceId: "vllm", modelId: "m" },
+      thinking: { type: "disabled" },
+    });
+    expect(turn.effort).toBe("none");
+  });
+
+  it("keeps the saved service when a resume names only the bare model", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => vllmCatalog(["model"])),
+    );
+    const services = [
+      service({ id: "a" }),
+      service({ id: "b", url: "http://127.0.0.1:8002" }),
+    ];
+    codexOSSProvider.setGatewayServices(services);
+    try {
+      await codexOSSProvider.getAvailableModels();
+      const resume = (provider: "codex-oss" | "codex", model?: string) =>
+        requestedModelForResume(provider, model, "b::model");
+      expect(resume("codex-oss", "model")).toBe("b::model");
+      expect(resume("codex-oss", undefined)).toBe("b::model");
+      expect(resume("codex-oss", "a::model")).toBe("a::model");
+      expect(resume("codex", "model")).toBe("model");
+      // Offered by one service only, the bare name is a choice of its own.
+      codexOSSProvider.setGatewayServices(services.slice(0, 1));
+      await codexOSSProvider.getAvailableModels();
+      expect(resume("codex-oss", "model")).toBe("model");
+    } finally {
+      codexOSSProvider.setGatewayServices([]);
+    }
   });
 });

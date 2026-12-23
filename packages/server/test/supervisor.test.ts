@@ -1148,7 +1148,10 @@ describe("Supervisor", () => {
         .spyOn(codexOSSProvider, "resolveLaunchGatewayRoute")
         .mockImplementation(async (model) => {
           const [serviceId, modelId] = model?.split("::") ?? [];
-          return serviceId && modelId ? { serviceId, modelId } : null;
+          const contextWindow = modelId === "wide" ? 128_000 : 64_000;
+          return serviceId && modelId
+            ? { serviceId, modelId, contextWindow }
+            : null;
         });
       const setModel = vi.fn(async () => {});
       const startSession = vi.fn<AgentProvider["startSession"]>(
@@ -1159,12 +1162,14 @@ describe("Supervisor", () => {
             subtype: "init",
             session_id: options.resumeSessionId!,
           });
+          const bound = await codexOSSProvider.resolveLaunchGatewayRoute(
+            options.model,
+          );
           return {
             iterator: native.iterator,
             queue: new MessageQueue(),
-            gatewayServiceId: (
-              await codexOSSProvider.resolveLaunchGatewayRoute(options.model)
-            )?.serviceId,
+            gatewayServiceId: bound?.serviceId,
+            gatewayContextWindow: bound?.contextWindow,
             setModel,
             abort: () => native.finish(),
           };
@@ -1205,6 +1210,14 @@ describe("Supervisor", () => {
           resumeSessionId: sessionId,
           model: "second::other",
         });
+
+        // The running app-server keeps the context window it started with.
+        const widened = await supervisor.reconfigureProcess(restarted!.id, {
+          model: "second::wide",
+        });
+        expect(widened?.id).not.toBe(restarted?.id);
+        expect(widened?.gatewayContextWindow).toBe(128_000);
+        expect(setModel).toHaveBeenCalledTimes(1);
       } finally {
         for (const process of supervisor.getAllProcesses())
           await supervisor.abortProcess(process.id);
@@ -3218,6 +3231,38 @@ describe("Supervisor", () => {
         } finally {
           setStandingPermissionModeSource(undefined);
         }
+      },
+    );
+
+    it.each([
+      ["bypassPermissions", "bypassPermissions"],
+      [undefined, "default"],
+    ] as const)(
+      "resumes a Codex OSS session of unknown mode in the saved default %s",
+      async (savedDefault, mode) => {
+        const startSession = vi.fn<AgentProvider["startSession"]>(async () => {
+          const native = createControllableIterator();
+          native.push({ type: "system", subtype: "init", session_id: "old" });
+          return {
+            iterator: native.iterator,
+            queue: new MessageQueue(),
+            abort: () => native.finish(),
+          };
+        });
+        const supervisor = new Supervisor({
+          provider: { ...testProvider(startSession), name: "codex-oss" },
+          sessionMetadataService: createLaunchSettingsMetadata().service,
+          getStandingPermissionMode: () => savedDefault,
+          recoverSessionLaunchSettings: async () => null,
+        });
+        const resumed = await supervisor.reactivateSession(
+          "/tmp/test",
+          "old",
+          undefined,
+          { providerName: "codex-oss", model: "gemini-4-neon" },
+        );
+        expect(resumed.permissionMode).toBe(mode);
+        await supervisor.abortProcess(resumed.id);
       },
     );
 

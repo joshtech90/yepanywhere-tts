@@ -819,6 +819,7 @@ export class Supervisor {
     this.getLimitedUserInstructions = options.getLimitedUserInstructions;
     this.activationCoordinator = new SessionActivationCoordinator({
       defaultPermissionMode: this.defaultPermissionMode,
+      getStandingPermissionMode: () => this.getStandingPermissionMode?.(),
       validateSessionSettings: (sessionId, model, settings) =>
         this.agentAuthRouter?.validateSessionSettings(
           sessionId,
@@ -2943,6 +2944,7 @@ export class Supervisor {
         model: modelSettings?.model,
         requestedModel: modelSettings?.requestedModel,
         gatewayServiceId: result.gatewayServiceId,
+        gatewayContextWindow: result.gatewayContextWindow,
         compactAtContextPercent: modelSettings?.compactAtContextPercent,
         compactAtContextWindow: modelSettings?.compactAtContextWindow,
         forceYaOrchestratedCompaction:

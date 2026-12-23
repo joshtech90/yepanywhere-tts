@@ -200,6 +200,43 @@ describe("reattachProviderRuntimes", () => {
     logSpy.mockRestore();
   });
 
+  it("leaves live model and effort changes to the saved settings", async () => {
+    const launched = { permissionMode: "default", model: "m1", effort: "low" };
+    mockListHostedProviderRuntimes.mockResolvedValue([
+      makeRuntime("switched", "codex", { reattach: launched as never }),
+      makeRuntime("unsaved", "codex", { reattach: launched as never }),
+    ]);
+    const reactivateSession = vi.fn(async () => ({}) as never);
+    vi.spyOn(console, "log").mockImplementation(() => undefined);
+    await reattachProviderRuntimes(
+      { reactivateSession: reactivateSession as never },
+      {
+        getEffectiveLaunchSettings: (id: string) =>
+          id === "switched"
+            ? ({
+                permissionMode: "plan",
+                requestedModel: "m2",
+                effort: "high",
+              } as never)
+            : undefined,
+        getMetadata: () => undefined,
+      },
+    );
+    const settingsFor = (id: string) =>
+      (reactivateSession.mock.calls as unknown[][]).find(
+        (call) => call[1] === id,
+      );
+    const switched = settingsFor("switched");
+    expect(switched?.[2]).toBe("plan");
+    // Absent, so the activation restores m2/high from the save.
+    expect(switched?.[3]).not.toHaveProperty("model");
+    expect(switched?.[3]).not.toHaveProperty("effort");
+    expect(settingsFor("unsaved")?.[3]).toMatchObject({
+      model: "m1",
+      effort: "low",
+    });
+  });
+
   it("marks incomplete and releases held Antigravity owner links when retained reattach fails or runtime is unbound", async () => {
     const links: HostedNativeOwnerLink[] = [];
     mockHostedAntigravityOwnerLink.mockImplementation(() => {

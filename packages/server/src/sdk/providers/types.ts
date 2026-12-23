@@ -535,6 +535,8 @@ export interface AgentSession {
   queue: AgentMessageQueue;
   /** Configured model endpoint this session is bound to for its lifetime. */
   gatewayServiceId?: string;
+  /** Context window fixed when the gateway session's app-server started. */
+  gatewayContextWindow?: number;
   /** Abort function to cancel the session */
   abort: () => void | Promise<void>;
   /** Release only the replaceable server's proxy, retaining the provider owner. */
