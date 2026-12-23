@@ -3235,11 +3235,12 @@ describe("Supervisor", () => {
     );
 
     it.each([
-      ["bypassPermissions", "bypassPermissions"],
-      [undefined, "default"],
+      ["bypassPermissions", false, "bypassPermissions"],
+      ["bypassPermissions", true, "default"],
+      [undefined, false, "default"],
     ] as const)(
-      "resumes a Codex OSS session of unknown mode in the saved default %s",
-      async (savedDefault, mode) => {
+      "resumes a Codex OSS session of unknown mode with saved default %s (failed read %s) as %s",
+      async (savedDefault, failed, mode) => {
         const startSession = vi.fn<AgentProvider["startSession"]>(async () => {
           const native = createControllableIterator();
           native.push({ type: "system", subtype: "init", session_id: "old" });
@@ -3253,7 +3254,10 @@ describe("Supervisor", () => {
           provider: { ...testProvider(startSession), name: "codex-oss" },
           sessionMetadataService: createLaunchSettingsMetadata().service,
           getStandingPermissionMode: () => savedDefault,
-          recoverSessionLaunchSettings: async () => null,
+          recoverSessionLaunchSettings: async () => {
+            if (failed) throw new Error("unreadable transcript");
+            return null;
+          },
         });
         const resumed = await supervisor.reactivateSession(
           "/tmp/test",

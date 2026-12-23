@@ -1224,6 +1224,14 @@ describe("CodexOSS gateway services", () => {
     await expect(
       provider.resolveLaunchGatewayRoute("a::b::model"),
     ).resolves.toMatchObject(literal);
+    await withRollout("ya_b", "model", async (options) => {
+      await expect(
+        provider.resolveLaunchGatewayRoute("b::model", {
+          ...options,
+          model: "b::model",
+        }),
+      ).resolves.toMatchObject({ serviceId: "b", modelId: "model" });
+    });
   });
 
   it("publishes the newer catalog when an old read finishes last", async () => {
@@ -1271,7 +1279,11 @@ describe("CodexOSS gateway services", () => {
   it("keeps the saved service when a resume names only the bare model", async () => {
     vi.stubGlobal(
       "fetch",
-      vi.fn(async () => vllmCatalog(["model"])),
+      vi.fn(async (url: string) =>
+        url.startsWith("http://127.0.0.1:8003")
+          ? new Response("", { status: 503 })
+          : vllmCatalog(["model"]),
+      ),
     );
     const services = [
       service({ id: "a" }),
@@ -1286,9 +1298,15 @@ describe("CodexOSS gateway services", () => {
       expect(resume("codex-oss", undefined)).toBe("b::model");
       expect(resume("codex-oss", "a::model")).toBe("a::model");
       expect(resume("codex", "model")).toBe("model");
-      // Offered by one service only, the bare name is a choice of its own.
-      codexOSSProvider.setGatewayServices(services.slice(0, 1));
+      // Only the other service answers: the session stays on its own.
+      codexOSSProvider.setGatewayServices([
+        services[0]!,
+        { ...services[1]!, url: "http://127.0.0.1:8003" },
+      ]);
       await codexOSSProvider.getAvailableModels();
+      expect(resume("codex-oss", "model")).toBe("b::model");
+      // The saved service is gone, so the bare name is a choice of its own.
+      codexOSSProvider.setGatewayServices(services.slice(0, 1));
       expect(resume("codex-oss", "model")).toBe("model");
     } finally {
       codexOSSProvider.setGatewayServices([]);

@@ -490,6 +490,7 @@ export class SessionActivationCoordinator {
           legacyRequestedModel === undefined) ||
         modelSettings?.thinking === undefined);
     let recovered: RecoveredSessionLaunchSettings | undefined;
+    let recoveryFailed = false;
     if (needsRecovery && this.options.recoverSessionLaunchSettings) {
       try {
         recovered =
@@ -499,6 +500,7 @@ export class SessionActivationCoordinator {
             providerName,
           )) ?? undefined;
       } catch (error) {
+        recoveryFailed = true;
         getLogger().debug(
           {
             event: "session_launch_settings_recovery_failed",
@@ -531,9 +533,12 @@ export class SessionActivationCoordinator {
       permissionMode:
         permissionMode ??
         (durable ? durable.permissionMode : recovered?.permissionMode) ??
-        // Codex OSS reads "default" as a choice, so name the owner's own mode.
+        // Codex OSS reads "default" as a choice, so name the owner's own mode;
+        // a failed read may hide a restricted choice and stays restricted.
         (providerName === "codex-oss"
-          ? this.options.getStandingPermissionMode?.()
+          ? recoveryFailed
+            ? "default"
+            : this.options.getStandingPermissionMode?.()
           : undefined) ??
         this.options.defaultPermissionMode,
       modelSettings: {
@@ -1071,7 +1076,9 @@ export class SessionActivationCoordinator {
       const route = await codexOSSProvider.resolveLaunchGatewayRoute(nextModel);
       return (
         route?.serviceId === process.gatewayServiceId &&
-        route?.contextWindow === process.gatewayContextWindow
+        route?.contextWindow === process.gatewayContextWindow &&
+        // The worker would read a literal "<service>::…" name as a service.
+        !(route?.modelId === nextModel && nextModel.includes("::"))
       );
     };
     const canSwitchModelNow =

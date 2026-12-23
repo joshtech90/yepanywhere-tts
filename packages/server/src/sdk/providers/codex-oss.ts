@@ -540,8 +540,13 @@ export class CodexOSSProvider implements AgentProvider {
     const services = this.codexServices();
     const requested = model === "default" ? undefined : model;
     const qualified = requested ? this.qualifiedModelRoute(requested) : null;
-    if (requested && qualified)
+    if (requested && qualified) {
+      // A thread created on the named service keeps the qualified reading.
+      const service = this.serviceById(qualified.serviceId);
+      if (service && codexProviderKey(service) === resume?.modelProvider)
+        return qualified;
       return (await this.literalModelRoute(requested, qualified)) ?? qualified;
+    }
 
     const savedKey = resume?.modelProvider;
     const gatewayResume = savedKey?.startsWith("ya_");

@@ -96,8 +96,9 @@ export interface SessionLaunchSettingsDeps extends CompactModelSettingsDeps {
 
 /**
  * A client resumes with the model name its transcript shows, which names no
- * gateway service. When several services offer that name, the saved choice
- * still says which one the session belongs to.
+ * gateway service. The saved choice still says which one the session belongs
+ * to, also while that service cannot be read; another one offering the same
+ * name must not receive the conversation.
  */
 export function requestedModelForResume(
   provider: ProviderName | undefined,
@@ -110,7 +111,7 @@ export function requestedModelForResume(
       ? parseGatewayModelId(saved, () => true)?.modelId
       : undefined;
   return savedModel === requested &&
-    !codexOSSProvider.resolveServiceForModel(requested)
+    codexOSSProvider.resolveServiceForModel(saved)
     ? saved
     : requested;
 }
