@@ -136,6 +136,55 @@ describe("Process", () => {
       expect(process.contextWindow).toBe(1_000_000);
     });
 
+    it("prefers the effective window over every full modelUsage window", async () => {
+      const messages = [
+        { type: "system", subtype: "init", session_id: "sess-1" },
+        {
+          type: "result",
+          session_id: "sess-1",
+          modelUsage: {
+            "claude-haiku-5-5": { contextWindow: 1_000_000 },
+            "claude-opus-5-6": { contextWindow: 1_000_000 },
+          },
+          effectiveContextWindow: {
+            model: "claude-opus-5-6",
+            contextWindow: 400_000,
+          },
+        },
+        {
+          type: "result",
+          session_id: "sess-1",
+          modelUsage: { "claude-opus-5-6": { contextWindow: 1_000_000 } },
+          effectiveContextWindow: null,
+        },
+      ] as unknown as SDKMessage[];
+      const process = new Process(createMockIterator(messages), {
+        queue: new MessageQueue(),
+        projectPath: "/test",
+        projectId: "proj-1" as UrlProjectId,
+        sessionId: "sess-1",
+        provider: "claude",
+        idleTimeoutMs: 100,
+      });
+      const observed: unknown[] = [];
+      process.subscribe((event) => {
+        if (event.type === "context-window-observed") observed.push(event);
+      });
+
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      expect(process.contextWindow).toBe(400_000);
+      // Neither the Haiku side model nor an unknown effective window may record
+      // a full window that a session would not get.
+      expect(observed).toEqual([
+        {
+          type: "context-window-observed",
+          model: "claude-opus-5-6",
+          contextWindow: 400_000,
+          provider: "claude",
+        },
+      ]);
+    });
+
     it("transitions to idle after result", async () => {
       const messages: SDKMessage[] = [
         { type: "system", subtype: "init", session_id: "sess-1" },

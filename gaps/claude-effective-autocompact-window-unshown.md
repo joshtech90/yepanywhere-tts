@@ -1,49 +1,27 @@
-# Claude effective auto-compact window is not surfaced in session info or model card
+# Claude effective window is missing from model cards and subagent progress
 
-When Claude Code lowers a 1M-window model's auto-compact window at runtime —
-for example via Anthropic's `tengu_glimmering_blanket` experiment setting
-`400,000` on `claude-opus-5-5` and `claude-fable-5-2` (auto-compacting at
-~367k tokens) — Yep Anywhere's main context meter still shows usage against
-the model's full `1,000,000` `contextWindow` (cached in
-`model-context-windows.json` via
-`packages/server/src/services/ModelInfoService.ts:66`), so compactions appear
-to fire inexplicably around ~37% with no visible explanation in session info
-or the model card.
+Session context meters use Claude Code's effective window (see
+[Claude 1M context](../topics/claude-1m-context.md)), but these surfaces still use
+the model's full window, and so does one threshold:
 
-The Claude Agent SDK already exposes the live effective compaction window
-through `query.getContextUsage({ detail: "summary" })` (no per-category
-token-count API calls): `rawMaxTokens` (effective compaction window, e.g.
-`400,000`), `autoCompactThreshold` (exact trigger, e.g. `367,000`), and
-`isAutoCompactEnabled`. YA currently calls `getContextUsage({ detail: "full" })`
-only on demand for the usage popover (`packages/server/src/sdk/providers/claude.ts:2165`),
-projects `maxTokens` and `autoCompactAtTokens` in
-`packages/server/src/sdk/providers/claude-context-breakdown.ts:138-145`, and
-renders a mark only inside `packages/client/src/components/ContextBreakdownSection.tsx:199-204`.
-Nothing fetches the cheap `summary` view proactively, compares the effective
-compaction window against the model's full `contextWindow`, or surfaces it in
-session info, the main context meter, or the model card.
+- Model cards and the compact-early setting take `contextWindow` from the
+  provider's model list, so the token hint beside the slider
+  (`packages/client/src/pages/settings/compactSettingsControls.tsx`) shows a
+  share of 1M where Claude applies the percentage to 400k.
+- Live subagent progress in `packages/client/src/hooks/useStreamingContent.ts`
+  divides by `getModelContextWindow(model)`.
+- YA-orchestrated compaction prefers the launch-resolved
+  `compactAtContextWindow` over the live window
+  (`packages/server/src/supervisor/Supervisor.ts`). That window is looked up by
+  alias (`opus`), which only the provider's model list fills, so an 80 % setting
+  waits for 800k while Claude already compacts at about 367k.
 
-Related nuance for `claudeAutoCompactPercentOverride`
-(`packages/server/src/sdk/providers/claude.ts:160,253-262`): Claude Code
-applies `CLAUDE_AUTOCOMPACT_PCT_OVERRIDE` against its effective auto-compact
-window (400k under a lowered window), not necessarily the model's 1M window,
-and YA does not currently surface or pass `CLAUDE_CODE_AUTO_COMPACT_WINDOW`.
+The exact trigger (`autoCompactThreshold`, for example 367,000) is shown only in
+the on-demand usage breakdown.
 
-Note on attribution: the SDK does not expose GrowthBook/Statsig flags,
-`tengu_*` codenames, or whether a lowered window came from an experiment vs.
-`~/.claude/settings.json` (`autoCompactWindow`) vs. env. Reading
-`cachedFeatureFlags` in `~/.claude.json` to name experiments would depend on
-undocumented internal state, rotating codenames, and per-account AAR arms.
-Surfacing the SDK-reported effective auto-compact window/threshold avoids
-filesystem guessing and covers all causes (experiments, user settings, env
-overrides, and provider defaults).
+Not fixed in place: the reported defect was the session percentage. Direction:
+let the model list prefer `ModelInfoService` observations, and pass the
+session's own window to subagents on the same model.
 
-Not fixed in place: noticed during an investigation of early compactions in
-another project. Direction: call `getContextUsage({ detail: "summary" })`
-after Claude session init and model switches, expose the effective
-`autoCompactWindow` / `autoCompactAtTokens` on session info (and optionally
-cache observed effective compaction windows per `(provider, model)` alongside
-`ModelInfoService` for the model card), and show when it is lower than the
-model's full context window.
-
-Found 2026-12-07 while diagnosing early Claude auto-compactions on 1M models.
+Found 2026-12-07 while diagnosing early Claude auto-compactions on 1M models;
+narrowed 2026-12-23 when the session meter was fixed.

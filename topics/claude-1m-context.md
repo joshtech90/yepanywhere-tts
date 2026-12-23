@@ -197,6 +197,35 @@ context window and 128,000 maximum output tokens. The model id carries no
 ids such as `claude-opus-5-5` as native 1M models while still preferring an
 observed live window.
 
+### Update 2026-12-23: the effective window can be far below 1M
+
+Claude Code 2.1.357 works against a lowered window on every current Claude
+model on this account: a server-side setting names 400,000 tokens per model,
+and automatic compactions in local transcripts cluster at about 367,000. The
+result's `modelUsage` still reports `contextWindow: 1000000`. Only
+`query.getContextUsage({ detail: "summary" })` reports the lowered value
+(`rawMaxTokens: 400000`, `autoCompactThreshold: 367000`); it answered in 12 to
+14 ms without token-count API calls, for `opus`, `opus[1m]` and `haiku` alike.
+
+A fresh CLI can report the full window during its first turn and the lowered
+one from the second turn on: four of four parallel probes did, while other
+starts were lowered from the first init. All nine long-lived YA sessions checked
+the same day reported 400,000.
+
+YA therefore measures the context percentage against the effective window.
+`ClaudeEffectiveContextWindow` asks at each result, bounded to one second, and
+attaches the answer. `observedContextWindows` then prefers it over every
+`modelUsage` entry, for the live process and for the durable per-model cache, so
+sessions YA does not own use it too. A full window on a process's first result,
+or a failed call, counts as unknown and leaves the cached observation alone.
+Side models in the same result are not recorded, because their full window is
+not what a session on them would get. The value is never hardcoded: it covers
+server settings, `autoCompactWindow` and environment overrides, and follows them
+back up.
+
+A model never yet observed this way keeps the static or previously cached
+window until YA completes a turn that names the effective one.
+
 ## How yepanywhere consumes this
 
 yepanywhere never persists a session's real context window. It derives the

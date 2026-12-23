@@ -152,6 +152,7 @@ import {
   getModeBasedToolApproval,
   isAskUserQuestionTool,
 } from "./modeToolApproval.js";
+import { observedContextWindows } from "./observed-context-windows.js";
 import { providerInput, providerUserEchoContent } from "./provider-input.js";
 import { observeQueuedCompactionMessage } from "./queued-compaction-evidence.js";
 import { isResumeDropsTurnRefusalText } from "./resume-truncation.js";
@@ -822,7 +823,7 @@ export class Process {
    * readonly `model` at its original value). Keys per-model settings.
    */
   private _requestedModel: string | null | undefined;
-  /** Context window size reported by SDK in result messages' modelUsage */
+  /** Context window this session works against, from its latest result. */
   private _contextWindow: number | undefined;
   /** Monotonic marker for assistant output observed by this process. */
   private _assistantActivityVersion = 0;
@@ -1129,7 +1130,7 @@ export class Process {
     return this._requestedModel ?? this.model;
   }
 
-  /** Context window size reported by SDK (from result message modelUsage) */
+  /** Context window this session works against, from its latest result. */
   get contextWindow(): number | undefined {
     return this._contextWindow;
   }
@@ -5079,33 +5080,17 @@ export class Process {
           // Legacy mock SDK behavior - handle input_request message
           this.handleInputRequest(message);
         } else if (message.type === "result") {
-          // Capture context window from modelUsage in result messages. This is
-          // the authoritative observation point (the only place the real,
-          // account-resolved window exists); we emit a per-model observation
-          // for each entry so it can be durably recorded regardless of whether
-          // any client fetches this session's detail, and keep the max across
-          // entries as this process's live-override window. The model id is
-          // recorded exactly as the SDK reports it in modelUsage (no munging) —
-          // observations should reflect what was actually observed.
-          if (message.modelUsage) {
-            const mu = message.modelUsage as Record<
-              string,
-              { contextWindow?: number }
-            >;
-            for (const [model, entry] of Object.entries(mu)) {
-              if (entry.contextWindow && entry.contextWindow > 0) {
-                this._contextWindow = Math.max(
-                  this._contextWindow ?? 0,
-                  entry.contextWindow,
-                );
-                this.emit({
-                  type: "context-window-observed",
-                  model,
-                  contextWindow: entry.contextWindow,
-                  provider: this.provider,
-                });
-              }
-            }
+          // The result is the authoritative observation point: emit each window
+          // so it is durably recorded whether or not a client fetches this
+          // session's detail. Model ids are recorded exactly as reported.
+          const observed = observedContextWindows(message, this._contextWindow);
+          this._contextWindow = observed.session;
+          for (const window of observed.models) {
+            this.emit({
+              type: "context-window-observed",
+              ...window,
+              provider: this.provider,
+            });
           }
           const effortUpdate = this.transitionToIdle();
           if (effortUpdate) {

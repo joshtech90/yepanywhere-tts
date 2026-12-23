@@ -6,8 +6,9 @@
  * caches it so readers and routes can look up context windows without re-fetching.
  *
  * Two layers, in resolution order:
- *  1. observed (durable) — real windows captured from an SDK `result` message's
- *     modelUsage (the only place the true, account-resolved window exists). Keyed
+ *  1. observed (durable) — real windows captured from an SDK `result` message:
+ *     the effective window Claude compacts against when it is known, otherwise
+ *     modelUsage. Keyed
  *     by "<provider>:<model>" with the concrete model id, persisted to
  *     {dataDir}/model-context-windows.json so it survives server restarts. This is
  *     what fixes the "120% after restart" non-determinism (see

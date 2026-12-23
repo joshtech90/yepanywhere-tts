@@ -91,6 +91,7 @@ import {
   modelCatalogError,
 } from "./model-catalog-status.js";
 import { normalizeClaudeContextUsage } from "./claude-context-breakdown.js";
+import { ClaudeEffectiveContextWindow } from "./claude-effective-context-window.js";
 import {
   getClaudeAdditionalModelOptions,
   getClaudeModelCatalogCacheKey,
@@ -1916,6 +1917,10 @@ export class ClaudeProvider implements AgentProvider {
       signal: abortController.signal,
     });
 
+    const effectiveContextWindow = new ClaudeEffectiveContextWindow(async () =>
+      sdkQuery.getContextUsage({ detail: "summary" }),
+    );
+
     // Wrap the iterator to convert SDK message types to our internal types
     const wrappedIterator = this.wrapIterator(sdkQuery, {
       signal: abortController.signal,
@@ -1923,7 +1928,10 @@ export class ClaudeProvider implements AgentProvider {
       goalTracker,
       getCommandInventory: buildCommandInventory,
       onMessage: async (message) => {
-        if (message.type === "result") await turnEffort.complete();
+        if (message.type === "result") {
+          await turnEffort.complete();
+          await effectiveContextWindow.attachTo(message);
+        }
         steerBackgroundController.observe(message);
       },
     });

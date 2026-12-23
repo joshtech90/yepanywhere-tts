@@ -31,6 +31,12 @@ export interface ContentBlock {
   is_error?: boolean;
 }
 
+/** A context window reported for one model, in tokens. */
+export interface ObservedContextWindow {
+  model: string;
+  contextWindow: number;
+}
+
 /**
  * SDK Message - loosely typed to preserve all fields from the SDK.
  *
@@ -98,6 +104,11 @@ export interface SDKMessage {
   total_cost_usd?: number;
   usage?: unknown;
   modelUsage?: unknown;
+  /**
+   * Window the provider actually works against, which can be below the model's
+   * own. Null when the provider has such a window but could not name it.
+   */
+  effectiveContextWindow?: ObservedContextWindow | null;
   num_turns?: number;
   // Error info
   error?: unknown;
