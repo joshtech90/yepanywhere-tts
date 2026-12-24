@@ -75,6 +75,24 @@ export function buildCockpitHandoffMessage(input: {
   ].join("\n");
 }
 
+/**
+ * First message of a session that takes over from one that broke off and can
+ * no longer write its own handoff: it reads the stored transcript instead.
+ */
+export function buildCockpitResumeMessage(input: {
+  sourceTitle: string;
+  transcriptPath: string;
+}): string {
+  return [
+    `Die Sitzung „${input.sourceTitle}“ ist abgebrochen. Übernimm ihre Arbeit.`,
+    "",
+    `Ihr Verlauf liegt hier: ${input.transcriptPath}`,
+    "Lies zuerst darin den ursprünglichen Auftrag, alle Nachrichten des Nutzers und das Ende. Die Datei kann sehr lang sein, werte sie deshalb gezielt aus.",
+    "Prüfe am echten Stand, was schon erledigt ist, und wiederhole nichts, was bereits nach außen gegangen ist.",
+    "Führe die Arbeit dann an derselben Stelle zu Ende. Es gelten dieselben Freigaben und Grenzen wie dort.",
+  ].join("\n");
+}
+
 /** From this context use on the handoff is offered as a visible button. */
 export const COCKPIT_HANDOFF_FULL_PERCENT = 80;
 

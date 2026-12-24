@@ -140,6 +140,28 @@ describe("useCockpitShortcuts", () => {
     );
   });
 
+  it("leaves letters and Escape to an open modal dialog", () => {
+    const onStop = vi.fn();
+    render(
+      <MemoryRouter initialEntries={["/cockpit?view=projects"]}>
+        <Fixture onHelp={vi.fn()} onSearch={vi.fn()} onStop={onStop} />
+      </MemoryRouter>,
+    );
+    const dialog = document.createElement("dialog");
+    dialog.setAttribute("open", "");
+    document.body.append(dialog);
+    try {
+      fireEvent.keyDown(document, { key: "n" });
+      fireEvent.keyDown(document, { key: "Escape" });
+      expect(onStop).not.toHaveBeenCalled();
+      expect(screen.getByLabelText("location").textContent).toBe(
+        "/cockpit?view=projects",
+      );
+    } finally {
+      dialog.remove();
+    }
+  });
+
   it("leaves letter and slash keys in text and segmented fields", () => {
     const onSearch = vi.fn();
     render(

@@ -119,6 +119,7 @@ describe("useCockpitHandoff", () => {
       entries: [] as CockpitTranscriptEntry[],
       port: port("idle"),
       projectId: "project-1",
+      sessionId: "session-1",
       sourceTitle: "Gboard APK patchen",
     };
     const { result, rerender } = renderHook(() => useCockpitHandoff(props), {
@@ -176,6 +177,7 @@ describe("useCockpitHandoff", () => {
       entries: [] as CockpitTranscriptEntry[],
       port: port("idle"),
       projectId: "project-1",
+      sessionId: "session-1",
       sourceTitle: "Gboard APK patchen",
     };
     const { result, rerender } = renderHook(() => useCockpitHandoff(props), {
@@ -246,6 +248,7 @@ describe("useCockpitHandoff", () => {
       entries: [] as CockpitTranscriptEntry[],
       port: port("idle"),
       projectId: "project-1",
+      sessionId: "session-1",
       sourceTitle: "Test",
     };
     const { result, rerender } = renderHook(() => useCockpitHandoff(props), {
@@ -281,6 +284,7 @@ describe("useCockpitHandoff", () => {
           entries: [],
           port: external,
           projectId: "project-1",
+          sessionId: "session-1",
           sourceTitle: "Test",
         }),
       { wrapper },
@@ -288,6 +292,133 @@ describe("useCockpitHandoff", () => {
 
     await act(() => result.current.start(choices));
     expect(mocks.send).not.toHaveBeenCalled();
+    expect(result.current.phase).toBe("error");
+  });
+
+  const resumeHook = (sessionId: string) =>
+    renderHook(
+      () =>
+        useCockpitHandoff({
+          basePath: "",
+          entries: [],
+          port: { ...port("idle"), actualSessionId: sessionId },
+          projectId: "project-1",
+          sessionId,
+          sourceTitle: "Test",
+        }),
+      { wrapper },
+    );
+
+  it("continues a broken-off session without asking it for anything", async () => {
+    mocks.fetch.mockReset();
+    mocks.fetch.mockResolvedValueOnce({ transcriptPath: "/logs/a.jsonl" });
+    const { result } = resumeHook("resume-1");
+    await act(async () => {
+      void result.current.resume(choices);
+      void result.current.resume(choices);
+    });
+    expect(mocks.fetch).toHaveBeenCalledTimes(1);
+    expect(mocks.fetch).toHaveBeenCalledWith(
+      "/sessions/resume-1/native-source",
+    );
+    expect(mocks.send).not.toHaveBeenCalled();
+    expect(mocks.startSession).toHaveBeenCalledTimes(1);
+    expect(mocks.startSession).toHaveBeenCalledWith(
+      expect.anything(),
+      "project-1",
+      expect.objectContaining({
+        message: expect.stringContaining("/logs/a.jsonl"),
+      }),
+    );
+    expect(mocks.navigate).toHaveBeenCalledWith(
+      "/cockpit/projects/project-1/sessions/new-session",
+      expect.anything(),
+    );
+  });
+
+  it("starts nothing when the transcript is gone", async () => {
+    mocks.fetch.mockReset();
+    mocks.fetch.mockResolvedValueOnce({ transcriptPath: null });
+    const { result } = resumeHook("resume-2");
+    await act(() => result.current.resume(choices));
+    expect(mocks.startSession).not.toHaveBeenCalled();
+    expect(result.current.error).toContain("not found");
+  });
+
+  it("keeps an unanswered start across leaving the session and other actions", async () => {
+    mocks.fetch.mockReset();
+    mocks.fetch.mockResolvedValueOnce({ transcriptPath: "/logs/a.jsonl" });
+    mocks.startSession.mockRejectedValueOnce(new TypeError("offline"));
+    const first = resumeHook("resume-3");
+    await act(() => first.result.current.resume(choices));
+    expect(first.result.current.phase).toBe("error");
+    first.unmount();
+
+    mocks.fetch.mockRejectedValue(new TypeError("offline"));
+    const second = resumeHook("resume-3");
+    await act(() => second.result.current.start(choices));
+    expect(second.result.current.phase).toBe("error");
+    expect(mocks.send).not.toHaveBeenCalled();
+    expect(mocks.startSession).toHaveBeenCalledTimes(1);
+
+    await act(() => second.result.current.resume(choices));
+    expect(mocks.startSession).toHaveBeenCalledTimes(2);
+    expect(mocks.startSession.mock.calls[1]).toEqual(
+      mocks.startSession.mock.calls[0],
+    );
+  });
+
+  it("opens the started session when its reply came after leaving", async () => {
+    mocks.fetch.mockReset();
+    mocks.fetch.mockResolvedValueOnce({ transcriptPath: "/logs/a.jsonl" });
+    let reply = (_: unknown) => {};
+    mocks.startSession.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          reply = resolve as typeof reply;
+        }),
+    );
+    const first = resumeHook("resume-4");
+    await act(async () => {
+      void first.result.current.resume(choices);
+    });
+    first.unmount();
+    const started = {
+      projectId: "project-1",
+      sessionId: "already-started",
+      provider: "claude",
+    };
+    await act(async () => reply(started));
+    expect(mocks.navigate).not.toHaveBeenCalled();
+
+    mocks.fetch.mockImplementationOnce(async (path: string) => ({
+      ...started,
+      requestId: path.split("/").pop(),
+    }));
+    const second = resumeHook("resume-4");
+    await act(() => second.result.current.resume(choices));
+    expect(mocks.startSession).toHaveBeenCalledTimes(1);
+    expect(mocks.navigate).toHaveBeenCalledWith(
+      "/cockpit/projects/project-1/sessions/already-started",
+      expect.anything(),
+    );
+  });
+
+  it("does not continue a session that is still working", async () => {
+    const { result } = renderHook(
+      () =>
+        useCockpitHandoff({
+          basePath: "",
+          entries: [],
+          port: port("in-turn"),
+          projectId: "project-1",
+          sessionId: "session-1",
+          sourceTitle: "Test",
+        }),
+      { wrapper },
+    );
+    await act(() => result.current.resume(choices));
+    expect(mocks.startSession).not.toHaveBeenCalled();
     expect(result.current.phase).toBe("error");
   });
 
@@ -299,6 +430,7 @@ describe("useCockpitHandoff", () => {
           entries: [],
           port: port("idle"),
           projectId: "project-1",
+          sessionId: "session-1",
           sourceTitle: "Test",
         }),
       { wrapper },
@@ -316,6 +448,7 @@ describe("useCockpitHandoff", () => {
       entries: [] as CockpitTranscriptEntry[],
       port: port("idle"),
       projectId: "project-1",
+      sessionId: "session-1",
       sourceTitle: "Test",
     };
     const { result, rerender } = renderHook(() => useCockpitHandoff(props), {

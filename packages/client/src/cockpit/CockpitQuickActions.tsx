@@ -76,7 +76,7 @@ export function CockpitQuickActions({
   autoReadAloud,
   ownModelOnly,
   basePath,
-  busy,
+  busy: sessionBusy,
   classicHref,
   entries,
   port,
@@ -88,13 +88,16 @@ export function CockpitQuickActions({
   const { t } = useI18n();
   const navigate = useNavigate();
   const menu = useMenuTrigger();
-  const [dialogOpen, setDialogOpen] = useState(false);
+  // The handoff itself refuses a session another program owns.
+  const busy = sessionBusy || port.status.owner === "external";
+  const [dialog, setDialog] = useState<"handoff" | "resume" | null>(null);
   const [notice, setNotice] = useState<QuickActionNotice>("idle");
   const handoff = useCockpitHandoff({
     basePath,
     entries,
     port,
     projectId,
+    sessionId,
     sourceTitle: sessionTitle,
   });
   const visibleSessionId = port.actualSessionId ?? sessionId;
@@ -143,15 +146,16 @@ export function CockpitQuickActions({
               : "";
 
   const label = t("cockpitQuickActions");
-  const freshLabel = t("cockpitQuickHandoffFresh");
-  const freshTooltip = useTextTooltipAttributes(
-    suggestHandoff === "crashed"
-      ? t("cockpitQuickHandoffFreshCrashed")
-      : t("cockpitQuickHandoffFreshFull"),
+  const crashed = suggestHandoff === "crashed";
+  const freshLabel = t(
+    crashed ? "cockpitQuickResume" : "cockpitQuickHandoffFresh",
   );
-  const openHandoff = () => {
+  const freshTooltip = useTextTooltipAttributes(
+    crashed ? t("cockpitQuickResumeHint") : t("cockpitQuickHandoffFreshFull"),
+  );
+  const openDialog = (kind: "handoff" | "resume") => {
     handoff.reset();
-    setDialogOpen(true);
+    setDialog(kind);
   };
   const tooltip = useTextTooltipAttributes(
     noticeText ||
@@ -166,7 +170,7 @@ export function CockpitQuickActions({
         <Button
           {...freshTooltip}
           aria-label={freshLabel}
-          onClick={openHandoff}
+          onClick={() => openDialog(crashed ? "resume" : "handoff")}
           size="large"
           touchTarget="large"
           variant="attention-outline"
@@ -216,13 +220,23 @@ export function CockpitQuickActions({
         </MenuItem>
         <MenuItem
           disabled={busy}
-          onSelect={openHandoff}
+          onSelect={() => openDialog("handoff")}
           icon={<PcIcon name="loop" />}
           tooltip={t(
             busy ? "cockpitQuickHandoffBusy" : "cockpitQuickHandoffHint",
           )}
         >
           {t("cockpitQuickHandoff")}
+        </MenuItem>
+        <MenuItem
+          disabled={busy}
+          onSelect={() => openDialog("resume")}
+          icon={<PcIcon name="play" />}
+          tooltip={t(
+            busy ? "cockpitQuickHandoffBusy" : "cockpitQuickResumeHint",
+          )}
+        >
+          {t("cockpitQuickResume")}
         </MenuItem>
         {autoReadAloud && (
           <MenuItem
@@ -257,11 +271,12 @@ export function CockpitQuickActions({
           </MenuLinkItem>
         )}
       </Menu>
-      {dialogOpen && (
+      {dialog && (
         <HandoffDialog
           busy={busy}
           handoff={handoff}
-          onClose={() => setDialogOpen(false)}
+          kind={dialog}
+          onClose={() => setDialog(null)}
           port={port}
         />
       )}
@@ -272,11 +287,14 @@ export function CockpitQuickActions({
 function HandoffDialog({
   busy,
   handoff,
+  kind,
   onClose,
   port,
 }: {
   busy: boolean;
   handoff: ReturnType<typeof useCockpitHandoff>;
+  /** A broken-off session is read by the new one instead of summarising. */
+  kind: "handoff" | "resume";
   onClose: () => void;
   port: CockpitComposerSessionPort;
 }) {
@@ -300,6 +318,7 @@ function HandoffDialog({
   const waitingApproval =
     handoff.phase === "summarizing" && port.processState === "waiting-input";
   const canCancel = !running || waitingApproval;
+  const resuming = kind === "resume";
   const cancel = () => {
     handoff.reset();
     onClose();
@@ -383,8 +402,12 @@ function HandoffDialog({
       }}
       ref={dialogRef}
     >
-      <h2 id="cockpit-handoff-title">{t("cockpitQuickHandoff")}</h2>
-      <p className={styles.explain}>{t("cockpitHandoffExplain")}</p>
+      <h2 id="cockpit-handoff-title">
+        {t(resuming ? "cockpitQuickResume" : "cockpitQuickHandoff")}
+      </h2>
+      <p className={styles.explain}>
+        {t(resuming ? "cockpitQuickResumeHint" : "cockpitHandoffExplain")}
+      </p>
 
       {launchable.length > 1 && selection && (
         <SegmentedControl
@@ -459,10 +482,12 @@ function HandoffDialog({
           touchTarget="large"
           variant="primary"
           disabled={!choices || running || busy}
-          onClick={() => choices && void handoff.start(choices)}
+          onClick={() =>
+            choices && void (resuming ? handoff.resume : handoff.start)(choices)
+          }
           type="button"
         >
-          {t("cockpitHandoffStart")}
+          {t(resuming ? "cockpitResumeStart" : "cockpitHandoffStart")}
         </Button>
       </div>
     </dialog>

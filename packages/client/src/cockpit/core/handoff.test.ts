@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   buildCockpitHandoffMessage,
+  buildCockpitResumeMessage,
   COCKPIT_HANDOFF_PROMPT,
   cockpitHandoffSuggestion,
   extractCockpitHandoffSummary,
@@ -63,6 +64,17 @@ describe("buildCockpitHandoffMessage", () => {
     expect(message).toContain("„Gboard APK patchen“");
     expect(message).toContain("\n\n1. Ziel\n\n");
     expect(message.endsWith("nächsten Schritt fort.")).toBe(true);
+  });
+});
+
+describe("buildCockpitResumeMessage", () => {
+  it("names the source and its transcript file", () => {
+    const message = buildCockpitResumeMessage({
+      sourceTitle: "Test",
+      transcriptPath: "/home/user/abc.jsonl",
+    });
+    expect(message).toContain("„Test“");
+    expect(message).toContain("/home/user/abc.jsonl\n");
   });
 });
 

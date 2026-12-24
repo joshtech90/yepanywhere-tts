@@ -11,6 +11,7 @@ import { generateUUID } from "../lib/uuid";
 import { sendCockpitDirectMessage } from "./cockpitSend";
 import {
   buildCockpitHandoffMessage,
+  buildCockpitResumeMessage,
   COCKPIT_HANDOFF_PROMPT,
   extractCockpitHandoffSummary,
 } from "./core/handoff";
@@ -27,12 +28,28 @@ import type { CockpitComposerSessionPort } from "./useCockpitComposer";
 /** How long a finished turn may take to show its answer in the transcript. */
 export const COCKPIT_HANDOFF_SUMMARY_WAIT_MS = 20_000;
 
+type HandoffKind = "handoff" | "resume";
+
+/** One admitted start; a retry must reuse both its ID and its payload. */
+interface UnconfirmedStart {
+  kind: HandoffKind;
+  request: CockpitSessionCreationRequest;
+}
+
+/**
+ * Starts whose reply was lost, by source session. Kept outside the component
+ * so leaving and reopening the session cannot start a second one.
+ */
+const unconfirmedStarts = new Map<string, UnconfirmedStart>();
+
 export type CockpitHandoffPhase = "idle" | "summarizing" | "starting" | "error";
 
 export interface CockpitHandoff {
   phase: CockpitHandoffPhase;
   error: string | null;
   start: (choices: CockpitLaunchChoices) => Promise<void>;
+  /** Takes over without a summary: the new session reads the old transcript. */
+  resume: (choices: CockpitLaunchChoices) => Promise<void>;
   reset: () => void;
 }
 
@@ -46,12 +63,14 @@ export function useCockpitHandoff({
   entries,
   port,
   projectId,
+  sessionId,
   sourceTitle,
 }: {
   basePath: string;
   entries: readonly CockpitTranscriptEntry[];
   port: CockpitComposerSessionPort;
   projectId: string;
+  sessionId: string;
   sourceTitle: string;
 }): CockpitHandoff {
   const { t } = useI18n();
@@ -60,15 +79,12 @@ export function useCockpitHandoff({
   const [phase, setPhase] = useState<CockpitHandoffPhase>("idle");
   const phaseRef = useRef(phase);
   phaseRef.current = phase;
+  const portRef = useRef(port);
+  portRef.current = port;
   const [error, setError] = useState<string | null>(null);
   const choicesRef = useRef<CockpitLaunchChoices | null>(null);
   const sawTurnRef = useRef(false);
-  // Keep the entire admitted intent. A retry must reuse both ID and payload.
-  const unconfirmedRef = useRef<{
-    sourceKey: string;
-    projectId: string;
-    request: CockpitSessionCreationRequest;
-  } | null>(null);
+  const unconfirmedKey = [runtime.sourceKey, projectId, sessionId].join("\0");
   // Set before the first await so a second click cannot start a second run.
   const inFlightRef = useRef(false);
   const [waitExpired, setWaitExpired] = useState(false);
@@ -88,23 +104,28 @@ export function useCockpitHandoff({
   }, []);
 
   const create = useCallback(
-    async (choices: CockpitLaunchChoices, message?: string) => {
+    async (
+      choices: CockpitLaunchChoices,
+      kind: HandoffKind,
+      message?: string,
+    ) => {
       setPhase("starting");
-      const { sourceKey, transport } = runtime;
+      const { transport } = runtime;
       const options = {
         ...launchOptions(choices),
         ...(choices.supportsPermissionMode
           ? { mode: port.permissionMode }
           : {}),
       };
-      let attempt = unconfirmedRef.current;
+      let attempt = unconfirmedStarts.get(unconfirmedKey);
+      // A late reply must not drop a newer start of the same session.
+      const settle = (settled: UnconfirmedStart | undefined) => {
+        if (unconfirmedStarts.get(unconfirmedKey) === settled)
+          unconfirmedStarts.delete(unconfirmedKey);
+      };
       try {
         let result: SessionCreationReceipt | undefined;
-        if (
-          attempt &&
-          attempt.sourceKey === sourceKey &&
-          attempt.projectId === projectId
-        ) {
+        if (attempt) {
           const { requestId } = attempt.request;
           const saved = await transport
             .fetch<SessionCreationReceipt>(
@@ -113,6 +134,7 @@ export function useCockpitHandoff({
             .catch(() => null);
           if (saved?.requestId === requestId && saved.sessionId) result = saved;
           else if (
+            attempt.kind !== kind ||
             JSON.stringify(options) !== JSON.stringify(attempt.request.options)
           ) {
             fail(t("cockpitHandoffUnconfirmed"));
@@ -121,8 +143,7 @@ export function useCockpitHandoff({
         } else {
           if (!message) return;
           attempt = {
-            sourceKey,
-            projectId,
+            kind,
             request: {
               requestId: generateUUID(),
               message,
@@ -130,7 +151,7 @@ export function useCockpitHandoff({
               clientTimestamp: Date.now(),
             },
           };
-          unconfirmedRef.current = attempt;
+          unconfirmedStarts.set(unconfirmedKey, attempt);
         }
         if (!mountedRef.current) return;
         result ??= await requestCockpitSessionCreation(
@@ -138,8 +159,9 @@ export function useCockpitHandoff({
           projectId,
           attempt.request,
         );
-        unconfirmedRef.current = null;
+        // Kept when the user left meanwhile: reopening then finds this session.
         if (!mountedRef.current) return;
+        settle(attempt);
         const navigation = createCockpitNavigation(basePath);
         navigate(navigation.session(result.projectId, result.sessionId), {
           state: createSessionNavigationState({
@@ -152,7 +174,7 @@ export function useCockpitHandoff({
           }),
         });
       } catch (error) {
-        if (isFinalCreationRefusal(error)) unconfirmedRef.current = null;
+        if (isFinalCreationRefusal(error)) settle(attempt);
         fail(
           error instanceof Error && error.message
             ? error.message
@@ -169,6 +191,7 @@ export function useCockpitHandoff({
       runtime,
       sourceTitle,
       t,
+      unconfirmedKey,
     ],
   );
 
@@ -181,13 +204,9 @@ export function useCockpitHandoff({
         return;
       }
       inFlightRef.current = true;
-      const earlier = unconfirmedRef.current;
-      if (
-        earlier?.sourceKey === runtime.sourceKey &&
-        earlier.projectId === projectId
-      ) {
+      if (unconfirmedStarts.has(unconfirmedKey)) {
         setError(null);
-        return create(choices);
+        return create(choices, "handoff");
       }
       choicesRef.current = choices;
       sawTurnRef.current = false;
@@ -224,7 +243,61 @@ export function useCockpitHandoff({
         );
       }
     },
-    [create, fail, port, projectId, runtime.sourceKey, runtime.transport, t],
+    [create, fail, port, projectId, runtime.transport, t, unconfirmedKey],
+  );
+
+  const resume = useCallback(
+    async (choices: CockpitLaunchChoices) => {
+      if (inFlightRef.current) return;
+      // Two sessions must not work on the same task at once.
+      if (port.status.owner === "external" || port.processState !== "idle") {
+        fail(t("cockpitQuickHandoffBusy"));
+        return;
+      }
+      inFlightRef.current = true;
+      setError(null);
+      if (unconfirmedStarts.has(unconfirmedKey)) {
+        return create(choices, "resume");
+      }
+      setPhase("starting");
+      const source = await runtime.transport
+        .fetch<{ transcriptPath: string | null }>(
+          `/sessions/${encodeURIComponent(port.actualSessionId ?? sessionId)}/native-source`,
+        )
+        .catch(() => null);
+      if (!mountedRef.current) return;
+      // Another program may have taken the session over during the lookup.
+      const current = portRef.current;
+      if (
+        current.status.owner === "external" ||
+        current.processState !== "idle"
+      ) {
+        fail(t("cockpitQuickHandoffBusy"));
+        return;
+      }
+      if (!source?.transcriptPath) {
+        fail(t("cockpitResumeNoTranscript"));
+        return;
+      }
+      await create(
+        choices,
+        "resume",
+        buildCockpitResumeMessage({
+          sourceTitle,
+          transcriptPath: source.transcriptPath,
+        }),
+      );
+    },
+    [
+      create,
+      fail,
+      port,
+      runtime.transport,
+      sessionId,
+      sourceTitle,
+      t,
+      unconfirmedKey,
+    ],
   );
 
   // The summary is ready once the turn that answers the prompt has ended.
@@ -246,7 +319,7 @@ export function useCockpitHandoff({
       return;
     }
     const message = buildCockpitHandoffMessage({ summary, sourceTitle });
-    void create(choices, message);
+    void create(choices, "handoff", message);
   }, [
     create,
     entries,
@@ -279,5 +352,5 @@ export function useCockpitHandoff({
     setPhase("idle");
   }, []);
 
-  return { phase, error, start, reset };
+  return { phase, error, start, resume, reset };
 }

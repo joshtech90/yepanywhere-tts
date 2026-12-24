@@ -9,6 +9,7 @@ const mocks = vi.hoisted(() => ({
     phase: "idle" as "idle" | "summarizing" | "starting" | "error",
     error: null,
     start: vi.fn(async () => {}),
+    resume: vi.fn(async () => {}),
     reset: vi.fn(),
   },
 }));
@@ -168,6 +169,17 @@ describe("Cockpit quick actions", () => {
 
     rerender(actionsTree(true, "in-turn", undefined, "full"));
     expect(screen.queryByRole("button", { name: "Start fresh" })).toBeNull();
+  });
+
+  it("continues a crashed session without its handoff", () => {
+    mocks.handoff.start.mockClear();
+    render(actionsTree(false, "idle", undefined, "crashed"));
+    fireEvent.click(
+      screen.getByRole("button", { name: "Continue in a new session" }),
+    );
+    fireEvent.click(screen.getByText("Continue"));
+    expect(mocks.handoff.resume).toHaveBeenCalledTimes(1);
+    expect(mocks.handoff.start).not.toHaveBeenCalled();
   });
 
   it("offers a deliberate account choice for handoff", () => {
