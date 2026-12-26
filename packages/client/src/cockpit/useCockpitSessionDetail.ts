@@ -25,6 +25,9 @@ import {
   type CockpitTranscriptEntry,
 } from "./core/sessionDetail";
 
+/** Tool output makes up most of a long chat; older turns load on scrolling up. */
+const COCKPIT_TAIL_TURNS = 6;
+
 export interface CockpitSessionDetailData {
   attention: CockpitAttentionPort;
   composer: CockpitComposerSessionPort;
@@ -69,7 +72,9 @@ export function useCockpitSessionDetail(
   // navigation state, so the stream connects without waiting for REST.
   const location = useLocation();
   const { initialStatus } = parseSessionNavigationState(location.state);
-  const detail = useSession(projectId, sessionId, initialStatus);
+  const detail = useSession(projectId, sessionId, initialStatus, undefined, {
+    tailTurns: COCKPIT_TAIL_TURNS,
+  });
   const previousRenderItemsRef = useRef<RenderItem[]>([]);
   const previousEntriesRef = useRef<CockpitTranscriptEntry[]>([]);
   const renderItems = useMemo(
