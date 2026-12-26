@@ -18,6 +18,7 @@ import {
   type SessionCreatedEvent,
   type SessionStatusEvent,
 } from "../lib/activityBus";
+import { COLLECTION_MIN_INTERVAL_MS } from "../lib/clientQueryRevalidation";
 import {
   createClientQueryKey,
   ensureClientQuery,
@@ -206,6 +207,7 @@ export function useProjects({
     ready,
     hasData: projects.length > 0,
     revalidateOn: PROJECTS_REVALIDATE_EVENTS,
+    minIntervalMs: COLLECTION_MIN_INTERVAL_MS,
     shouldRevalidateEvent: () => !collectionQueryIsLive(runtime, query.key),
     fetcher: async (context) => {
       const resume = pauseCollectionUpdates(runtime, query.key);

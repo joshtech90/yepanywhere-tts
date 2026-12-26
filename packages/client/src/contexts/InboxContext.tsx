@@ -33,6 +33,7 @@ import { useRetainedVersionInfo } from "../hooks/useVersion";
 import { isBrowserAppRoutePath } from "../lib/appHref";
 import { authEvents } from "../lib/authEvents";
 import type { ClientQueryRequestContext } from "../lib/clientQueryController";
+import { COLLECTION_MIN_INTERVAL_MS } from "../lib/clientQueryRevalidation";
 import { isRemoteClient } from "../lib/connection";
 import {
   catalogLoadState,
@@ -456,6 +457,7 @@ export function InboxProvider({
     hasData: loadedViews.default,
     staleTimeMs: INBOX_STALE_TIME_MS,
     revalidateOn: INBOX_REVALIDATE_EVENTS,
+    minIntervalMs: COLLECTION_MIN_INTERVAL_MS,
     shouldRevalidateEvent: shouldRevalidateDefault,
     fetcher: fetchInbox(false),
     applySnapshot: (data, context) =>
@@ -470,6 +472,7 @@ export function InboxProvider({
     hasData: loadedViews.includeHidden,
     staleTimeMs: INBOX_STALE_TIME_MS,
     revalidateOn: INBOX_REVALIDATE_EVENTS,
+    minIntervalMs: COLLECTION_MIN_INTERVAL_MS,
     shouldRevalidateEvent: shouldRevalidateHidden,
     fetcher: fetchInbox(true),
     applySnapshot: (data, context) =>

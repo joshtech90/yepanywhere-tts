@@ -328,7 +328,7 @@ describe("useProjects", () => {
     async function refresh(event: string) {
       await act(async () => {
         mocks.activityBus.emit(event, { projectIds: [id] });
-        await vi.advanceTimersByTimeAsync(500);
+        await vi.advanceTimersByTimeAsync(3_000);
       });
       await settle();
     }

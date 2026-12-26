@@ -29,6 +29,7 @@ export interface UseRetainedClientQueryOptions<T> {
   hasData?: boolean;
   staleTimeMs?: number;
   debounceMs?: number;
+  minIntervalMs?: number;
   /**
    * Which startup tier this query's *first* acquisition belongs to. Omitted
    * means ungated. Revalidations never wait, whatever this says.
@@ -76,6 +77,7 @@ export function useRetainedClientQuery<T>({
   hasData = false,
   staleTimeMs,
   debounceMs = DEFAULT_REVALIDATE_DEBOUNCE_MS,
+  minIntervalMs,
   bootstrapTier,
   meta,
   revalidateOn = [],
@@ -252,6 +254,7 @@ export function useRetainedClientQuery<T>({
         coverage: coverageRef.current,
         events: revalidateEvents,
         debounceMs,
+        minIntervalMs,
         shouldRevalidateEvent: (event) =>
           shouldRevalidateEventRef.current?.(event) !== false,
         run: () => runRef.current({ force: true, background: true }),
@@ -262,7 +265,14 @@ export function useRetainedClientQuery<T>({
       revalidationRef.current = null;
       handle.release();
     };
-  }, [enabled, sourceKey, queryKey, revalidateEvents, debounceMs]);
+  }, [
+    enabled,
+    sourceKey,
+    queryKey,
+    revalidateEvents,
+    debounceMs,
+    minIntervalMs,
+  ]);
 
   // Closures and coverage change between renders; the owner needs the current
   // ones without the retention itself churning.
@@ -271,6 +281,7 @@ export function useRetainedClientQuery<T>({
       coverage: coverageRef.current,
       events: revalidateEvents,
       debounceMs,
+      minIntervalMs,
       shouldRevalidateEvent: (event) =>
         shouldRevalidateEventRef.current?.(event) !== false,
       run: () => runRef.current({ force: true, background: true }),

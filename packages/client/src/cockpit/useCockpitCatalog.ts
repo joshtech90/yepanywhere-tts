@@ -55,10 +55,10 @@ export function useCockpitCatalog(
     limit: 100,
     includeStats: false,
   });
-  // Pinned sessions stay pinned however old they are, so they need their own
-  // feed: the recent page above holds only the newest sessions, and a pin last
-  // touched before that window silently dropped out of the sidebar.
+  // Pinned sessions stay pinned however old they are: once the recent page
+  // above no longer holds every session, the pins need their own feed.
   const starredFeed = useGlobalSessionsFeed({
+    enabled: sessionsFeed.hasMore,
     starred: true,
     limit: STARRED_SESSIONS_LIMIT,
     includeStats: false,

@@ -80,7 +80,9 @@ function renderRetainedQuery({
   applySnapshot = vi.fn(),
   shouldRevalidateEvent,
   revalidateOn = ["refresh", "reconnect"],
+  minIntervalMs,
 }: {
+  minIntervalMs?: number;
   revalidateOn?: ActivityEventType[];
   sourceKey?: ClientSummarySourceKey;
   ready?: boolean;
@@ -100,6 +102,7 @@ function renderRetainedQuery({
         coverage,
         ready: props.ready,
         debounceMs: 50,
+        minIntervalMs,
         revalidateOn,
         shouldRevalidateEvent,
         fetcher,
@@ -390,6 +393,28 @@ describe("useRetainedClientQuery revalidation ownership", () => {
     await settle();
 
     expect(fetcher).toHaveBeenCalledTimes(2);
+  });
+
+  it("reads a constantly changing list at its interval, the first change at once", async () => {
+    vi.useFakeTimers();
+    const fetcher = vi.fn(async () => "loaded");
+    renderRetainedQuery({ fetcher, minIntervalMs: 1_000 });
+    await settle();
+    expect(fetcher).toHaveBeenCalledTimes(1);
+
+    const emitFor = async (ms: number) => {
+      for (let elapsed = 0; elapsed < ms; elapsed += 20)
+        await act(async () => {
+          busMock.emit("refresh");
+          await vi.advanceTimersByTimeAsync(20);
+        });
+    };
+    await emitFor(60);
+    expect(fetcher).toHaveBeenCalledTimes(2);
+    await emitFor(900);
+    expect(fetcher).toHaveBeenCalledTimes(2);
+    await emitFor(2_200);
+    expect(fetcher).toHaveBeenCalledTimes(5);
   });
 
   it("releases listeners only when the last consumer unmounts", async () => {

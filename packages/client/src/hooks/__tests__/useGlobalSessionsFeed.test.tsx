@@ -611,7 +611,7 @@ describe("useGlobalSessionsFeed conditional reads", () => {
     vi.useFakeTimers();
     await act(async () => {
       activityBus.emitLocal("reconnect", undefined as never);
-      await vi.advanceTimersByTimeAsync(600);
+      await vi.advanceTimersByTimeAsync(4_000);
     });
     vi.useRealTimers();
   }

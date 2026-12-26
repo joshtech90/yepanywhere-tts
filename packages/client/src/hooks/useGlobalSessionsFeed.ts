@@ -30,6 +30,7 @@ import {
   retainClientQuery,
 } from "../lib/clientQueryController";
 import {
+  COLLECTION_MIN_INTERVAL_MS,
   type QueryRevalidationHandle,
   retainQueryRevalidation,
 } from "../lib/clientQueryRevalidation";
@@ -737,6 +738,7 @@ export function useGlobalSessionsFeed(
       coverage: { minRows: requestedRows },
       events: GLOBAL_SESSIONS_REVALIDATE_EVENTS,
       debounceMs: REFETCH_DEBOUNCE_MS,
+      minIntervalMs: COLLECTION_MIN_INTERVAL_MS,
       shouldRevalidateEvent: () => !collectionQueryIsLive(runtime, queryKey),
       run: () => {
         if (collectionQueryIsLive(runtime, queryKey)) return;

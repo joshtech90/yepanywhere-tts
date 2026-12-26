@@ -66,7 +66,7 @@ vi.mock("../hooks/useGlobalSessionsFeed", () => ({
       query: options.starred ? "starred" : "recent",
       error: null,
       loading: false,
-      hasMore: false,
+      hasMore: morePages.value,
       loadMore: vi.fn(async () => {}),
     };
   },
@@ -79,6 +79,8 @@ vi.mock("../lib/clientSummaryStore", () => ({
   useSessionCollectionQueryRecords: (query: "recent" | "starred") =>
     records[query],
 }));
+
+const morePages = vi.hoisted(() => ({ value: true }));
 
 const acting = vi.hoisted(() => ({ username: null as string | null }));
 
@@ -158,7 +160,7 @@ describe("useCockpitCatalog", () => {
   it("keeps pins that fell out of the recent page", () => {
     renderHook(() => useCockpitCatalog("ready" as never));
 
-    expect(feedOptions.some((options) => options.starred === true)).toBe(true);
+    expect(feedOptions.at(-1)).toMatchObject({ starred: true, enabled: true });
     // The old pin comes first; archived pins and unpinned rows stay out of
     // the pinned section.
     expect(catalogInput.orderedSessionIds).toEqual([
@@ -167,6 +169,20 @@ describe("useCockpitCatalog", () => {
       "unpinned-old",
     ]);
   });
+
+  it("reads no separate pins while the recent page holds every session", () => {
+    morePages.value = false;
+    try {
+      renderHook(() => useCockpitCatalog("ready" as never));
+      expect(feedOptions.at(-1)).toMatchObject({
+        starred: true,
+        enabled: false,
+      });
+    } finally {
+      morePages.value = true;
+    }
+  });
+
   it("refreshes only at the external session freshness deadline", () => {
     vi.useFakeTimers();
     const session = records.recent[0]!;

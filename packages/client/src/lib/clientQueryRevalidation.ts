@@ -39,6 +39,11 @@ export interface QueryRevalidationSubscriber {
   events: readonly ActivityEventType[];
   shouldRevalidateEvent?: (event: QueryRevalidationEvent) => boolean;
   debounceMs: number;
+  /**
+   * Least time between two runs, for lists that working sessions touch without
+   * pause: the first change is read after the debounce, further ones together.
+   */
+  minIntervalMs?: number;
   /** A run that settles `{ status: "failed" }` or rejects counts as failed. */
   run: () => unknown;
 }
@@ -58,11 +63,15 @@ interface RevalidationOwner {
   sourceKey: ClientSummarySourceKey;
   queryKey: ClientQueryKey;
   timer: ReturnType<typeof setTimeout> | null;
+  lastRunAt: number;
   /** The pending run answers a catalog announcement. */
   catalogRun: boolean;
   /** The `refreshing: true` announcement whose end-of-refresh twin to skip. */
   twin?: { key: string; skipped: boolean };
 }
+
+/** `minIntervalMs` of the session, project and inbox lists. */
+export const COLLECTION_MIN_INTERVAL_MS = 3_000;
 
 const owners = new Map<string, RevalidationOwner>();
 let nextSubscriberId = 1;
@@ -111,14 +120,23 @@ function scheduleOwner(owner: RevalidationOwner): void {
   // The most eager subscriber sets the cadence, matching the previous shape
   // where whichever hook's timer fired first started the refetch.
   let debounceMs = Number.POSITIVE_INFINITY;
+  let minIntervalMs = Number.POSITIVE_INFINITY;
   for (const subscriber of owner.subscribers.values()) {
     debounceMs = Math.min(debounceMs, subscriber.debounceMs);
+    minIntervalMs = Math.min(minIntervalMs, subscriber.minIntervalMs ?? 0);
   }
   if (!Number.isFinite(debounceMs)) return;
 
+  // The pending run covers this event too; constant events must not postpone it.
+  if (owner.timer && minIntervalMs > 0) return;
   clearOwnerTimer(owner);
+  const delayMs = Math.max(
+    debounceMs,
+    owner.lastRunAt + minIntervalMs - Date.now(),
+  );
   owner.timer = setTimeout(() => {
     owner.timer = null;
+    owner.lastRunAt = Date.now();
     const { twin } = owner;
     // A catalog refetch must not join a request that began before the
     // announcement, since its twin will not come to repair it.
@@ -143,7 +161,7 @@ function scheduleOwner(owner: RevalidationOwner): void {
             failed();
         }, failed);
     }
-  }, debounceMs);
+  }, delayMs);
 }
 
 /**
@@ -263,6 +281,7 @@ export function retainQueryRevalidation(options: {
       subscribers: new Map(),
       unsubscribeByEvent: new Map(),
       timer: null,
+      lastRunAt: Number.NEGATIVE_INFINITY,
       catalogRun: false,
     };
     owners.set(ownerKey, owner);
