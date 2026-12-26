@@ -598,6 +598,42 @@ remaps like the parent and fork references do. API-created sessions nested by
 this field remain independent YA sessions. They do not become read-only
 provider children.
 
+### Peer launchers
+
+Operator Inbox, session detail and its metadata read may carry
+`createdByPeer` for one unambiguous incoming `created_session` from another
+server with active `peer-attested` evidence. Public shares and limited users
+receive none. The [v0 Inbox](http-api-v0.md#inbox-snapshots-and-following)
+also includes this summary on authorized rows. Its `serverId` and
+`sessionId` form a pair, even if the same session id exists locally.
+Local aliases and grouping never interpret the peer id. The local
+`createdBySessionId` trust and namespace rules remain unchanged.
+
+Remembered host details can supply `serverLabel`, `serverIcon` and
+`serverHostname`. Only a selected outgoing route supplies `directUrl`
+(the HTTP or HTTPS origin matching the direct peer WebSocket).
+`relayUsername` is the browser login remembered when the servers were
+connected over a relay, and only while it is a valid relay username. The
+route's own relay registration is for peers and never appears here.
+Incoming credentials alone imply no reverse route. No
+network lookup is needed. These hints and the reserved optional `titleHint`
+are for display only and grant no authority. Older servers omit the field.
+
+A peer that reads the v0 Inbox receives only `serverId`, `sessionId` and
+`titleHint`. How this server labels and reaches the launching server is not
+disclosed to another one.
+
+A session with `createdByPeer` and no local creator shows **Launched by**,
+the launching server's emoji, its label or else hostname, and `titleHint`
+when present, in the bar where a local creator is named. The summary names a
+session without its project, so the bar links to the launching server's
+Inbox in a new tab, at the address the
+[Fleet Inbox](inbox.md#fleet-inbox-in-the-client) rules give for `directUrl`
+and `relayUsername`. With no usable address it states the origin and links
+nowhere. The Inbox card adds one `via ☁️ name` pill, preferring `titleHint`
+over the server's name, on its existing metadata line. Neither needs the
+Fleet Inbox or a capability, and limited users see neither.
+
 ### Sidebar nesting for created sessions
 
 Sidebar nesting for API-created (`created_session`) children is an opt-in

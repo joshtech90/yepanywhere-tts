@@ -1,3 +1,19 @@
+// Fork (Cockpit) exports, kept at the top because upstream appends below.
+export {
+  AUTO_SESSION_TITLE_LANGUAGES,
+  AUTO_SESSION_TITLE_MAX_LENGTH,
+  AUTO_SESSION_TITLE_MIN_LENGTH,
+  DEFAULT_AUTO_SESSION_TITLE_MAX_LENGTH,
+  DEFAULT_AUTO_SESSION_TITLE_SETTINGS,
+  normalizeAutoSessionTitleSettings,
+  normalizeGeneratedSessionTitle,
+  type AutoSessionTitleLanguage,
+  type AutoSessionTitleSettings,
+} from "./auto-session-title.js";
+export {
+  normalizeCockpitProjectFavorites,
+  type CockpitProjectFavorite,
+} from "./cockpit-project-favorites.js";
 export {
   type SessionCreationStatus,
   type SessionCreationProvenance,
@@ -1256,6 +1272,7 @@ export type {
   ForkSummaryTranscriptDisplayObject,
   TranscriptDisplayObject,
   AppSessionSummary,
+  CreatedByPeerSummary,
   AppSession,
   SessionEffectiveModelSettings,
   EffectiveSessionLaunchSettings,
@@ -1947,19 +1964,12 @@ export type {
   SessionRelationshipPage,
 } from "./session-relationships.js";
 
-// Fork (Cockpit) exports, kept at the end so upstream changes merge cleanly.
-export {
-  AUTO_SESSION_TITLE_LANGUAGES,
-  AUTO_SESSION_TITLE_MAX_LENGTH,
-  AUTO_SESSION_TITLE_MIN_LENGTH,
-  DEFAULT_AUTO_SESSION_TITLE_MAX_LENGTH,
-  DEFAULT_AUTO_SESSION_TITLE_SETTINGS,
-  normalizeAutoSessionTitleSettings,
-  normalizeGeneratedSessionTitle,
-  type AutoSessionTitleLanguage,
-  type AutoSessionTitleSettings,
-} from "./auto-session-title.js";
-export {
-  normalizeCockpitProjectFavorites,
-  type CockpitProjectFavorite,
-} from "./cockpit-project-favorites.js";
+export type {
+  FleetHostStatus,
+  FleetHostWebTarget,
+  FleetHostSummary,
+  FleetInboxItem,
+  FleetInboxResponse,
+  FleetInboxEvent,
+} from "./fleet-inbox.js";
+export type { InboxItem, InboxProviderRuntimeStatus } from "./inbox.js";

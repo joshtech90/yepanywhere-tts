@@ -1417,6 +1417,10 @@ export class Process {
     );
   }
 
+  get hasMultiplePendingApprovals(): boolean {
+    return this.approvals.pendingCount > 1;
+  }
+
   /** Get the current pending input request (first in queue), if any. */
   getPendingInputRequest(): InputRequest | null {
     return this.approvals.getPendingInputRequest();

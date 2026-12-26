@@ -4,6 +4,7 @@ import { join } from "node:path";
 import {
   EMPTY_LIMITED_USER_GRANTS,
   type LimitedUserGrants,
+  type InboxItem,
   type SessionInboxVisibility,
   toUrlProjectId,
 } from "@yep-anywhere/shared";
@@ -21,12 +22,11 @@ import type { SessionMetadataService } from "../../src/metadata/SessionMetadataS
 import type { ProjectScanner } from "../../src/projects/scanner.js";
 import { createActivityRoutes } from "../../src/routes/activity.js";
 import { readAuthenticatedJson } from "../../src/routes/authenticated-json-read.js";
-import {
-  createInboxRoutes,
-  type InboxDeps,
-  type InboxItem,
-  type InboxResponse,
-} from "../../src/routes/inbox.js";
+import { createInboxRoutes } from "../../src/routes/inbox.js";
+import type {
+  InboxDeps,
+  InboxResponse,
+} from "../../src/services/inbox-snapshot.js";
 import { retainedSessionQuery } from "../../src/services/retained-session-query.js";
 import { ProviderChildRelationshipService } from "../../src/sessions/ProviderChildRelationshipService.js";
 import { profileSessionRelationships } from "../../src/sessions/SessionRelationshipWriter.js";
@@ -523,11 +523,21 @@ it("streams lineage changes to a retained subscription", async () => {
 });
 
 it("withholds lineage from a limited subscriber on every authenticated reread", async () => {
-  const { reads, subscribe, update } = await fixture([
+  const { database, reads, subscribe, update } = await fixture([
     { id: "parent" },
     { id: "working", creator: "parent", active: true },
     { id: "done", creator: "parent" },
   ]);
+  recordCreation(database, "peer-parent", "parent", {
+    serverId: "peer",
+    sessionId: "launcher",
+    launchId: "launch",
+    principal: { kind: "peer" },
+    authentication: {
+      credentialId: "cred",
+      sessionAttribution: "source-attested",
+    },
+  });
   const owner = await subscribe();
   const reader = await subscribe(LIMITED);
   for (const title of [undefined, "Renamed"]) {
@@ -535,9 +545,18 @@ it("withholds lineage from a limited subscriber on every authenticated reread", 
     const [full, restricted] = await Promise.all([owner(), reader()]);
     expect(full.body.active[0]?.createdBySessionId).toBe("parent");
     expect(full.body.hiddenChildCounts).toEqual({ parent: 1 });
+    expect(full.body.parents?.parent?.createdByPeer).toEqual({
+      serverId: "peer",
+      sessionId: "launcher",
+    });
     expect(restricted.body.active).toHaveLength(1);
     if (title) expect(restricted.body.active[0]?.customTitle).toBe(title);
-    for (const field of ["createdBySessionId", "parents", "hiddenChildCounts"])
+    for (const field of [
+      "createdBySessionId",
+      "createdByPeer",
+      "parents",
+      "hiddenChildCounts",
+    ])
       expect(restricted.frame).not.toContain(field);
   }
   // Both audiences were reread, each with its own credentials.

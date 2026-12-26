@@ -124,6 +124,9 @@ import { createCollectionCatalogAdapters } from "./sessions/catalog-adapters/col
 import { metadataForNativeCatalogRow } from "./sessions/catalog-identity.js";
 import { providerCatalogFamily } from "./sessions/provider-catalog-family.js";
 import { health } from "./routes/health.js";
+import { createInboxSnapshotReader } from "./services/inbox-snapshot.js";
+import { FleetInboxService } from "./services/fleet-inbox.js";
+import { createFleetInboxRoutes } from "./routes/fleet-inbox.js";
 import { createInboxRoutes } from "./routes/inbox.js";
 import {
   createGlobalProjectQueueRoutes,
@@ -583,6 +586,7 @@ export function createApp(options: AppOptions): AppResult {
     unsubscribeCreationStatus?.();
     hostAgentProcessService?.close();
     externalTracker?.dispose();
+    fleetInbox?.dispose();
     await options.peerAccess?.close();
     apiCommands?.close();
     await scheduleRuntime?.waitForClose();
@@ -1101,25 +1105,23 @@ export function createApp(options: AppOptions): AppResult {
     effectiveDataDir,
     sessionProviderResolutionDeps,
   });
-  app.route(
-    "/api/inbox",
-    createInboxRoutes({
-      ...retainedQueryDeps,
-      retainedCollections,
-      scanner,
-      readerFactory,
-      sessionIndexService: options.sessionIndexService,
-      projectQueueService: options.projectQueueService,
-      codexScanner,
-      codexSessionsDir,
-      codexReaderFactory,
-      grokSessionsDir,
-      grokReaderFactory,
-      piSessionsDir,
-      piReaderFactory,
-      eventBus: options.eventBus,
-    }),
-  );
+  const inbox = createInboxSnapshotReader({
+    ...retainedQueryDeps,
+    retainedCollections,
+    scanner,
+    readerFactory,
+    sessionIndexService: options.sessionIndexService,
+    projectQueueService: options.projectQueueService,
+    codexScanner,
+    codexSessionsDir,
+    codexReaderFactory,
+    grokSessionsDir,
+    grokReaderFactory,
+    piSessionsDir,
+    piReaderFactory,
+    eventBus: options.eventBus,
+  });
+  app.route("/api/inbox", createInboxRoutes(inbox));
   const conversationFiles = new ConversationFiles({
     dataDir: effectiveDataDir,
     reader: createConversationRowReader({
@@ -1162,6 +1164,7 @@ export function createApp(options: AppOptions): AppResult {
     effectiveDataDir,
     sessionReadLifetime,
     extraSources: {
+      inbox,
       launchDefaults: apiLaunchDefaults({
         metadata: options.sessionMetadataService,
         settings: options.serverSettingsService,
@@ -1173,11 +1176,26 @@ export function createApp(options: AppOptions): AppResult {
   });
   const { scheduleRuntime } = localAgentApi;
   ({ apiReceipts, apiCommands, agentApiController } = localAgentApi);
-  mountPeerRoutes(app, options, {
+  const peerOwner = mountPeerRoutes(app, options, {
     publicServerId,
     supervisor,
     agentServerTokens,
   });
+  let fleetInbox: FleetInboxService | undefined;
+  if (options.peerAccess && peerOwner) {
+    fleetInbox = new FleetInboxService({
+      manager: options.peerAccess,
+      api: agentApiController,
+      sources: localAgentApi.coreSources,
+      inbox,
+      bus: options.eventBus,
+      relationships: () => sessionRelationships.index,
+    });
+    app.route(
+      "/api/fleet",
+      createFleetInboxRoutes(fleetInbox, agentApiController, peerOwner),
+    );
+  }
   app.route("/v0", createV0Routes(agentApiController));
 
   // Global sessions route (flat list of all sessions for navigation)

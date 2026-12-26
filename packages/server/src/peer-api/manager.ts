@@ -26,6 +26,7 @@ import {
   outgoingPeerRequest,
   type PeerAccessState,
   type StoredOutgoingPeer,
+  type PeerRoute,
   outgoingPeerPolicy,
   peerOperations,
   uiPairingOperation,
@@ -42,6 +43,12 @@ import {
   DelegatedPeerAccess,
   type PeerIdentityService,
 } from "../identity-service/peers.js";
+
+export interface OutgoingRoute {
+  operations: readonly string[];
+  route: PeerRoute;
+  expiresAt?: number;
+}
 
 /** Composition around the pure API: no provider registry, scanner or HTTP listener. */
 export class PeerAccessManager {
@@ -326,6 +333,40 @@ export class PeerAccessManager {
       outgoing: this.outbound?.forPeer(serverId) ?? [],
     };
   }
+  /** Incoming grants identify the launcher but carry no return address. */
+  creatorPeerMetadata(serverId: string) {
+    try {
+      const state = this.store.read();
+      const host = state.connections?.find((p) => p.serverId === serverId);
+      const route = state.outgoing.find(
+        (p) =>
+          p.invitation.targetServerId === serverId &&
+          p.invitation.credentialId === state.selected[serverId],
+      )?.route;
+      let directUrl: string | undefined;
+      if (route?.kind === "direct") {
+        const url = new URL(route.url);
+        url.protocol = url.protocol === "wss:" ? "https:" : "http:";
+        directUrl = url.origin;
+      }
+      return {
+        ...(host?.label ? { serverLabel: host.label } : {}),
+        ...(host?.identity?.hostname
+          ? { serverHostname: host.identity.hostname }
+          : {}),
+        ...(host?.identity?.icon ? { serverIcon: host.identity.icon } : {}),
+        // An outgoing relay route names a peer-only registration, not a login.
+        ...(host?.setupRoute?.kind === "relay" &&
+        isValidRelayUsername(host.setupRoute.username)
+          ? { relayUsername: host.setupRoute.username }
+          : {}),
+        ...(directUrl ? { directUrl } : {}),
+      };
+    } catch {
+      return undefined;
+    }
+  }
+
   relationshipPeerMetadata(serverId: string):
     | {
         label?: string;
@@ -444,7 +485,7 @@ export class PeerAccessManager {
         this.runtime?.revoke(peer.id);
       }
       for (const peer of [...(previous?.outgoing ?? []), ...next.outgoing])
-        this.router?.revoke(peer.invitation.targetServerId);
+        this.revokeRoute(peer.invitation.targetServerId);
       this.relay.stop();
       return;
     }
@@ -509,6 +550,40 @@ export class PeerAccessManager {
       this.startRoutes();
     }
   }
+  // Attach after bind. Only effective route changes retire observers, so a
+  // short-lived access token renewal cannot interrupt an admitted follow.
+  private routeObserver?: (id?: string, route?: OutgoingRoute) => void;
+  observeOutgoing(observer: NonNullable<typeof this.routeObserver>) {
+    if (this.routeObserver)
+      throw new Error("Outgoing observer already attached");
+    this.routeObserver = observer;
+    const state = this.store.read();
+    if (this.isEnabled())
+      for (const peer of state.outgoing) {
+        const { targetServerId, credentialId } = peer.invitation;
+        if (
+          state.selected[targetServerId] === credentialId &&
+          (peer.origin !== "fleet" || this.identityService)
+        )
+          observer(targetServerId, this.describeRoute(peer));
+      }
+    return () => {
+      if (this.routeObserver === observer) this.routeObserver = undefined;
+    };
+  }
+  private describeRoute(peer: StoredOutgoingPeer): OutgoingRoute {
+    return {
+      route: peer.route,
+      operations: peerOperations(peer),
+      expiresAt: this.authentication.eligible(peer)
+        ? undefined
+        : peer.invitation.expiresAt,
+    };
+  }
+  private revokeRoute(id: string) {
+    this.router?.revoke(id);
+    this.routeObserver?.(id);
+  }
   private applyOutgoing(next: PeerAccessState, previous?: PeerAccessState) {
     if (!this.router || !this.isEnabled()) return;
     const selected = (state: PeerAccessState) =>
@@ -525,7 +600,7 @@ export class PeerAccessManager {
           (p) => p.invitation.targetServerId === old.invitation.targetServerId,
         )
       )
-        this.router.revoke(old.invitation.targetServerId);
+        this.revokeRoute(old.invitation.targetServerId);
     for (const peer of after) {
       const policy = (p: StoredOutgoingPeer, state: PeerAccessState) => {
         const value = outgoingPeerPolicy(p);
@@ -535,24 +610,25 @@ export class PeerAccessManager {
       if (before.some((old) => policy(old, previous!) === policy(peer, next)))
         continue;
       if (peer.origin === "fleet" && !this.identityService) {
-        this.router.revoke(peer.invitation.targetServerId);
+        this.revokeRoute(peer.invitation.targetServerId);
         continue;
       }
+      const route = this.describeRoute(peer);
       this.router.put({
         serverId: peer.invitation.targetServerId,
-        operations: peerOperations(peer),
+        operations: route.operations,
         allowAgentSessions: peer.allowAgentSessions,
-        ...(this.authentication.eligible(peer)
-          ? {}
-          : { expiresAt: peer.invitation.expiresAt }),
+        expiresAt: route.expiresAt,
         transport: this.protectedTransport(peer),
       });
+      this.routeObserver?.(peer.invitation.targetServerId, route);
     }
   }
 
   private failClosed() {
     this.faulted = true;
     void this.authentication.close();
+    this.routeObserver?.();
     this.router?.close();
     this.directory.close();
     this.runtime?.close();
@@ -834,6 +910,7 @@ export class PeerAccessManager {
     await this.delegatedAccess.close();
     if (this.closePromise !== undefined) return this.closePromise;
     this.closed = true;
+    this.routeObserver?.();
     this.router?.close();
     this.runtime?.close();
     this.directory.close();
