@@ -40,8 +40,8 @@ export interface QueryRevalidationSubscriber {
   shouldRevalidateEvent?: (event: QueryRevalidationEvent) => boolean;
   debounceMs: number;
   /**
-   * Least time between two runs, for lists that working sessions touch without
-   * pause: the first change is read after the debounce, further ones together.
+   * Least time between two runs, and the longest that further events can delay
+   * one, for lists that working sessions touch without pause.
    */
   minIntervalMs?: number;
   /** A run that settles `{ status: "failed" }` or rejects counts as failed. */
@@ -63,6 +63,8 @@ interface RevalidationOwner {
   sourceKey: ClientSummarySourceKey;
   queryKey: ClientQueryKey;
   timer: ReturnType<typeof setTimeout> | null;
+  /** When the event came that the armed timer first answered. */
+  pendingSince: number;
   lastRunAt: number;
   /** The pending run answers a catalog announcement. */
   catalogRun: boolean;
@@ -127,13 +129,15 @@ function scheduleOwner(owner: RevalidationOwner): void {
   }
   if (!Number.isFinite(debounceMs)) return;
 
-  // The pending run covers this event too; constant events must not postpone it.
-  if (owner.timer && minIntervalMs > 0) return;
+  const now = Date.now();
+  if (!owner.timer) owner.pendingSince = now;
+  let dueAt = now + debounceMs;
+  if (minIntervalMs > 0) {
+    dueAt = Math.max(dueAt, owner.lastRunAt + minIntervalMs);
+    // Each event restarts the debounce, but none may postpone the run for good.
+    dueAt = Math.min(dueAt, owner.pendingSince + minIntervalMs);
+  }
   clearOwnerTimer(owner);
-  const delayMs = Math.max(
-    debounceMs,
-    owner.lastRunAt + minIntervalMs - Date.now(),
-  );
   owner.timer = setTimeout(() => {
     owner.timer = null;
     owner.lastRunAt = Date.now();
@@ -161,7 +165,7 @@ function scheduleOwner(owner: RevalidationOwner): void {
             failed();
         }, failed);
     }
-  }, delayMs);
+  }, dueAt - now);
 }
 
 /**
@@ -281,6 +285,7 @@ export function retainQueryRevalidation(options: {
       subscribers: new Map(),
       unsubscribeByEvent: new Map(),
       timer: null,
+      pendingSince: 0,
       lastRunAt: Number.NEGATIVE_INFINITY,
       catalogRun: false,
     };

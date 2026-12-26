@@ -395,13 +395,19 @@ describe("useRetainedClientQuery revalidation ownership", () => {
     expect(fetcher).toHaveBeenCalledTimes(2);
   });
 
-  it("reads a constantly changing list at its interval, the first change at once", async () => {
+  it("reads a list at its interval while it changes without pause", async () => {
     vi.useFakeTimers();
     const fetcher = vi.fn(async () => "loaded");
     renderRetainedQuery({ fetcher, minIntervalMs: 1_000 });
     await settle();
     expect(fetcher).toHaveBeenCalledTimes(1);
 
+    // One change is read after the debounce.
+    await act(async () => {
+      busMock.emit("refresh");
+      await vi.advanceTimersByTimeAsync(50);
+    });
+    expect(fetcher).toHaveBeenCalledTimes(2);
     const emitFor = async (ms: number) => {
       for (let elapsed = 0; elapsed < ms; elapsed += 20)
         await act(async () => {
@@ -409,11 +415,9 @@ describe("useRetainedClientQuery revalidation ownership", () => {
           await vi.advanceTimersByTimeAsync(20);
         });
     };
-    await emitFor(60);
-    expect(fetcher).toHaveBeenCalledTimes(2);
     await emitFor(900);
     expect(fetcher).toHaveBeenCalledTimes(2);
-    await emitFor(2_200);
+    await emitFor(3_000);
     expect(fetcher).toHaveBeenCalledTimes(5);
   });
 
