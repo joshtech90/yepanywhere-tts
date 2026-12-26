@@ -26,7 +26,7 @@ import type { CockpitTranscriptEntry } from "./core/sessionDetail";
 import type { CockpitComposerSessionPort } from "./useCockpitComposer";
 
 /** How long a finished turn may take to show its answer in the transcript. */
-export const COCKPIT_HANDOFF_SUMMARY_WAIT_MS = 20_000;
+const COCKPIT_HANDOFF_SUMMARY_WAIT_MS = 20_000;
 
 type HandoffKind = "handoff" | "resume";
 
@@ -42,7 +42,7 @@ interface UnconfirmedStart {
  */
 const unconfirmedStarts = new Map<string, UnconfirmedStart>();
 
-export type CockpitHandoffPhase = "idle" | "summarizing" | "starting" | "error";
+type CockpitHandoffPhase = "idle" | "summarizing" | "starting" | "error";
 
 export interface CockpitHandoff {
   phase: CockpitHandoffPhase;
@@ -163,7 +163,7 @@ export function useCockpitHandoff({
         if (!mountedRef.current) return;
         settle(attempt);
         const navigation = createCockpitNavigation(basePath);
-        navigate(navigation.session(result.projectId, result.sessionId), {
+        void navigate(navigation.session(result.projectId, result.sessionId), {
           state: createSessionNavigationState({
             initialTitle: t("cockpitHandoffNewTitle", { title: sourceTitle }),
             initialModel: attempt.request.options.model ?? undefined,

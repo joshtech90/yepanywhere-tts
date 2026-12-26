@@ -8,9 +8,10 @@
 
 Topic: server-performance-observability
 
-Status: Draft proposal, with implemented resource samples and bounded Node
-stall profiles under *Server metrics* below
-(`packages/server/src/logging/resource-sample.ts`). No route, general event recorder, cache
+Status: Draft proposal, with implemented resource samples, bounded Node
+stall profiles and maintenance `GET /status` counters under *Server metrics*
+below, and the always-on *Slow-work and fallback warnings* under *Performance
+events*. No operator route, general event recorder, cache
 registry, pressure coordinator, or client panel described here is implemented
 or approved for implementation yet. The *Bounded retention* rule is a
 decision, implemented for the owners named there (tactical 149).
@@ -184,6 +185,22 @@ maintain their counters as work occurs. Reading metrics must remain useful when
 the ordinary HTTP server is impaired; the maintenance listener and its default
 configuration therefore belong to the implementation investigation.
 
+### Maintenance status counters
+
+The maintenance server's `GET /status` answers with `diagnostics`, built by
+`packages/server/src/maintenance/diagnostics.ts` from counters its owners
+already hold. Reading it opens no file, starts no scan and starts no worker.
+
+| Field | Source |
+|---|---|
+| `caches.claudeTranscript`, `caches.codexEntries`, `caches.markdownAugments`, `caches.projectPaths` | Retained entries and bytes with cumulative hit, miss and eviction counts |
+| `caches.highlightCache` | In-process Shiki results: `cacheSize`, `cacheBytes`, `maxBytes` |
+| `caches.highlightWorker`, `caches.providerSqliteWorker` | Worker liveness, `pendingJobs`, `completedJobs`, and workers started, retired and failed |
+| `caches.sessionIndex` | Session summary index: `requests`, `fastHits`, `incrementalRuns`, `fullScans`, `statCalls`, `parseCalls`, `avgDurationMs`, and dirty scopes |
+| `caches.sessionCatalogWorkingSet` | Catalog rows held in memory against their row and byte budgets |
+| `sessionCatalog` | Reconciliation, publication and reset counts, `lastWrite`, `legacyImport`, generation and `rowCount`. The reason for a reset is left out because it can quote a damaged row |
+| `relay.responseSerialization`, `background.*` | Relay serialization, provider watchers (a failed one by error code), external-session tracking and live worktrees |
+
 ### The periodic resource sample
 
 A query-time snapshot answers nothing about a server that has already stopped
@@ -226,12 +243,15 @@ Stall watching and V8 CPU profiling are configured independently of
   While **unarmed** (the healthy steady state), V8 `Profiler` is never started
   — eliminating idle profiler CPU and the ~100 ms synchronous 30 s
   `Profiler.stop`/`start` rotation pause. On Node, detecting a `>= 1 s` stall
-  arms the in-process V8 CPU profiler (10 ms sampling, 30 s rolling window)
-  for a bounded 5-minute monotonic window or until a follow-up `>= 1 s` stall
-  before expiry captures a `.cpuprofile`; while armed, healthy 30 s windows
-  still rotate to keep retained profile buffers bounded until capture or
-  expiry disarms profiling back to zero-overhead watch mode. Expiry takes
-  precedence over capture once the monotonic deadline is reached.
+  arms the in-process V8 CPU profiler (10 ms sampling) for a bounded 5-minute
+  monotonic window or until a follow-up `>= 1 s` stall before expiry captures
+  a `.cpuprofile`. One recording runs for the whole armed period, because
+  `Profiler.start` walks every compiled function (0.2–0.3 s on a large heap,
+  against about 0.01 s for a stop) and restarting it each window would itself
+  stall the server. The saved file keeps only the samples of its last window,
+  at most 30 s. Capture or expiry disarms profiling back to zero-overhead
+  watch mode. Expiry takes precedence over capture once the monotonic
+  deadline is reached.
 - **`always`:** keeps the rolling 30 s in-process V8 CPU profiler active from
   startup on Node (sampled every 10 ms) for operators explicitly investigating
   a first-occurrence stall, accepting the idle profiler CPU and periodic 30 s
@@ -312,10 +332,93 @@ fixed byte/age budget and rotation so the recorder cannot become the next
 resource problem. A small persisted tail is justified because a process-local
 buffer disappears in the crash it is meant to explain.
 
+### Slow-work and fallback warnings
+
+These structured `warn` records are always on, so a slow live host explains
+itself without a debug build. They go to the server log. No payload carries a
+filesystem path, SQL, an error message or transcript text: an error is reduced
+to `errorCode` and `errorName` by `boundedErrorMetadata`, a provider database
+to a fixed name, and a route to its template. Session IDs are kept, to locate
+the work; so is the project ID on `session_detail_slow`, which encodes the
+project's directory and should be removed before sharing a log.
+
+A condition that can repeat faster than anyone reads it is marked *throttled*:
+one record per kind per minute, with `suppressed` counting those held back
+(`logging/warning-throttle.ts`).
+
+| Event | Emitted when | Beyond the duration |
+|---|---|---|
+| `session_detail_slow` | A detail request takes 250 ms | `timings` per phase, `readMode`, `augmentDiagnostics` |
+| `session_list_slow` | An Inbox, session-list, project or v0 read takes 1 s, or fails unexpectedly | `route`, `path` template, `outcome`, `legacyFallback`, `syncMs`, `selectMs`, `hydrateMs` |
+| `session_list_pending` | The same request is unanswered after 10 s | `legacyFallback` |
+| `conversation_unavailable` | A v0 conversation read hits its 4 s acquisition deadline and answers `503` | `reason: "acquisition_timeout"`, `follow`, `anchored`, window size |
+| `claude_full_read_fallback` | A windowed read, a [resume guard](provider-history-facts.md#claude-resume-guard) or a changed known transcript reads a file over 2 MiB whole. A resume guard whose bounded walk failed is reported at any size | `reason`, `fileSize`; for the guard, `consumer` and `errorCode` |
+| `codex_full_read_fallback` | A windowed read reads a rollout over 2 MiB per requested compaction whole | `reason`, `fileSize`, `tailCompactions` |
+| `antigravity_log_read_slow` | One log window takes 250 ms | `reason` (the requested window), `status`, `fileSize`, `bytesRead` |
+| `antigravity_read_capacity_rejected` | A history read is refused because 8 are pending (throttled) | `pendingReads`, `limit` |
+| `antigravity_summaries_truncated` | A bounded summary read left rows out (throttled) | `op`, `rowsRead`, `bound` (`seeds`, `depth`, `rows` or `scan_rows`), `limit` |
+| `provider_sqlite_worker_slow` | A worker query takes 250 ms once started | `op`, `database`, `queuedMs`, `pendingJobs`, `ok` |
+| `provider_sqlite_worker_failed` | A query fails (throttled), or the worker stalls, crashes or exits | `op`, `database`, `reason`, `errorCode` |
+| `session_catalog_reconcile_slow`, `session_catalog_projection_slow` | A catalog reconciliation or project projection takes 250 ms | Scan and write counts |
+| `session_catalog_refresh_failed`, `session_catalog_changes_fallback`, `session_catalog_reset`, `session_catalog_created_check_failed`, `session_catalog_legacy_cleanup_failed` | The catalog recovers from an error by retrying, reading every row, or rebuilding | `errorCode` |
+| `session_query_checkpoint_slow`, `session_query_checkpoint_unreadable` | A list checkpoint step takes 250 ms, or its saved state cannot be parsed | `op` |
+
+Reading them:
+
+- **`readMode`** is what the reader returned: `indexed` (a Claude index
+  selection), `compact-tail` (a Codex byte window), `log-window` (an
+  Antigravity or Pi page) or `full-fallback` (no window). A request that asked
+  for full history is also `full-fallback`; `fullHistory` tells them apart. Pi
+  can read a file whole and still return a page of it.
+- **`augmentDiagnostics`** counts Markdown cache hits, joins and misses.
+  `unretainedReasons` divides `unretainedCount`, the misses that will render
+  again on the next read: `inline_local_images`, `no_path_index`,
+  `path_index_unavailable`, `unversioned_lookup`, `degraded_highlight`,
+  `source_changed` or `over_budget`. It is `null` for a public share.
+- **List phases** cover only the query's own turn. `durationMs` well above
+  their sum means the request waited for other list reads. `hydrateMs` is
+  everything after the last row selection, stats included.
+  `legacyFallback: true` means a walk over provider history answered, which
+  has no phases.
+- **Full-read reasons.** Claude: `index_disabled`, `window_unavailable`,
+  `source_replaced`, `source_truncated`, `source_rewritten`,
+  `append_unverified`. Codex: `missing_summary_hint`, `stale_summary_hint`,
+  `reference_backed`, `compressed`, `tail_window_unavailable`,
+  `page_window_unavailable`, `catch_up_window_unavailable`. Several are
+  [permitted](performance-contract.md); the warning makes their frequency
+  visible. A Claude transcript counts as known when its saved index outlived a
+  restart or eviction. The first index build of an unseen one, retained
+  transcripts and explicit full-history requests do not warn.
+- **`database`** is `antigravity-summaries`, `antigravity-conversation`,
+  `codex-state`, `codex-thread-history`, `opencode-db` or `other`. A database
+  file that does not exist is not a failure: that provider is not installed or
+  has no history. `queuedMs` separates a slow query from one that waited
+  behind it on the single worker.
+
 Search should filter by time, owner, event name, outcome, minimum duration,
 project/session identity when recorded, and free text over the bounded
 structured fields. Query limits and pagination protect both server and client;
 they must not impose arbitrary limits on unrelated product APIs.
+
+### Retained-list and discovery warnings
+
+These `warn` events mark work of 250 ms or more, and answers served from less
+than the complete index. They carry counts, durations and bounded error codes,
+never paths, session ids or error messages.
+
+- `retained_query_slow`: one query on the shared retained index. `operation`
+  names it. `queuedMs` is time behind earlier queries and does not count toward
+  the threshold; `synchronizeMs` is the share spent bringing the index up to
+  date, and `rebuilt` says whether that was a complete rebuild.
+- `retained_query_fallback`: `project_cards_from_saved_creations` (card counts
+  without the index), `lineage_withheld` (Inbox rows without creator lineage),
+  or `dirty_mark_failed` (the next read rebuilds the index).
+- `project_scanner_slow`: one project discovery, excluding `observeMs`, the time
+  spent waiting for watcher startup. `handoverDiscards` counts the handover
+  attempts (`handover` other than `none`) discarded because a change arrived
+  while they ran, since a discovery was last accepted and including this one.
+  Discarded discoveries that were not handovers are not counted. A rising count
+  means a busy host is not completing a watcher handover.
 
 ## Bounded retention
 
@@ -336,6 +439,8 @@ caches: bound them by lifecycle or durable state, never by blind eviction.
 `lib/processIdleSweep.ts` owns the only idle-release interval: one unref'd
 60-second timer that runs while at least one owner holds releasable state.
 Owners register a sweep while they hold such state and unregister when empty.
+A Codex session retained by a running subagent joins it too, to find a lost
+ending ([contract](provider-wait-and-background-work.md#recorded-work)).
 
 Two retention hazards found by the 2026-10-07 heap-snapshot investigation
 (tactical 149):
@@ -470,9 +575,8 @@ table above or the distinct read-only summary/projection coordination tracked
 by tacticals 038 and 056.
 
 The 2026-08-24 mutable-store slice also gave Codex discovery shards one shared
-process owner, made summary-index dirty acknowledgement revision-aware, fenced
-project-snapshot publication against invalidation, and serialized Gemini
-project-map persistence. These are correctness owners, not memory-pressure
+process owner, made summary-index dirty acknowledgement revision-aware, and fenced
+project-snapshot publication against invalidation. These are correctness owners, not memory-pressure
 limits; their remaining retention work stays in the table above. The durable
 contract and deterministic test requirements live in
 [`server-cache-publication.md`](server-cache-publication.md).

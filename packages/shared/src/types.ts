@@ -7,7 +7,6 @@ import type { UrlProjectId } from "./projectId.js";
  * - "claude-ollama": Legacy Claude SDK transport for Ollama
  * - "codex": OpenAI Codex via SDK (cloud models)
  * - "codex-oss": Codex via CLI with --oss (local models via Ollama)
- * - "gemini", "gemini-acp": historical Gemini CLI sessions
  * - "antigravity": Google Antigravity via ACP
  * - "grok": Grok Build via ACP (`grok agent stdio`) - Phase 1 isolated prototype
  * - "opencode": OpenCode via HTTP server (multi-provider agent)
@@ -23,8 +22,6 @@ export type ProviderName =
   | "claude-ollama"
   | "codex"
   | "codex-oss"
-  | "gemini"
-  | "gemini-acp"
   | "antigravity"
   | "grok"
   | "opencode"
@@ -44,8 +41,6 @@ export const ALL_PROVIDERS: readonly ProviderName[] = [
   "claude-ollama",
   "codex",
   "codex-oss",
-  "gemini",
-  "gemini-acp",
   "antigravity",
   "grok",
   "opencode",
@@ -82,8 +77,6 @@ export function agentHarness(provider: string): string {
       return "claude";
     case "codex-oss":
       return "codex";
-    case "gemini-acp":
-      return "gemini";
     default:
       return provider;
   }
@@ -406,7 +399,7 @@ export const HELPER_SIDE_MODEL_CHEAPEST = "cheapest" as const;
 /**
  * Slash command (skill) available in a session.
  */
-export interface GrokSlashCommandDetails {
+interface GrokSlashCommandDetails {
   /** Whether Grok reported this as a built-in command or a skill-backed command. */
   source: "builtin" | "skill";
   /** Grok skill scope, when reported. */
@@ -426,14 +419,14 @@ export interface SlashCommandGoalDetails {
   goalStatus?: string | null;
 }
 
-export interface SlashCommandProviderDetails {
+interface SlashCommandProviderDetails {
   grok?: GrokSlashCommandDetails;
   codex?: SlashCommandGoalDetails;
   claude?: SlashCommandGoalDetails;
   [provider: string]: unknown;
 }
 
-export interface SlashCommandEmulation {
+interface SlashCommandEmulation {
   /** Provider-visible command template YA sends for this advertised command. */
   providerText: string;
 }
@@ -776,6 +769,15 @@ export interface NewSessionDefaults {
   providers?: Partial<Record<ProviderName, ProviderSessionDefaults>>;
 }
 
+/**
+ * What a short model name, in lower case, starts through the API. Without a
+ * model the harness's own default is used.
+ */
+export type LaunchModelNames = Record<
+  string,
+  { provider: ProviderName; model?: string }
+>;
+
 export interface SpeechSmartTurnClientDefault {
   enabled: boolean;
   threshold: number;
@@ -1058,29 +1060,6 @@ export function thinkingOptionToConfig(
 }
 
 /**
- * Session ownership - who controls the session.
- * - "none": No active process
- * - "self": Process is running and owned by this server
- * - "external": Session is being controlled by an external program
- */
-export type SessionOwnership =
-  | { owner: "none" }
-  | {
-      owner: "self";
-      processId: string;
-      permissionMode?: PermissionMode;
-      /** Mode applied at the latest successful provider policy boundary. */
-      appliedPermissionMode?: PermissionMode;
-      modeVersion?: number;
-      recapAfterSeconds?: number;
-    }
-  | {
-      owner: "external";
-      /** The external process reports a running turn while its transcript is silent. */
-      working?: boolean;
-    };
-
-/**
  * Metadata about a file in a project.
  */
 export interface FileMetadata {
@@ -1205,13 +1184,4 @@ export interface PermissionRules {
   allow?: string[];
   // Patterns to auto-deny (e.g., ["Bash(curl *)", "Bash(*| bash*)"])
   deny?: string[];
-}
-
-/**
- * Pre-rendered markdown augment for text blocks.
- * Contains HTML with syntax highlighting from server.
- */
-export interface MarkdownAugment {
-  /** Pre-rendered HTML with shiki syntax highlighting */
-  html: string;
 }

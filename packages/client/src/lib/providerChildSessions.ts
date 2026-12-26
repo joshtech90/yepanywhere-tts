@@ -1,7 +1,5 @@
 import type { ProviderChildSessionSummary } from "@yep-anywhere/shared";
 
-const RECENTLY_ACTIVE_MS = 3 * 60 * 1000;
-
 export function providerChildSessionHref(
   basePath: string,
   projectId: string,
@@ -17,17 +15,6 @@ export function providerChildTitle(
   fallback: string,
 ): string {
   return child.title || child.agentType || fallback;
-}
-
-export function firstDefinedProviderChildren(
-  ...sources: Array<ProviderChildSessionSummary[] | undefined>
-): ProviderChildSessionSummary[] {
-  for (const source of sources) {
-    if (source) {
-      return source;
-    }
-  }
-  return [];
 }
 
 export function latestProviderChildUpdatedAt(
@@ -88,23 +75,4 @@ export function providerChildActivityLevels(
     );
   }
   return levels;
-}
-
-export function providerChildActivityDeadline(
-  child: ProviderChildSessionSummary,
-): number {
-  return Date.parse(child.updatedAt) + RECENTLY_ACTIVE_MS;
-}
-
-export function countRecentlyActiveProviderChildren(
-  children: readonly ProviderChildSessionSummary[],
-  processState: string | null | undefined,
-  nowMs = Date.now(),
-): number {
-  if (processState !== "in-turn") {
-    return 0;
-  }
-  return children.filter(
-    (child) => nowMs < providerChildActivityDeadline(child),
-  ).length;
 }

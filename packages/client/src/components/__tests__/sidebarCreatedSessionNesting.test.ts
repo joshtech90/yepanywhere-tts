@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
+  BOSS_MEMBERS_PREFIX,
+  BOSS_SECTION_KEY,
   compareNestedCreatedSessions,
   nestCreatedSidebarSessions,
   readProviderChildRouteFromPathname,
@@ -39,6 +41,33 @@ describe("nestCreatedSidebarSessions", () => {
     expect(result.groupSessionLists).toBe(sections.groupSessionLists);
     expect(result.createdChildrenByParentId.size).toBe(0);
     expect(result.parentIdByChildId.size).toBe(0);
+  });
+
+  it("leaves what a boss holds to its roster", () => {
+    const boss = makeSession("boss", { createdBySessionId: "starter" });
+    const worker = makeSession("worker", { createdBySessionId: "boss" });
+    const result = nestCreatedSidebarSessions(
+      {
+        starred: [],
+        recent: [
+          makeSession("starter"),
+          makeSession("taken-off", { createdBySessionId: "boss" }),
+          makeSession("helper", { createdBySessionId: "worker" }),
+        ],
+        older: [],
+        groupSessionLists: {
+          [BOSS_SECTION_KEY]: [boss],
+          [`${BOSS_MEMBERS_PREFIX}boss`]: [worker],
+        },
+      },
+      true,
+    );
+    expect(result.groupSessionLists[BOSS_SECTION_KEY]).toEqual([boss]);
+    expect(result.groupSessionLists[`${BOSS_MEMBERS_PREFIX}boss`]).toEqual([
+      worker,
+    ]);
+    expect(result.recent.map(({ id }) => id)).toEqual(["starter", "taken-off"]);
+    expect([...result.parentIdByChildId]).toEqual([["helper", "worker"]]);
   });
 
   it("nests non-starred children under visible creators across sections and omits them from top-level", () => {

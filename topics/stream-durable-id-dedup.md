@@ -206,8 +206,8 @@ key; live `message.part.updated` carries `part.messageID` == the durable
 `message.id`.
 
 - **Assistant: fixed deterministically.** Emit each streamed assistant
-  message under its own `part.messageId` (`opencode.ts`), not a
-  carried-over "current" id. Streamed uuid == durable id.
+  message under its own `part.messageId` (`opencode-event-conversion.ts`),
+  not a carried-over "current" id. Streamed uuid == durable id.
 - **User echo: on the backstop.** Streamed user uuid is YA's queue
   `message.uuid`; durable is OpenCode's `message.id`. They never match,
   so the 2s reconcile handles it (steer message + durable copy are
@@ -224,7 +224,7 @@ durable id, all consistent.
 
 Why deferred, not done: `message.uuid` is also the key the supervisor uses
 to attach the client `tempId` for optimistic-send reconciliation
-(`Process.ts` queue path; client reconciles by `tempId` in `useSession`).
+(`process-input-delivery.ts`; client reconciles by `tempId` in `useSession`).
 Repointing only the echo uuid would break that and double the user's *own*
 sends. A correct A therefore changes the **shared, provider-agnostic queue
 path** to be provider-aware, and needs a sweep confirming no
@@ -526,18 +526,20 @@ anyway (pi doesn't emit it, and YA no longer needs it; see above).
 
 - `packages/client/src/providers/implementations/PiProvider.ts` — pi capability.
 - `packages/server/src/sessions/pi-reader.ts` — durable pi id mapping.
-- `packages/server/src/sdk/providers/pi.ts` — pi live stream user-echo uuid;
+- `packages/server/src/sdk/providers/pi-session-loop.ts` — pi live stream
+  user-echo uuid;
   `pi-user-turns.ts` — naming it to the extension.
 - `packages/server/src/sdk/providers/pi-yep-anywhere-extension.mjs` —
   `yaMessageId` stamping; `pi-event-mapping.ts` — live pi ids.
 - `packages/client/src/lib/linearMessageDedup.ts` — the shared backstop.
 - `packages/client/src/providers/types.ts` — `needsApproxMessageDedup`.
 - `packages/client/src/hooks/useSessionMessages.ts` — merge + dedup gates.
-- `packages/server/src/sdk/providers/opencode.ts` — OpenCode stream ids.
+- `packages/server/src/sdk/providers/opencode-event-conversion.ts` — OpenCode
+  stream ids.
 - `packages/server/src/sdk/providers/grok-message-identity.ts` — the shared
   Grok event-id uuid, used by `grok-acp.ts` (live) and `grok-reader.ts`
   (durable).
-- `packages/server/src/sessions/normalization.ts`,
+- `packages/server/src/sessions/codex-entry-conversion.ts`,
   `packages/server/src/sessions/codex-reader.ts` — durable Codex ids.
 - `packages/shared/src/codex-schema/session.ts` — persisted Codex item and
   client-id schema.

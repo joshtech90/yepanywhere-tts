@@ -19,7 +19,7 @@ import {
   presentSessionViewer,
   useSessionViewerController,
 } from "../../lib/sessionViewerController";
-import type { YaSourceRuntime } from "../../lib/sourceRuntime";
+import type { YaSourceRuntime } from "../../lib/sourceRuntimeTypes";
 import { SourceRuntimeProvider } from "../../lib/sourceRuntimeReact";
 import { FakeSourceTransport } from "../../lib/transport";
 import { ImageViewer } from "../ImageViewer";
@@ -324,7 +324,8 @@ describe("LocalMediaModal loading transitions", () => {
     original.reject(new Error("Access denied"));
     expect(await screen.findByText("Access denied")).toBeTruthy();
     expect(dialog.querySelector("img")).toBeNull();
-    expect(live.size).toBe(0);
+    // Effect cleanup revokes the URL after the commit that drops the image.
+    await waitFor(() => expect(live.size).toBe(0));
   });
 
   it("releases a Markdown image once its last preview is removed", async () => {
@@ -623,10 +624,9 @@ describe("LocalMediaModal loading transitions", () => {
     requests.get("four.png")?.blob.resolve(new Blob(["after close"]));
     await act(async () => {});
     expect(createObjectUrl).toHaveBeenCalledTimes(2);
-    expect(revokeObjectUrl.mock.calls.sort()).toEqual([
-      ["blob:one"],
-      ["blob:three"],
-    ]);
+    expect(
+      revokeObjectUrl.mock.calls.sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)),
+    ).toEqual([["blob:one"], ["blob:three"]]);
   });
 
   it("keeps the displayed image when a replacement fails", async () => {
@@ -845,6 +845,39 @@ describe("LocalFileModal project paths", () => {
     await waitFor(() => expect(document.querySelector("iframe")).toBeTruthy());
     expect(String(fetchMock.mock.calls[0]?.[0])).toContain(
       "/api/projects/project-id/files/raw?path=research%2Fpaper.html",
+    );
+  });
+
+  it.each([
+    ["/work/project/research/paper.html", "research%2Fpaper.html"],
+    ["research/a\\b.html", "research%2Fa%5Cb.html"],
+  ])("requests %s of its project as %s", async (path, expected) => {
+    const fetchMock = vi.fn(
+      async (_input: RequestInfo | URL) =>
+        new Response("<h1>Project preview</h1>", {
+          headers: { "Content-Type": "text/html" },
+        }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    const projectId = toUrlProjectId("/work/project");
+
+    // The server refuses a limited user any absolute path.
+    render(
+      <I18nProvider>
+        <LocalFileModal
+          resource={{
+            kind: "project-file",
+            path,
+            projectId,
+          }}
+          onClose={() => {}}
+        />
+      </I18nProvider>,
+    );
+
+    await waitFor(() => expect(document.querySelector("iframe")).toBeTruthy());
+    expect(String(fetchMock.mock.calls[0]?.[0])).toContain(
+      `/api/projects/${projectId}/files/raw?path=${expected}`,
     );
   });
 

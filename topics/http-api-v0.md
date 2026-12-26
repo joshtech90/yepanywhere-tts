@@ -15,7 +15,11 @@ instructions. Revision `2026-12-16.3` adds session label filtering and the
 `updateSessionMetadata` command. Revision `2026-12-21.1` extends native
 creation and catalog selection to configured direct-only providers. Revision
 `2026-12-22.1` serves Pi conversations and following, and accepts Pi compact
-input. The API remains alpha and deliberately unstable.
+input. Revision `2026-12-23.1` reports `background` for a Codex session whose
+turn ended while a subagent still runs
+([completion rule](#session-state-following)). Revision `2026-12-23.2` adds
+`providerUsage` and account quota windows in `selection`. The API remains
+alpha and deliberately unstable.
 
 ## Implemented local read contract
 
@@ -99,6 +103,13 @@ returned predicates/directions or consult the generated query schema.
   The retained SQL query owner selects the page before native row hydration.
   Offset traversal and keys tied at a timestamp can add work. First build
   and invalidated checkpoints can still require population-sized work.
+- `?boss=caller` (revision `2026-12-25.3`) lists the sessions under the calling
+  [project boss](project-boss.md), from every project, in the same form and
+  order. It needs the boss's own launch credential, but not management; any
+  other caller gets `403 forbidden`. Require `sessionBossFilter === true` from
+  `capabilities` first, because older targets ignore the parameter and return
+  every session. `ya-v0 roster` does this, and fails while the catalog is
+  incomplete rather than list too few.
 - Session detail and every session-scoped read or command find an established
   session through the catalog's native-id index. For a miss or inaccessible
   id, the retained query owner's catalog and withheld-conflict status decide
@@ -201,9 +212,9 @@ separately from effective caller permissions and reachability.
 model and executable examples for implemented operations. Operation summaries,
 descriptions, field semantics, errors and examples should live with the
 operation contracts and generate both the readable reference and OpenAPI.
-Identity/access discovery alone is not sufficient documentation. See
-[the review plan](../docs/tactical/166-agent-api-bootstrap-and-documentation.md)
-for delivery and acceptance evidence.
+Identity/access discovery alone is not sufficient documentation. The
+[bootstrap eval](../scripts/agent-api-eval/README.md) checks that agents can
+use it.
 
 `GET /v0/me` describes the authenticated caller. A launch-bound session credential
 may identify its owning `{serverId, sessionId}`; an ordinary operator or peer
@@ -360,6 +371,59 @@ proposed shared architecture and consumer inventory for that follow-up,
 including reuse of the implemented Claude durable index and Codex windows.
 [Simple Client API](simple-client-api.md) owns projection and observation rules.
 
+### Session scope
+
+`GET /v0/servers/{serverId}/sessions/{sessionId}/scope` is for a reader that did
+not brief the session: a [project boss](project-boss.md#what-the-boss-is-told),
+an agent or a script on the same host. YA keeps a readable copy of the
+conversation in a text file. This call brings it up to date and says where it
+is, so the reader opens or searches the parts it wants, and nothing long is sent.
+
+- `conversationFile` has the `path`, `bytes`, `updatedAt` and two flags.
+  `complete: false` means the file is behind the transcript or not there yet, or
+  the transcript ends in an unfinished record; ask again. `skippedRecords` means a
+  damaged record or one over 1 MiB was left out, nearly always tool output;
+  asking again does not bring it back.
+- `firstUserMessage` and `latestUserMessage` are excerpts, enough to recognize
+  the session. `transcript` is the native [descriptor](#native-backing-store-descriptors).
+- The file has everything the user and the agent said, in full and in order.
+  Tool calls between messages are one line with their counts by name.
+  Compactions are marked, with the summary when the harness saved a readable one:
+  Claude and Pi do, newer Codex versions save it encrypted.
+- Every item starts a line that can be searched, with its time and its line in
+  the transcript, so detail is one `sed -n 120p` away:
+
+  ```text
+  === User 2026-12-25T00:00:00Z L118 ===
+  === Agent 2026-12-25T00:00:04Z L120 ===
+  === Session <id> <time> L140 ===       a message sent through the API
+  === Compacted <time> L300 ===
+  --- tools L121-L139: 7 Bash, 3 Edit
+  >>> lines of <path>                    a fork's parent, then its own file
+  ```
+
+- What the harness or YA wrote in the user's place is left out: context rows, notices, notes to a
+  boss, queue stamps and Claude's side chains. A message the user rewound can
+  still appear, and so can the reply to it. An error the harness reports as a
+  reply stays, because it says why a session stopped. A message that is only an
+  image has no text.
+- Claude, Codex and Pi sessions have a file. `conversationFile` is null for
+  another harness, and when the file could not be written, which the server logs.
+  The path is on the server's own disk. A caller that cannot read that disk uses
+  `/conversation`, as for another harness.
+- A call waits at most 3.5 seconds and then answers `complete: false` with the
+  copy there is; the writing goes on. Two files are written at a time and others
+  wait. Later calls add what the transcript gained. The copy is made again after
+  a server restart, a rewritten transcript, or a change to the copy itself. A new
+  copy takes the old one's place only when it is whole, so a reader never opens
+  half of one.
+- Files are at `{dataDir}/conversations/{session id}.md`, readable only by the
+  account that runs YA. They are copies and can be deleted. YA removes one when its
+  transcript is gone and when nobody has asked for it in 30 days; it checks when
+  the server starts and at most hourly after that, when a file is asked for.
+- Access is that of the conversation read. An older server answers 404; use
+  `/conversation` there.
+
 ### Native backing-store descriptors
 
 In revision `2026-11-14.1`, authorized single-session detail includes
@@ -437,6 +501,19 @@ restart-paused items). Waiters can treat `state === "idle"` with
 `queuedInputs > 0` (for example, a `patient` input counting down its quiet
 window or a pre-compaction entry) as pending work rather than settled idle.
 
+Since revision `2026-12-23.1`, a Codex session whose turn ended while a
+subagent still runs reports `state: "background"`, not `idle`:
+
+- To learn that the turn has completed, read the conversation: it settles to
+  `idle` at the turn's end whether or not a child runs. Do not wait for
+  `state === "idle"`.
+- `background` ends when the last child does, which starts no turn by itself.
+  That can take as long as the child's work, so a waiter needs its own limit.
+- `idle` may never be observed: input held for the children starts a turn at
+  their end, and the state goes from `background` straight to `in-turn`.
+- Input sent during `background` starts a turn at once, except `patient`
+  input, which waits for the children.
+
 `followSession` delegates authorization and launching-session visibility to
 `session`, requires the `session` grant on peers, registers no process viewer
 retention ref, and cancels all `EventBus` / `Process` / receipt listeners
@@ -493,6 +570,12 @@ with at least one of these fields.
   clears all labels.
 - `inboxVisibility` accepts `active-only`, `attention-only`, `default` or null.
   Null and `default` restore the default Inbox visibility.
+- `boss` (revision `2026-12-25.2`) is for a [project's boss](project-boss.md)
+  using its own launch credential. `"caller"` puts the session under it and null
+  takes it out. Any other caller, a peer included, gets `403 forbidden`. A
+  session that is a boss itself or is under another boss returns
+  `409 session_boss_conflict`. `ya-v0 adopt` and `ya-v0 release` send this. An
+  older server returns `400 invalid_request`.
 
 Fields omitted from the body keep their current values. The target saves
 the patch and attempts to publish the metadata change before returning HTTP
@@ -586,10 +669,12 @@ dispatch. The v0 receipt tracks admission and delivery and lasts for the
 controller process. It carries no prompt or attachment bytes.
 
 `POST /v0/servers/{serverId}/sessions` accepts an `Idempotency-Key` header
-and strict JSON with `projectId`, `provider`, exact initial `prompt` and optional
-`attachmentIds`. Optional model,
+and strict JSON with `projectId`, exact initial `prompt` and optional
+`provider` and `attachmentIds`. Optional model,
 thinking/effort, permission mode and service tier map to incumbent native
-launch controls. Permission mode defaults to `default`; bypass must be explicit.
+launch controls. With a provider or model named, permission mode defaults to
+`default` and bypass must be explicit; otherwise
+[saved defaults](#what-a-launch-can-leave-out) apply.
 Catalog projects can launch the target server's enabled providers. Claude,
 Codex and Antigravity support AAR routing. Pi, Claude Gateway, Claude Ollama,
 CodexOSS, Grok and OpenCode launch directly. For these direct-only providers,
@@ -726,9 +811,9 @@ message commands as parent/child creation. No response fields or authorization
 rules are changed by that proposal; extensions need their explicit contract.
 
 Both ends retain source/destination public server ids, trusted source session,
-launch, principal, request id and time. Source/destination are currently this
-same local profile; server-granted peer identity and cross-host routing remain
-future work. Audit reads require operator authority and never disclose related
+launch, principal, request id and time. For a paired server, source and
+destination are different profiles; [peer access](peer-access.md) owns that
+identity and routing. Audit reads require operator authority and never disclose related
 private session ids to limited users. Canonical-id remaps share a multi-subscriber
 Supervisor observer so provenance does not replace existing issue remapping.
 
@@ -737,6 +822,51 @@ reference/request schema; the full reference remains available without it.
 Request bodies are limited to 256 KiB before command dispatch. When an early
 network rejection closes an upload, clients may observe a transport error;
 no oversized request may reserve or launch work.
+
+### What a launch can leave out
+
+A caller can name a model by a short name, and can leave the provider out. One
+resolver on the target server does this for bosses and scripts, so they agree. A
+[schedule](#schedules) still names its provider. The receipt's `launch` states
+the provider, model, thinking and permission mode requested of the harness; it
+has no model when the harness or an inherited router account chooses one.
+
+**A model without a provider** is looked up in this order:
+
+1. the operator's short names (Settings → Local Access → Short model names);
+2. a harness's own name, such as `codex`, with its default model;
+3. a vendor's prefix, such as `claude-` or `gpt-`;
+4. the catalogs of the vendors' own harnesses (Claude, Codex, Antigravity,
+   Grok), as an exact id or one word of it: `sol` is the newest `gpt-…-sol`;
+5. an exact id in any other enabled harness.
+
+An unknown name is refused with the names that are known. With a provider named,
+short names work within it, but an exact id of its catalog always means itself.
+A request with router fields keeps its model as written, because the router has
+its own names.
+
+**Saved defaults** fill in the rest:
+
+- A caller that names neither provider nor model gets the operator's New Session
+  defaults, including the permission mode. Naming either means the provider's own
+  defaults, as before.
+- A [boss session](project-boss.md) also gets defaults for each thing it leaves
+  out, from the settings for sessions a boss starts and then from the New Session
+  defaults.
+- An effort level is a default only for a model that has it. A service tier or
+  router pool applies only to the model it was saved with. A pool saved for the
+  sessions a boss starts comes before the caller's own router account. When YA,
+  not the caller, chose a harness other than the caller's, the launch goes direct.
+- A permission mode saved together with a sandbox is not used, because an API
+  launch has no sandbox.
+
+A retry is matched on the request as it was sent, and leaving a choice out is not
+the same request as naming its default. So changing a default between
+two attempts neither starts a second session nor reports a conflict.
+
+The `projectBoss` capability covers `launchModelNames` and `projectBoss.workers`
+in the server settings; the client shows neither without it. An older server
+answers 400 to a request without a provider.
 
 ### Project-scoped attachments
 
@@ -818,8 +948,8 @@ whose provider shutdown is still unverified returns `409 session_not_ready`. A m
 
 Follow the receipt while worker capacity is unavailable and after dispatch.
 If another activation wins after admission, the resume receipt fails with
-`session_already_running`. Known launch refusals, including a deleted project
-directory, retired or unconfigured provider, removed SSH executor, router
+`session_already_running`. Known launch refusals, including a deleted session
+directory (named in the message with `project-folder-missing`), retired or unconfigured provider, removed SSH executor, router
 refusal before provider start or memory limit, settle as `failed`. A
 `session_not_ready` refusal discovered after admission also settles as
 `failed`. When startup confirmation fails or the router pin changes after
@@ -855,10 +985,12 @@ and patient persistence cannot drift between humans and agents. The provider's
 native input queue is not exposed (no `direct` delivery):
 
 - `deferred` (default) is YA's regular queue, delivered at the next turn
-  boundary. `patient` waits for verified idle plus the default quiet interval
-  and survives restart as `paused-after-restart`. `steer` (prompts only) joins
-  an active turn where the provider supports steering and otherwise queues
-  after it. An idle session receives deferred and steer input at once.
+  boundary. `patient` waits for the turn and any background work holding the
+  session to end, then on Claude Code and Antigravity also for the default
+  quiet interval, and survives restart as `paused-after-restart`. `steer`
+  (prompts only) joins an active turn where the provider supports steering and
+  otherwise queues after it. A session with no active turn (`idle` or
+  `background`) receives deferred and steer input at once.
 - `type:"compact"` is [explicit queued compaction](queued-messages.md#explicit-queued-compaction),
   never parsed from text. Claude receives `/compact <instructions>`; Codex uses
   its native compaction RPC and ignores instructions; Pi uses its own RPC and
@@ -1095,8 +1227,9 @@ this is not native Windows or complete packaged-provider qualification.
 ## Local agent bootstrap
 
 **Agent API discovery** in Settings → Local Access is independently configurable
-and default-off. Enabling it gives new eligible local, unrestricted Claude-family
-and bypass-permissions Codex or Antigravity CLI launches a private connection,
+and default-off. Enabling it gives new eligible local, unsandboxed Claude-family,
+Antigravity and Pi launches in any permission mode, and Codex launches in
+Bypass permissions (its other modes block the socket), a private connection,
 a launch credential and the exact previewable instruction exported by
 `packages/shared/src/agent-api-bootstrap.ts`. Restricted and remote-executor
 launches receive none. This is the existing v0 read catalog, not a grant to future
@@ -1126,6 +1259,13 @@ authentication on every route, including help/schema. The URL is a syntactic
 origin when curl uses the socket; no DNS or TCP access is required. The transport
 factory also supports loopback on Unix for qualification. These listeners mount
 only v0, reject browser Origins and do not use desktop master credentials.
+
+Native Windows uses authenticated loopback TCP rather than a named pipe because
+Bun's HTTP listener and ordinary client tools had not been qualified over named
+pipes (2026-10-30). A Windows policy that forbids every TCP listener therefore
+cannot use this API. YA and an agent both inside WSL use the Unix socket. A
+native-Windows-to-WSL launch needs its own proven channel; do not assume shared
+loopback or translate socket paths.
 
 ```sh
 curl --unix-socket "$AGENT_YA_V0_SOCKET" -H "Authorization: $AGENT_YA_V0_AUTHORIZATION" "$AGENT_YA_V0_URL/v0/me"
@@ -1229,11 +1369,10 @@ mutation on another route without its defined idempotency behavior.
 
 ## Isolated two-peer adapter
 
-Revision `2026-10-31.1` adds an independently constructible v0 peer receiver,
-router and durable outbound ledger. This is development enrollment: normal YA
-startup does not install the peer receiver or issue peer-capable launch leases.
-Production enrollment, HTTPS/SRP/relay qualification and grant UI remain later
-work under [plan 168](../docs/tactical/168-peer-access-and-enrollment.md).
+Revision `2026-10-31.1` added an independently constructible v0 peer receiver,
+router and durable outbound ledger. This section describes that isolated
+adapter, which tests still use. [Peer access](peer-access.md) owns production
+enrollment, transport and grant UI.
 
 The isolated receiver authenticates a distinct high-entropy peer bearer into a
 v0-only `peer` principal with explicit operation/project grants and expiry.
@@ -1330,9 +1469,9 @@ credentials must not enable an undocumented production authentication bypass.
 Plain HTTP peer fixtures bind to loopback. Non-loopback use needs an explicitly
 qualified protected transport: existing direct SRP, encrypted relay, or an
 authenticated HTTPS connection. Reuse the audited SRP machinery when qualifying
-it; do not implement SRP in the core API. The exact production peer credential,
-revocation, caller-session attestation and enrollment contract remains a review
-gate before deploying remote access. Deferring its UI does not approve it.
+it; do not implement SRP in the core API. [Peer access](peer-access.md) owns
+the production peer credential, revocation, caller-session attestation and
+enrollment contract.
 
 Incoming access and outgoing relationships are directional and non-transitive.
 A → B grants neither B → A nor A → C through B. Server discovery exposes only
@@ -1452,9 +1591,11 @@ POSIX process groups; native Windows HTTP/bootstrap qualification remains
 separate. Saved ChatGPT access is copied without refresh or API-key authority;
 local Ollama is an optional diagnostic lane.
 
-The [initial evidence](../docs/tactical/166-agent-api-bootstrap-and-documentation.md#delivered-eval-evidence--2026-10-30)
-records 12/12 Sol medium trials across documentation variants, three extra Sol
-high tasks and one local Qwen identity trial. Keep the short bootstrap plus
+Initial evidence (2026-10-30, Codex, Sol 6.1 medium): the minimal, served-help
+and inline-guide variants each passed 4/4 tasks, with 292, 696 and 8,353
+bootstrap bytes and 13, 14 and 22 API requests. Inlining the guide showed no
+benefit. Three extra Sol high tasks and one local Qwen identity trial also
+passed. Keep the short bootstrap plus
 served help for now; this small sample does not establish cache savings or a
 statistical model-quality ranking. Narrower operation docs/schema are a useful
 next context-cost experiment. The runner reports bytes and provider usage
@@ -1481,8 +1622,9 @@ The repository's `scripts/monitor-agent-process.mjs` is a stronger existing
 example: it observes state/liveness/queue depth without fetching transcripts,
 and distinguishes verified idle from missing ownership or needed attention.
 
-The older compact API still exists: `GET /api/experimental/conversation` and
-its `/subscribe` SSE route. Read-only live checks returned usable snapshots
+The older compact API, `GET /api/experimental/conversation` and its
+`/subscribe` SSE route, was retired 2026-12-24; its backend serves the v0 read.
+Read-only live checks before v0 returned usable snapshots
 for Claude/Codex examples and a valid SSE initial snapshot. One normal reviewer
 detail response was 996,257 bytes (109 raw records; 9,484 serialized bytes of
 user/assistant text), versus 12,408 bytes for the compact view. A Claude example
@@ -1491,11 +1633,10 @@ logical visible messages with explicit coverage; these are representation
 examples, not equal raw-record windows or latency benchmarks. Evidence is in
 ignored `tasks/http-api-v0/discovery-research/response-shapes.json`.
 
-[Simple Client API](simple-client-api.md) owns the existing experiment. It
-already has shared grouping/projection, activity, important failures, pending
+[Simple Client API](simple-client-api.md) owns the retained backend. It
+has shared grouping/projection, activity, important failures, pending
 requests, bounded snapshots and subscription teardown. [House cleaning](core-house-cleaning.md)
-row 10 defers its removal; this new use does not select the alternate UI or
-promote that experimental protocol wholesale.
+row 10 records removal of the alternate UI and experimental protocol.
 
 Its acquisition is not ready to become the universal agent reader: it caps
 native history at 8 MiB/10,000 records, refuses inherited Codex rollouts, has
@@ -1525,7 +1666,7 @@ following. SSE is an existing HTTP binding worth reusing; a client should not
 need YA's browser WebSocket reducer or a helper CLI.
 
 Define initial snapshot, cursor/revision scope, reconnect and explicit reset
-before promising resumable delivery. The current experimental SSE sequence is
+before promising resumable delivery. The conversation follow SSE sequence is
 binding-local and its coalesced snapshots may skip intermediate states; it is
 not a durable event-log cursor. Rewinds, compaction, scope changes and retention
 loss must not silently appear as an ordinary append. Expose truncation/unknown
@@ -1610,11 +1751,20 @@ to discovery implicitly.
   thinking, fast/auto support and service-tier ids/labels. Omitted controls are unknown,
   not a promise of support. This query does not allocate or launch inference.
   Existing provider descriptors and session lists start no catalog discovery.
+- `GET /v0/servers/{serverId}/provider-usage` reads
+  [subscription limits of direct logins](provider-subscription-usage.md#http-api-v0),
+  for one `provider` or all of them, under the same authority as `selection`
+  with its own `providerUsage` peer grant. An older server returns 404 and
+  omits the operation from `capabilities`.
 - Discovery requires the existing operator principal or an explicitly granted
   peer `selection` operation. Limited users are refused before discovery. No
   new identity, credential, administration authority or grant type is added.
   All results are allow-listed projections: socket paths, authentication data,
-  pin ids, quota payloads and arbitrary upstream fields are excluded.
+  pin ids, raw quota payloads and arbitrary upstream fields are excluded.
+  An AAR account's optional `quota` holds `observedAt` and its limit windows
+  (`bucket`, used and remaining percent, length, reset time) from the router's
+  last read. Discovery does not refresh it; `freshness` qualifies it and
+  absence means unknown.
   AAR discovery reports router failures on their own rows and keeps reachable
   choices available. If no matching router offers the catalog, AAR discovery
   returns `available=false`.

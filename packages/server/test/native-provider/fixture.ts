@@ -116,7 +116,6 @@ export async function nativeFixture(
     dataDir: join(profile, "ya"),
     claudeSessionsDir: join(profile, "claude", "projects"),
     codexSessionsDir: join(profile, "codex", "sessions"),
-    geminiSessionsDir: join(profile, ".gemini", "tmp"),
   };
   const configuredService =
     provider === "claude-gateway" || provider === "codex-oss";
@@ -262,7 +261,15 @@ export async function nativeFixture(
     { level: "warn" },
     {
       write(line: string) {
-        diagnostics.push(JSON.parse(line));
+        const record: Record<string, unknown> = JSON.parse(line);
+        // Keep successful slow reads visible without making provider
+        // correctness depend on the worker's latency under suite load.
+        if (
+          record.event === "provider_sqlite_worker_slow" &&
+          record.ok === true
+        )
+          console.info(line.trim());
+        else diagnostics.push(record);
       },
     },
   );

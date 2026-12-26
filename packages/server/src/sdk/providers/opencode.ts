@@ -13,28 +13,20 @@ import { nativeStorageScope } from "./native-storage-scope.js";
  */
 
 import { type ChildProcess, exec } from "node:child_process";
-import { spawnCliProcess } from "../../utils/cliProcessLaunch.js";
-import { existsSync } from "node:fs";
+import { pathExists } from "../../utils/pathExists.js";
 import { randomBytes } from "node:crypto";
-import { createServer } from "node:net";
 import { realpath } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { promisify } from "node:util";
-import type { SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
 import type {
   EffortLevel,
   ModelCatalogStatus,
   ModelInfo,
-  OpenCodeMessagePartDeltaEvent,
-  OpenCodeMessagePartUpdatedEvent,
   OpenCodeMessageUpdatedEvent,
-  OpenCodePart,
   OpenCodePermissionAskedEvent,
   OpenCodeQuestionAskedEvent,
   OpenCodeSSEEvent,
-  OpenCodeSessionStatus,
-  OpenCodeSessionStatusEvent,
 } from "@yep-anywhere/shared";
 import {
   parseNativeSessionId,
@@ -44,10 +36,29 @@ import { getLogger } from "../../logging/logger.js";
 import { whichCommand } from "../which-command.js";
 import { MessageQueue } from "../messageQueue.js";
 import {
-  isOpenCodeProcessAlive,
-  stopOpenCodeProcess,
+  aggregateOpenCodeUsage,
+  convertOpenCodeMessageResponseToSDKMessages,
+  convertSSEEventToSDKMessage,
+  getOpenCodeEventSessionId,
+  type OpenCodeMessageResponse,
+  type OpenCodeStreamState,
+} from "./opencode-event-conversion.js";
+import { openOpenCodeEventStream } from "./opencode-event-stream.js";
+import { isChildRunning, stopProcessTree } from "../../utils/processTree.js";
+import {
+  availableLoopbackPort,
+  runOpenCodeServer,
 } from "./opencode-process.js";
-import { stripYaControlPlaneCredentials } from "./env-filter.js";
+import {
+  extractImageFileParts,
+  extractTextFromMessage,
+  type OpenCodeFilePartInput,
+} from "./opencode-prompt-parts.js";
+import {
+  type OpenCodeRuntimeState,
+  parseSessionStatus,
+  updateOpenCodeRuntimeEvent,
+} from "./opencode-runtime-state.js";
 import {
   execOpenCodeModels,
   selectOpenCodeBinary,
@@ -58,9 +69,9 @@ import {
   modelCatalogError,
 } from "./model-catalog-status.js";
 import {
+  extractQuestionAnswers,
   mapOpenCodeQuestionAnswers,
   normalizeOpenCodeTool,
-  normalizeOpenCodeToolResult,
 } from "./opencode-tools.js";
 import {
   getLocalGlmModelDescription,
@@ -71,7 +82,6 @@ import {
 } from "./opencode-models.js";
 import type {
   CanUseTool,
-  ContentBlock,
   ProviderActivitySnapshot,
   ProviderLivenessProbeResult,
   SDKMessage,
@@ -100,156 +110,17 @@ export interface OpenCodeProviderConfig {
   basePort?: number;
 }
 
-interface OpenCodeRuntimeState {
-  baseUrl: string;
-  /** Spawn-only local server credential; never metadata or public session facts. */
-  authorization?: string;
-  cwd: string;
-  opencodeSessionId: string;
-  serverProcess: ChildProcess;
-  lastRawProviderEventAt: Date | null;
-  lastRawProviderEventSource: string | null;
-  lastSessionStatus: OpenCodeSessionStatus | null;
-  lastSessionStatusAt: Date | null;
-}
-
-interface OpenCodeStreamState {
-  messageRolesById: Map<string, "user" | "assistant">;
-  partMessageIdsById: Map<string, string>;
-  partTypesById: Map<string, string>;
-  partTextById: Map<string, string>;
-  // Text-like parts of each assistant message in arrival order. Live output
-  // republishes the whole message under its durable id, because the client
-  // replaces a same-id message rather than appending to it.
-  textPartIdsByMessageId: Map<string, string[]>;
-  completedMessageIds: Set<string>;
-  // Messages whose text changed since they were last published, and whether
-  // that publication was still streaming.
-  changedMessageIds: Set<string>;
-  publishedStreamingByMessageId: Map<string, boolean>;
-  // Unified tool parts stream pending->running->completed; dedupe the tool_use
-  // and tool_result emissions per callID so they appear exactly once.
-  toolUseEmitted: Set<string>;
-  toolResultEmitted: Set<string>;
-  // A turn may contain many model/tool steps. step-finish is not terminal;
-  // retain the latest usage for each part and report the aggregate once the
-  // session.idle boundary ends the turn.
-  stepUsageByPartId: Map<string, OpenCodeUsage>;
-  sawAssistantContent: boolean;
-  usedPostBodyFallback: boolean;
-}
-
-interface OpenCodeUsage {
-  input_tokens: number;
-  output_tokens: number;
-  cache_read_input_tokens: number;
-  cache_creation_input_tokens: number;
-}
-
-function aggregateOpenCodeUsage(
-  usageByPartId: ReadonlyMap<string, OpenCodeUsage>,
-): OpenCodeUsage | undefined {
-  if (usageByPartId.size === 0) return undefined;
-  const aggregate: OpenCodeUsage = {
-    input_tokens: 0,
-    output_tokens: 0,
-    cache_read_input_tokens: 0,
-    cache_creation_input_tokens: 0,
-  };
-  for (const usage of usageByPartId.values()) {
-    aggregate.input_tokens += usage.input_tokens;
-    aggregate.output_tokens += usage.output_tokens;
-    aggregate.cache_read_input_tokens += usage.cache_read_input_tokens;
-    aggregate.cache_creation_input_tokens += usage.cache_creation_input_tokens;
-  }
-  return aggregate;
-}
-
-interface OpenCodeMessageResponse {
-  info?: {
-    id?: string;
-    sessionID?: string;
-    role?: "user" | "assistant";
-    modelID?: string;
-    providerID?: string;
-  };
-  message?: {
-    id?: string;
-    sessionID?: string;
-    role?: "user" | "assistant";
-    modelID?: string;
-    providerID?: string;
-  };
-  parts?: OpenCodePart[];
-}
-
-/** OpenCode file part for the message POST (used to carry inline images). */
-interface OpenCodeFilePartInput {
-  type: "file";
-  mime: string;
-  url: string;
-  filename?: string;
-}
-
-async function availableLoopbackPort(): Promise<number> {
-  const server = createServer();
-  await new Promise<void>((resolve, reject) => {
-    server.once("error", reject);
-    server.listen(0, "127.0.0.1", resolve);
-  });
-  const address = server.address();
-  await new Promise<void>((resolve, reject) =>
-    server.close((error) => (error ? reject(error) : resolve())),
-  );
-  if (!address || typeof address === "string")
-    throw new Error("OpenCode loopback port is unavailable");
-  return address.port;
+/** One turn's converted events, handed from the SSE drain to the generator. */
+interface OpenCodeTurnBuffer {
+  eventBuffer: SDKMessage[];
+  sseComplete: boolean;
+  postError: Error | null;
+  postSettled: boolean;
+  resolveWaiting: (() => void) | null;
 }
 
 function authorizationHeaders(authorization?: string): Record<string, string> {
   return authorization ? { Authorization: authorization } : {};
-}
-
-function updateOpenCodeRuntimeEvent(
-  runtime: OpenCodeRuntimeState,
-  event: OpenCodeSSEEvent,
-): void {
-  const now = new Date();
-  runtime.lastRawProviderEventAt = now;
-  runtime.lastRawProviderEventSource = `opencode:sse:${event.type}`;
-
-  if (event.type === "session.status") {
-    const statusEvent = event as OpenCodeSessionStatusEvent;
-    runtime.lastSessionStatus = statusEvent.properties.status;
-    runtime.lastSessionStatusAt = now;
-  } else if (event.type === "session.idle") {
-    runtime.lastSessionStatus = { type: "idle" };
-    runtime.lastSessionStatusAt = now;
-  }
-}
-
-function getOpenCodeEventSessionId(
-  event: OpenCodeSSEEvent,
-): string | undefined {
-  switch (event.type) {
-    case "session.status":
-    case "session.idle":
-    case "session.diff":
-      return event.properties.sessionID;
-    case "session.updated":
-      return event.properties.info.id;
-    case "message.updated":
-      return event.properties.info.sessionID;
-    case "message.part.updated":
-      return event.properties.part.sessionID;
-    case "message.part.delta":
-      return event.properties.sessionID;
-    case "permission.asked":
-    case "question.asked":
-      return event.properties.sessionID;
-    default:
-      return undefined;
-  }
 }
 
 /**
@@ -457,7 +328,7 @@ export class OpenCodeProvider implements AgentProvider {
           throw new Error(
             "OpenCode continuation is outside the launch data store",
           );
-        if (options.executor || options.sessionSandbox)
+        if (options.sessionSandbox)
           throw new Error(
             "OpenCode scoped continuation requires its local data store",
           );
@@ -494,45 +365,7 @@ export class OpenCodeProvider implements AgentProvider {
 
     let serverProcess: ChildProcess;
     try {
-      serverProcess = spawnCliProcess(
-        opencodePath,
-        [
-          "serve",
-          "--port",
-          String(port),
-          ...(protectedRuntime ? ["--hostname", "127.0.0.1"] : []),
-          "--print-logs",
-        ],
-        {
-          cwd: options.cwd,
-          stdio: ["pipe", "pipe", "pipe"],
-          env: stripYaControlPlaneCredentials({
-            ...process.env,
-            ...(password
-              ? {
-                  OPENCODE_SERVER_USERNAME: "opencode",
-                  OPENCODE_SERVER_PASSWORD: password,
-                }
-              : {}),
-          }),
-        },
-      );
-
-      serverProcess.on("error", (error) => {
-        log.debug({ error: error.message }, "OpenCode server process failed");
-      });
-      serverProcess.stdout?.on("data", (chunk: Buffer) => {
-        log.debug(
-          { port, line: chunk.toString().trim() },
-          "OpenCode server stdout",
-        );
-      });
-      serverProcess.stderr?.on("data", (chunk: Buffer) => {
-        log.debug(
-          { port, line: chunk.toString().trim() },
-          "OpenCode server stderr",
-        );
-      });
+      serverProcess = runOpenCodeServer(opencodePath, options, port, password);
     } catch (error) {
       return this.errorSession(
         `Failed to spawn OpenCode server: ${error instanceof Error ? error.message : String(error)}`,
@@ -547,7 +380,7 @@ export class OpenCodeProvider implements AgentProvider {
       serverProcess,
     );
     if (!serverReady) {
-      stopOpenCodeProcess(serverProcess);
+      stopProcessTree(serverProcess);
       return this.errorSession(
         "OpenCode server failed to start",
         serverProcess,
@@ -559,10 +392,10 @@ export class OpenCodeProvider implements AgentProvider {
     if (options.publicSessionId && !options.resumeSessionId) {
       const namespace = await this.getNewSessionNamespace(options.cwd);
       if (
-        !existsSync(join(namespace.storageScope, "opencode.db")) &&
-        !existsSync(join(namespace.storageScope, "storage", "session"))
+        !(await pathExists(join(namespace.storageScope, "opencode.db"))) &&
+        !(await pathExists(join(namespace.storageScope, "storage", "session")))
       ) {
-        stopOpenCodeProcess(serverProcess);
+        stopProcessTree(serverProcess);
         return this.errorSession(
           "Durable OpenCode creation requires an observable DB or JSON store",
           serverProcess,
@@ -603,7 +436,7 @@ export class OpenCodeProvider implements AgentProvider {
           throw new Error("OpenCode returned an invalid native session handle");
         log.info({ opencodeSessionId, port }, "OpenCode session created");
       } catch (error) {
-        stopOpenCodeProcess(serverProcess);
+        stopProcessTree(serverProcess);
         return this.errorSession(
           `Failed to create OpenCode session: ${error instanceof Error ? error.message : String(error)}`,
         );
@@ -643,7 +476,7 @@ export class OpenCodeProvider implements AgentProvider {
       queue,
       abort: () => {
         abortController.abort();
-        stopOpenCodeProcess(serverProcess);
+        stopProcessTree(serverProcess);
       },
       // Graceful turn interrupt: stop the in-flight turn via the server's own
       // abort endpoint and keep the per-session `opencode serve` alive so the
@@ -651,7 +484,7 @@ export class OpenCodeProvider implements AgentProvider {
       // killing the server.) The SSE loop already treats the resulting
       // session.idle as turn-complete.
       interrupt: () => this.interruptTurn(runtime),
-      isProcessAlive: () => isOpenCodeProcessAlive(serverProcess),
+      isProcessAlive: () => isChildRunning(serverProcess),
       probeLiveness: () => this.probeLiveness(runtime),
       getProviderActivity: () => this.getProviderActivity(runtime),
       setSessionOptions: async (requested) => {
@@ -726,12 +559,12 @@ export class OpenCodeProvider implements AgentProvider {
       })(),
       queue,
       abort: () => {
-        if (process) stopOpenCodeProcess(process);
+        if (process) stopProcessTree(process);
       },
       ...(process
         ? {
             pid: process.pid,
-            isProcessAlive: () => isOpenCodeProcessAlive(process),
+            isProcessAlive: () => isChildRunning(process),
           }
         : {}),
     };
@@ -752,7 +585,7 @@ export class OpenCodeProvider implements AgentProvider {
     const checkedAt = new Date();
     const source = "opencode:session/status";
 
-    if (!isOpenCodeProcessAlive(runtime.serverProcess)) {
+    if (!isChildRunning(runtime.serverProcess)) {
       return {
         status: "unavailable",
         source: "opencode:process",
@@ -804,9 +637,7 @@ export class OpenCodeProvider implements AgentProvider {
         };
       }
 
-      const status = this.parseSessionStatus(
-        statusMap[runtime.opencodeSessionId],
-      );
+      const status = parseSessionStatus(statusMap[runtime.opencodeSessionId]);
 
       if (!status) {
         return {
@@ -854,34 +685,6 @@ export class OpenCodeProvider implements AgentProvider {
     }
   }
 
-  private parseSessionStatus(value: unknown): OpenCodeSessionStatus | null {
-    if (!value || typeof value !== "object" || !("type" in value)) {
-      return null;
-    }
-
-    const status = value as {
-      type?: unknown;
-      attempt?: unknown;
-      message?: unknown;
-      next?: unknown;
-    };
-    if (status.type === "busy" || status.type === "idle") {
-      return { type: status.type };
-    }
-    if (status.type === "retry") {
-      return {
-        type: "retry",
-        attempt: typeof status.attempt === "number" ? status.attempt : 0,
-        message:
-          typeof status.message === "string"
-            ? status.message
-            : "retrying request",
-        next: typeof status.next === "number" ? status.next : 0,
-      };
-    }
-    return null;
-  }
-
   /**
    * Main session loop.
    * Server is already started and opencodeSessionId is already known
@@ -913,8 +716,8 @@ export class OpenCodeProvider implements AgentProvider {
       for await (const message of queue) {
         if (signal.aborted) break;
 
-        let userPrompt = this.extractTextFromMessage(message);
-        const imageParts = this.extractImageFileParts(message);
+        let userPrompt = extractTextFromMessage(message);
+        const imageParts = extractImageFileParts(message);
 
         if (isFirstNewMessage && options.globalInstructions) {
           userPrompt = `[Global context]\n${options.globalInstructions}\n\n---\n\n${userPrompt}`;
@@ -948,7 +751,64 @@ export class OpenCodeProvider implements AgentProvider {
       }
     } finally {
       log.info({ port, sessionId }, "Shutting down OpenCode server");
-      stopOpenCodeProcess(runtime.serverProcess);
+      stopProcessTree(runtime.serverProcess);
+    }
+  }
+
+  /** Apply one of this session's live events to the turn that is draining. */
+  private receiveStreamEvent(
+    event: OpenCodeSSEEvent,
+    turn: {
+      runtime: OpenCodeRuntimeState;
+      sessionId: string;
+      streamState: OpenCodeStreamState;
+      state: OpenCodeTurnBuffer;
+      onToolApproval: CanUseTool | undefined;
+      signal: AbortSignal;
+    },
+  ): void {
+    const { runtime, sessionId, streamState, state, onToolApproval, signal } =
+      turn;
+    updateOpenCodeRuntimeEvent(runtime, event);
+    if (event.type === "message.updated") {
+      const messageEvent = event as OpenCodeMessageUpdatedEvent;
+      streamState.messageRolesById.set(
+        messageEvent.properties.info.id,
+        messageEvent.properties.info.role,
+      );
+    }
+
+    // Interactive prompts: route to YA's approval/question UI and POST
+    // the reply back to opencode. Fire-and-forget so the SSE read loop
+    // keeps draining (the tool's own progress/result events follow the
+    // reply). The handlers never throw into the loop.
+    if (event.type === "permission.asked") {
+      void this.handlePermissionAsked(runtime, event, onToolApproval, signal);
+      return;
+    }
+    if (event.type === "question.asked") {
+      void this.handleQuestionAsked(runtime, event, onToolApproval, signal);
+      return;
+    }
+
+    // Convert to SDK messages (a single unified tool part can yield
+    // both a tool_use and a tool_result, so this is an array).
+    const sdkMessages = convertSSEEventToSDKMessage(
+      event,
+      sessionId,
+      streamState,
+    );
+
+    for (const sdkMessage of sdkMessages) {
+      if (sdkMessage.type === "assistant") {
+        if (streamState.usedPostBodyFallback) {
+          continue;
+        }
+        streamState.sawAssistantContent = true;
+      }
+      state.eventBuffer.push(sdkMessage);
+      // Wake up consumer if waiting
+      state.resolveWaiting?.();
     }
   }
 
@@ -999,24 +859,24 @@ export class OpenCodeProvider implements AgentProvider {
 
     // Event buffer and signaling for producer/consumer pattern
     // Using an object to avoid TypeScript control flow issues across async boundaries
-    const state = {
-      eventBuffer: [] as SDKMessage[],
+    const state: OpenCodeTurnBuffer = {
+      eventBuffer: [],
       sseComplete: false,
-      postError: null as Error | null,
+      postError: null,
       postSettled: false,
-      resolveWaiting: null as (() => void) | null,
+      resolveWaiting: null,
     };
 
-    // Start SSE connection immediately (runs in background)
+    const eventStream = openOpenCodeEventStream(
+      sseUrl,
+      authorizationHeaders(runtime.authorization),
+      sseController.signal,
+      signal,
+    );
+    // Drain the event stream in the background.
     const ssePromise = (async () => {
       try {
-        const response = await fetch(sseUrl, {
-          headers: {
-            Accept: "text/event-stream",
-            ...authorizationHeaders(runtime.authorization),
-          },
-          signal: sseController.signal,
-        });
+        const response = await eventStream.response;
 
         if (!response.ok || !response.body) {
           // The prompt POST body still supplies the reply without events.
@@ -1057,57 +917,14 @@ export class OpenCodeProvider implements AgentProvider {
               continue;
             }
 
-            updateOpenCodeRuntimeEvent(runtime, event);
-            if (event.type === "message.updated") {
-              const messageEvent = event as OpenCodeMessageUpdatedEvent;
-              streamState.messageRolesById.set(
-                messageEvent.properties.info.id,
-                messageEvent.properties.info.role,
-              );
-            }
-
-            // Interactive prompts: route to YA's approval/question UI and POST
-            // the reply back to opencode. Fire-and-forget so the SSE read loop
-            // keeps draining (the tool's own progress/result events follow the
-            // reply). The handlers never throw into the loop.
-            if (event.type === "permission.asked") {
-              void this.handlePermissionAsked(
-                runtime,
-                event,
-                onToolApproval,
-                signal,
-              );
-              continue;
-            }
-            if (event.type === "question.asked") {
-              void this.handleQuestionAsked(
-                runtime,
-                event,
-                onToolApproval,
-                signal,
-              );
-              continue;
-            }
-
-            // Convert to SDK messages (a single unified tool part can yield
-            // both a tool_use and a tool_result, so this is an array).
-            const sdkMessages = this.convertSSEEventToSDKMessage(
-              event,
+            this.receiveStreamEvent(event, {
+              runtime,
               sessionId,
               streamState,
-            );
-
-            for (const sdkMessage of sdkMessages) {
-              if (sdkMessage.type === "assistant") {
-                if (streamState.usedPostBodyFallback) {
-                  continue;
-                }
-                streamState.sawAssistantContent = true;
-              }
-              state.eventBuffer.push(sdkMessage);
-              // Wake up consumer if waiting
-              state.resolveWaiting?.();
-            }
+              state,
+              onToolApproval,
+              signal,
+            });
 
             // Stop on session.idle
             if (event.type === "session.idle") {
@@ -1129,8 +946,7 @@ export class OpenCodeProvider implements AgentProvider {
       }
     })();
 
-    // Wait briefly for SSE connection to establish
-    await new Promise((resolve) => setTimeout(resolve, 100));
+    await eventStream.settled;
 
     // Send the message. OpenCode answers this POST only when the whole turn
     // has finished, so it runs alongside the drain below; awaiting it first
@@ -1181,11 +997,10 @@ export class OpenCodeProvider implements AgentProvider {
           .json()
           .catch(() => null)) as OpenCodeMessageResponse | null;
         if (!streamState.sawAssistantContent) {
-          const fallbackMessages =
-            this.convertOpenCodeMessageResponseToSDKMessages(
-              responsePayload,
-              sessionId,
-            );
+          const fallbackMessages = convertOpenCodeMessageResponseToSDKMessages(
+            responsePayload,
+            sessionId,
+          );
           if (fallbackMessages.length > 0) {
             streamState.sawAssistantContent = true;
             streamState.usedPostBodyFallback = true;
@@ -1315,7 +1130,7 @@ export class OpenCodeProvider implements AgentProvider {
         if (result.behavior === "allow") {
           const answers = mapOpenCodeQuestionAnswers(
             questions,
-            this.extractQuestionAnswers(result.updatedInput),
+            extractQuestionAnswers(result.updatedInput),
           );
           await this.postOpenCodeReply(
             runtime,
@@ -1338,22 +1153,6 @@ export class OpenCodeProvider implements AgentProvider {
       {},
       requestId,
     );
-  }
-
-  private extractQuestionAnswers(
-    updatedInput: unknown,
-  ): Record<string, string | string[]> | undefined {
-    if (
-      updatedInput &&
-      typeof updatedInput === "object" &&
-      "answers" in updatedInput
-    ) {
-      const answers = (updatedInput as { answers?: unknown }).answers;
-      if (answers && typeof answers === "object" && !Array.isArray(answers)) {
-        return answers as Record<string, string | string[]>;
-      }
-    }
-    return undefined;
   }
 
   private async postOpenCodeReply(
@@ -1388,411 +1187,6 @@ export class OpenCodeProvider implements AgentProvider {
   }
 
   /**
-   * Convert an OpenCode SSE event to an SDK message.
-   */
-  private convertSSEEventToSDKMessage(
-    event: OpenCodeSSEEvent,
-    sessionId: string,
-    streamState: OpenCodeStreamState,
-  ): SDKMessage[] {
-    switch (event.type) {
-      case "message.part.updated": {
-        const partEvent = event as OpenCodeMessagePartUpdatedEvent;
-        const part = partEvent.properties.part;
-        const delta = partEvent.properties.delta;
-        streamState.partMessageIdsById.set(part.id, part.messageID);
-        streamState.partTypesById.set(part.id, part.type);
-
-        return this.convertPartToSDKMessage(
-          part,
-          sessionId,
-          delta,
-          streamState,
-          streamState.messageRolesById.get(part.messageID),
-        );
-      }
-
-      case "message.part.delta": {
-        const deltaEvent = event as OpenCodeMessagePartDeltaEvent;
-        const messageId =
-          deltaEvent.properties.messageID ??
-          streamState.partMessageIdsById.get(deltaEvent.properties.partID);
-        const partType = streamState.partTypesById.get(
-          deltaEvent.properties.partID,
-        );
-
-        if (!messageId || !partType || deltaEvent.properties.field !== "text") {
-          return [];
-        }
-
-        const message = this.convertTextLikePartToSDKMessage(
-          {
-            partId: deltaEvent.properties.partID,
-            messageId,
-            partType,
-            delta: deltaEvent.properties.delta,
-          },
-          sessionId,
-          streamState,
-          streamState.messageRolesById.get(messageId),
-        );
-        return message ? [message] : [];
-      }
-
-      case "message.updated": {
-        // Commit only once OpenCode completes the message. Between parts every
-        // part seen so far has ended, and a commit there would be followed by
-        // its delayed augmented copy after newer streamed text.
-        const info = (event as OpenCodeMessageUpdatedEvent).properties.info;
-        if (info.role !== "assistant" || !info.time?.completed) return [];
-        return this.commitAssistantSnapshots([info.id], sessionId, streamState);
-      }
-
-      case "session.idle":
-        // The turn boundary commits any message whose completion was missed.
-        return this.commitAssistantSnapshots(
-          [...streamState.textPartIdsByMessageId.keys()],
-          sessionId,
-          streamState,
-        );
-
-      case "session.status":
-      case "session.updated":
-      case "session.diff":
-      case "server.connected":
-        // These are status events, not content - skip
-        return [];
-
-      default:
-        return [];
-    }
-  }
-
-  private convertTextLikePartToSDKMessage(
-    part: {
-      partId: string;
-      messageId: string;
-      partType: string;
-      fullText?: string;
-      delta?: string;
-    },
-    sessionId: string,
-    streamState: OpenCodeStreamState,
-    messageRole: "user" | "assistant" | undefined,
-  ): SDKMessage | null {
-    if (messageRole === "user") {
-      return null;
-    }
-
-    const previousText = streamState.partTextById.get(part.partId) ?? "";
-    const nextText =
-      part.delta !== undefined
-        ? previousText + part.delta
-        : (part.fullText ?? previousText);
-    streamState.partTextById.set(part.partId, nextText);
-    if (nextText !== previousText) {
-      streamState.changedMessageIds.add(part.messageId);
-    }
-
-    const partIds = streamState.textPartIdsByMessageId.get(part.messageId);
-    if (!partIds) {
-      streamState.textPartIdsByMessageId.set(part.messageId, [part.partId]);
-    } else if (!partIds.includes(part.partId)) {
-      partIds.push(part.partId);
-    }
-
-    return this.buildAssistantSnapshotMessage(
-      part.messageId,
-      sessionId,
-      streamState,
-    );
-  }
-
-  private commitAssistantSnapshots(
-    messageIds: string[],
-    sessionId: string,
-    streamState: OpenCodeStreamState,
-  ): SDKMessage[] {
-    const committed: SDKMessage[] = [];
-    for (const messageId of messageIds) {
-      streamState.completedMessageIds.add(messageId);
-      const message = this.buildAssistantSnapshotMessage(
-        messageId,
-        sessionId,
-        streamState,
-      );
-      if (message) committed.push(message);
-    }
-    return committed;
-  }
-
-  /**
-   * The message's text and reasoning so far, published under the OpenCode
-   * message id (== the durable message.id) so the client replaces the same
-   * row and a later durable read merges by id. Snapshots stay `_isStreaming`
-   * until the message completes; the completed one commits it. Returns null
-   * when the content and streaming state are unchanged.
-   */
-  private buildAssistantSnapshotMessage(
-    messageId: string,
-    sessionId: string,
-    streamState: OpenCodeStreamState,
-  ): SDKMessage | null {
-    const streaming = !streamState.completedMessageIds.has(messageId);
-    if (
-      !streamState.changedMessageIds.has(messageId) &&
-      streamState.publishedStreamingByMessageId.get(messageId) === streaming
-    ) {
-      return null;
-    }
-    const partIds = streamState.textPartIdsByMessageId.get(messageId) ?? [];
-    const blocks: ContentBlock[] = [];
-    for (const partId of partIds) {
-      const text = streamState.partTextById.get(partId);
-      if (!text) continue;
-      blocks.push(
-        streamState.partTypesById.get(partId) === "reasoning"
-          ? { type: "thinking", thinking: text }
-          : { type: "text", text },
-      );
-    }
-    if (blocks.length === 0) return null;
-    streamState.changedMessageIds.delete(messageId);
-    streamState.publishedStreamingByMessageId.set(messageId, streaming);
-
-    const content =
-      blocks.length === 1 && blocks[0]?.type === "text"
-        ? (blocks[0].text ?? "")
-        : blocks;
-
-    return {
-      type: "assistant",
-      session_id: sessionId,
-      uuid: messageId,
-      ...(streaming ? { _isStreaming: true } : {}),
-      message: {
-        role: "assistant",
-        content,
-      },
-    } as SDKMessage;
-  }
-
-  private convertOpenCodeMessageResponseToSDKMessages(
-    response: OpenCodeMessageResponse | null,
-    sessionId: string,
-  ): SDKMessage[] {
-    const info = response?.info ?? response?.message;
-    if (info?.role !== "assistant" || !Array.isArray(response?.parts)) {
-      return [];
-    }
-
-    const contentBlocks: ContentBlock[] = [];
-    for (const part of response.parts) {
-      if (part.type === "reasoning" && part.text) {
-        contentBlocks.push({ type: "thinking", thinking: part.text });
-      } else if (part.type === "text" && part.text) {
-        contentBlocks.push({ type: "text", text: part.text });
-      }
-    }
-
-    if (contentBlocks.length === 0) return [];
-
-    const content =
-      contentBlocks.length === 1 && contentBlocks[0]?.type === "text"
-        ? (contentBlocks[0].text ?? "")
-        : contentBlocks;
-
-    return [
-      {
-        type: "assistant",
-        session_id: sessionId,
-        uuid: info.id,
-        message: {
-          role: "assistant",
-          model:
-            info.providerID && info.modelID
-              ? `${info.providerID}/${info.modelID}`
-              : info.modelID,
-          content,
-        },
-      } as SDKMessage,
-    ];
-  }
-
-  /**
-   * Convert an OpenCode part to an SDK message.
-   */
-  private convertPartToSDKMessage(
-    part: OpenCodePart,
-    sessionId: string,
-    delta: string | undefined,
-    streamState: OpenCodeStreamState,
-    messageRole: "user" | "assistant" | undefined,
-  ): SDKMessage[] {
-    switch (part.type) {
-      case "text":
-      case "reasoning": {
-        const message = this.convertTextLikePartToSDKMessage(
-          {
-            partId: part.id,
-            messageId: part.messageID,
-            partType: part.type,
-            fullText: part.text,
-            delta,
-          },
-          sessionId,
-          streamState,
-          messageRole,
-        );
-        return message ? [message] : [];
-      }
-
-      case "step-start":
-        // Start of a processing step - no content to emit
-        return [];
-
-      case "step-finish": {
-        // End of one model/tool step, not the end of the user turn.
-        if (part.tokens) {
-          streamState.stepUsageByPartId.set(part.id, {
-            input_tokens: part.tokens.input ?? 0,
-            output_tokens: part.tokens.output ?? 0,
-            cache_read_input_tokens: part.tokens.cache?.read ?? 0,
-            cache_creation_input_tokens: part.tokens.cache?.write ?? 0,
-          });
-        }
-        return [];
-      }
-
-      // Unified tool part (opencode 1.16+): one type:"tool" part streams
-      // pending -> running -> completed/error. Emit the tool_use once the call
-      // is underway, then the tool_result once it settles, deduped by callID.
-      case "tool":
-        return this.convertUnifiedToolPart(part, sessionId, streamState);
-
-      case "tool-use": {
-        // Legacy split tool invocation (older opencode)
-        const normalized = normalizeOpenCodeTool(part.tool, part.input);
-        return [
-          {
-            type: "assistant",
-            session_id: sessionId,
-            message: {
-              role: "assistant",
-              content: [
-                {
-                  type: "tool_use",
-                  id: part.id,
-                  name: normalized.name,
-                  input: normalized.input,
-                },
-              ],
-            },
-          } as SDKMessage,
-        ];
-      }
-
-      case "tool-result": {
-        // Legacy split tool result (older opencode)
-        return [
-          {
-            type: "user",
-            session_id: sessionId,
-            message: {
-              role: "user",
-              content: [
-                {
-                  type: "tool_result",
-                  tool_use_id: part.id,
-                  content: part.error ?? String(part.output ?? ""),
-                },
-              ],
-            },
-          } as SDKMessage,
-        ];
-      }
-
-      default:
-        return [];
-    }
-  }
-
-  /**
-   * Convert a unified `type:"tool"` part into YA tool_use/tool_result messages.
-   *
-   * The same part is delivered repeatedly as its `state.status` advances
-   * (pending -> running -> completed/error) and `state.input`/`state.output`
-   * fill in. Emit the tool_use once the call is underway (running or settled)
-   * and the tool_result once it settles, each deduped by callID so a streamed
-   * tool appears exactly once. A fast tool whose first update is already
-   * completed yields both messages at once.
-   */
-  private convertUnifiedToolPart(
-    part: OpenCodePart,
-    sessionId: string,
-    streamState: OpenCodeStreamState,
-  ): SDKMessage[] {
-    const callId = part.callID;
-    if (!callId) return [];
-
-    const status = part.state?.status;
-    const settled = status === "completed" || status === "error";
-    const underway = status === "running" || settled;
-    const messages: SDKMessage[] = [];
-
-    if (underway && !streamState.toolUseEmitted.has(callId)) {
-      streamState.toolUseEmitted.add(callId);
-      const normalized = normalizeOpenCodeTool(part.tool, part.state?.input);
-      messages.push({
-        type: "assistant",
-        session_id: sessionId,
-        message: {
-          role: "assistant",
-          content: [
-            {
-              type: "tool_use",
-              id: callId,
-              name: normalized.name,
-              input: normalized.input,
-            },
-          ],
-        },
-      } as SDKMessage);
-    }
-
-    if (settled && !streamState.toolResultEmitted.has(callId)) {
-      streamState.toolResultEmitted.add(callId);
-      const error = part.state?.error;
-      const output = part.state?.output;
-      const content =
-        error ??
-        (typeof output === "string" ? output : JSON.stringify(output ?? ""));
-      const toolUseResult = normalizeOpenCodeToolResult(
-        part.tool,
-        part.state?.attachments,
-      );
-      messages.push({
-        type: "user",
-        session_id: sessionId,
-        message: {
-          role: "user",
-          content: [
-            {
-              type: "tool_result",
-              tool_use_id: callId,
-              content,
-              is_error: status === "error" || Boolean(error),
-            },
-          ],
-        },
-        ...(toolUseResult !== undefined ? { toolUseResult } : {}),
-      } as SDKMessage);
-    }
-
-    return messages;
-  }
-
-  /**
    * Wait for server to be ready.
    */
   private async waitForServer(
@@ -1804,7 +1198,7 @@ export class OpenCodeProvider implements AgentProvider {
     const startTime = Date.now();
 
     while (Date.now() - startTime < timeoutMs) {
-      if (process && !isOpenCodeProcessAlive(process)) return false;
+      if (process && !isChildRunning(process)) return false;
       try {
         if (authorization) {
           const refusal = await fetch(`${baseUrl}/session`, {
@@ -1824,7 +1218,7 @@ export class OpenCodeProvider implements AgentProvider {
           signal: AbortSignal.timeout(1000),
         });
         if (response.ok) {
-          return !process || isOpenCodeProcessAlive(process);
+          return !process || isChildRunning(process);
         }
       } catch {
         // Server not ready yet
@@ -1836,61 +1230,11 @@ export class OpenCodeProvider implements AgentProvider {
   }
 
   /**
-   * Extract text content from a user message.
-   */
-  private extractTextFromMessage(message: SDKUserMessage): string {
-    const content = message.message?.content;
-    if (typeof content === "string") {
-      return content;
-    }
-    if (Array.isArray(content)) {
-      // Extract text from content blocks
-      return content
-        .flatMap((block) =>
-          typeof block === "object" && block.type === "text"
-            ? [block.text]
-            : [],
-        )
-        .join("\n");
-    }
-    return "";
-  }
-
-  /**
-   * Convert any base64 image content blocks on a user message into OpenCode
-   * file parts (a data-URL `url` + mime), so pasted/uploaded images are sent to
-   * OpenCode instead of being dropped. Non-image content is untouched.
-   */
-  private extractImageFileParts(
-    message: SDKUserMessage,
-  ): OpenCodeFilePartInput[] {
-    const content = message.message?.content;
-    if (!Array.isArray(content)) return [];
-    const parts: OpenCodeFilePartInput[] = [];
-    for (const block of content) {
-      if (typeof block !== "object" || block === null) continue;
-      const b = block as {
-        type?: string;
-        source?: { type?: string; media_type?: string; data?: string };
-      };
-      if (b.type === "image" && b.source?.type === "base64" && b.source.data) {
-        const mime = b.source.media_type || "image/png";
-        parts.push({
-          type: "file",
-          mime,
-          url: `data:${mime};base64,${b.source.data}`,
-        });
-      }
-    }
-    return parts;
-  }
-
-  /**
    * Find the OpenCode CLI path.
    */
   private async findOpenCodePath(): Promise<string | null> {
     // Use configured path if provided
-    if (this.opencodePath && existsSync(this.opencodePath)) {
+    if (this.opencodePath && (await pathExists(this.opencodePath))) {
       return this.opencodePath;
     }
 
@@ -1905,7 +1249,7 @@ export class OpenCodeProvider implements AgentProvider {
     ];
 
     for (const path of commonPaths) {
-      if (existsSync(path)) {
+      if (await pathExists(path)) {
         return path;
       }
     }

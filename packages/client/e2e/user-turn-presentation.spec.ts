@@ -7,11 +7,6 @@ const mockProjectPath = join(e2ePaths.tempDir, "mockproject");
 const projectId = Buffer.from(mockProjectPath).toString("base64url");
 const sessionId = "user-turn-presentation-001";
 
-async function dismissOnboardingIfVisible(page: Page) {
-  const skip = page.getByRole("button", { name: "Skip all", exact: true });
-  if (await skip.isVisible().catch(() => false)) await skip.click();
-}
-
 async function waitForMeasuredLayout(
   prompt: Locator,
   expected: { actions: number; columns: number; rows: number },
@@ -75,6 +70,65 @@ async function capture(
   await testInfo.attach(name, { contentType: "image/png", path });
 }
 
+test("prompt actions never paint a provisional shape that moves the transcript", async ({
+  page,
+  baseURL,
+}) => {
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await page.addInitScript(() => {
+    const painted: string[] = [];
+    Object.assign(window, { paintedPromptShapes: painted });
+    const sample = () => {
+      requestAnimationFrame(sample);
+      // A task queued from a frame runs after that frame has painted.
+      setTimeout(() => {
+        for (const prompt of document.querySelectorAll<HTMLElement>(
+          "[data-user-prompt-container]",
+        )) {
+          const { height } = prompt.getBoundingClientRect();
+          if (height <= 0) continue;
+          const id =
+            prompt.closest<HTMLElement>("[data-render-id]")?.dataset.renderId;
+          const shape = `${id}: ${Math.round(height)}px`;
+          if (!painted.includes(shape)) painted.push(shape);
+        }
+      });
+    };
+    requestAnimationFrame(sample);
+  });
+  // One-line prompts, whose stacked actions would more than double the turn.
+  await page.goto(
+    `${baseURL}/projects/${projectId}/sessions/history-search-001`,
+  );
+  const prompts = page.locator("[data-user-prompt-container]");
+  await expect(prompts).toHaveCount(4, { timeout: 10000 });
+  for (const [index, actions] of [3, 3, 3, 4].entries()) {
+    await waitForMeasuredLayout(prompts.nth(index), {
+      actions,
+      columns: actions,
+      rows: 1,
+    });
+  }
+
+  // Let the sampler record the frame that painted the last layout.
+  await page.evaluate(
+    () =>
+      new Promise<void>((resolve) =>
+        requestAnimationFrame(() =>
+          requestAnimationFrame(() => setTimeout(resolve)),
+        ),
+      ),
+  );
+  // One height each, from first paint through the last action to appear.
+  expect(
+    await page.evaluate(
+      () =>
+        (window as unknown as { paintedPromptShapes: string[] })
+          .paintedPromptShapes,
+    ),
+  ).toHaveLength(4);
+});
+
 for (const viewport of [
   {
     name: "desktop",
@@ -110,7 +164,6 @@ for (const viewport of [
       localStorage.setItem("yep-anywhere-user-turn-font-size-offset", "4");
     });
     await page.goto(`${baseURL}/projects/${projectId}/sessions/${sessionId}`);
-    await dismissOnboardingIfVisible(page);
 
     const prompts = page.locator("[data-user-prompt-container]");
     await expect(prompts).toHaveCount(2, { timeout: 10000 });

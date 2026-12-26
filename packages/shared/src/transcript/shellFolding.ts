@@ -1,3 +1,4 @@
+import { decodeCodeModeOutput } from "../code-mode-output.js";
 import type {
   TranscriptProjectionMemo,
   ToolOutputFacts,
@@ -8,6 +9,7 @@ import {
   getCommandResultMeta,
   parseShellToolOutput,
 } from "./shellToolOutput.js";
+import { isBodyTrimmed } from "./trimmedBody.js";
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return !!value && typeof value === "object" && !Array.isArray(value);
@@ -63,7 +65,7 @@ function extractSessionIdFromToolResult(
   if (!("sessionId" in facts)) {
     // Accept both provider envelopes and the script convention SESSION_ID=N.
     facts.sessionId = toolResultContent(item).match(
-      /(?:^|\n)\s*(?:Process\s+running\s+with\s+session\s+ID|session[_\s]?id|session)\s*[:=]?\s*(\d+)\b/i,
+      /(?:^|\n)[^\S\n]*(?:Process\s+running\s+with\s+session\s+ID|session[_\s]?id|session)\s*(?:[:=]\s*)?(\d+)\b/i,
     )?.[1];
   }
   return facts.sessionId;
@@ -149,8 +151,8 @@ function extractFilePathFromToolInput(input: unknown): string | undefined {
 }
 
 const BACKGROUND_LAUNCH_ID_RE =
-  /(?:Command|Process)\s+running\s+(?:in\s+background\s+with\s+ID|with\s+session\s+ID)\s*:?\s*([\w-]+)/i;
-const PROCESS_EXITED_RE = /(?:^|\n)\s*Process exited with code \d+/i;
+  /(?:Command|Process)\s+running\s+(?:in\s+background\s+with\s+ID|with\s+session\s+ID)\s*(?::\s*)?([\w-]+)/i;
+const PROCESS_EXITED_RE = /(?:^|\n)[^\S\n]*Process exited with code \d+/i;
 const BACKGROUND_ENDED_STATUS_RE =
   /^(completed|failed|killed|stopped|success|error|done)/i;
 
@@ -163,7 +165,17 @@ function readToolOutputFacts(
   if (cached) return cached;
   // Parse each fact on demand: a cold Read result must not pay for shell
   // completion/launch scans that its consumer never requests.
-  const facts: ToolOutputFacts = {};
+  // A trimmed body cannot be parsed; its facts travel beside it.
+  const trimmed = result?.trimmedOutput;
+  const facts: ToolOutputFacts = trimmed
+    ? {
+        sessionId: trimmed.sessionId,
+        cellId: trimmed.cellId,
+        launchId: trimmed.launchId,
+        launchIsSession: trimmed.launchIsSession,
+        exited: trimmed.exited ?? false,
+      }
+    : {};
   if (result) memo?.outputs.set(result, facts);
   return facts;
 }
@@ -188,6 +200,41 @@ function backgroundLaunch(
     facts.launchIsSession = !!match && /session\s+ID/i.test(match[0]);
   }
   return facts;
+}
+
+/**
+ * Every fact this module reads from a call's output text, for a consumer that
+ * drops the text. `linksPolls` reports that a later poll can be attributed to
+ * this call, and so can show its command.
+ */
+export function collectToolOutputFacts(
+  item: ToolCallItem,
+  memo?: TranscriptProjectionMemo,
+): { facts: ToolOutputFacts; linksPolls: boolean } {
+  const isCommand = isCommandSessionToolName(item.toolName);
+  const isPoll = isShellPollToolName(item.toolName);
+  if (!isCommand && !isPoll && !isFileSessionToolName(item.toolName))
+    return { facts: {}, linksPolls: false };
+  const session = extractSessionIdFromToolResult(item, memo);
+  const cellId = extractCellIdFromToolResult(item, memo);
+  if (isCommand) backgroundLaunch(item, memo);
+  if (isPoll) processExited(item, memo);
+  const facts = Object.fromEntries(
+    Object.entries(readToolOutputFacts(item, memo)).filter(
+      ([, value]) => value !== undefined && value !== false,
+    ),
+  ) as ToolOutputFacts;
+  return { facts, linksPolls: !!session || !!cellId };
+}
+
+/** The script cell a poll detached into; a later `wait` completes its row. */
+export function extractDetachedPoll(
+  item: ToolCallItem,
+  memo?: TranscriptProjectionMemo,
+): string | undefined {
+  return isShellPollToolName(item.toolName)
+    ? extractCellIdFromToolResult(item, memo)
+    : undefined;
 }
 
 function getRecordField(value: unknown, field: string): unknown {
@@ -225,32 +272,31 @@ function toolResultContent(item: ToolCallItem): string {
 }
 
 /**
- * Mark completed Bash calls whose command was backgrounded so the row can
- * keep a present-tense header ("Running") until completion evidence appears
- * later in the transcript: a task-notification for the call, a
+ * Identities of background work that later items report as stopped, each with
+ * the last index reporting it: a task-notification for the call, a
  * BashOutput/TaskOutput poll reporting completion, a KillShell, or a Codex
  * unified-exec/wait poll whose chunk carries an exit code.
  */
-export function annotateBackgroundCommands(
-  items: RenderItem[],
+function endedBackgroundKeys(
+  items: readonly RenderItem[],
   memo?: TranscriptProjectionMemo,
-): RenderItem[] {
-  const endedKeys = new Set<string>();
-  const addEnded = (...keys: Array<string | false | undefined>) => {
-    for (const key of keys) {
-      if (key) endedKeys.add(key);
-    }
-  };
+): ReadonlyMap<string, number> {
+  const endedKeys = new Map<string, number>();
 
-  for (const item of items) {
+  items.forEach((item, index) => {
+    const addEnded = (...keys: Array<string | false | undefined>) => {
+      for (const key of keys) {
+        if (key) endedKeys.set(key, index);
+      }
+    };
     if (item.type === "task_notification") {
       if (item.status && BACKGROUND_ENDED_STATUS_RE.test(item.status)) {
         addEnded(item.taskId, item.toolUseId && `tool:${item.toolUseId}`);
       }
-      continue;
+      return;
     }
     if (item.type !== "tool_call") {
-      continue;
+      return;
     }
     const toolName = item.toolName.toLowerCase();
     const input = item.toolInput;
@@ -307,29 +353,28 @@ export function annotateBackgroundCommands(
         );
       }
     }
+  });
+  return endedKeys;
+}
+
+/** The identities background work of this call can end under, if it has any. */
+function backgroundKeys(
+  item: ToolCallItem,
+  memo?: TranscriptProjectionMemo,
+): string[] | undefined {
+  const keys: string[] = [`tool:${item.id}`];
+  let backgrounded =
+    getRecordField(item.toolInput, "run_in_background") === true;
+
+  const structuredTaskId = coerceSessionId(
+    getRecordField(item.toolResult?.structured, "backgroundTaskId"),
+  );
+  if (structuredTaskId) {
+    backgrounded = true;
+    keys.push(structuredTaskId, `session:${structuredTaskId}`);
   }
-
-  return items.map((item) => {
-    if (
-      item.type !== "tool_call" ||
-      item.status !== "complete" ||
-      !isCommandSessionToolName(item.toolName)
-    ) {
-      return item;
-    }
-
+  if (isCommandSessionToolName(item.toolName)) {
     const facts = backgroundLaunch(item, memo);
-    const keys: string[] = [`tool:${item.id}`];
-    let backgrounded =
-      getRecordField(item.toolInput, "run_in_background") === true;
-
-    const structuredTaskId = coerceSessionId(
-      getRecordField(item.toolResult?.structured, "backgroundTaskId"),
-    );
-    if (structuredTaskId) {
-      backgrounded = true;
-      keys.push(structuredTaskId, `session:${structuredTaskId}`);
-    }
     if (facts.launchId) {
       backgrounded = true;
       keys.push(facts.launchId);
@@ -342,8 +387,31 @@ export function annotateBackgroundCommands(
       backgrounded = true;
       keys.push(`cell:${detachedCell}`);
     }
+  }
+  return backgrounded ? keys : undefined;
+}
 
-    if (!backgrounded) {
+/**
+ * Mark completed Bash calls whose command was backgrounded so the row can
+ * keep a present-tense header ("Running") until completion evidence appears
+ * later in the transcript.
+ */
+export function annotateBackgroundCommands(
+  items: RenderItem[],
+  memo?: TranscriptProjectionMemo,
+): RenderItem[] {
+  const endedKeys = endedBackgroundKeys(items, memo);
+  return items.map((item) => {
+    if (
+      item.type !== "tool_call" ||
+      item.status !== "complete" ||
+      !isCommandSessionToolName(item.toolName)
+    ) {
+      return item;
+    }
+
+    const keys = backgroundKeys(item, memo);
+    if (!keys) {
       return item;
     }
     const ended = keys.some((key) => endedKeys.has(key));
@@ -358,18 +426,117 @@ export function annotateBackgroundCommands(
   });
 }
 
+/** Shell sessions and script cells a code-mode script left running. */
+function detachedScriptKeys(item: ToolCallItem): string[] {
+  const { structured, content } = item.toolResult ?? {};
+  const parts = [structured, content].flatMap(
+    (result) =>
+      decodeCodeModeOutput(result)?.parts ??
+      // An undecoded string is the script's envelope itself.
+      (typeof result === "string"
+        ? [{ kind: "script-status" as const, text: result }]
+        : []),
+  );
+  return parts.flatMap((part) => {
+    if (part.kind === "script-status") {
+      const cell = extractDetachedCellId(part.text);
+      return cell ? [`cell:${cell}`] : [];
+    }
+    return part.kind === "command-output" &&
+      part.sessionId !== undefined &&
+      part.exitCode === undefined
+      ? [`session:${part.sessionId}`]
+      : [];
+  });
+}
+
+/**
+ * Completed calls whose work was still running at the last item: background
+ * commands, detached agents and scripts. Unlike a row's header, this asks for
+ * evidence after the launch itself, because session and cell numbers repeat.
+ */
+export function runningLaunchIds(
+  items: readonly RenderItem[],
+  memo?: TranscriptProjectionMemo,
+): ReadonlySet<string> {
+  const endedKeys = endedBackgroundKeys(items, memo);
+  const running = new Set<string>();
+  items.forEach((item, index) => {
+    if (item.type !== "tool_call") return;
+    const endedLater = (key: string) => (endedKeys.get(key) ?? -1) > index;
+    const structured = item.toolResult?.structured;
+    let keys = backgroundKeys(item, memo);
+    if (getRecordField(structured, "status") === "async_launched") {
+      const agentId = coerceSessionId(getRecordField(structured, "agentId"));
+      keys = [...(keys ?? [`tool:${item.id}`]), ...(agentId ? [agentId] : [])];
+    }
+    const isScript = item.toolName === "Exec";
+    if (
+      (keys && !keys.some(endedLater)) ||
+      (isScript && !detachedScriptKeys(item).every(endedLater))
+    )
+      running.add(item.id);
+  });
+  return running;
+}
+
+interface ShellOriginMetadata {
+  command?: string;
+  filePath?: string;
+  toolName?: string;
+}
+
+type ShellOriginsById = Map<string, ShellOriginMetadata>;
+
+/** Known fields of a newer origin win; its gaps keep what the id already had. */
+function recordShellOrigin(
+  originsById: ShellOriginsById,
+  id: string,
+  origin: ShellOriginMetadata,
+): void {
+  const existing = originsById.get(id) ?? {};
+  originsById.set(id, {
+    command: origin.command ?? existing.command,
+    filePath: origin.filePath ?? existing.filePath,
+    toolName: origin.toolName ?? existing.toolName,
+  });
+}
+
+function shellOriginOfLaunch(item: ToolCallItem): ShellOriginMetadata {
+  return {
+    command: isCommandSessionToolName(item.toolName)
+      ? extractCommandFromInput(item.toolInput)
+      : undefined,
+    filePath: isFileSessionToolName(item.toolName)
+      ? extractFilePathFromToolInput(item.toolInput)
+      : undefined,
+    toolName: item.toolName,
+  };
+}
+
+function withLinkedShellOrigin(
+  item: ToolCallItem,
+  origin: ShellOriginMetadata,
+): ToolCallItem {
+  let toolInput = item.toolInput;
+  if (origin.command) {
+    toolInput = withLinkedCommand(toolInput, origin.command);
+  }
+  if (origin.filePath) {
+    toolInput = withLinkedFilePath(toolInput, origin.filePath);
+  }
+  if (origin.toolName) {
+    toolInput = withLinkedToolName(toolInput, origin.toolName);
+  }
+  return toolInput === item.toolInput ? item : { ...item, toolInput };
+}
+
 export function enrichWriteStdinWithCommand(
   items: RenderItem[],
   memo?: TranscriptProjectionMemo,
 ): RenderItem[] {
-  const sessionToMetadata = new Map<
-    string,
-    { command?: string; filePath?: string; toolName?: string }
-  >();
-  const cellToMetadata = new Map<
-    string,
-    { command?: string; filePath?: string; toolName?: string }
-  >();
+  const originsBySession: ShellOriginsById = new Map();
+  const originsByCell: ShellOriginsById = new Map();
 
   return items.map((item) => {
     if (item.type !== "tool_call") {
@@ -386,91 +553,41 @@ export function enrichWriteStdinWithCommand(
         return item;
       }
 
-      const command = isCommandSessionToolName(item.toolName)
-        ? extractCommandFromInput(item.toolInput)
-        : undefined;
-      const filePath = isFileSessionToolName(item.toolName)
-        ? extractFilePathFromToolInput(item.toolInput)
-        : undefined;
-
-      for (const [id, metadataById] of [
-        [sessionId, sessionToMetadata],
-        [cellId, cellToMetadata],
-      ] as const) {
-        if (!id) continue;
-        const existing = metadataById.get(id) ?? {};
-        metadataById.set(id, {
-          command: command ?? existing.command,
-          filePath: filePath ?? existing.filePath,
-          toolName: item.toolName ?? existing.toolName,
-        });
-      }
+      const origin = shellOriginOfLaunch(item);
+      if (sessionId) recordShellOrigin(originsBySession, sessionId, origin);
+      if (cellId) recordShellOrigin(originsByCell, cellId, origin);
       return item;
     }
 
-    const toolName = item.toolName.toLowerCase();
-    if (
-      toolName !== "writestdin" &&
-      toolName !== "write_stdin" &&
-      toolName !== "wait"
-    ) {
+    if (!isShellPollToolName(item.toolName)) {
       return item;
     }
 
     const sessionId = extractSessionIdFromWriteStdinInput(item.toolInput);
     const cellId = extractCellIdFromWriteStdinInput(item.toolInput);
-    const metadata =
-      (sessionId ? sessionToMetadata.get(sessionId) : undefined) ??
-      (cellId ? cellToMetadata.get(cellId) : undefined);
+    const origin =
+      (sessionId ? originsBySession.get(sessionId) : undefined) ??
+      (cellId ? originsByCell.get(cellId) : undefined);
+    if (!origin) {
+      return item;
+    }
 
     // A poll can itself detach into a new cell; carry the origin metadata
     // forward so a later wait on that cell still links to the command.
     const detachedCellId = extractCellIdFromToolResult(item, memo);
-    if (detachedCellId && metadata) {
-      const existing = cellToMetadata.get(detachedCellId) ?? {};
-      cellToMetadata.set(detachedCellId, {
-        command: metadata.command ?? existing.command,
-        filePath: metadata.filePath ?? existing.filePath,
-        toolName: metadata.toolName ?? existing.toolName,
-      });
+    if (detachedCellId) {
+      recordShellOrigin(originsByCell, detachedCellId, origin);
     }
 
     // A wait's collected script output may reveal the shell session the
     // script started (e.g. a printed SESSION_ID=N line); bridge the origin
     // metadata to that session so later polls of it link to the command.
     const declaredSessionId = extractSessionIdFromToolResult(item, memo);
-    if (declaredSessionId && metadata) {
-      const existing = sessionToMetadata.get(declaredSessionId) ?? {};
-      sessionToMetadata.set(declaredSessionId, {
-        command: metadata.command ?? existing.command,
-        filePath: metadata.filePath ?? existing.filePath,
-        toolName: metadata.toolName ?? existing.toolName,
-      });
+    if (declaredSessionId) {
+      recordShellOrigin(originsBySession, declaredSessionId, origin);
     }
 
-    if (!metadata) {
-      return item;
-    }
-
-    let toolInput = item.toolInput;
-    if (metadata.command) {
-      toolInput = withLinkedCommand(toolInput, metadata.command);
-    }
-    if (metadata.filePath) {
-      toolInput = withLinkedFilePath(toolInput, metadata.filePath);
-    }
-    if (metadata.toolName) {
-      toolInput = withLinkedToolName(toolInput, metadata.toolName);
-    }
-
-    if (toolInput === item.toolInput) {
-      return item;
-    }
-
-    return {
-      ...item,
-      toolInput,
-    };
+    return withLinkedShellOrigin(item, origin);
   });
 }
 
@@ -546,10 +663,17 @@ export function coalesceDetachedPollContinuations(
         if (wait?.type !== "tool_call") break;
         consumed.add(waitIndex);
         after = waitIndex;
+        const trimmed = wait.sourceMessages.filter(isBodyTrimmed);
         item = {
           ...item,
           status: wait.status,
           toolResult: wait.toolResult,
+          ...(trimmed.length > 0 && {
+            foldedTrimmedMessages: [
+              ...(item.foldedTrimmedMessages ?? []),
+              ...trimmed,
+            ],
+          }),
         };
         cellId =
           wait.toolResult !== undefined

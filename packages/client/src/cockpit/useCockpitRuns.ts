@@ -3,7 +3,7 @@ import { api } from "../api/client";
 import type { CockpitRunsResponse } from "../api/directoriesClient";
 
 /** The runs file changes every minute at most; reading it more often is waste. */
-export const COCKPIT_RUNS_REFRESH_MS = 60_000;
+const COCKPIT_RUNS_REFRESH_MS = 60_000;
 
 /**
  * Background runs for the "Jetzt" view, refreshed while the view is mounted

@@ -37,7 +37,7 @@ export interface CockpitSessionRowProps {
   ) => void;
 }
 
-export function cockpitSessionStatusLabel(
+function cockpitSessionStatusLabel(
   status: CockpitSessionStatus,
   t: TranslationFn,
 ): string {
@@ -63,7 +63,7 @@ export function cockpitSessionStatusLabel(
  * The row's spoken state; an unread finished session says how it ended when
  * its closing line tells.
  */
-export function cockpitSessionRowLabel(
+function cockpitSessionRowLabel(
   session: Pick<CockpitCatalogSession, "status" | "unread" | "outcome">,
   t: TranslationFn,
 ): string {
@@ -84,7 +84,7 @@ export function cockpitSessionRowLabel(
  * Sessions that want the user carry a grey line with the agent's last words,
  * so the open question or answer is readable without opening them.
  */
-export function cockpitSessionShowsPreview(
+function cockpitSessionShowsPreview(
   session: Pick<CockpitCatalogSession, "status" | "unread" | "preview">,
 ): boolean {
   if (!session.preview) return false;

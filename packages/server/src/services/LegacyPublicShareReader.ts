@@ -4,9 +4,11 @@ import * as path from "node:path";
 import { StringDecoder } from "node:string_decoder";
 import {
   PUBLIC_SHARE_SESSION_DECOMPRESSED_MAX_BYTES,
+  type PublicSessionShareMetadata,
+  type PublicSessionShareMode,
   type UrlProjectId,
+  isRecord,
 } from "@yep-anywhere/shared";
-import type { PublicShareRecord } from "./PublicShareService.js";
 import { enforceOwnerOnlyPathPermissionsStrict } from "../utils/filePermissions.js";
 
 export interface LegacySessionBody {
@@ -15,25 +17,27 @@ export interface LegacySessionBody {
   oversized: boolean;
 }
 
-export interface LegacyViewerSnapshot {
+interface LegacyViewerSnapshot {
   capturedAt: string;
   body: LegacySessionBody;
 }
 
-export interface LegacyPublicShareRecord
-  extends Omit<
-    PublicShareRecord,
-    | "version"
-    | "shareId"
-    | "shareStateId"
-    | "initialPrompt"
-    | "revisionId"
-    | "linkedFileMode"
-    | "snapshotBytes"
-    | "viewerSnapshots"
-  > {
+/**
+ * A version 1 grant as `public-shares.json` stored it, with each inline session
+ * body streamed out to a file. The format is frozen, so it is spelled out here
+ * instead of being derived from the current grant.
+ */
+export interface LegacyPublicShareRecord {
   version: 1;
+  secretHash: string;
+  mode: PublicSessionShareMode;
+  title: string | null;
+  createdAt: string;
+  updatedAt: string;
+  capturedAt?: string;
+  source: PublicSessionShareMetadata["source"];
   frozenSession?: LegacySessionBody;
+  disconnectedViewerIds?: string[];
   viewerSnapshots?: Record<string, LegacyViewerSnapshot>;
 }
 
@@ -217,6 +221,65 @@ async function copyJsonValue(
     }
     await emit(token);
   };
+  const parseObject = async (opening: string): Promise<void> => {
+    await emit(opening);
+    let next = await nextNonWhitespace(reader);
+    if (next === "}") {
+      await emit(next);
+      return;
+    }
+    if (next !== '"') {
+      throw new Error("Invalid legacy public share JSON object key");
+    }
+    while (true) {
+      await parseString();
+      if ((await nextNonWhitespace(reader)) !== ":") {
+        throw new Error("Invalid legacy public share JSON object separator");
+      }
+      await emit(":");
+      await parseValue();
+      next = await nextNonWhitespace(reader);
+      if (next === "}") {
+        await emit(next);
+        break;
+      }
+      if (next !== ",") {
+        throw new Error("Invalid legacy public share JSON object separator");
+      }
+      await emit(next);
+      next = await nextNonWhitespace(reader);
+      if (next !== '"') {
+        throw new Error("Invalid legacy public share JSON object key");
+      }
+    }
+  };
+  const parseArray = async (opening: string): Promise<void> => {
+    await emit(opening);
+    let next = await nextNonWhitespace(reader);
+    if (next === "]") {
+      await emit(next);
+      return;
+    }
+    if (next === null) {
+      throw new Error("Invalid legacy public share JSON array");
+    }
+    while (true) {
+      await parseValue(next);
+      next = await nextNonWhitespace(reader);
+      if (next === "]") {
+        await emit(next);
+        break;
+      }
+      if (next !== ",") {
+        throw new Error("Invalid legacy public share JSON array separator");
+      }
+      await emit(next);
+      next = await nextNonWhitespace(reader);
+      if (next === null) {
+        throw new Error("Invalid legacy public share JSON array");
+      }
+    }
+  };
   const parseValue = async (first?: string): Promise<void> => {
     const opening = first ?? (await nextNonWhitespace(reader));
     if (opening === null) {
@@ -227,64 +290,11 @@ async function copyJsonValue(
       return;
     }
     if (opening === "{") {
-      await emit(opening);
-      let next = await nextNonWhitespace(reader);
-      if (next === "}") {
-        await emit(next);
-        return;
-      }
-      if (next !== '"') {
-        throw new Error("Invalid legacy public share JSON object key");
-      }
-      while (true) {
-        await parseString();
-        if ((await nextNonWhitespace(reader)) !== ":") {
-          throw new Error("Invalid legacy public share JSON object separator");
-        }
-        await emit(":");
-        await parseValue();
-        next = await nextNonWhitespace(reader);
-        if (next === "}") {
-          await emit(next);
-          break;
-        }
-        if (next !== ",") {
-          throw new Error("Invalid legacy public share JSON object separator");
-        }
-        await emit(next);
-        next = await nextNonWhitespace(reader);
-        if (next !== '"') {
-          throw new Error("Invalid legacy public share JSON object key");
-        }
-      }
+      await parseObject(opening);
       return;
     }
     if (opening === "[") {
-      await emit(opening);
-      let next = await nextNonWhitespace(reader);
-      if (next === "]") {
-        await emit(next);
-        return;
-      }
-      if (next === null) {
-        throw new Error("Invalid legacy public share JSON array");
-      }
-      while (true) {
-        await parseValue(next);
-        next = await nextNonWhitespace(reader);
-        if (next === "]") {
-          await emit(next);
-          break;
-        }
-        if (next !== ",") {
-          throw new Error("Invalid legacy public share JSON array separator");
-        }
-        await emit(next);
-        next = await nextNonWhitespace(reader);
-        if (next === null) {
-          throw new Error("Invalid legacy public share JSON array");
-        }
-      }
+      await parseArray(opening);
       return;
     }
     await parsePrimitive(opening);
@@ -614,6 +624,26 @@ async function parseViewerSnapshots(
   return Object.keys(snapshots).length > 0 ? snapshots : undefined;
 }
 
+/**
+ * Checks what identifies and authorizes the grant. The display fields come
+ * from YA's own version 1 writer and are taken as saved.
+ */
+function isLegacyShareMetadata(
+  value: Record<string, unknown>,
+): value is Record<string, unknown> &
+  Omit<LegacyPublicShareRecord, "frozenSession" | "viewerSnapshots"> {
+  return (
+    value.version === 1 &&
+    typeof value.secretHash === "string" &&
+    (value.mode === "live" || value.mode === "frozen") &&
+    typeof value.createdAt === "string" &&
+    typeof value.updatedAt === "string" &&
+    isRecord(value.source) &&
+    typeof value.source.projectId === "string" &&
+    typeof value.source.sessionId === "string"
+  );
+}
+
 async function parseRecord(
   reader: StreamingCharacterReader,
   temporaryDirectory: string,
@@ -656,21 +686,13 @@ async function parseRecord(
       throw new Error("Invalid legacy public share record separator");
     }
   }
-  const record = compact as unknown as LegacyPublicShareRecord;
   if (
-    record.version !== 1 ||
-    typeof record.secretHash !== "string" ||
-    (record.mode !== "live" && record.mode !== "frozen") ||
-    typeof record.createdAt !== "string" ||
-    typeof record.updatedAt !== "string" ||
-    !record.source ||
-    typeof record.source.projectId !== "string" ||
-    typeof record.source.sessionId !== "string" ||
-    (record.mode === "frozen" && !frozenSession)
+    !isLegacyShareMetadata(compact) ||
+    (compact.mode === "frozen" && !frozenSession)
   ) {
     throw new Error("Invalid legacy public share record metadata");
   }
-  return { ...record, frozenSession, viewerSnapshots };
+  return { ...compact, frozenSession, viewerSnapshots };
 }
 
 export async function* readLegacyPublicShareRecords(

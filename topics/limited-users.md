@@ -364,12 +364,17 @@ percent-encoding is refused.
 |---|---|
 | any API path not on the v1 allowlist | 403 |
 | `GET` of a project-scoped path | allowed when the project is in any of the three lists, else 404 |
+| any session path that also names a project (`/api/projects/:projectId/sessions/:sessionId/*`) | the project must be the session's own, else 404, even when the user may read both: handlers read, write and launch in the project the URL names. Only the exact id counts (on Windows, any spelling of the same path); a symbolic link to the project is another project. So a moved session's old address answers 404 here, where the superuser is redirected |
+| uploading into a session (`GET .../upload/ws`, and `upload_start` on the `/api/ws` socket) | `join` on the session, under the same sandbox rule as a turn but with no freshness check; the named project must be the session's |
+| a subagent transcript (`.../agents/:agentId`) | read with the session it descends from; an id that is not one path segment is 400 for every principal ([child reads](provider-child-sessions.md#who-may-open-a-child)) |
+| fetch, pull and push (`/git/check-remote`, `/git/pull`, `/git/push`) | 403: they run outside any sandbox with the server account's Git credentials and the repository's own remote configuration |
+| submitting a review (`/review/submit`) | 403, for a new session and an existing one: it launches or sends a turn without the launch policy |
 | rename, caption, or code name | only a project the user owns, which also needs its `newSessionProjects` grant, else 403: these are one value every principal sees, so a grant to start sessions in someone else's project is no say in how it is presented. For every principal, an id naming no listed project is 404 and nothing is stored |
 | remove a project | owner and `newSessionProjects` checks still apply; persist a personal hidden marker and audit event instead of hiding the canonical project. List projections omit it for that user, while direct access follows unchanged grants. Superuser removal retains its existing global-hide meaning |
 | session create in a project | `newSessionProjects` only; sandbox forced, with its network firewall on when the request names none; a request with `sandboxNetworkFirewall: false` 403, stating that the firewall stays on; lock applied; a remote executor or computer control is refused |
-| resume or reactivate a session | `newSessionProjects` on its project; the session must already run sandboxed with its network firewall on, and on this host, else 403; the lock applies as at create, replacing the session's model and effort with locked ones. A resume carries a turn, so it must also be fresh, else 403 with reason `stale-session` ([Freshness](#freshness)) |
-| redirect a cold session's turn (`stale-handoff`) | `newSessionProjects` on its project; starts a new session under the create rule, seeded with a handoff of this one ([Freshness](#freshness)) |
-| fork or clone a session | `newSessionProjects` on its project; the copy is recorded as the user's own; running it is a resume, under the row above |
+| resume or reactivate a session | `newSessionProjects` on its project, and on the [directory it runs in](#where-a-moved-session-runs); the session must already run sandboxed with its network firewall on, and on this host, else 403; the lock applies as at create, replacing the session's model and effort with locked ones. A resume carries a turn, so it must also be fresh, else 403 with reason `stale-session` ([Freshness](#freshness)) |
+| redirect a cold session's turn (`stale-handoff`) | `newSessionProjects` on its project, and on the [directory it runs in](#where-a-moved-session-runs); starts a new session under the create rule, seeded with a handoff of this one ([Freshness](#freshness)) |
+| fork or clone a session | `newSessionProjects` on its project, and on the [directory it runs in](#where-a-moved-session-runs); the copy is recorded as the user's own; running it is a resume, under the row above |
 | any other session action that starts a provider process (restart, recap, retitle, fork-after-summary, rewind, clearloop, resuming or steering a restart-paused queued message, session bang commands) and moving a session to another project | 403: only listed session actions are open, and each listed one that launches applies this launch policy |
 | turn/approval/interrupt/permission-mode change on a session | the session's project in `newSessionProjects` or `joinProjects`, **and** the session runs sandboxed with its network firewall on (its live process enforces both, or with no process its last launch recorded both), else 403 with reason `unsandboxed-session`, **and**, for a request that starts provider work (a turn, an answer or approval, a delivered deferred message), it is fresh — whoever started it — else 403 with reason `stale-session` ([Freshness](#freshness)) |
 | any session the user started | always at least readable, including after its project grant is removed |
@@ -377,7 +382,7 @@ percent-encoding is refused.
 | provider sign-in (`/api/providers/:name/login*`) | 403, including the status read: a live device code would sign the host's CLI into whichever account enters it ([Provider sign-in](provider-sign-in.md)) |
 | Inbox, Projects, Source Control, All Sessions | served, with every project and session outside the user's grants removed before pagination; All Sessions project options and aggregate statistics use the same scope |
 | Project Queue | global list and promote-now responses include only ordinary items, recovered items and project statuses (including blocker session titles) in granted projects; the route builds them from the user's grants so other projects' entries are never read for them, and a response-field allowlist backs that up. The global dispatch pause remains visible because it gates the user's own items. Promote-now needs `newSessionProjects` on the project in its path; pausing or resuming dispatch 403 |
-| Project Queue items | queuing needs `newSessionProjects`; a new-session target is held to the create rule (sandbox and its firewall forced, a firewall opt-out refused, lock applied, remote executor refused) and an existing-session target may name neither a remote executor nor a value outside the lock; a queued YA command 403. The item records the user, who alone may edit, retry, reorder, or delete it (404 otherwise). At dispatch their grants are read again: without `newSessionProjects` the item fails, an existing-session target must run sandboxed with its firewall on and be in the item's project or one they started, and the turn and any new session are attributed to them. Staged attachments are taken only from their own draft store and stay in it through restart, dispatch and cleanup; a reference from another account's store is refused (400), and a superuser edit of their item cannot add the superuser's drafts to it ([Project Queue § Attachments](project-queue.md#attachments)) |
+| Project Queue items | queuing needs `newSessionProjects`; a new-session target is held to the create rule (sandbox and its firewall forced, a firewall opt-out refused, lock applied, remote executor refused) and an existing-session target may name neither a remote executor nor a value outside the lock; a queued YA command 403. The item records the user, who alone may edit, retry, reorder, or delete it (404 otherwise). At dispatch their grants are read again: without `newSessionProjects` the item fails, an existing-session target must run sandboxed with its firewall on and be in the item's project or one they started, with a grant on the [directory it runs in](#where-a-moved-session-runs) in both cases, and the turn and any new session are attributed to them. Staged attachments are taken only from their own draft store and stay in it through restart, dispatch and cleanup; a reference from another account's store is refused (400), and a superuser edit of their item cannot add the superuser's drafts to it ([Project Queue § Attachments](project-queue.md#attachments)) |
 | settings | `GET /api/settings` only, answered with a projection holding the fields their client reads to render and default their own work; secrets and host inventory (webhook URL and token, remote executors, gateway and Ollama endpoints and start commands, file-access rules, the readiness command, global instructions) are withheld, and a field added later is withheld until listed. Every write and every other settings subpath (browser-settings backup, remote executors, cache-billing events, file-access and host-awake status) 403; `GET /api/settings/limited-user-defaults` is theirs to read ([browser defaults](#browser-defaults-for-limited-users)) |
 | speech | dictation through the backends the superuser configured: the streaming socket (`GET /api/speech/ws`, and the relayed speech channel), `POST /api/speech/transcribe` and `/prewarm`, and `POST /api/speech/xai-client-secret`, the five-minute xAI secret the direct Grok method streams with. A fresh browser starts on the server-wide speech default in `/api/version` `clientDefaults`, as any client does. `POST /api/speech/xai-client-key` 403 even when the superuser shares the raw key with their own browsers, since a limited user could keep it; backend setup (`/api/speech/backends*`) and the learned vocabulary (`/api/speech/vocabulary*`), drawn from every session's text, 403. |
 | read aloud | `GET /api/tts/status` reports backend availability and backend name. `POST /api/tts/plan` and `POST /api/tts/synthesize` use the configured backend. Synthesis failures return a generic message. |
@@ -385,11 +390,21 @@ percent-encoding is refused.
 | activity REST (`/api/activity/*`) | 403: watcher status and every connected tab and browser profile are host inventory with no project to filter by |
 | user administration | 403 except `GET /api/users/me` and `POST /api/users/logout` |
 | public shares, app links, devices, bang commands, absolute-path file reads, file editing and artifact rebuild (`/api/file-edit*`), server admin, relay/remote-access config | 403; the session page neither polls share status nor fetches app links for them, so no refusal takes the place of a control |
+| project files (`/api/projects/:id/files`, `/files/raw`, `/files/list`) | view on the project, for project-relative paths whose real target stays inside it. An absolute, `~` or drive-prefixed path is 403 even when it names a file in that project or an allowed folder, decided before any lookup, so the client names a project file relatively. A link that escapes the project or resolves to nothing is 400 whether or not its target exists, and lists as `other` with no size or date. Previews, transcripts (persisted and live) and tool commentary never look up a path outside the project, so a bare one stays text and an extensionless image there stays unresolved |
 | images a session read (an Explored image strip and its viewer) | read with the session: served from the session's stored copy through its media route, never by the host-path image read, which also cannot see a sandbox's private `/tmp` |
 | refreshing a session's list preview (`refresh-preview`) | anyone who may read the session; it recomputes the excerpt and launches nothing |
+| completing loaded messages (`POST /api/projects/:projectId/sessions/:sessionId/messages/hydrate`) | anyone who may read the session, with no freshness or sandbox check: it returns what session detail already may ([trimmed loading](conversation-view.md#what-the-server-sends)). Every other path under `messages` starts a turn |
 | a file a session names (`/api/sessions/:id/local-file`, `/local-image`) and an interactive preview of one (`POST /api/sessions/:id/artifacts`) | reading needs view on the session, a preview `join`. The path is taken as that session sees it — a sandboxed session's `/tmp` and `/var/tmp` are its private ones — and they reach only the session's project and its sandbox's private temp directories, never the host-wide file allow-set; the host-wide `/api/local-file`, `/api/local-image` and `/api/artifacts` stay 403 |
 | a server their sandboxed session started (`sandbox-apps`) | `join` on the session, as for a turn: YA mints a private app name reaching that session's sandbox loopback, and the session page offers it in the App pane though operator app links stay withheld ([sandboxed session apps](session-right-pane.md#sandboxed-session-apps)) |
 | pre-session draft uploads, validation and deletion | allowed only in the acting account's isolated draft store. A relay upload socket selects the store the same way its tunneled requests resolve the principal, so the owner's relay identity stages into the superuser's store |
+
+<a id="where-a-moved-session-runs"></a>**Where a moved session runs.** A
+sandboxed session keeps the directory it was created with when the superuser
+moves it to another project, and what continues it writes there. So a limited
+user needs `newSessionProjects` on that directory's project as well as on the
+project the session is listed in, else 403, including for a session they started
+themselves. A handoff is admitted under the directory's project. A turn to a session that is already running still needs
+only `join` on the project it is listed in.
 
 The client reaches a session's files through those session-scoped routes
 whenever it is on a session page and the server advertises
@@ -438,7 +453,7 @@ hidden until classified.
 A `/api/ws` socket acts as the login that opened it, for its whole lifetime.
 An SRP socket acts as its proven identity; a directly opened socket acts as
 the cookie login of its upgrade request. Its tunneled requests and its
-subscriptions are both judged as that login, and a cookie header a client
+subscriptions are both judged as that login, as is an `upload_start`, and a cookie header a client
 puts on a tunneled request changes nothing. A limited user's direct socket
 therefore gets exactly the 403/404 answers above, never superuser authority.
 
@@ -702,12 +717,12 @@ this install and how much.
     (`packages/server/src/sdk/billableUsage.ts`) and separate from the
     cache-miss monitor's growth filter. Claude's assistant frames and Codex's
     out-of-band `token_usage` report each request; codex-oss's
-    `turn_complete` and the `result` of pi, OpenCode and Gemini report the
+    `turn_complete` and the `result` of pi and OpenCode report the
     turn's total. Claude's `result` and Codex's `turn_complete` restate
     requests already reported, so they are not read. **Subagent requests
     count**: a Claude Task subagent's frames are billed to the session that
-    delegated to it. Grok and Gemini ACP report no usage YA can read and
-    record nothing.
+    delegated to it. Grok reports no usage YA can read and records
+    nothing.
   - **Deduped per turn by response id.** One streaming Claude response repeats
     its usage on every completed content block, and a subagent's frames
     interleave with the main thread's, so each response id counts once per

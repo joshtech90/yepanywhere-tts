@@ -1,28 +1,36 @@
 import { ClaudeGatewayProvider } from "../../src/sdk/providers/claude-gateway.js";
 import { ClaudeOllamaProvider } from "../../src/sdk/providers/claude-ollama.js";
 import { projectionMessages } from "./provider-session-fixtures.js";
+import { canCreateSymlinks } from "../utils/symlink-support.js";
 import { randomUUID } from "node:crypto";
-import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import {
+  mkdir,
+  mkdtemp,
+  readFile,
+  rm,
+  symlink,
+  writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { dirname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 import { toUrlProjectId, type UrlProjectId } from "@yep-anywhere/shared";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { compileTranscriptProjection } from "@yep-anywhere/shared/transcript/compiler";
 import { normalizeSession } from "../../src/sessions/normalization.js";
-import { SessionReader } from "../../src/sessions/reader.js";
+import { ClaudeSessionReader } from "../../src/sessions/reader.js";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const fixturesDir = join(__dirname, "..", "fixtures", "agents");
 
-describe("SessionReader", () => {
+describe("ClaudeSessionReader", () => {
   let testDir: string;
-  let reader: SessionReader;
+  let reader: ClaudeSessionReader;
 
   beforeEach(async () => {
     testDir = join(tmpdir(), `claude-reader-test-${randomUUID()}`);
     await mkdir(testDir, { recursive: true });
-    reader = new SessionReader({ sessionDir: testDir });
+    reader = new ClaudeSessionReader({ sessionDir: testDir });
   });
 
   afterEach(async () => {
@@ -396,7 +404,7 @@ describe("SessionReader", () => {
 
   describe("DAG handling", () => {
     it("summarizes the timestamp-selected active branch", async () => {
-      const summaryReader = new SessionReader({
+      const summaryReader = new ClaudeSessionReader({
         sessionDir: testDir,
         getContextWindow: () => 10000,
       });
@@ -1149,7 +1157,6 @@ describe("SessionReader", () => {
 
       const result = await reader.getAgentSession("test123");
 
-      // Should have messages (system, user, assistant messages + result)
       expect(result.messages.length).toBeGreaterThan(0);
       expect(result.status).toBe("completed");
     });
@@ -1161,7 +1168,7 @@ describe("SessionReader", () => {
       expect(result.status).toBe("pending");
     });
 
-    it("infers completed status from result message", async () => {
+    it("infers completed status from the final assistant message", async () => {
       const fixtureContent = await readFile(
         join(fixturesDir, "agent-completed.jsonl"),
         "utf-8",
@@ -1176,7 +1183,7 @@ describe("SessionReader", () => {
       expect(result.status).toBe("completed");
     });
 
-    it("infers failed status from error result", async () => {
+    it("infers failed status from a final API error", async () => {
       const fixtureContent = await readFile(
         join(fixturesDir, "agent-failed.jsonl"),
         "utf-8",
@@ -1231,21 +1238,19 @@ describe("SessionReader", () => {
           type: "assistant",
           uuid: "c",
           parentUuid: "a",
-          message: { content: "Active branch" },
-        }),
-        JSON.stringify({
-          type: "result",
-          uuid: "d",
-          parentUuid: "c",
+          message: {
+            content: [{ type: "text", text: "Active branch" }],
+            stop_reason: "end_turn",
+          },
         }),
       ].join("\n");
       await writeFile(join(testDir, "agent-dag-test.jsonl"), jsonl);
 
       const result = await reader.getAgentSession("dag-test");
 
-      // Should only have a, c, d (not b - dead branch)
-      expect(result.messages).toHaveLength(3);
-      expect(result.messages.map((m) => m.uuid)).toEqual(["a", "c", "d"]);
+      // Should only have a, c (not b - dead branch)
+      expect(result.messages).toHaveLength(2);
+      expect(result.messages.map((m) => m.uuid)).toEqual(["a", "c"]);
       expect(result.status).toBe("completed");
     });
 
@@ -1329,12 +1334,8 @@ describe("SessionReader", () => {
           parentUuid: "edit-1-result",
           message: {
             content: [{ type: "text", text: "Applied both edits." }],
+            stop_reason: "end_turn",
           },
-        }),
-        JSON.stringify({
-          type: "result",
-          uuid: "agent-result",
-          parentUuid: "assistant-final",
         }),
       ].join("\n");
       await writeFile(join(testDir, "agent-render-branches.jsonl"), jsonl);
@@ -1348,7 +1349,6 @@ describe("SessionReader", () => {
         "edit-2-result",
         "edit-1-result",
         "assistant-final",
-        "agent-result",
       ]);
 
       const renderItems = compileTranscriptProjection(
@@ -1441,7 +1441,7 @@ describe("SessionReader", () => {
           { agentId: "legacy", toolUseId: "legacy-call" },
         ]),
       );
-      reader.close();
+      await reader.close();
       expect(await reader.getAgentMappings("parent")).toEqual([]);
     });
 
@@ -1698,6 +1698,143 @@ describe("SessionReader", () => {
   });
 
   describe("getAgentSession — SDK 0.2.76+ (subagents/ dir)", () => {
+    it("reads no transcript outside the project's session directories", async () => {
+      const line = `${JSON.stringify({
+        type: "assistant",
+        uuid: "secret-1",
+        message: { content: [{ type: "text", text: "another project" }] },
+      })}\n`;
+      const parent = join(testDir, "parent");
+      const children = join(parent, "subagents");
+      // Real, so an id that walks out through it would resolve.
+      await mkdir(join(children, "agent-x"), { recursive: true });
+      const outside = await mkdtemp(join(tmpdir(), "other-project-"));
+      try {
+        await writeFile(join(outside, "agent-foreign.jsonl"), line);
+        await writeFile(join(outside, "session.jsonl"), line);
+        if (canCreateSymlinks) {
+          await symlink(
+            join(outside, "agent-foreign.jsonl"),
+            join(children, "agent-linked.jsonl"),
+          );
+          await symlink(outside, join(testDir, "linked-parent"));
+          await symlink(outside, join(outside, "subagents"));
+        }
+        const up = relative(join(children, "agent-x"), outside);
+        for (const [agentId, parentId] of [
+          [`x/${up}/session`, "parent"],
+          ["linked", "parent"],
+          ["foreign", "linked-parent"],
+          ["foreign", relative(testDir, outside)],
+          ["..", "parent"],
+          ["x\0", "parent"],
+        ] as const) {
+          expect(
+            await reader.getAgentSession(agentId, parentId),
+            `${agentId} of ${parentId}`,
+          ).toEqual({ messages: [], status: "pending" });
+        }
+      } finally {
+        await rm(outside, { recursive: true, force: true });
+      }
+    });
+
+    it.runIf(canCreateSymlinks)(
+      "takes no link to another parent's child in the same project",
+      async () => {
+        const theirs = join(testDir, "other", "subagents");
+        const mine = join(testDir, "parent", "subagents");
+        await mkdir(theirs, { recursive: true });
+        await mkdir(mine, { recursive: true });
+        await mkdir(join(testDir, "linked"));
+        const line = `${JSON.stringify({
+          type: "assistant",
+          uuid: "a-1",
+          message: { content: [{ type: "text", text: "theirs" }] },
+        })}\n`;
+        await writeFile(join(theirs, "agent-a.jsonl"), line);
+        await writeFile(
+          join(theirs, "agent-a.meta.json"),
+          JSON.stringify({ toolUseId: "call-a", description: "Theirs" }),
+        );
+        for (const file of ["agent-a.jsonl", "agent-a.meta.json"])
+          await symlink(join(theirs, file), join(mine, file));
+        await symlink(theirs, join(testDir, "linked", "subagents"), "dir");
+        await symlink(join(testDir, "other"), join(testDir, "alias"), "dir");
+        // Its own child, beside metadata that is another's.
+        await writeFile(join(mine, "agent-b.jsonl"), line);
+        await symlink(
+          join(theirs, "agent-a.meta.json"),
+          join(mine, "agent-b.meta.json"),
+        );
+
+        const seen = async (parentId: string) => ({
+          opens:
+            (await reader.getAgentSession("a", parentId)).messages.length > 0,
+          mapped: await reader.getAgentMappings(parentId),
+          listed: (await reader.listProviderChildSessions(parentId)).map(
+            ({ id, title }) => ({ id, title }),
+          ),
+        });
+        expect(await seen("other")).toEqual({
+          opens: true,
+          mapped: [
+            { agentId: "a", toolUseId: "call-a", description: "Theirs" },
+          ],
+          listed: [{ id: "a", title: "Theirs" }],
+        });
+        expect(await seen("parent")).toEqual({
+          opens: false,
+          mapped: [{ agentId: "b", toolUseId: "b" }],
+          listed: [{ id: "b", title: undefined }],
+        });
+        for (const parentId of ["linked", "alias"])
+          expect(await seen(parentId), parentId).toEqual({
+            opens: false,
+            mapped: [],
+            listed: [],
+          });
+      },
+    );
+
+    it.each(["", "subagents"])(
+      "opens an older child from the shared directory %j only through the session its records name",
+      async (layout) => {
+        const dir = join(testDir, layout);
+        await mkdir(dir, { recursive: true });
+        for (const [agentId, sessionId] of [
+          ["mine", "parent"],
+          ["theirs", "other"],
+          ["unnamed", undefined],
+        ] as const) {
+          await writeFile(
+            join(dir, `agent-${agentId}.jsonl`),
+            `${JSON.stringify({
+              type: "assistant",
+              uuid: `${agentId}-1`,
+              sessionId,
+              message: { content: [{ type: "text", text: agentId }] },
+            })}\n`,
+          );
+          await writeFile(
+            join(dir, `agent-${agentId}.meta.json`),
+            JSON.stringify({ toolUseId: `call-${agentId}` }),
+          );
+        }
+        const opens = async (agentId: string, parentId?: string) =>
+          (await reader.getAgentSession(agentId, parentId)).messages.length > 0;
+        expect(await opens("mine", "parent")).toBe(true);
+        expect(await opens("mine", "other")).toBe(false);
+        expect(await opens("theirs", "parent")).toBe(false);
+        expect(await opens("unnamed", "parent")).toBe(false);
+        // Without a parent nothing is claimed about whose child it is.
+        expect(await opens("unnamed")).toBe(true);
+        expect(await reader.getAgentMappings("parent")).toEqual([
+          { toolUseId: "call-mine", agentId: "mine" },
+        ]);
+      },
+    );
+
     it("loads a current SDK child from its parent session directory", async () => {
       const parentSessionId = "parent-session";
       const subagentsDir = join(testDir, parentSessionId, "subagents");
@@ -1714,9 +1851,13 @@ describe("SessionReader", () => {
             message: { content: "Research task" },
           }),
           JSON.stringify({
-            type: "result",
+            type: "assistant",
             uuid: "msg-2",
             parentUuid: "msg-1",
+            message: {
+              content: [{ type: "text", text: "Done" }],
+              stop_reason: "end_turn",
+            },
           }),
         ].join("\n"),
       );
@@ -1747,9 +1888,13 @@ describe("SessionReader", () => {
           message: { content: [{ type: "text", text: "Found info" }] },
         }),
         JSON.stringify({
-          type: "result",
+          type: "assistant",
           uuid: "msg-3",
           parentUuid: "msg-2",
+          message: {
+            content: [{ type: "text", text: "Done" }],
+            stop_reason: "end_turn",
+          },
         }),
       ].join("\n");
       await writeFile(join(subagentsDir, "agent-sub1.jsonl"), agent);
@@ -1770,9 +1915,13 @@ describe("SessionReader", () => {
           message: { content: "Task" },
         }),
         JSON.stringify({
-          type: "result",
+          type: "assistant",
           uuid: "msg-2",
           parentUuid: "msg-1",
+          message: {
+            content: [{ type: "text", text: "Done" }],
+            stop_reason: "end_turn",
+          },
         }),
       ].join("\n");
       await writeFile(join(subagentsDir, "agent-typed1.jsonl"), agent);
@@ -1824,9 +1973,13 @@ describe("SessionReader", () => {
             message: { content: "Subagents version" },
           }),
           JSON.stringify({
-            type: "result",
+            type: "assistant",
             uuid: "sub-result",
             parentUuid: "sub-msg",
+            message: {
+              content: [{ type: "text", text: "Done" }],
+              stop_reason: "end_turn",
+            },
           }),
         ].join("\n"),
       );

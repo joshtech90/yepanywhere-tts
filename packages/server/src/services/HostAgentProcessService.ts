@@ -211,7 +211,7 @@ async function readHostProcessSnapshot(): Promise<HostProcessSnapshot[]> {
 }
 
 async function getLinuxClockTicks(): Promise<number> {
-  if (linuxClockTicksPromise) return linuxClockTicksPromise;
+  if (linuxClockTicksPromise !== null) return linuxClockTicksPromise;
   linuxClockTicksPromise = new Promise<number>((resolve) => {
     execFile(
       "getconf",
@@ -336,8 +336,7 @@ export class HostAgentProcessService {
     }
 
     const localOwned = supervisorProcesses.filter(
-      (process): process is LocalOwnedProcess =>
-        process.pid !== undefined && process.executor === undefined,
+      (process): process is LocalOwnedProcess => process.pid !== undefined,
     );
     const cacheKey = localOwned
       .map((process) => `${process.id}:${process.pid}`)

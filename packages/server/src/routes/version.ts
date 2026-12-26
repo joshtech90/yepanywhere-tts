@@ -1,4 +1,3 @@
-import { CONVERSATION_API_REVISION } from "@yep-anywhere/shared/experimental/conversation-protocol";
 import {
   getServerRuntime,
   type ServerRuntimeInfo,
@@ -9,7 +8,7 @@ import * as path from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { getLogger } from "../logging/logger.js";
-import { runGit } from "../git/gitExec.js";
+import { advertiseServerCapabilities } from "./advertise-capabilities.js";
 import { isProviderHostDegraded } from "../sdk/providers/provider-host-status.js";
 import {
   APPROVAL_AUDIT_LOG_CAPABILITY,
@@ -95,7 +94,6 @@ import {
   SECURITY_CLIENT_AUDIT_CAPABILITY,
   TOOL_RESULT_MEDIA_PRESERVATION_POLICY_CAPABILITY,
   VOICE_INPUT_CAPABILITY,
-  encodeVersionedServerCapabilities,
   negotiateServerCapabilityEncoding,
   type CapabilityBitset,
   type ClientDefaults,
@@ -127,13 +125,10 @@ export function normalizeGitDescribeVersion(version: string): string | null {
 
 async function getGitVersion(): Promise<string | null> {
   try {
-    const { stdout } = await runGit(process.cwd(), [
-      "describe",
-      "--tags",
-      "--always",
-      "--match",
-      "v[0-9]*.[0-9]*.[0-9]*",
-    ]);
+    const { stdout } = await execAsync(
+      "git describe --tags --always --match 'v[0-9]*.[0-9]*.[0-9]*'",
+      { encoding: "utf-8" },
+    );
     return normalizeGitDescribeVersion(stdout);
   } catch {
     return null;
@@ -188,22 +183,20 @@ export function porcelainPaths(output: string): string[] {
 
 async function getSourceRevision(): Promise<SourceRevision | undefined> {
   try {
-    const { stdout: top } = await runGit(process.cwd(), [
-      "rev-parse",
-      "--show-toplevel",
-    ]);
+    const { stdout: top } = await execAsync("git rev-parse --show-toplevel", {
+      encoding: "utf-8",
+    });
     const root = top.trim();
     const [{ stdout: head }, { stdout: status }] = await Promise.all([
-      runGit(root, ["log", "-1", "--format=%H%x09%cI"]),
+      execAsync("git log -1 --format=%H%x09%cI", {
+        cwd: root,
+        encoding: "utf-8",
+      }),
       // Untracked files individually, so a new file's own time counts.
-      runGit(root, [
-        "status",
-        "--porcelain",
-        "-z",
-        "--untracked-files=all",
-        "--",
-        "packages",
-      ]),
+      execAsync("git status --porcelain -z --untracked-files=all -- packages", {
+        cwd: root,
+        encoding: "utf-8",
+      }),
     ]);
     const [commit, committedAt] = head.trim().split("\t");
     if (!commit || !committedAt) return undefined;
@@ -462,7 +455,6 @@ async function getLatestVersion(
 }
 
 export interface VersionInfo {
-  experimentalSimpleClientApiRevision?: typeof CONVERSATION_API_REVISION;
   /** Absent on older servers; never implies storage readiness. */
   serverRuntime?: ServerRuntimeInfo;
   /** Storage diagnostic only; absent on older servers. */
@@ -526,6 +518,7 @@ const BASE_CAPABILITIES: string[] = [
   SERVER_CAPABILITIES.providerSteeringModes.name,
   SERVER_CAPABILITIES.providerSteerNowDefaults.name,
   SERVER_CAPABILITIES.queuedSessionCompaction.name,
+  SERVER_CAPABILITIES.taskBoundary.name,
   SERVER_CAPABILITIES.sessionCreationAdmission.name,
   SERVER_CAPABILITIES.stagedSessionCreation.name,
   SERVER_CAPABILITIES.claudeTextCreation.name,
@@ -567,6 +560,7 @@ const BASE_CAPABILITIES: string[] = [
   SERVER_CAPABILITIES.agentServerAccess.name,
   SERVER_CAPABILITIES.sessionScopedLocalFiles.name,
   SERVER_CAPABILITIES.turnEffortModifiers.name,
+  SERVER_CAPABILITIES.condensedSessionDetail.name,
   SERVER_CAPABILITIES.syntheticTerminateCommand.name,
   SERVER_CAPABILITIES.speechBackendSetup.name,
   SERVER_CAPABILITIES.localSpeechModelSelection.name,
@@ -580,6 +574,9 @@ const BASE_CAPABILITIES: string[] = [
   SESSION_LABELS_CAPABILITY,
   INBOX_HIERARCHY_CAPABILITY,
   SERVER_CAPABILITIES.relayRequestCancel.name,
+  SERVER_CAPABILITIES.artifactFiles.name,
+  SERVER_CAPABILITIES.artifactGrantCheck.name,
+  SERVER_CAPABILITIES.projectBoss.name,
   PROJECT_FILE_COMPLETION_CAPABILITY,
   ATTACHMENT_ONLY_SESSION_MESSAGES_CAPABILITY,
   CACHE_MISS_BILLING_EXPECTED_EXPIRY_CAPABILITY,
@@ -675,7 +672,6 @@ export interface VersionRouteOptions {
   getDraftSyncAvailable?: () => boolean;
   getRendezComposeAvailable?: () => boolean;
   vhostAppControlAvailable?: boolean;
-  getExperimentalConversationAvailable?: () => boolean;
   /** Read retained startup state; never probe storage in the version route. */
   getSqliteStatus?: () => SqliteStatus;
   getIssueAssociationsAvailable?: () => boolean;
@@ -831,8 +827,6 @@ export function getServerCapabilities(options?: VersionRouteOptions): string[] {
     SERVER_CAPABILITIES.gatewayServiceSupportsVision.name,
     SERVER_CAPABILITIES.mediaGallery.name,
   );
-  if (options?.getExperimentalConversationAvailable?.())
-    capabilities.push(SERVER_CAPABILITIES.experimentalConversation.name);
   if (options?.getSqliteStatus?.().state === "ready") {
     capabilities.push(SERVER_CAPABILITIES.speechVocabulary.name);
     if (options.getIssueAssociationsAvailable?.()) {
@@ -938,43 +932,6 @@ function warnIfSlow<T>(probe: string, request: Promise<T>): Promise<T> {
   return request.finally(() => clearTimeout(timer));
 }
 
-/**
- * Capability IDs are only safe when the server's own version is right. A source
- * checkout without upstream's tags describes itself as an old release, so
- * baseline capabilities stop being version-implied and retired ones have no ID
- * to send. Falling back to names keeps /api/version answering instead of leaving
- * every client without capabilities or speech backends.
- */
-function advertiseServerCapabilities(
-  useIdEncoding: boolean,
-  capabilities: string[],
-  current: string,
-  deniedCapabilities: readonly string[],
-) {
-  if (useIdEncoding) {
-    try {
-      return encodeVersionedServerCapabilities(
-        capabilities,
-        current,
-        deniedCapabilities,
-      );
-    } catch (error) {
-      getLogger().warn(
-        { err: error, version: current },
-        "[API] Advertising capabilities by name: ID encoding failed",
-      );
-    }
-  }
-  return {
-    capabilities,
-    deniedCapabilityBits: encodeVersionedServerCapabilities(
-      [],
-      current,
-      deniedCapabilities,
-    ).deniedCapabilityBits,
-  };
-}
-
 export function createVersionRoutes(options?: VersionRouteOptions): Hono {
   const routes = new Hono();
 
@@ -1078,11 +1035,6 @@ export function createVersionRoutes(options?: VersionRouteOptions): Hono {
         current,
         deniedCapabilities,
       ),
-      ...(capabilities.includes(
-        SERVER_CAPABILITIES.experimentalConversation.name,
-      )
-        ? { experimentalSimpleClientApiRevision: CONVERSATION_API_REVISION }
-        : {}),
       sessionSandboxing: sessionSandboxAvailability,
       voiceBackends,
       voiceBackendStatuses,

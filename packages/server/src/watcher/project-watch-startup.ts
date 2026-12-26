@@ -11,7 +11,7 @@ export class ProjectWatchStartup {
 
   constructor(eligible: readonly ProviderCatalogFamily[]) {
     this.pending = new Set(
-      eligible.filter((f) => f === "claude" || f === "codex" || f === "gemini"),
+      eligible.filter((f) => f === "claude" || f === "codex"),
     );
   }
 
@@ -55,7 +55,7 @@ export class ProjectWatchStartup {
       this.pending.delete(family);
       if (!this.pending.size) this.finish();
     };
-    if (baseline) void baseline.then(settled, settled);
+    if (baseline !== undefined) void baseline.then(settled, settled);
     else settled();
   }
 

@@ -2,7 +2,7 @@ import type {
   SessionCreationReceipt,
   StagedAttachmentRef,
 } from "@yep-anywhere/shared";
-import type { SessionOptions } from "../../api/client";
+import type { SessionOptions } from "../../api/sessionApiTypes";
 import type { SourceTransport } from "../../lib/transport/types";
 
 /**

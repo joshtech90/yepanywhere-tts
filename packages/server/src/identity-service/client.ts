@@ -15,8 +15,7 @@ import {
 import { IdentityServiceError } from "./errors.js";
 import { identityServiceWait } from "./limits.js";
 
-export { identityServiceCredentialsSchema } from "./contracts.js";
-export const oidcPendingSchema = z
+const oidcPendingSchema = z
   .object({
     flowId: z.uuid(),
     authorizationUrl: z.string().url().max(8192),
@@ -94,7 +93,7 @@ export class IdentityServiceClient {
           401,
         ),
       );
-    if (this.disconnecting)
+    if (this.disconnecting !== undefined)
       return Promise.reject(
         new IdentityServiceError(
           "unauthorized",
@@ -510,7 +509,7 @@ export class IdentityServiceClient {
     });
   }
   disconnect(): Promise<void> {
-    if (this.disconnecting) return this.disconnecting;
+    if (this.disconnecting !== undefined) return this.disconnecting;
     this.epoch++;
     this.lifecycle.abort();
     this.credentials = undefined;

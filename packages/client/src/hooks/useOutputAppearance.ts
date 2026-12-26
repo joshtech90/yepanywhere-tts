@@ -80,7 +80,7 @@ export const DEFAULT_USER_TURN_FONT_SIZE_OFFSET_PX = 0;
 export const TOOLTIP_FONT_SIZE_OFFSET_MIN_PX = -3;
 export const TOOLTIP_FONT_SIZE_OFFSET_MAX_PX = 6;
 export const TOOLTIP_FONT_SIZE_OFFSET_STEP_PX = 0.5;
-export const DEFAULT_TOOLTIP_FONT_SIZE_OFFSET_PX = 0;
+const DEFAULT_TOOLTIP_FONT_SIZE_OFFSET_PX = 0;
 
 export const OUTPUT_LINE_SPACING_MIN_PERCENT = -30;
 export const OUTPUT_LINE_SPACING_MAX_PERCENT = 50;
@@ -463,6 +463,10 @@ function loadOutputAppearance(): OutputAppearance {
   };
 }
 
+function announceOutputAppearance(): void {
+  window.dispatchEvent(new Event(OUTPUT_APPEARANCE_CHANGE_EVENT));
+}
+
 function applyOutputAppearance(appearance: OutputAppearance) {
   const root = document.documentElement;
   const verticalSpacingPx = deriveFontRelativePx(
@@ -474,10 +478,13 @@ function applyOutputAppearance(appearance: OutputAppearance) {
     appearance.thinkingFontSizeOffsetPx,
   );
   if (appearance.font === "webfont") {
-    void ensureWebFontLoaded(
-      appearance.fontWebFont.source,
-      appearance.fontWebFont.italicUrl,
-    );
+    const { source, italicUrl } = appearance.fontWebFont;
+    const alreadyLoaded =
+      getCachedWebFontResult(source, italicUrl)?.status === "loaded";
+    // Browsers do not announce a face that was loaded before it was added.
+    void ensureWebFontLoaded(source, italicUrl).then(({ status }) => {
+      if (!alreadyLoaded && status === "loaded") announceOutputAppearance();
+    });
   }
   if (appearance.uiFont === "webfont") {
     void ensureWebFontLoaded(
@@ -622,10 +629,10 @@ function applyOutputAppearance(appearance: OutputAppearance) {
     "--thinking-prose-font-variation-settings",
     thinkingVariation.fontVariationSettings,
   );
-  window.dispatchEvent(new Event(OUTPUT_APPEARANCE_CHANGE_EVENT));
+  announceOutputAppearance();
 }
 
-export function getOutputToolPreviewLineCount(): number {
+function getOutputToolPreviewLineCount(): number {
   return normalizeToolPreviewLineCount(
     readStoredNumber(
       UI_KEYS.outputToolPreviewLineCount,

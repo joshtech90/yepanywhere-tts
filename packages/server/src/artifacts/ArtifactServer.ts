@@ -45,7 +45,6 @@ import {
 } from "./vhosts.js";
 import { VhostAccess } from "./VhostAccess.js";
 import { VhostOauth } from "./VhostOauth.js";
-import type { ProjectAppDelivery } from "./ProjectAppDelivery.js";
 import { hostnameFromHostHeader } from "./vhosts.js";
 
 const MAX_GRANTS = 256;
@@ -116,7 +115,25 @@ interface SessionApp {
  * The broker socket reaching `sessionId`'s current sandbox loopback, or null
  * when the session has no live firewalled process with a broker.
  */
-export type SessionAppUpstream = (sessionId: string) => string | null;
+export type SessionAppUpstream = (sessionId: string) => Promise<string | null>;
+
+/** The project-app origin this listener hands matching requests to. */
+export interface ProjectAppDispatcher {
+  readonly ready: Promise<void>;
+  validateConfig(config: ArtifactConfig): Promise<void>;
+  /** A request under an app's bearer path. */
+  dispatchPath(
+    request: Request,
+    token: string,
+    proxy?: typeof proxyLoopbackVhost,
+  ): Promise<Response>;
+  /** A request on a host registered through `registerProjectHosts`. */
+  dispatchHost(
+    request: Request,
+    clientAddress?: string,
+    proxy?: typeof proxyLoopbackVhost,
+  ): Promise<Response>;
+}
 
 const MAX_SESSION_APPS = 256;
 
@@ -133,8 +150,8 @@ export class ArtifactServer {
    * as configured app hosts do, even after its session app is gone.
    */
   private readonly mintedSessionAppHosts = new Set<string>();
-  private sessionAppUpstream: SessionAppUpstream = () => null;
-  private projectAppDelivery?: ProjectAppDelivery;
+  private sessionAppUpstream: SessionAppUpstream = async () => null;
+  private projectAppDelivery?: ProjectAppDispatcher;
   private fileSiteAdmitted: (site: ArtifactVhostSite) => boolean = (site) =>
     !site.ownerUsername;
   /** One host per served project. */
@@ -216,6 +233,7 @@ export class ArtifactServer {
           "Content-Security-Policy",
           mcpAppViewCsp(parseMcpAppCspParam(c.req.query("csp"))),
         );
+      return;
     });
     this.app.get("/health", (c) => {
       c.header("Access-Control-Allow-Origin", "*");
@@ -408,7 +426,7 @@ export class ArtifactServer {
     this.sessionAppUpstream = resolve;
   }
 
-  setProjectAppDelivery(delivery: ProjectAppDelivery): void {
+  setProjectAppDelivery(delivery: ProjectAppDispatcher): void {
     this.projectAppDelivery = delivery;
   }
 
@@ -574,7 +592,7 @@ export class ArtifactServer {
         });
       let brokerSocket: string | undefined;
       if (sessionApp) {
-        const upstream = this.sessionAppUpstream(sessionApp.sessionId);
+        const upstream = await this.sessionAppUpstream(sessionApp.sessionId);
         if (!upstream)
           return new Response(
             "This session's sandbox is not running, so its app is unavailable",
@@ -862,6 +880,12 @@ export class ArtifactServer {
   }
 
   /** Revoking an owning grant pays its deletion now, not at its old deadline. */
+  async hasGrant(token: string): Promise<boolean> {
+    await this.ready;
+    const grant = this.grants.get(token);
+    return Boolean(grant && grant.expiresAt > Date.now());
+  }
+
   async revoke(id: string): Promise<void> {
     await this.ready;
     for (const [token, grant] of this.grants)

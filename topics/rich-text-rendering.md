@@ -750,10 +750,17 @@ message in a collapsed row comes from that callback (Write uses it). One `PlainF
 a bare message string or a `{content}` envelope — so no renderer re-derives
 that extraction. The effective error flag is
 `isError ?? status === "error"` for every operation; pending, incomplete and
-aborted remain distinct states. One exported pair decides it — `prepareDisplay`
-exports `effectiveToolError(record)` and, for a transcript invocation whose flag
+aborted remain distinct states. One exported pair decides it — the
+shared `transcript/toolError` module exports `effectiveToolError(record)` and, for a transcript invocation whose flag
 sits on the result, `effectiveInvocationError(item)` — so no surface outside it
 restates the expression. Standalone support is declared per tool.
+
+Claude answers any call that was stopped while it ran with the words of a
+refused one, and corrects them further on in the same text. Such a call has the
+status `aborted` for every tool, live and saved, and its result is the
+correction alone: neither the refusal nor the structured "User rejected tool
+use" is shown. The words count only in an error that begins as a refusal, so a
+failed command that prints them stays a failure.
 
 Known consumed augments (highlights, Markdown, diffs, media, project links and
 task snapshots) are checked explicitly. Nested Task content checks its block

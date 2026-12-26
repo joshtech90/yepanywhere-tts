@@ -20,7 +20,7 @@ import type {
   UrlProjectId,
 } from "@yep-anywhere/shared";
 import type { SessionMetadataService } from "../metadata/SessionMetadataService.js";
-import type { Supervisor } from "../supervisor/Supervisor.js";
+import type { SessionProcessLookup } from "../supervisor/session-process-lookup.js";
 import { getLogger } from "../logging/logger.js";
 import type { EventBus } from "../watcher/EventBus.js";
 
@@ -41,7 +41,7 @@ export interface ClearloopRunner {
 }
 
 export interface ClearloopServiceOptions {
-  getSupervisor: () => Supervisor;
+  getSupervisor: () => SessionProcessLookup;
   sessionMetadataService: SessionMetadataService;
   eventBus?: EventBus;
   /** Current server-wide inactivity window, read at every boundary. */
@@ -84,7 +84,7 @@ const PATIENT_RECHECK_MS = 5_000;
  * never exits (a dev server started in the background) must not hold the
  * loop forever; past this the rewind stops the process and its tasks.
  */
-export const CLEARLOOP_BACKGROUND_HOLD_MAX_MS = 30 * 60_000;
+const CLEARLOOP_BACKGROUND_HOLD_MAX_MS = 30 * 60_000;
 
 /** Consecutive failed attempts at one iteration before the loop gives up. */
 export const CLEARLOOP_MAX_CONSECUTIVE_FAILURES = 3;

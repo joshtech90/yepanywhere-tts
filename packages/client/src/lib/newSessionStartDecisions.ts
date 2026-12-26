@@ -11,7 +11,7 @@ import {
   type TurnEffort,
   isTurnEffort,
 } from "@yep-anywhere/shared";
-import type { SessionOptions } from "../api/client";
+import type { SessionOptions } from "../api/sessionApiTypes";
 import type { MessageKey } from "../i18n";
 import {
   getEffortLevelOptions,
@@ -480,9 +480,7 @@ export function newSessionStartErrorMessage(
     lowerMessage.includes("authentication_error") ||
     lowerMessage.includes("please run /login") ||
     (status === 401 &&
-      (selectedProvider === "claude" ||
-        selectedProvider === "gemini" ||
-        selectedProvider === "codex"))
+      (selectedProvider === "claude" || selectedProvider === "codex"))
   ) {
     return t("newSessionProviderAuthError", { provider: displayName });
   }

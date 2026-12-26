@@ -4,7 +4,7 @@ import rowsStyles from "./SettingsRows.module.css";
  * so both knobs appear next to each other (same storage, two access points).
  */
 import { useCallback, useEffect, useState } from "react";
-import type { ServerSettings } from "../../api/client";
+import type { ServerSettings } from "../../api/serverSettingsClient";
 import { CommittedRangeInput } from "../../components/ui/CommittedRangeInput";
 import { CommittedRangeNumberInput } from "../../components/ui/CommittedRangeNumberInput";
 import { TextInput } from "../../components/ui/Field";
@@ -59,6 +59,7 @@ export function ClaudeAutoCompactPercentOverrideControl({
 
   return (
     <SettingsItem
+      shared
       id={id}
       searchable={searchable}
       label={t("providersClaudeAutoCompactTitle")}
@@ -162,6 +163,7 @@ export function YaCompactContextEarlyControl({
 
   return (
     <SettingsItem
+      shared
       id={id}
       searchable={searchable}
       label={t("modelSettingsCompactThresholdTitle")}

@@ -168,6 +168,36 @@ prevents a late connect. A completed request removes its pending close handler,
 so successful calls do not accumulate per-conversation listeners. These are
 ownership/teardown guarantees for the pinned SDK, not an ACP protocol refresh.
 
+### Stopping a provider's processes
+
+Stopping a provider stops the CLI YA started and the processes that CLI
+started, not only the CLI. On POSIX each CLI leads its own process group:
+the group gets SIGTERM, and whatever is left of it gets SIGKILL after a grace
+period, including a helper that outlived the CLI. Windows force-stops the
+process tree with `taskkill`, with no grace period. OpenCode, Pi and Claude
+allow two seconds after SIGTERM. Closing a Codex app-server allows 1.5 seconds
+and resolves only when the group is gone.
+
+Claude first gets time from the Agent SDK to exit once its input closes, and
+that time differs by platform. On POSIX the SDK waits two seconds, so a stuck
+Claude is forced about four seconds after an abort. On Windows it waits two
+seconds and then five more, so a stuck Claude is forced after about seven,
+later than the five seconds in which YA verifies a stop: that stop is reported
+as failed although the process ends shortly after.
+
+A Provider Host stops a session's CLI even when its worker dies first. Because
+the CLI does not share the worker's process group, OpenCode, Pi and Claude
+report their pid as soon as they spawn (`onProviderSpawned`), before the
+session has started, and the host sweeps that group with the worker's own:
+SIGTERM, then SIGKILL after 1.5 seconds. Without a host, OpenCode and Pi get
+SIGTERM when the YA process that launched them exits first, and the Agent SDK
+does the same for Claude. Nothing escalates that signal.
+
+A process that moved to its own group or session is not reached. Neither are
+the helpers of a CLI that exited by itself, because its group id may since
+have been reused. Claude helper queries that run without a session sandbox are
+launched and stopped by the Agent SDK, which signals only the CLI.
+
 ### Provider-wide session and process discovery
 
 Accepted 2026-08-05; successful-use eligibility, the gated watcher owner, the
@@ -472,3 +502,38 @@ An unavailable reader never falls through to another provider. Child-session
 lookups omit children when no reader exists; vocabulary collection fails that
 session's read, leaving its checkpoint unadvanced. A stored native binding
 continues to select the exact original store and native ID before legacy lookup.
+
+## Records of a removed provider
+
+Saved YA records and older clients can name a provider this version no longer
+has (`gemini` and `gemini-acp`, removed 2026-12-24). Any name outside
+`ALL_PROVIDERS` is unsupported, so the same rules cover a later removal and a
+record written by a newer version. None of these cases may crash a list, reset
+unrelated state, or continue the work under a different provider.
+
+- **Sessions.** The stored row keeps its public id claimed and resolves without
+  a native source, so detail and metadata reads answer 404 and lists omit it.
+  Resume and reactivate answer 409 with one general message, including when the
+  request names a supported provider. The supervisor refuses the same way, and
+  the v0 API reports `retired_provider`.
+- **New sessions and saved creations.** Creation requests answer 409. An
+  earlier saved creation can still be read, is omitted from session lists, and
+  is refused before dispatch. Startup recovery and deletion still settle it,
+  carrying its saved native namespace through unchecked.
+- **Relationships.** Such a session is neither an anchor (404) nor an endpoint
+  of a supported session's relationships; the edge is withheld and the rest of
+  the page is served.
+- **Stored catalog rows** are deleted when the catalog loads
+  ([catalog observation](session-catalog-observation.md#stored-rows-of-a-removed-provider)).
+- **Settings.** Per-provider choices naming it are dropped at load, before the
+  strict parsers that would otherwise reject the whole setting.
+- **Queued input.** A Project Queue item naming it is kept as `failed` with its
+  text, attachments and the original provider name, so the user can copy or
+  delete it; retrying fails with the same message instead of starting under the
+  default provider. A per-session queued message is dropped on load, because
+  its session can no longer be opened.
+- **Clients.** A client newer than its server can still list such a session. It
+  shows the provider's raw name in a neutral color, and once the server's
+  provider catalog has loaded without it, replaces the composer with a notice.
+
+The provider's own files are never deleted.

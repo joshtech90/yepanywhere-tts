@@ -3,6 +3,7 @@ import styles from "./ExploredToolGroup.module.css";
 import timelineStyles from "../TranscriptTimeline.module.css";
 import rowsStyles from "./ToolCallRow.module.css";
 import {
+  type ComponentProps,
   type CSSProperties,
   memo,
   useId,
@@ -29,6 +30,7 @@ import type {
   ExplorationParent,
   ExplorationProjection,
 } from "../../lib/sessionDetail/explorationProjection";
+import { absentBodyIds } from "../../lib/sessionDetail/trimmedRows";
 import { makeDisplayPath } from "../../lib/text";
 import type { ToolCallItem } from "@yep-anywhere/shared/transcript/items";
 import { MessageAge } from "../MessageAge";
@@ -37,11 +39,16 @@ import {
   ExploredImageStrip,
 } from "./ExploredImageStrip";
 import { toolRegistry } from "../renderers/tools";
-import { effectiveInvocationError } from "../renderers/tools/prepareDisplay";
+import { effectiveInvocationError } from "@yep-anywhere/shared/transcript/toolError";
 import type { RenderContext } from "../renderers/types";
 import { SessionFilePathLink } from "../SessionFilePathLink";
 import { getToolSummary } from "../tools/summaries";
 import { ButtonBase } from "../ui/Button";
+import {
+  AbsentBodiesFailure,
+  AbsentBodiesLoading,
+  AbsentBodyRow,
+} from "./AbsentBodyRow";
 import { ToolCallRow } from "./ToolCallRow";
 
 const exploredStatusClasses: Readonly<Record<string, string | undefined>> = {
@@ -104,6 +111,8 @@ function renderEntrySummary(
     (kind === "read" || kind === "search") &&
     isComplete &&
     displayKind === "rich" &&
+    // An interactive summary opens the content, which is not here yet.
+    absentBodyIds(item).length === 0 &&
     toolRegistry.hasInteractiveSummary(item.toolName)
   ) {
     const summary = toolRegistry.renderInteractiveSummary(
@@ -113,7 +122,7 @@ function renderEntrySummary(
       isError,
       context,
     );
-    if (summary) {
+    if (summary != null) {
       return summary;
     }
   }
@@ -192,6 +201,10 @@ export const ExploredToolGroup = memo(function ExploredToolGroup({
     () => collectExploredImages(projection.parents),
     [projection.parents],
   );
+  const absentIds = useMemo(
+    () => projection.parents.flatMap((parent) => absentBodyIds(parent.item)),
+    [projection.parents],
+  );
   const bodyId = `${accessibilityId}-body`;
   const intrinsicHeight = estimateExplorationGroupHeightPx({
     detailRowCount: rawParents.length,
@@ -268,6 +281,7 @@ export const ExploredToolGroup = memo(function ExploredToolGroup({
             >
               {countLabel}
             </span>
+            {expanded && <AbsentBodiesLoading messageIds={absentIds} />}
             <span
               className={rowsStyles.expandChevron}
               data-expand-chevron
@@ -276,6 +290,7 @@ export const ExploredToolGroup = memo(function ExploredToolGroup({
               {expanded ? "▾" : "▸"}
             </span>
           </ButtonBase>
+          {expanded && <AbsentBodiesFailure messageIds={absentIds} inGroup />}
           {expanded && (
             <div
               className={styles.exploredGroupBody}
@@ -331,7 +346,12 @@ export const ExploredToolGroup = memo(function ExploredToolGroup({
                             sessionProvider,
                             projectPath,
                           )
-                        : renderProjectedEntrySummary(entry, projectPath, t)}
+                        : renderProjectedEntrySummary(
+                            entry,
+                            projectPath,
+                            t,
+                            absentBodyIds(parent.item).length > 0,
+                          )}
                     </div>
                   </div>
                 )),
@@ -370,14 +390,18 @@ export const ExploredToolGroup = memo(function ExploredToolGroup({
                         data-explored-parent-raw
                         id={rawDetailsId}
                       >
-                        <ToolCallRow
-                          id={parent.item.id}
-                          toolName={parent.item.toolName}
-                          toolInput={parent.item.toolInput}
-                          toolResult={parent.item.toolResult}
-                          status={parent.item.status}
-                          sessionProvider={sessionProvider}
-                        />
+                        {absentBodyIds(parent.item).length > 0 ? (
+                          <AbsentBodyRow item={parent.item} />
+                        ) : (
+                          <ToolCallRow
+                            id={parent.item.id}
+                            toolName={parent.item.toolName}
+                            toolInput={parent.item.toolInput}
+                            toolResult={parent.item.toolResult}
+                            status={parent.item.status}
+                            sessionProvider={sessionProvider}
+                          />
+                        )}
                       </div>
                     )}
                   </div>
@@ -399,10 +423,19 @@ export const ExploredToolGroup = memo(function ExploredToolGroup({
 
 type Translate = ReturnType<typeof useI18n>["t"];
 
+/** An entry's path, which opens nothing until its command's body is here. */
+function EntryPathLink({
+  plain,
+  ...link
+}: ComponentProps<typeof SessionFilePathLink> & { plain: boolean }) {
+  return plain ? link.displayPath : <SessionFilePathLink {...link} />;
+}
+
 function renderProjectedEntrySummary(
   entry: ExplorationEntry,
   projectPath: string | null | undefined,
   t: Translate,
+  bodyIsAbsent: boolean,
 ) {
   if (entry.kind === "read") {
     const sourcePath = entry.absolutePath ?? entry.path ?? entry.name ?? "";
@@ -426,7 +459,8 @@ function renderProjectedEntrySummary(
         title={[displayPath, range].filter(Boolean).join(" · ")}
       >
         <span className={styles.exploredEntryPath} data-explored-entry-path>
-          <SessionFilePathLink
+          <EntryPathLink
+            plain={bodyIsAbsent}
             displayPath={displayPath}
             filePath={sourcePath}
             lineEnd={entry.endLine}
@@ -436,7 +470,8 @@ function renderProjectedEntrySummary(
         </span>
         {range && (
           <span className={styles.exploredEntryRange} data-explored-entry-range>
-            <SessionFilePathLink
+            <EntryPathLink
+              plain={bodyIsAbsent}
               displayPath={range}
               filePath={sourcePath}
               lineEnd={entry.endLine}
@@ -464,7 +499,8 @@ function renderProjectedEntrySummary(
         </span>
         {scope && (
           <span className={styles.exploredEntryScope} data-explored-entry-scope>
-            <SessionFilePathLink
+            <EntryPathLink
+              plain={bodyIsAbsent}
               displayPath={scope}
               filePath={entry.path ?? scope}
               showCopyButton={false}

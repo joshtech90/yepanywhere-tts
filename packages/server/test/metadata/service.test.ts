@@ -13,6 +13,7 @@ import {
   closeTestDiscoveryDatabases,
   createTestSessionMetadataService,
   openTestDiscoveryDatabase,
+  seedLegacyExecutor,
 } from "../utils/session-metadata-database.js";
 
 function cacheMissRecord(
@@ -615,6 +616,47 @@ describe("SessionMetadataService", () => {
           .map(({ id }) => id),
       ).toEqual(["expected-expiry", "unexpected"]);
     });
+
+    it("keeps the newest 100 events of a session, apart from its metadata", async () => {
+      await service.initialize();
+      for (let index = 0; index < 102; index++)
+        await service.addCacheMissBillingEvent(
+          "session-1",
+          cacheMissRecord(`event-${index}`, {
+            timestamp: new Date(1_790_000_000_000 + index).toISOString(),
+          }),
+        );
+      await service.addCacheMissBillingEvent("other", cacheMissRecord("other"));
+      expect(service.getMetadata("session-1")).toBeUndefined();
+      const ids = service.getCacheMissBillingEvents(500).map(({ id }) => id);
+      expect(ids).toHaveLength(101);
+      expect(ids[0]).toBe("event-101");
+      expect(ids).not.toContain("event-1");
+      await service.clearSession("session-1");
+      expect(
+        service.getCacheMissBillingEvents(500).map(({ id }) => id),
+      ).toEqual(["other"]);
+    });
+
+    it("moves events out of an imported JSON file's metadata", async () => {
+      await writeFile(
+        join(testDir, "session-metadata.json"),
+        JSON.stringify({
+          version: 3,
+          sessions: {
+            "session-1": {
+              customTitle: "Kept",
+              cacheMissBillingEvents: [cacheMissRecord("imported")],
+            },
+          },
+        }),
+      );
+      await service.initialize();
+      expect(service.getMetadata("session-1")).toEqual({ customTitle: "Kept" });
+      expect(service.getCacheMissBillingEvents().map(({ id }) => id)).toEqual([
+        "imported",
+      ]);
+    });
   });
 
   describe("provider persistence", () => {
@@ -638,10 +680,11 @@ describe("SessionMetadataService", () => {
       await service.setProvider("session-2", "codex");
       await service.setProvider("session-3", "claude-gateway");
 
-      expect(service.getRecordedProviders().sort()).toEqual([
-        "claude-gateway",
-        "codex",
-      ]);
+      expect(
+        service
+          .getRecordedProviders()
+          .sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)),
+      ).toEqual(["claude-gateway", "codex"]);
     });
   });
 
@@ -1523,66 +1566,10 @@ describe("SessionMetadataService", () => {
     });
   });
 
-  describe("setExecutor", () => {
-    it("sets executor for a session", async () => {
-      await service.initialize();
-
-      await service.setExecutor("session-1", "my-remote-server");
-
-      expect(service.getMetadata("session-1")).toEqual({
-        executor: "my-remote-server",
-      });
-    });
-
-    it("clears executor when undefined provided", async () => {
-      await service.initialize();
-      await service.setExecutor("session-1", "my-remote-server");
-
-      await service.setExecutor("session-1", undefined);
-
-      expect(service.getMetadata("session-1")).toBeUndefined();
-    });
-
-    it("clears executor when empty string provided", async () => {
-      await service.initialize();
-      await service.setExecutor("session-1", "my-remote-server");
-
-      await service.setExecutor("session-1", "");
-
-      expect(service.getMetadata("session-1")).toBeUndefined();
-    });
-
-    it("preserves other fields when updating executor", async () => {
-      await service.initialize();
-      await service.setTitle("session-1", "My Title");
-      await service.setArchived("session-1", true);
-
-      await service.setExecutor("session-1", "remote-host");
-
-      expect(service.getMetadata("session-1")).toEqual({
-        customTitle: "My Title",
-        isArchived: true,
-        executor: "remote-host",
-      });
-    });
-
-    it("persists executor to disk", async () => {
-      await service.initialize();
-      await service.setExecutor("session-1", "persistent-executor");
-
-      const newService = createTestSessionMetadataService(testDir);
-      await newService.initialize();
-
-      expect(newService.getMetadata("session-1")?.executor).toBe(
-        "persistent-executor",
-      );
-    });
-  });
-
   describe("getExecutor", () => {
     it("returns executor for a session", async () => {
       await service.initialize();
-      await service.setExecutor("session-1", "my-server");
+      await seedLegacyExecutor(service, "session-1", "my-server");
 
       expect(service.getExecutor("session-1")).toBe("my-server");
     });
@@ -1627,7 +1614,7 @@ describe("SessionMetadataService", () => {
 
     it("preserves executor when updating other fields", async () => {
       await service.initialize();
-      await service.setExecutor("session-1", "my-executor");
+      await seedLegacyExecutor(service, "session-1", "my-executor");
 
       await service.setTitle("session-1", "New Title");
       await service.setArchived("session-1", true);
@@ -1643,7 +1630,7 @@ describe("SessionMetadataService", () => {
 
     it("clears executor when session is cleared", async () => {
       await service.initialize();
-      await service.setExecutor("session-1", "to-clear");
+      await seedLegacyExecutor(service, "session-1", "to-clear");
       await service.setTitle("session-1", "Title");
 
       await service.clearSession("session-1");

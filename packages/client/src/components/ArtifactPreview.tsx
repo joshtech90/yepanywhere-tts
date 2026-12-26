@@ -2,8 +2,6 @@ import {
   ARTIFACT_SANDBOX,
   serverHasCapability,
   SERVER_CAPABILITIES,
-  type LocalResourceRef,
-  type UrlProjectId,
 } from "@yep-anywhere/shared";
 import {
   useEffect,
@@ -13,19 +11,17 @@ import {
   useSyncExternalStore,
 } from "react";
 import { createPortal } from "react-dom";
-import { ResourceContextMenu } from "./FileResourceActions";
+import { ShareableResourceContextMenu } from "./ShareableResourceContextMenu";
 import { useSessionAppAnnouncer } from "./SessionAppLinks";
 import { ViewerModeToggle } from "./ViewerModeToggle";
 import { useScriptlessPreviewLinks } from "../hooks/useScriptlessPreviewLinks";
 import { useArtifactGrant } from "../hooks/useArtifactGrant";
 import { useArtifactTabHandoff } from "../hooks/useArtifactTabHandoff";
-import { usePublicFileSharesCreatable } from "../hooks/usePublicFileSharesCreatable";
 import { useI18n } from "../i18n";
-import { writeClipboardTextLater } from "../lib/clipboard";
-import { reuseOrCreatePublicFileShareUrl } from "../lib/publicFileShareLink";
-import { publicSharePlayUrlFromFileShareUrl } from "../lib/publicSharePlay";
-import { createScriptlessHtmlPreviewDocument } from "../lib/scriptlessHtmlPreview";
-import type { ViewerFindSource } from "../lib/viewerFind";
+import {
+  createScriptlessHtmlPreviewDocument,
+  SCRIPTLESS_PREVIEW_SANDBOX,
+} from "../lib/scriptlessHtmlPreview";
 import { useCurrentSourceRuntime } from "../contexts/SourceRuntimeContext";
 import { usePublicShareContext } from "../contexts/PublicShareContext";
 import { useRetainedVersionInfo } from "../hooks/useVersion";
@@ -45,43 +41,7 @@ import { ManagedArtifactPreview } from "./ManagedArtifactPreview";
 import { Button } from "./ui/Button";
 import { Banner } from "./ui/Banner";
 import styles from "./ArtifactPreview.module.css";
-
-export interface ArtifactPreviewProps {
-  html: string;
-  path: string;
-  projectId?: string;
-  title: string;
-  className?: string;
-  /** Start only when the owning viewer received an explicit preview click. */
-  autoStart?: boolean;
-  /** The owning viewer may supply the source/preview toggle in its header. */
-  showControls?: boolean;
-  toolbarHost?: HTMLElement | null;
-  /** Changing this remounts a running frame so it refetches from disk. */
-  reloadKey?: number;
-  /**
-   * The frame now showing, so the owning viewer can search it: the scriptless
-   * preview directly, a running artifact through its find agent.
-   */
-  onFindSource?: (source: ViewerFindSource | null) => void;
-  /** The file's absolute path, so the preview's relative links name files. */
-  documentPath?: string | null;
-  /**
-   * Opens a file the scriptless preview links to. The frame cannot open it
-   * itself: it has no scripts, no popups, and no file base URL.
-   */
-  onLocalResourceLink?: (
-    resource: LocalResourceRef,
-    anchor: HTMLAnchorElement,
-  ) => void;
-}
-
-/**
- * The scriptless preview is same-origin so the trusted viewer can search it,
- * and never also `allow-scripts`: the pair would hand the previewed HTML YA's
- * origin. Its CSP denies scripts as well (scriptlessHtmlPreview.ts).
- */
-export const SCRIPTLESS_PREVIEW_SANDBOX = "allow-same-origin";
+import type { ArtifactPreviewProps } from "./artifactPreviewTypes";
 
 export function ArtifactPreview(props: ArtifactPreviewProps) {
   const runtime = useCurrentSourceRuntime();
@@ -383,26 +343,15 @@ function RunningPreviewMenu({
   onStop: () => void;
 }) {
   const { t } = useI18n();
-  const canCreateFileShare = usePublicFileSharesCreatable();
   return (
-    <ResourceContextMenu
+    <ShareableResourceContextMenu
       x={x}
       y={y}
       canStartNewSession={false}
       onClose={onClose}
       onOpen={() => window.open(grantUrl, "_blank", "noopener,noreferrer")}
       fileTarget={projectId ? { projectId, path } : undefined}
-      onCopyPublicUrl={
-        canCreateFileShare && projectId
-          ? () =>
-              void writeClipboardTextLater(
-                reuseOrCreatePublicFileShareUrl(
-                  projectId as UrlProjectId,
-                  path,
-                ).then((url) => publicSharePlayUrlFromFileShareUrl(url) ?? url),
-              )
-          : undefined
-      }
+      share={projectId ? { projectId, path, form: "play" } : undefined}
       onStop={onStop}
       stopLabel={t("artifactStop")}
     />

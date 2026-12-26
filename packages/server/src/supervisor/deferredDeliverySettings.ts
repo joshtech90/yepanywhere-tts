@@ -30,7 +30,7 @@ export interface DeferredDeliverySettings {
 let published: Partial<DeferredDeliverySettings> = {};
 
 /** A non-negative finite seconds value, else undefined (treated as unset). */
-export function sanitizeJoinWindowSeconds(value: unknown): number | undefined {
+function sanitizeJoinWindowSeconds(value: unknown): number | undefined {
   if (typeof value !== "number" || !Number.isFinite(value) || value < 0) {
     return undefined;
   }
@@ -64,12 +64,59 @@ export function publishDeferredDeliverySettings(settings: {
 }
 
 /** Effective settings: published server settings, then env config. */
-export function resolveDeferredDeliverySettings(): DeferredDeliverySettings {
+function resolveDeferredDeliverySettings(): DeferredDeliverySettings {
   const config = loadConfig();
   return {
     joinWindowSeconds:
       published.joinWindowSeconds ?? config.deferredJoinWindowSeconds,
     composeAnchors: published.composeAnchors ?? config.composeAnchors,
     turnTimestamps: published.turnTimestamps ?? config.turnTimestamps,
+  };
+}
+
+/**
+ * Deferred (queued-while-busy) delivery behavior overrides (tests). Unset
+ * fields resolve from server settings then env config — both default off, so
+ * vanilla delivery promotes one verbatim deferred turn per delivery boundary
+ * (see topics/vanilla-defaults.md and supervisor/deferredDeliverySettings.ts).
+ */
+export interface DeferredDeliveryOptions {
+  /**
+   * Max seconds between consecutive compose times for deferred turns to join
+   * into one provider turn with `--------` separators. 0 = never join.
+   */
+  joinWindowSeconds?: number;
+  /** Prepend `(Ns ago)` / `(Ms later)` compose-time staleness anchors. */
+  composeAnchors?: boolean;
+  /** Absolute `[sent <ISO>]` markers on provider-bound user turns. */
+  turnTimestamps?: "off" | "before" | "after";
+}
+
+/**
+ * Deferred-delivery knobs, resolved per call (so live settings changes
+ * apply) from constructor overrides, then published server settings, then
+ * env config. Both default off: vanilla delivery is one verbatim deferred
+ * turn per delivery boundary (topics/vanilla-defaults.md).
+ */
+export function resolveDeferredDelivery(
+  overrides: DeferredDeliveryOptions | undefined,
+): DeferredDeliverySettings {
+  if (
+    overrides?.joinWindowSeconds !== undefined &&
+    overrides?.composeAnchors !== undefined &&
+    overrides?.turnTimestamps !== undefined
+  ) {
+    return {
+      joinWindowSeconds: overrides.joinWindowSeconds,
+      composeAnchors: overrides.composeAnchors,
+      turnTimestamps: overrides.turnTimestamps,
+    };
+  }
+  const resolved = resolveDeferredDeliverySettings();
+  return {
+    joinWindowSeconds:
+      overrides?.joinWindowSeconds ?? resolved.joinWindowSeconds,
+    composeAnchors: overrides?.composeAnchors ?? resolved.composeAnchors,
+    turnTimestamps: overrides?.turnTimestamps ?? resolved.turnTimestamps,
   };
 }

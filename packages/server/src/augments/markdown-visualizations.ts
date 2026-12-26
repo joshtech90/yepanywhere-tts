@@ -9,11 +9,11 @@ function isVisualizationPath(path: unknown): path is string {
 }
 
 export function decodeVisualizationHref(href: string): string | undefined {
-  if (/[?#]/.test(href)) return;
+  if (/[?#]/.test(href)) return undefined;
   try {
     const path = decodeURIComponent(href);
-    if (isVisualizationPath(path)) return path;
+    return isVisualizationPath(path) ? path : undefined;
   } catch {
-    return;
+    return undefined;
   }
 }

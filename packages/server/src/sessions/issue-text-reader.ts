@@ -6,9 +6,14 @@ import {
   type SessionContentDiagnostic,
 } from "@yep-anywhere/shared";
 import {
-  normalizeIssueEntries,
+  isCodexUserMessageEventEntry,
+  isCodexUserResponseEntry,
+} from "./codex-user-turn-provenance.js";
+import {
+  codexRecordPosition,
   tagCodexEntrySourceByteOffset,
-} from "./normalization.js";
+} from "./codex-message-identity.js";
+import { normalizeIssueEntries } from "./normalization.js";
 import type { VisibleMessageText } from "./message-text.js";
 import {
   readAppendSourceBatch,
@@ -46,11 +51,6 @@ const decodeCodex = (value: unknown) =>
     typeof value === "object" &&
     parseCodexSessionEntry(value)) ||
   undefined;
-/** A Codex user message is identified together with the records after it. */
-const isCodexUserMessage = (entry: CodexSessionEntry) =>
-  entry.type === "response_item" &&
-  entry.payload.type === "message" &&
-  entry.payload.role === "user";
 
 /**
  * The visible-text projection over the append source, for issue references
@@ -64,10 +64,12 @@ export async function readIssueTextBatch(
 ): Promise<IssueTextBatch> {
   let sourceCursor: string | undefined;
   let lastMessageId: string | undefined;
+  let codexUserEvents = false;
   // A job that has not read yet stores no cursor; that is a start, not a restart.
   if (options.cursor) {
     try {
-      const [source, id] = JSON.parse(options.cursor) as unknown[];
+      const [source, id, events] = JSON.parse(options.cursor) as unknown[];
+      codexUserEvents = events === true;
       if (typeof id === "string") lastMessageId = id;
       // Anything else is a cursor from an older layout: the source restarts it.
       sourceCursor = typeof source === "string" ? source : "";
@@ -85,25 +87,28 @@ export async function readIssueTextBatch(
       ? await readAppendSourceBatch<CodexSessionEntry>(segments, {
           ...source,
           decode: decodeCodex,
-          holdBack: isCodexUserMessage,
+          // A user message is identified together with the record after it.
+          holdBack: isCodexUserResponseEntry,
         })
       : await readAppendSourceBatch<ClaudeSessionEntry>(segments, {
           ...source,
           decode: decodeClaude,
         });
-  if (batch.reset) lastMessageId = undefined;
+  if (batch.reset) {
+    lastMessageId = undefined;
+    codexUserEvents = false;
+  }
   // `kept[i]` is how many of the first `i` records the projection reads.
   const entries: Array<ClaudeSessionEntry | CodexSessionEntry> = [];
   const kept = [0];
   for (const record of batch.records) {
     if (provider === "codex") {
       const entry = record.entry as CodexSessionEntry;
+      codexUserEvents ||= isCodexUserMessageEventEntry(entry);
       entries.push(
         tagCodexEntrySourceByteOffset(
           entry,
-          segments[record.segment]?.ordinal && "ordinal" in entry
-            ? Number(entry.ordinal)
-            : record.offset,
+          codexRecordPosition(entry, record.offset, segments[record.segment]),
         ),
       );
     } else {
@@ -113,7 +118,7 @@ export async function readIssueTextBatch(
     }
     kept.push(entries.length);
   }
-  const messages = normalizeIssueEntries(provider, entries);
+  const messages = normalizeIssueEntries(provider, entries, codexUserEvents);
   const anchors = new Map<number, string | undefined>();
   const diagnostics = batch.diagnostics.map((diagnostic) => {
     const path = segments[diagnostic.segment]?.path ?? "";
@@ -122,8 +127,11 @@ export async function readIssueTextBatch(
     if (!anchors.has(count))
       anchors.set(
         count,
-        normalizeIssueEntries(provider, entries.slice(0, count)).at(-1)?.id ??
-          lastMessageId,
+        normalizeIssueEntries(
+          provider,
+          entries.slice(0, count),
+          codexUserEvents,
+        ).at(-1)?.id ?? lastMessageId,
       );
     return {
       id: `${path}:${diagnostic.offset}`,
@@ -138,6 +146,7 @@ export async function readIssueTextBatch(
     cursor: JSON.stringify([
       batch.cursor,
       messages.at(-1)?.id ?? lastMessageId ?? null,
+      ...(codexUserEvents ? [true] : []),
     ]),
     done: batch.done,
     partial: batch.recordErrors || batch.incomplete,

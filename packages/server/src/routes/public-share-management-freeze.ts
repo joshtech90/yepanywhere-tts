@@ -7,23 +7,23 @@ import {
   PublicShareCaptureError,
   type PublicShareRecord,
 } from "../services/PublicShareService.js";
+import type { PublicShareCaptureDeps } from "./public-share-access.js";
+import { captureCompletePublicShare } from "./public-share-capture.js";
 import {
-  captureCompletePublicShare,
-  type PublicShareRoutesDeps,
-} from "./public-shares.js";
+  publicShareGrantSenderKeys,
+  withCapturedMembers,
+} from "./public-share-member-capture.js";
 import {
   LimitedJsonBodyError,
   readLimitedJsonObject,
 } from "./limited-json-body.js";
 
-export type PublicShareManagementFreezeRoutesDeps = Pick<
-  PublicShareRoutesDeps,
-  "loadCompleteSession" | "publicShareService"
->;
+export type PublicShareManagementFreezeRoutesDeps = PublicShareCaptureDeps;
 
 interface FreezeSourceGroup {
   source: PublicShareRecord["source"];
   shareIds: Set<string>;
+  records: PublicShareRecord[];
 }
 
 const SHARE_ID_PATTERN = /^[A-Za-z0-9_-]{16,128}$/;
@@ -42,10 +42,11 @@ function groupLiveSharesBySource(
     const key = `${record.source.projectId}\0${record.source.sessionId}`;
     let group = groups.get(key);
     if (!group) {
-      group = { source: record.source, shareIds: new Set() };
+      group = { source: record.source, shareIds: new Set(), records: [] };
       groups.set(key, group);
     }
     group.shareIds.add(record.shareId);
+    group.records.push(record);
   }
   return [...groups.values()];
 }
@@ -109,6 +110,7 @@ export function createPublicShareManagementFreezeRoutes(
           deps,
           group.source.projectId,
           group.source.sessionId,
+          publicShareGrantSenderKeys(group.records),
         );
         if (!capture) {
           return c.json(
@@ -119,16 +121,22 @@ export function createPublicShareManagementFreezeRoutes(
             404,
           );
         }
-        convertedCount += await deps.publicShareService.freezeLiveSharesById(
-          group.shareIds,
-          capture,
+        convertedCount += await withCapturedMembers(
+          deps,
+          group.records,
+          (membersFor) =>
+            deps.publicShareService.freezeLiveSharesById(
+              group.shareIds,
+              capture,
+              membersFor,
+            ),
         );
       } catch (error) {
         if (error instanceof PublicShareCaptureError) {
           return c.json(
             {
               error: error.message,
-              retryable: true,
+              retryable: error.retryable,
               convertedCount,
             },
             409,

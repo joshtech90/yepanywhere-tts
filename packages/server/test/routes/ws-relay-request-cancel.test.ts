@@ -26,11 +26,13 @@ import { ToolResultMediaStore } from "../../src/media/ToolResultMediaStore.js";
 import { readLocatedMedia } from "../../src/media/media-index-extraction.js";
 import { ProjectStoragePolicy } from "../../src/projects/projectStoragePolicy.js";
 import { createMediaGalleryRoutes } from "../../src/routes/media-gallery.js";
+import type { SendFn } from "../../src/routes/ws-relay-connection-state.js";
 import {
-  type RelayHandlerDeps,
-  type SendFn,
   cleanupConnectionState,
   createConnectionState,
+} from "../../src/routes/ws-relay-connection-lifecycle.js";
+import {
+  type RelayHandlerDeps,
   handleMessage,
 } from "../../src/routes/ws-relay-handlers.js";
 import { openCacheDatabase } from "../../src/storage/cache-sqlite.js";

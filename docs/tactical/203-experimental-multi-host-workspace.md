@@ -72,8 +72,8 @@ Core UX:
 5. **Independent failures:** One offline, slow, or `sign-in-required` host never
    signs out, blocks, or redirects healthy peer hosts.
 6. **File-budget & UI-control discipline:**
-   - `NewSessionForm.tsx` (2,661 lines) is at a frozen budget in
-     `scripts/source-file-budgets.json`, and `Sidebar.tsx` must stay under
+   - `NewSessionForm.tsx` (2,661 lines) may grow only to 2,700
+     (`pnpm source:budgets --list`), and `Sidebar.tsx` must stay under
      the 1,500-line threshold. Place new multi-host
      UI in domain-named modules (`MultiHostSidebarControl.tsx`,
      `ActiveHostsDialog.tsx`, `HostScopeDropdown.tsx`, etc.) with minimal
@@ -243,7 +243,8 @@ teardown, so a replacement server is never orphaned. Verified:
 - Stopping gamma's server: gamma's row leaves and gamma alone reads Offline
   (chip, banner, Active Hosts) while alpha and beta stay live. A Retry while
   it is down replaces the background reconnect with a fresh dial that fails,
-  so nothing redials it once restarted; Retry then opens a fresh gamma
+  so nothing redials it once restarted (the tab borrows alpha; a borrowed
+  gamma would keep reconnecting and recover); Retry then opens a fresh gamma
   circuit (`mux_open` answered by `mux_opened`), it reconnects, and a new
   turn's row returns. Unchecking beta drops its rows and chip at
   once and the dialog reads `2 / 5 mux`.

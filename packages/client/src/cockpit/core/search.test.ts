@@ -1,6 +1,6 @@
 import type { SessionContentMatch } from "@yep-anywhere/shared";
 import { describe, expect, it } from "vitest";
-import type { GlobalSessionItem } from "../../api/client";
+import type { GlobalSessionItem } from "../../api/globalSessionItem";
 import { createCockpitSearchResults } from "./search";
 
 function session(id: string, title: string): GlobalSessionItem {

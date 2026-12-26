@@ -7,7 +7,7 @@
  * functions here are pure; React hooks feed them each host's live summary.
  */
 import type { SessionInboxVisibility } from "@yep-anywhere/shared";
-import type { InboxItem, InboxResponse } from "../api/client";
+import type { InboxItem, InboxResponse } from "../api/inbox";
 import type { SessionCollectionRecord } from "./clientSummaryCollections";
 import type { ClientSummarySourceKey } from "./clientSummarySourceKey";
 import { filterInboxItems, type InboxViewFilters } from "./inboxFilters";
@@ -18,10 +18,10 @@ import type {
   MultiHostWorkspaceHostStatus,
 } from "./multiHostWorkspace";
 import { getRelayBasePath } from "./remoteRoutePaths";
-import type { YaSourceRuntime } from "./sourceRuntime";
+import type { YaSourceRuntime } from "./sourceRuntimeTypes";
 
 /** Section display order, matching the single-host Inbox page. */
-export const MULTI_HOST_INBOX_SECTIONS: readonly InboxSection[] = [
+const MULTI_HOST_INBOX_SECTIONS: readonly InboxSection[] = [
   "needsAttention",
   "active",
   "background",
@@ -30,7 +30,7 @@ export const MULTI_HOST_INBOX_SECTIONS: readonly InboxSection[] = [
   "unread24h",
 ];
 
-export interface MultiHostSourceRef {
+interface MultiHostSourceRef {
   hostId: string;
   relayUsername: string;
   hostDisplayName: string;
@@ -68,7 +68,7 @@ export interface MultiHostRecentSession extends MultiHostSourceRef {
   record: SessionCollectionRecord;
 }
 
-export interface MultiHostInboxCounts {
+interface MultiHostInboxCounts {
   needsAttention: number;
   total: number;
 }
@@ -116,7 +116,7 @@ export function multiHostHostStatusKind(
   }
 }
 
-export function multiHostSourceRef(
+function multiHostSourceRef(
   host: MultiHostWorkspaceHostState,
 ): MultiHostSourceRef {
   return {
@@ -145,7 +145,7 @@ export function sharedMultiHostRelayUsernames(
 }
 
 /** Unambiguous key for one session on one source. */
-export function multiHostRowKey(
+function multiHostRowKey(
   sourceKey: ClientSummarySourceKey,
   sessionId: string,
 ): string {
@@ -253,7 +253,7 @@ function compareText(left: string, right: string): number {
 }
 
 /** Most recently updated first; host then session id break ties. */
-export function compareMultiHostInboxItems(
+function compareMultiHostInboxItems(
   left: MultiHostInboxItem,
   right: MultiHostInboxItem,
 ): number {

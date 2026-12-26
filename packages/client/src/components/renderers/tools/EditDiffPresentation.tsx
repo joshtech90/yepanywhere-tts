@@ -1,3 +1,4 @@
+import { rawPatchHeaderPath } from "@yep-anywhere/shared/transcript/rawPatchPaths";
 import diffStyles from "../DiffOutput.module.css";
 import codeStyles from "../CodeOutput.module.css";
 import styles from "./EditRenderer.module.css";
@@ -9,17 +10,16 @@ import {
   useEffect,
   useMemo,
   useRef,
-  useState,
 } from "react";
 import { useOptionalSessionMetadata } from "../../../contexts/SessionMetadataContext";
+import { useCopiedFeedback } from "../../../hooks/useCopiedFeedback";
 import { useVisibilityAwareTextTooltip } from "../../../hooks/useTooltipAppearance";
 import { isMarkdownLikeFile } from "../../../lib/markdownFiles";
 import { getPathBasename, makeDisplayPath } from "../../../lib/text";
 import { FileVersionControlLinks } from "../../FilePathLink";
-import {
-  FixedFontMathToggle,
-  type FixedFontRenderMode,
-} from "../../ui/FixedFontMathToggle";
+import { FixedFontMathPanel } from "../../ui/FixedFontMathPanel";
+import { FixedFontMathToggle } from "../../ui/FixedFontMathToggle";
+import type { FixedFontRenderMode } from "../../ui/fixedFontRichContent";
 import { HiddenContentBadge } from "../../ui/HiddenContentBadge";
 import { InnerHtml } from "../../ui/InnerHtml";
 import {
@@ -64,15 +64,10 @@ function extractFilePathsFromRawPatch(rawPatch?: string): string[] {
   const seen = new Set<string>();
   const lines = rawPatch.replace(/\r\n/g, "\n").split("\n");
   for (const line of lines) {
-    const match = line.match(
-      /^\*\*\*\s+(?:Update File|Add File|Delete File|Move to):\s+(.+?)\s*$/,
-    );
-    if (match?.[1]) {
-      const path = match[1].trim();
-      if (path && !seen.has(path)) {
-        seen.add(path);
-        paths.push(path);
-      }
+    const path = rawPatchHeaderPath(line);
+    if (path && !seen.has(path)) {
+      seen.add(path);
+      paths.push(path);
     }
   }
 
@@ -255,34 +250,17 @@ export function getPatchFileLineRange(
   };
 }
 
-function renderFixedFontMathPanel(html: string, className: string) {
-  return (
-    <div
-      className={`${className} ${codeStyles.fixedFontRenderedPanel}`}
-      data-fixed-font-rendered-panel
-    >
-      {/* KaTeX output is trusted HTML from local rendering. */}
-      <InnerHtml
-        className={codeStyles.fixedFontRenderedContent}
-        data-fixed-font-rendered__content
-        trustedHtml={html}
-      />
-    </div>
-  );
-}
-
 function DiffCopyButton({ text }: { text: string }) {
-  const [copied, setCopied] = useState(false);
+  const [copied, markCopied] = useCopiedFeedback();
 
   const handleCopy = useCallback(
     async (event: React.MouseEvent) => {
       event.preventDefault();
       event.stopPropagation();
       await navigator.clipboard.writeText(text);
-      setCopied(true);
-      window.setTimeout(() => setCopied(false), 2000);
+      markCopied();
     },
-    [text],
+    [markCopied, text],
   );
 
   return (
@@ -414,7 +392,10 @@ export function DiffMathView({
           {...tooltipAttributes}
         >
           <div className={diffStyles.diffView} data-diff-view>
-            {renderFixedFontMathPanel(html, diffStyles.diffContent ?? "")}
+            <FixedFontMathPanel
+              html={html}
+              className={diffStyles.diffContent}
+            />
           </div>
           {effectiveCopyText && <DiffCopyButton text={effectiveCopyText} />}
           {truncated && (
@@ -731,7 +712,7 @@ export function RawPatchPreview({
           {...tooltipAttributes}
         >
           <div className={diffStyles.diffView} data-diff-view>
-            {renderFixedFontMathPanel(html, codeStyles.codeBlock ?? "")}
+            <FixedFontMathPanel html={html} />
           </div>
           {preview.truncated && (
             <div
@@ -790,9 +771,7 @@ export function RawPatchModalContent({
             <code>{rawPatch}</code>
           </pre>
         }
-        renderRenderedView={(html) =>
-          renderFixedFontMathPanel(html, codeStyles.codeBlock ?? "")
-        }
+        renderRenderedView={(html) => <FixedFontMathPanel html={html} />}
       />
     </div>
   );

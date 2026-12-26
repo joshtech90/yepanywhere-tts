@@ -5,8 +5,8 @@ import { getLogger } from "../logging/logger.js";
 import type { PermissionMode, UserMessage } from "../sdk/types.js";
 import type { EventBus } from "../watcher/EventBus.js";
 import type { Process } from "./Process.js";
-import type { ModelSettings } from "./Supervisor.js";
 import type { CreationAttemptFence } from "../sessions/SessionCreationStore.js";
+import type { ModelSettings } from "./model-settings.js";
 
 /**
  * One-shot hook once a launch, immediate or queued, has its canonical YA id.
@@ -22,7 +22,7 @@ export type SessionStartedCallback = (
 export type QueuedRequestType = "new-session" | "resume-session";
 
 /** Result when a queued request is processed */
-export type QueuedRequestResult =
+type QueuedRequestResult =
   | { status: "started"; processId: string }
   | { status: "cancelled"; reason: string };
 
@@ -40,6 +40,8 @@ export interface WorkerLaunchOptions {
   retryProviderStartupFailure?: boolean;
   /** Wait for the provider's canonical id before accepting this launch. */
   requireProviderSessionId?: boolean;
+  /** Refuse this resume when it cannot start now, instead of queueing it. */
+  neverQueue?: boolean;
   /** A stopped-only resume rechecks its authority when a worker is available. */
   authorizeResume?: () => void | Promise<void>;
 }

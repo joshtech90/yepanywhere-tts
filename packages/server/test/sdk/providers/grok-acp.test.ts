@@ -12,7 +12,7 @@ import { assert } from "vitest";
  * - Permission handling paths exercised via onToolApproval + modes
  * - Opt-in real binary smoke (REAL_GROK_TESTS=true) for live `grok` when present
  *
- * No real binary required for majority of tests. Follows gemini.test.ts + opencode.test.ts
+ * No real binary required for majority of tests. Follows opencode.test.ts
  * patterns (dynamic import + vi.doMock for ACPClient/fs/child_process isolation).
  * Gated provider; tests respect ENABLED_PROVIDERS=grok implicitly (via direct import).
  *
@@ -25,7 +25,7 @@ import {
   type ChildProcess,
   type ExecException,
 } from "node:child_process";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import {
   afterAll,
@@ -40,8 +40,8 @@ import {
 import {
   GrokACPProvider,
   type GrokACPProviderConfig,
-  normalizeGrokModels,
 } from "../../../src/sdk/providers/grok-acp.js";
+import { normalizeGrokModels } from "../../../src/sdk/providers/grok-acp-models.js";
 import type {
   ACPClientConfig,
   ExtensionMethodCallback,
@@ -325,7 +325,7 @@ describe("GrokACPProvider", () => {
 
       const messages: unknown[] = [];
       const timeout = setTimeout(() => {
-        session.abort();
+        void session.abort();
       }, 3000);
 
       try {
@@ -480,6 +480,7 @@ describe("GrokACPProvider — ACP integration (mocked)", () => {
   let holdFirstPrompt = false;
   let releaseHeldPrompt: (() => void) | null = null;
   let failLoad = false;
+  let holdExtMethod = false;
   let extensionMethodCallback: ExtensionMethodCallback | null = null;
   let promptUpdates: Array<Record<string, unknown>> = [];
   // Full `session/update` notifications, for cases that need the per-update
@@ -560,6 +561,7 @@ describe("GrokACPProvider — ACP integration (mocked)", () => {
     }
     async extMethod(method: string, params: Record<string, unknown>) {
       extMethodCalls.push({ method, params });
+      if (holdExtMethod) return new Promise<never>(() => {});
       // Real Grok ACP wraps the payload in ExtMethodResult.
       return { result: { status: "queued" } };
     }
@@ -608,19 +610,16 @@ describe("GrokACPProvider — ACP integration (mocked)", () => {
     holdFirstPrompt = false;
     releaseHeldPrompt = null;
     failLoad = false;
+    holdExtMethod = false;
     extensionMethodCallback = null;
     promptUpdates = [];
     promptNotifications = [];
     acpClientMock = vi.fn(() => new FakeACPClient());
 
-    // Mock fs for isInstalled / findGrokPath to always succeed in these tests
-    vi.doMock("node:fs", async (importOriginal) => {
-      const actual = await importOriginal<typeof import("node:fs")>();
-      return {
-        ...actual,
-        existsSync: (p: string) => p.includes("grok") || actual.existsSync(p),
-      };
-    });
+    // Mock existence for isInstalled / findGrokPath to always succeed in these tests
+    vi.doMock("../../../src/utils/pathExists.js", () => ({
+      pathExists: async (p: string) => p.includes("grok") || existsSync(p),
+    }));
 
     // Mock the ACP client module used by grok-acp (relative import)
     vi.doMock(
@@ -687,7 +686,7 @@ describe("GrokACPProvider — ACP integration (mocked)", () => {
       type: "system",
       subtype: "init",
     });
-    session.abort();
+    await session.abort();
     return session;
   }
 
@@ -1430,6 +1429,55 @@ describe("GrokACPProvider — ACP integration (mocked)", () => {
     }
   });
 
+  it("refuses a steer the agent never answers, then steers again", async () => {
+    holdFirstPrompt = true;
+    holdExtMethod = true;
+    // The provider is freshly imported here, so take its logger the same way.
+    const { getLogger } = await import("../../../src/logging/logger.js");
+    const warn = vi
+      .spyOn(getLogger(), "warn")
+      .mockImplementation(() => undefined);
+    const provider = await loadFreshGrokProvider({
+      grokPath: "/fake/grok",
+      steerTimeoutMs: 20,
+    });
+    const session = await provider.startSession({
+      cwd: "/tmp",
+      initialMessage: { text: "hold the first prompt" },
+    });
+
+    try {
+      await session.iterator.next();
+      await session.iterator.next();
+      const firstAssistant = session.iterator.next();
+      await vi.waitFor(() => expect(promptCalls).toHaveLength(1));
+
+      await expect(session.steer?.({ text: "unanswered" })).resolves.toBe(
+        false,
+      );
+      expect(warn).toHaveBeenCalledWith(
+        {
+          error: "Grok x.ai/interject timed out after 20ms",
+          sessionId: expect.stringMatching(/^grok_ses_new_/),
+        },
+        "Grok x.ai/interject failed; caller should queue message instead",
+      );
+
+      holdExtMethod = false;
+      await expect(session.steer?.({ text: "answered" })).resolves.toBe(true);
+      expect(extMethodCalls.map((call) => call.params.text)).toEqual([
+        "unanswered",
+        "answered",
+      ]);
+      releaseHeldPrompt?.();
+      await firstAssistant;
+    } finally {
+      releaseHeldPrompt?.();
+      session.abort();
+      warn.mockRestore();
+    }
+  });
+
   bashIt("publishes AGENTCTL_SESSION_ID to Grok Bash tool shells", async () => {
     const provider = await loadFreshGrokProvider({ grokPath: "/fake/grok" });
     const session = await provider.startSession({
@@ -1487,7 +1535,7 @@ describe("GrokACPProvider — permission handling paths", () => {
       permissionMode: "bypassPermissions",
     });
     expect(typeof session.abort).toBe("function");
-    session.abort();
+    await session.abort();
   });
 });
 

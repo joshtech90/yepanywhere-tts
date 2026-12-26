@@ -2,7 +2,7 @@ import type { ContentBlock, Message } from "../supervisor/types.js";
 
 export const TASK_SNAPSHOT_FIELD = "_taskSnapshot";
 
-export type TaskListStatus =
+type TaskListStatus =
   | "pending"
   | "in_progress"
   | "completed"
@@ -10,7 +10,7 @@ export type TaskListStatus =
   | "cancelled"
   | "unknown";
 
-export interface TaskListSnapshotItem {
+interface TaskListSnapshotItem {
   id: string;
   subject: string;
   status: TaskListStatus;
@@ -578,9 +578,20 @@ export function projectTaskListSnapshots(messages: Message[]): Message[] {
   return projected;
 }
 
-export function pruneTaskListSnapshotsToLatest(messages: Message[]): void {
+/** The call whose snapshot a pruned window keeps. */
+export function latestTaskListSnapshotToolUseId(
+  messages: Message[],
+): string | undefined {
+  return collectSnapshotHolders(messages).at(-1)?.toolUseId;
+}
+
+/** `latest` names the kept call when `messages` is only part of its window. */
+export function pruneTaskListSnapshotsToLatest(
+  messages: Message[],
+  latest?: string,
+): void {
   const holders = collectSnapshotHolders(messages);
-  const latestToolUseId = holders.at(-1)?.toolUseId;
+  const latestToolUseId = latest ?? holders.at(-1)?.toolUseId;
   if (!latestToolUseId) {
     return;
   }

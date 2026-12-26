@@ -46,10 +46,16 @@ async function hasCommitIdentity(cwd: string): Promise<boolean> {
   }
 }
 
-/** Initializes only a newly allocated directory, retaining the host's commit identity. */
+/**
+ * Initializes only a newly allocated directory, retaining the host's commit
+ * identity. `allowRepoHooks` is for the superuser's own project.
+ */
 export async function initializeProjectGit(
   projectPath: string,
-  trackFiles = false,
+  {
+    trackFiles = false,
+    allowRepoHooks,
+  }: { trackFiles?: boolean; allowRepoHooks: boolean },
 ): Promise<void> {
   if (hostGitDirectory(projectPath) === null) return;
   await runGit(projectPath, ["init"]);
@@ -58,12 +64,15 @@ export async function initializeProjectGit(
   await runGit(
     projectPath,
     ["commit", "--allow-empty", "-m", INITIAL_COMMIT_MESSAGE],
-    identified ? undefined : { env: { ...FALLBACK_COMMIT_IDENTITY } },
+    {
+      allowRepoHooks,
+      ...(identified ? {} : { env: { ...FALLBACK_COMMIT_IDENTITY } }),
+    },
   );
 }
 
 /** A limited user's project: they own it and are held to `projectRoot`. */
-export interface ProjectCreationOwner {
+interface ProjectCreationOwner {
   username: string;
   projectRoot: string;
 }
@@ -236,7 +245,7 @@ export async function ensureProjectDirectory(
       options.initializeGit !== false &&
       (await fs.readdir(projectPath)).length === 0
     ) {
-      return initializeNewProjectGit(projectPath, { kind: "exists" });
+      return initializeNewProjectGit(projectPath, options, { kind: "exists" });
     }
     return { kind: "exists" };
   }
@@ -306,15 +315,19 @@ export async function ensureProjectDirectory(
   }
 
   if (options.initializeGit === false) return { kind: "created" };
-  return initializeNewProjectGit(projectPath, { kind: "created" });
+  return initializeNewProjectGit(projectPath, options, { kind: "created" });
 }
 
 async function initializeNewProjectGit(
   projectPath: string,
+  { projectRoot }: { projectRoot?: string },
   success: ProjectDirectoryOutcome,
 ): Promise<ProjectDirectoryOutcome> {
   try {
-    await initializeProjectGit(projectPath);
+    // Only a limited user's creation is held to a root.
+    await initializeProjectGit(projectPath, {
+      allowRepoHooks: projectRoot === undefined,
+    });
   } catch (error) {
     // The directory exists and is the user's now; leaving it without a
     // repository is better than deleting a path we just handed them.

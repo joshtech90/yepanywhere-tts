@@ -64,7 +64,7 @@ Providers are governed by two explicit tiers:
 | Tier | Providers | Binding contract |
 | --- | --- | --- |
 | **Tier 1** | Claude, Codex, Antigravity, Pi (eligible history paths) | **Full bounded contract on eligible ordinary paths:** bounded history windows (`O(window)` for tail/older pages and previews; `O(delta)` for unchanged/append catch-up; zero unrelated transcript-body reads on warm open, unchanged follow, or known-file append), store-scoped discovery and keyed SQL catalog updates (including scoped change reconciliation and bounded live-owner windows), all provider-owned SQLite reads/writes off the main event loop, shared work per request key and source version, explicit named-reason complete reads recorded in [provider history facts](provider-history-facts.md#consumers), and scale-invariant work budgets enforced on every PR. |
-| **Tier 2** | Copilot, OpenCode, Grok, Gemini (read-only) | **Non-toxicity contract:** must never block server startup, retained sidebar/Inbox readiness, or Tier-1 operations; must never multiply scans by project count across populated or empty projects (`O(sessions)` per store, never `O(projects × sessions)`); must never rescan a whole store on unrelated writes or single-file edits (empty scopes reuse settled results, changed paths drive scoped updates); must never freeze the main event loop (off-thread SQLite where applicable, bounded read concurrency); and reconnect herds must not multiply scans or queue work by client count. User-opened Tier-2 session detail and hover-preview reads may remain whole-file unless that provider is promoted to Tier 1. |
+| **Tier 2** | Copilot, OpenCode, Grok | **Non-toxicity contract:** must never block server startup, retained sidebar/Inbox readiness, or Tier-1 operations; must never multiply scans by project count across populated or empty projects (`O(sessions)` per store, never `O(projects × sessions)`); must never rescan a whole store on unrelated writes or single-file edits (empty scopes reuse settled results, changed paths drive scoped updates); must never freeze the main event loop (off-thread SQLite where applicable, bounded read concurrency); and reconnect herds must not multiply scans or queue work by client count. User-opened Tier-2 session detail and hover-preview reads may remain whole-file unless that provider is promoted to Tier 1. |
 
 ### Eligible ordinary paths versus permitted exceptional reads
 
@@ -191,8 +191,7 @@ Stop here once the four criteria above hold. Do not block completion on:
   remaining follow-ups stay deferred
   ([conversation acquisition](../gaps/conversation-window-acquisition-cost.md)).
 - **Whole-file Tier-2 session detail and hover-preview reads:** Copilot,
-  OpenCode, Grok, and read-only Gemini may read whole transcripts on explicit
-  user open unless promoted to Tier 1.
+  OpenCode and Grok may read whole transcripts on explicit user open unless promoted to Tier 1.
 - **Compressed Codex compact-tail windows:** compressed rollouts already stream
   line-by-line; a compact-tail index is deliberately not built
   ([provider history facts](provider-history-facts.md#delivery-order)).
@@ -216,29 +215,47 @@ what is **enforced today** separately from **pending work tracked in
 ### Layer 1 — Every PR (fast, deterministic, zero timing flake)
 
 - **Enforced today:**
-  - Static timer-ownership ledger in `pnpm lint`
-    ([architecture mandates](architecture-mandates.md#timer-ownership)).
-  - Existing server unit work-count, byte-budget, single-flight, query-plan,
-    and SQLite statement-ceiling tests in `pnpm test`.
+  - Static guardrails in `pnpm lint`: timer-ownership ledger
+    ([architecture mandates](architecture-mandates.md#timer-ownership)),
+    provider-SQLite worker boundary guard (`pnpm provider-sqlite:check`), and
+    the shrink-only hot-path synchronous fs/subprocess ledger
+    (`pnpm sync-io:check`).
+  - Performance-suite harness module unit tests wired into root `pnpm test`.
+  - Deterministic Layer-1 work-budget and invariant suites in `pnpm test`
+    (`packages/server/test/perf-budgets/` and `packages/shared/test/`):
+    - `sqlite-hot-path-budget.test.ts` (N=20 vs. N=500 + 20 live: zero write
+      locks/transactions on unchanged polls, O(1) reads, bounded appends,
+      index-backed `EXPLAIN QUERY PLAN` with zero full-table `SCAN`s),
+      `statement-ceiling-loud-failure.test.ts`, and
+      `sqlite-cached-retention.test.ts`.
+    - `tier1-bounded-history-budget.test.ts` (1× vs. 10× history `<= 1.2×` on
+      Codex, Antigravity including v0 conversation window, and Claude warm
+      tail/catch-up/hover/bounded resume guard, plus reason-specific
+      exceptional-read regression coverage).
+    - `reconnect-herd-coalescing.test.ts` (20-client coalescing across
+      retained sidebar, retained Inbox, and session detail including staggered
+      arrivals, source-version changes, append-during-held-read, and distinct
+      principal/queue isolation).
+    - `augment-cache-retention-budget.test.ts` (Claude augment retention on
+      absolute and `~/` paths), `provider-sqlite-off-loop-budget.test.ts`
+      (controlled-barrier off-loop provider SQLite progress and shared-FIFO
+      recovery), `antigravity-catalog-change-budget.test.ts`, and
+      `antigravity-live-window-budget.test.ts`.
+    - `tier2-non-toxicity-budget.test.ts` (Grok, OpenCode and Copilot with 50
+      sessions per store and 20 empty projects: zero provider file calls and
+      database queries on warm retained sidebar/Inbox reads, one Grok store
+      walk for all project readers and one more for ids it does not have,
+      bounded Copilot scan concurrency, and reported single-session changes
+      that equal a full rebuild and cost the same in a store of 5 sessions as
+      of 50, except that an OpenCode database change compares every session one
+      query returns). It also covers YA activity as production reports it: on
+      an OpenCode session it reads only the database, and on a Grok session it
+      still scans the whole store
+      ([gap](../gaps/session-catalog-rewrites-whole-generation-per-change.md)).
   - Fast UI and rendering PR gates in CI: retained-sidebar switching (retained
     layer identity and `<= 200 ms` p95 switch), safe Markdown scaling (`< 40×`
-    median growth 16→256 KiB), E2E sequential-typing gates, and client
-    render-window/active-window trim unit tests.
-- **Pending in Plan 204 (Stages 1–5):**
-  - Dedicated deterministic work-budget tests in `pnpm test` scaling session
-    population and history length 1× vs. 10× (native bytes across Tier-1
-    readers and Antigravity v0, filesystem walks, SQL counts, index-backed
-    query plans, cached-statement retention, 20-client reconnect herd
-    coalescing across retained sidebar/Inbox/detail including staggered
-    arrivals and version changes, augment cache retention on absolute and `~/`
-    paths, controlled-barrier off-loop provider SQLite progress and shared-FIFO
-    recovery, Tier-2 non-toxicity across populated and empty projects and
-    single-file edits, Antigravity scoped reconciliation and live-window caps,
-    and loud statement-ceiling failures).
-  - Performance-suite harness module unit tests wired into root `pnpm test`.
-  - Static provider-SQLite worker boundary guard and narrow shrink-only hot-path
-    synchronous fs/subprocess ledger in `pnpm lint`, plus typed acquisition
-    mode/reason enforcement at Tier-1 complete-read choke points.
+    median growth 16→256 KiB), E2E and Vitest browser sequential-typing gates,
+    and client render-window/active-window trim unit tests.
 
 ### Layer 2 — Nightly GitHub Actions free runners and manual dispatch
 
@@ -248,7 +265,7 @@ what is **enforced today** separately from **pending work tracked in
     [performance measurement hosts](performance-regression-suite.md#performance-measurement-hosts).
 - **Pending in Plan 204 (Stage 6):**
   - Daily scheduled runs on free Linux GitHub Actions runners covering
-    mixed-provider scale (all Tier-1 and Tier-2 providers including Gemini),
+    mixed-provider scale (all Tier-1 and Tier-2 providers),
     fixed offered work across 1k→10k sessions and 1→100 MiB history, a genuine
     persisted-state backend restart with a 20-client reconnect herd, an explicit
     slow-storage barrier with `<= 5 s` queue-drain verification, `>= 3`
@@ -265,22 +282,22 @@ what is **enforced today** separately from **pending work tracked in
 
 - **Enforced today:**
   - Slow-route warnings on Inbox, global sessions, and session detail;
-    `Server-Timing` clocks on sidebar and session detail; reader/watcher slow
-    warnings; 60 s resource-sample telemetry; stall-timeout recycles on the
-    provider-SQLite and highlight workers; and baseline cache/worker/watcher/
-    relay metrics on maintenance `GET /status`.
-- **Pending in Plan 204 (Stage 3):**
-  - Decoupling stall recording from resource sampling and replacing always-on
-    30 s V8 profiler rotations with a lightweight event-loop delay watcher plus
-    lazy/opt-in profiling (documenting the first-stall stack trade-off, Node
-    vs. Bun differences, and `>= 1 s` stall handling).
-  - Extending slow-route and phase-breakdown warnings to project and v0 routes
-    (including logged `503` conversation timeouts), enriching slow detail logs
-    with read mode and unretained augment-miss reasons, adding structured
-    full-read fallback warnings, emitting slow provider-SQLite worker warnings
-    with privacy-safe logical identifiers (never raw paths), escalating slow
-    catalog/scanner/fallback warnings, and wiring the missing worker/catalog/
-    index/highlight-cache stats into maintenance `GET /status`.
+    `Server-Timing` clocks on sidebar and session detail (`ya-trim` when a
+    trimmed window was served, excluded from `ya-augment`); reader/watcher slow
+    warnings; 60 s resource-sample telemetry; decoupled stall recording
+    (`YEP_STALL_PROFILE_MODE`) using a lightweight event-loop delay watcher plus
+    lazy/opt-in V8 CPU profiling (Node) without 30 s rotation pauses;
+    stall-timeout recycles on the provider-SQLite and highlight workers; and
+    baseline cache/worker/watcher/relay metrics on maintenance `GET /status`.
+  - The always-on
+    [slow-work and fallback warnings](server-performance-observability.md#slow-work-and-fallback-warnings):
+    phase breakdowns on Inbox and session lists, slow project and v0 reads,
+    logged `503` conversation timeouts, read mode and unretained augment
+    causes on slow details, full-read fallbacks with their reason, slow and
+    failed provider-SQLite work under logical database names, slow project
+    discovery (`project_scanner_slow`), slow or recovered retained list queries
+    (`retained_query_slow`), and slow or recovered catalog work; with worker,
+    catalog, index and highlight-cache counters on maintenance `GET /status`.
 
 ### Regression-response rule
 

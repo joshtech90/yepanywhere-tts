@@ -1,12 +1,11 @@
-import type {
-  ProjectPathLinkTarget,
-  ToolDisplayAction,
-  ToolResultMedia,
-  TranscriptDisplayObject,
-} from "../index.js";
+import type { TranscriptDisplayObject } from "../app-types.js";
 import type { McpAppToolCall } from "../mcp-apps.js";
+import type { ProjectPathLinkTarget } from "../project-path-links.js";
+import type { ToolDisplayAction } from "../tool-display-actions.js";
+import type { ToolResultMedia } from "../tool-result-media.js";
 import type { ContentBlock, Message } from "./message.js";
-import type { WorkflowAnnotation } from "./workflowTags.js";
+import type { TrimmedToolOutput } from "./trimmedToolOutput.js";
+import type { WorkflowAnnotation } from "./workflowAnnotation.js";
 
 /**
  * RenderItem types for the preprocessed message rendering system.
@@ -59,6 +58,8 @@ export interface TextItem extends RenderItemBase {
   isProgressSummary?: boolean;
   /** Pre-rendered HTML from server (for completed messages) */
   augmentHtml?: string;
+  /** Markdown surrounding the questions, for readers that render answer cards. */
+  askProseHtml?: string;
   /** Prefix-causal basename targets noticed by the browser replay. */
   projectPathLinks?: ProjectPathLinkTarget[];
 }
@@ -83,6 +84,12 @@ export interface ToolCallItem extends RenderItemBase {
   /** The MCP App view the called tool declared. */
   mcpApp?: McpAppToolCall;
   toolResult?: ToolResultData; // undefined while pending
+  /**
+   * Trimmed messages of a later call folded into this row, whose result it
+   * shows. Kept apart from `sourceMessages`, which date the row, so that a
+   * trimmed window reads like the complete one.
+   */
+  foldedTrimmedMessages?: Message[];
   /** "incomplete" means the turn ended without YA observing a result. */
   status: "pending" | "complete" | "error" | "aborted" | "incomplete";
 }
@@ -92,6 +99,8 @@ export interface ToolResultData {
   isError: boolean;
   /** Structured result from JSONL toolUseResult field */
   structured?: unknown;
+  /** Present when the body was trimmed; `content` is then not the output. */
+  trimmedOutput?: TrimmedToolOutput;
   /** Session-scoped media captured from the tool result. */
   media?: ToolResultMedia[];
   /** Exact file targets confirmed by the serving project. */
@@ -164,6 +173,8 @@ export interface ConversationActivityItem extends RenderItemBase {
   activityCount: number;
   active: boolean;
   expanded: boolean;
+  /** As on the condensed tool calls. */
+  foldedTrimmedMessages?: Message[];
   /**
    * Compact intersection of Conversation View and the thinking-visibility
    * control. These previews remain attached to the final activity summary;

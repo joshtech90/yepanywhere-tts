@@ -31,6 +31,7 @@ export function getDevReloadSourceRoot(): string | undefined {
   ) {
     return sourceRoot;
   }
+  return undefined;
 }
 
 export async function initializeDevDependencyDrift(): Promise<void> {
@@ -51,7 +52,10 @@ export function getDevManualRestartDescriptorPath() {
     : getModuleEnv("provider-runtime").DESCRIPTOR;
 }
 
-export async function readDevManualRestartStatus(signal?: AbortSignal) {
+export async function readDevManualRestartStatus(
+  signal?: AbortSignal,
+  activeHost?: { hostSha256?: string; hostDependencySha256?: string },
+) {
   const root = getDevReloadSourceRoot();
   if (!root || !existsSync(manualRestartUrl)) return;
   const manualRestartDetector = (await import(
@@ -72,6 +76,7 @@ export async function readDevManualRestartStatus(signal?: AbortSignal) {
       YEP_PROVIDER_RUNTIME_TOKEN_FILE: host.TOKEN_FILE,
     },
     signal,
+    activeHost,
   );
 }
 
@@ -89,6 +94,7 @@ export function getDevDependencyDrift(): DevDependencyDrift | undefined {
   if (!isDevReloadPreflightSkipped(root)) {
     return detector.checkDevDependencyDrift(root);
   }
+  return undefined;
 }
 
 export function staleDependenciesFailure(

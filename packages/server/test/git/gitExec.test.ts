@@ -116,11 +116,11 @@ describe("Git execution", () => {
       const { limitedDetachedProjectPath } = await import(
         "../../src/projects/paths.js"
       );
-      const directory = limitedDetachedProjectPath("kati");
+      const directory = limitedDetachedProjectPath("guest");
       await mkdir(directory, { recursive: true });
       await writeFile(
         join(dataDir, "limited-users.json"),
-        JSON.stringify({ users: { kati: { allowNoProjectSessions: true } } }),
+        JSON.stringify({ users: { guest: { allowNoProjectSessions: true } } }),
       );
       const { runGit } = await import("../../src/git/gitExec.js");
       await expect(runGit(directory, ["status"])).rejects.toMatchObject({
@@ -150,7 +150,7 @@ describe("Git execution", () => {
         }
         await writeFile(
           join(root, "limited-user-views.json"),
-          JSON.stringify({ kati: { schreiben: [writable] } }),
+          JSON.stringify({ guest: { schreiben: [writable] } }),
         );
         vi.stubEnv("YEP_DATA_DIR", root);
 
@@ -203,7 +203,7 @@ describe("Git execution", () => {
       vi.stubEnv("YEP_DATA_DIR", dataDir);
       await writeFile(
         join(dataDir, "limited-users.json"),
-        JSON.stringify({ users: { kati: {} } }),
+        JSON.stringify({ users: { guest: {} } }),
       );
       const { getLogger } = await import("../../src/logging/logger.js");
       const warn = vi.spyOn(getLogger(), "warn").mockImplementation(() => {});
@@ -225,7 +225,7 @@ describe("Git execution", () => {
       await mkdir(join(project, ".git"), { recursive: true });
       await writeFile(
         join(dataDir, "limited-user-views.json"),
-        JSON.stringify({ kati: { schreiben: [project] } }),
+        JSON.stringify({ guest: { schreiben: [project] } }),
       );
       vi.stubEnv("YEP_DATA_DIR", dataDir);
 
@@ -243,7 +243,7 @@ describe("Git execution", () => {
     }
   });
 
-  it("disables optional locks for text and binary commands", async () => {
+  it("applies the process-wide invariants to text and binary commands", async () => {
     execFileMock.mockImplementation(
       (
         _command: string,
@@ -256,8 +256,17 @@ describe("Git execution", () => {
       "../../src/git/gitExec.js"
     );
 
-    expect(buildGitProcessArgs(["clone", "source", "destination"])).toEqual([
+    const invariants = [
       "--no-optional-locks",
+      "-c",
+      "core.fsmonitor=false",
+      "-c",
+      "log.showSignature=false",
+    ];
+    const noHooks = ["-c", "core.hooksPath=/dev/null"];
+    expect(buildGitProcessArgs(["clone", "source", "destination"])).toEqual([
+      ...invariants,
+      ...noHooks,
       "clone",
       "source",
       "destination",
@@ -265,18 +274,26 @@ describe("Git execution", () => {
 
     await runGit("/project", ["status", "--porcelain=v2"]);
     await runGitBytes("/project", ["show", "HEAD:file"]);
+    await runGit("/project", ["push"], { allowRepoHooks: true });
 
     expect(execFileMock).toHaveBeenNthCalledWith(
       1,
       "git",
-      ["--no-optional-locks", "-C", "/project", "status", "--porcelain=v2"],
+      [...invariants, ...noHooks, "-C", "/project", "status", "--porcelain=v2"],
       expect.any(Object),
       expect.any(Function),
     );
     expect(execFileMock).toHaveBeenNthCalledWith(
       2,
       "git",
-      ["--no-optional-locks", "-C", "/project", "show", "HEAD:file"],
+      [...invariants, ...noHooks, "-C", "/project", "show", "HEAD:file"],
+      expect.any(Object),
+      expect.any(Function),
+    );
+    expect(execFileMock).toHaveBeenNthCalledWith(
+      3,
+      "git",
+      [...invariants, "-C", "/project", "push"],
       expect.any(Object),
       expect.any(Function),
     );

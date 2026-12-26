@@ -9,12 +9,12 @@
  *
  * Only the local origin is published, and only to a child that reaches YA over
  * loopback. The local artifact origin resolves on the YA host, so naming it to
- * a remote executor would assert a service that child cannot reach; those
- * sessions fall back to asking the server.
+ * a child given another server URL would assert a service it may not reach;
+ * those sessions fall back to asking the server.
  */
 import { vhostSessionEnvironment } from "./vhosts.js";
 
-export const ARTIFACT_VIEWER_ORIGIN_ENV = "AGENT_ARTIFACT_VIEWER_ORIGIN";
+const ARTIFACT_VIEWER_ORIGIN_ENV = "AGENT_ARTIFACT_VIEWER_ORIGIN";
 
 const LOOPBACK_HOSTNAMES = new Set(["127.0.0.1", "::1", "[::1]", "localhost"]);
 
@@ -35,14 +35,13 @@ export function artifactViewerAgentEnvironment(
     };
   },
   serverUrl: string | undefined,
-  executor?: string,
 ): Record<string, string> {
   const env: Record<string, string> = {};
   const origin = server.config.localOrigin;
   const onLoopback = Boolean(serverUrl && isLoopbackUrl(serverUrl));
   if (server.available && origin && onLoopback)
     env[ARTIFACT_VIEWER_ORIGIN_ENV] = origin;
-  if (!executor && (!serverUrl || onLoopback)) {
+  if (!serverUrl || onLoopback) {
     Object.assign(env, vhostSessionEnvironment(server.config.vhosts ?? []));
   }
   return env;

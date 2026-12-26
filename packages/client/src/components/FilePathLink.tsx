@@ -1,9 +1,5 @@
 import modalStyles from "./ui/Modal.module.css";
-import {
-  fromUrlProjectId,
-  isUrlProjectId,
-  type GitFileDiffMode,
-} from "@yep-anywhere/shared";
+import type { GitFileDiffMode } from "@yep-anywhere/shared";
 import {
   memo,
   useCallback,
@@ -37,6 +33,7 @@ import {
   writeClipboardText,
   writeClipboardTextLater,
 } from "../lib/clipboard";
+import type { PublicFileShareForm } from "../lib/publicFileShareLink";
 import { QUOTE_SELECTION_ROOT_ATTRIBUTES } from "../lib/quoteSelectionRootAttribute";
 import { requireRenderedFileClipboardPayload } from "../lib/renderedFileClipboard";
 import { toSourceTransportApiPath } from "../lib/sourceTransportPaths";
@@ -55,32 +52,33 @@ import {
   trackReloadedSessionFile,
 } from "../lib/sessionViewerReload";
 import {
+  getProjectPath,
+  getProjectViewerFilePath,
+} from "../lib/projectViewerFilePath";
+import {
   getAbsoluteFilePath,
   getPathBasename,
   getProjectRelativeFilePath,
-  getProjectRelativePath,
-  isHomeRelativePath,
-  normalizePathSeparators,
-  stripTrailingPathSeparators,
 } from "../lib/text";
-import {
-  FileViewer,
-  type FileViewerMode,
-  type FileViewerSource,
-} from "./FileViewer";
+import type {
+  FileViewerModalProps,
+  FileViewerMode,
+  FileViewerSource,
+  FileViewPresentation,
+} from "../lib/fileViewerTypes";
+import { FileViewer } from "./FileViewer";
 import {
   buildProjectFileViewUrl,
   FileDiffViewLinks,
   FileDiffLinkCluster,
 } from "./FileDiffViewLinks";
 import {
-  FilePathContextMenu,
-  type FileViewPresentation,
   type ResourceDownload,
   supportsSourceAndPreview,
   localSourceTarget,
   useStartNewSessionFromFile,
 } from "./FileResourceActions";
+import { ShareableResourceContextMenu } from "./ShareableResourceContextMenu";
 import { createPublicShareFileViewerSource } from "./publicShareFileViewerSource";
 import { CopyTextButton } from "./ui/CopyTextButton";
 import {
@@ -91,7 +89,7 @@ import {
 import {
   useSessionViewerSessionId,
   useSessionFileViewerHost,
-} from "./SessionManagedViewer";
+} from "../contexts/SessionViewerContext";
 import styles from "./FilePathLink.module.css";
 
 /** Inline projections use the same session host or modal as a file link. */
@@ -197,37 +195,10 @@ interface FilePathLinkProps {
   showCopyButton?: boolean;
   /** Whether to append source-control affordances after the path. */
   showVersionControlLinks?: boolean;
-}
-
-function getProjectPath(projectId: string): string | null {
-  if (!isUrlProjectId(projectId)) {
-    return null;
-  }
-  try {
-    const projectPath = fromUrlProjectId(projectId);
-    return stripTrailingPathSeparators(projectPath);
-  } catch {
-    return null;
-  }
-}
-
-export function getProjectViewerFilePath(
-  projectId: string,
-  filePath: string,
-): string {
-  if (isHomeRelativePath(filePath)) return filePath;
-  const projectPath = getProjectPath(projectId);
-  const projectRelativePath = getProjectRelativePath(filePath, projectPath);
-  if (projectRelativePath !== null) {
-    return projectRelativePath;
-  }
-
-  const normalizedPath = normalizePathSeparators(filePath);
-  const isAbsolutePath =
-    normalizedPath.startsWith("/") || /^[a-zA-Z]:\//.test(normalizedPath);
-  return !isAbsolutePath && filePath.includes("\\")
-    ? normalizePathSeparators(filePath)
-    : filePath;
+  /** Which form of the file's public link the context menu copies. */
+  publicLinkForm?: PublicFileShareForm;
+  /** Open in a new tab, where an in-place viewer would replace the page. */
+  opensInNewTab?: boolean;
 }
 
 function formatLineSuffix(lineNumber?: number, lineEnd?: number): string {
@@ -330,6 +301,8 @@ export const FilePathLink = memo(function FilePathLink({
   viewMode = "full",
   showCopyButton = true,
   showVersionControlLinks = true,
+  publicLinkForm,
+  opensInNewTab = false,
 }: FilePathLinkProps) {
   const publicShareContext = usePublicShareContext();
   const sessionViewerSessionId = useSessionViewerSessionId();
@@ -363,7 +336,9 @@ export const FilePathLink = memo(function FilePathLink({
     projectRelativeCopyPath,
     publicShareContext !== null,
   );
-  const hasPresentationChoice = supportsSourceAndPreview(viewerFilePath);
+  // A new tab opens the file's own address, which names no presentation.
+  const hasPresentationChoice =
+    !opensInNewTab && supportsSourceAndPreview(viewerFilePath);
   const publicShareFileViewUrl = publicShareContext
     ? buildPublicShareFileHref(publicShareContext, {
         columnNumber,
@@ -396,6 +371,10 @@ export const FilePathLink = memo(function FilePathLink({
 
   const openViewer = useCallback(
     (presentation?: FileViewPresentation) => {
+      if (opensInNewTab && fileViewUrl) {
+        window.open(fileViewUrl, "_blank", "noopener,noreferrer");
+        return;
+      }
       if (sessionViewerSessionId && publicShareContext === null) {
         presentProjectFileViewer({
           id: managedViewerId,
@@ -420,6 +399,7 @@ export const FilePathLink = memo(function FilePathLink({
       lineEnd,
       lineNumber,
       managedViewerId,
+      opensInNewTab,
       projectId,
       publicShareContext,
       publicShareFileViewerSource,
@@ -543,7 +523,7 @@ export const FilePathLink = memo(function FilePathLink({
         )}
       </FileDiffLinkCluster>
       {contextMenu && (
-        <FilePathContextMenu
+        <ShareableResourceContextMenu
           x={contextMenu.x}
           y={contextMenu.y}
           canStartNewSession={publicShareContext === null}
@@ -562,6 +542,11 @@ export const FilePathLink = memo(function FilePathLink({
           fileTarget={
             publicShareContext === null
               ? { projectId, path: projectRelativeCopyPath ?? viewerFilePath }
+              : undefined
+          }
+          share={
+            publicShareContext === null
+              ? { projectId, path: viewerFilePath, form: publicLinkForm }
               : undefined
           }
           onCopyProjectRelativePath={
@@ -606,38 +591,6 @@ export const FilePathLink = memo(function FilePathLink({
     </>
   );
 });
-
-/**
- * Modal wrapper for FileViewer.
- */
-type FileViewerModalProps = {
-  nestedViewer?: boolean;
-  quoteReply?: ReturnType<typeof useQuoteReply>;
-  projectId: string;
-  filePath: string;
-  lineNumber?: number;
-  lineEnd?: number;
-  viewMode?: FileViewerMode;
-  diffMode?: GitFileDiffMode;
-  initialPresentation?: FileViewPresentation;
-  source?: FileViewerSource;
-  openInNewTabUrl?: string | null;
-  /** The publishing modal's navigation, for the copy a session host renders. */
-  onNavigateFile?: (filePath: string) => void;
-} & (
-  | {
-      managedViewerId: string;
-      inactive?: boolean;
-      rightPane?: boolean;
-      onClose?: never;
-    }
-  | {
-      managedViewerId?: never;
-      inactive?: never;
-      rightPane?: never;
-      onClose: () => void;
-    }
-);
 
 function PublishedFileViewerModal(props: FileViewerModalProps) {
   return <FileViewerModal {...props} />;
@@ -877,6 +830,7 @@ export function FileViewerModal({
     <FileViewer
       projectId={projectId}
       filePath={filePath}
+      FileModal={FileViewerModal}
       lineNumber={lineNumber}
       lineEnd={lineEnd}
       viewMode={viewMode}

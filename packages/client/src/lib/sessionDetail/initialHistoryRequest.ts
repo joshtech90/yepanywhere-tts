@@ -1,7 +1,8 @@
-import type { GetSessionInput } from "../sourceRuntime";
+import type { GetSessionInput } from "../sourceRuntimeTypes";
 
-export const INITIAL_HISTORY_FULL_REASON = "browser initial history preference";
+const INITIAL_HISTORY_FULL_REASON = "browser initial history preference";
 
+/** The window a session view loads first, and reloads when it must start over. */
 export function buildInitialHistoryRequest(options: {
   projectId: string;
   sessionId: string;

@@ -1,3 +1,4 @@
+import { attentionInputType } from "@yep-anywhere/shared/transcript/yaAskBlocks";
 import type {
   AgentActivity,
   ProjectQueueDispatchState,
@@ -5,9 +6,8 @@ import type {
   ProjectQueueProjectStatus,
   ProjectQueueRecoveredSessionQueueSummary,
   ProviderRuntimeStatus,
-  UrlProjectId,
 } from "@yep-anywhere/shared";
-import type { InboxItem, InboxResponse } from "../api/client";
+import type { InboxItem, InboxResponse } from "../api/inbox";
 import {
   ALL_PROJECTS_QUERY_KEY,
   EMPTY_PROJECT_QUEUE_ITEMS,
@@ -253,9 +253,9 @@ function sessionRecordToInboxItem(
     createdBySessionId: record.createdBySessionId,
     ...presentSessionLabelFields(record),
     updatedAt: record.updatedAt,
-    customTitle: record.customTitle,
+    customTitle: record.customTitle ?? undefined,
     isStarred: record.isStarred,
-    pendingInputType: record.pendingInputType,
+    pendingInputType: attentionInputType(record),
     activity: record.activity,
     activityInferredFromInboxTier: record.activityInferredFromInboxTier,
     hasUnread: record.hasUnread,
@@ -264,7 +264,7 @@ function sessionRecordToInboxItem(
   };
 }
 
-export function selectInboxTierItems(
+function selectInboxTierItems(
   state: ClientSummaryState,
   tier: InboxTier,
   view: InboxSnapshotView = "default",
@@ -478,7 +478,7 @@ export function selectOlderSessionRecords(
   );
 }
 
-export function selectOlderSessionRecordsFromRecords(
+function selectOlderSessionRecordsFromRecords(
   records: readonly SessionCollectionRecord[],
   now = Date.now(),
 ): SessionCollectionRecord[] {
@@ -507,8 +507,4 @@ export function selectSessionCollectionQueryRecords(
     const record = state.sessions.entities.get(id);
     return record ? [record] : [];
   });
-}
-
-export function toProjectId(projectId: string | UrlProjectId): UrlProjectId {
-  return projectId as UrlProjectId;
 }

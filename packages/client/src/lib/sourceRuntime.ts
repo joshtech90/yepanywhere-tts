@@ -1,5 +1,4 @@
-import type { StoreApi } from "zustand/vanilla";
-import { api } from "../api/client";
+import { createSessionApi } from "../api/sessionClient";
 import {
   clearClientSummarySource,
   getClientSummarySnapshotForSource,
@@ -21,25 +20,7 @@ import {
   setCurrentClientSummarySourceKey,
   type ClientSummarySourceKey,
 } from "./clientSummaryStore";
-import type {
-  SessionCreatedEvent,
-  SessionMetadataChangedEvent,
-} from "./activityBus";
-import type {
-  ClientSummaryState,
-  GlobalSessionsCollectionSnapshot,
-  InboxCollectionSnapshot,
-  InboxSnapshotView,
-  ProjectCollectionSnapshot,
-  ProjectQueueCollectionSnapshot,
-  ProjectQueueGlobalCollectionSnapshot,
-  ProjectsCollectionSnapshot,
-  ProviderRuntimeStatusSnapshot,
-} from "./clientSummaryCollections";
-import {
-  defaultSessionDetailMemoryCache,
-  type SessionDetailMemoryCache,
-} from "./sessionDetail/sessionDetailStore";
+import { defaultSessionDetailMemoryCache } from "./sessionDetail/sessionDetailStore";
 import {
   LocalhostSourceTransport,
   type LocalhostSourceTransportOptions,
@@ -49,121 +30,12 @@ import {
   WebSocketSourceTransport,
   type WebSocketSourceTransportOptions,
 } from "./transport";
-
-interface GetSessionBaseInput {
-  projectId: string;
-  sessionId: string;
-}
-
-interface GetSessionBounds {
-  afterMessageId?: string;
-  tailCompactions?: number;
-  beforeMessageId?: string;
-  tailTurns?: number;
-  tailFrom?: string;
-}
-
-type RequireAtLeastOne<T> = {
-  [K in keyof T]-?: Required<Pick<T, K>> & Partial<Omit<T, K>>;
-}[keyof T];
-
-type GetSessionBoundedInput = GetSessionBaseInput &
-  RequireAtLeastOne<GetSessionBounds> & {
-    fullHistory?: never;
-    fullHistoryReason?: never;
-  };
-
-type GetSessionFullHistoryInput = GetSessionBaseInput & {
-  fullHistory: true;
-  fullHistoryReason: string;
-  afterMessageId?: never;
-  tailCompactions?: never;
-  beforeMessageId?: never;
-  /** Optional server-side selector within the explicitly authorized full scope. */
-  tailTurns?: number;
-  /** Optional server-side start selector within the authorized full scope. */
-  tailFrom?: string;
-};
-
-export type GetSessionInput =
-  | GetSessionBoundedInput
-  | GetSessionFullHistoryInput;
-
-export type GetSessionResult = Awaited<ReturnType<typeof api.getSession>>;
-
-export interface GetSessionMetadataInput {
-  projectId: string;
-  sessionId: string;
-}
-
-export type GetSessionMetadataResult = Awaited<
-  ReturnType<typeof api.getSessionMetadata>
->;
-
-export interface SourceApiClient {
-  getSession(input: GetSessionInput): Promise<GetSessionResult>;
-  getSessionMetadata(
-    input: GetSessionMetadataInput,
-  ): Promise<GetSessionMetadataResult>;
-}
-
-export interface SessionDetailRuntime {
-  cache: SessionDetailMemoryCache;
-}
-
-export interface SourceSummaryRuntime {
-  sourceKey: ClientSummarySourceKey;
-  getStore(): StoreApi<ClientSummaryState>;
-  getSnapshot(): ClientSummaryState;
-  clear(): void;
-  retainActivitySubscription(): () => void;
-  retainDraftDecorations(): () => void;
-  reportGlobalSessionsCollectionSnapshot(
-    input: GlobalSessionsCollectionSnapshot,
-    requestStartedAt?: number,
-  ): void;
-  reportInboxCollectionSnapshot(
-    input: InboxCollectionSnapshot,
-    requestStartedAt?: number,
-    view?: InboxSnapshotView,
-  ): void;
-  reportProjectsCollectionSnapshot(
-    input: ProjectsCollectionSnapshot,
-    requestStartedAt?: number,
-  ): void;
-  reportProjectCollectionSnapshot(
-    input: ProjectCollectionSnapshot,
-    requestStartedAt?: number,
-  ): void;
-  reportProjectQueueCollectionSnapshot(
-    input: ProjectQueueCollectionSnapshot,
-    requestStartedAt?: number,
-  ): void;
-  reportProjectQueueGlobalCollectionSnapshot(
-    input: ProjectQueueGlobalCollectionSnapshot,
-    requestStartedAt?: number,
-  ): void;
-  reportProviderRuntimeStatusSnapshot(
-    input: ProviderRuntimeStatusSnapshot,
-    observedAt?: number,
-  ): void;
-  reportSessionCollectionCreated(
-    event: SessionCreatedEvent,
-    observedAt?: number,
-  ): void;
-  reportSessionCollectionMetadataChanged(
-    event: SessionMetadataChangedEvent,
-    observedAt?: number,
-  ): void;
-}
-
-export interface YaSourceRuntime {
-  sourceKey: ClientSummarySourceKey;
-  transport: SourceTransport;
-  api: SourceApiClient;
-  summary: SourceSummaryRuntime;
-  sessionDetails: SessionDetailRuntime;
-}
+import type {
+  YaSourceRuntime,
+  SourceApiClient,
+  SessionDetailRuntime,
+  SourceSummaryRuntime,
+} from "./sourceRuntimeTypes";
 
 export type SourceTransportRegistration =
   | {
@@ -242,20 +114,35 @@ function sameTransportRegistration(
   return true;
 }
 
+function sessionApiOn(transport: SourceTransport) {
+  return createSessionApi((path, options) => transport.fetch(path, options));
+}
+
+/** Sends each request on whichever source is selected when it starts. */
+const currentSessionApi = createSessionApi((path, options) =>
+  getSourceRuntimeRegistry()
+    .getCurrentSourceRuntime()
+    .transport.fetch(path, options),
+);
+
 const currentSourceApiClient: SourceApiClient = {
   getSession: (input) => {
     const { projectId, sessionId } = input;
+    const sessionApi = input.transport
+      ? sessionApiOn(input.transport)
+      : currentSessionApi;
     if (input.fullHistory === true) {
       if (!input.fullHistoryReason.trim()) {
         throw new Error("Full-history session request requires a reason.");
       }
-      return api.getSession(projectId, sessionId, undefined, {
+      return sessionApi.getSession(projectId, sessionId, undefined, {
         fullHistory: true,
         fullHistoryReason: input.fullHistoryReason,
         ...(input.tailTurns !== undefined
           ? { tailTurns: input.tailTurns }
           : {}),
         ...(input.tailFrom ? { tailFrom: input.tailFrom } : {}),
+        ...(input.view ? { view: input.view } : {}),
       });
     }
 
@@ -270,6 +157,7 @@ const currentSourceApiClient: SourceApiClient = {
           tailFrom?: string;
           fullHistory?: boolean;
           fullHistoryReason?: string;
+          view?: "conversation";
         }
       | undefined;
     const hasAfterMessageId = Boolean(afterMessageId);
@@ -295,15 +183,32 @@ const currentSourceApiClient: SourceApiClient = {
         beforeMessageId,
         tailTurns,
         tailFrom,
+        ...(input.view ? { view: input.view } : {}),
       };
     }
     if (!options) {
-      return api.getSession(projectId, sessionId, afterMessageId);
+      return sessionApi.getSession(projectId, sessionId, afterMessageId);
     }
-    return api.getSession(projectId, sessionId, afterMessageId, options);
+    return sessionApi.getSession(projectId, sessionId, afterMessageId, options);
   },
-  getSessionMetadata: ({ projectId, sessionId }) =>
-    api.getSessionMetadata(projectId, sessionId),
+  getSessionMetadata: ({ projectId, sessionId, transport }) =>
+    (transport
+      ? sessionApiOn(transport)
+      : currentSessionApi
+    ).getSessionMetadata(projectId, sessionId),
+  hydrateSessionMessages: ({
+    projectId,
+    sessionId,
+    messageIds,
+    transport,
+    signal,
+  }) =>
+    sessionApiOn(transport).hydrateSessionMessages(
+      projectId,
+      sessionId,
+      messageIds,
+      signal,
+    ),
 };
 
 const currentSessionDetailRuntime: SessionDetailRuntime = {
@@ -438,18 +343,17 @@ class DefaultSourceRuntimeRegistry implements SourceRuntimeRegistry {
     let runtime = this.runtimes.get(sourceKey);
     if (!runtime) {
       const transport = this.getOrCreateSourceTransport(sourceKey);
-      const createdRuntime: YaSourceRuntime = {
+      const base: Omit<YaSourceRuntime, "summary"> = {
         sourceKey,
         transport,
         api: this.apiClient,
-        summary: null as unknown as SourceSummaryRuntime,
         sessionDetails: this.sessionDetails,
       };
-      createdRuntime.summary = this.createSummaryRuntime(
-        sourceKey,
-        () => createdRuntime.transport,
-      );
-      runtime = createdRuntime;
+      // Extends `base` in place: registering a new transport replaces it on
+      // this same object, which is where the summary runtime reads it.
+      runtime = Object.assign(base, {
+        summary: this.createSummaryRuntime(sourceKey, () => base.transport),
+      });
       this.runtimes.set(sourceKey, runtime);
     }
     return runtime;

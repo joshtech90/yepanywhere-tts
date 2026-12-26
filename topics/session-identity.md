@@ -596,19 +596,9 @@ fork/clone migration step. The [roadmap](../docs/roadmap/README.md) owns priorit
   sources follow the actual native session directory rather than reconstructing
   it from public identity. Reader retirement discards pending results. See
   [Grok's source contract](grok.md#native-source-identity-and-observation).
-- Frozen Gemini CLI and ACP history share the existing CLI JSON family, with
-  canonical native-root/session-header proof. Bound reads use the original
-  project and only its known raw/physical path hashes; an ambient project's map
-  cannot select another source. Header hash membership applies to point reads,
-  lists, paths and indexed enumeration. Native directory slugs and filenames
-  do not replace header ids/hashes. A warmed source whose id/hash changes is
-  unavailable under the old binding. Existing `gemini:<hash-prefix>` discovery
-  coordinates retain their bounded historical grouping. Focused events retain
-  the YA id and working project; retired readers discard late results. This
-  preserves the frozen launch/protocol mapping. Scoped ACP continuation now
-  validates the launch store/original project, keeps public Process identity and
-  refuses failed resume without creating a replacement; see
-  [retained ACP ownership](provider-abstraction.md#retained-acp-continuation-and-teardown).
+- A row that names a provider YA has removed keeps its id claimed but resolves
+  with no native source, so no reader or resume can substitute another
+  provider. See [removed providers](provider-abstraction.md#records-of-a-removed-provider).
 - Fork-backed retitle, handoff-summary and recap generation resolve the public
   generator through the same scoped source boundary used for native forks.
   Provider requests carry a branded native generator id and the captured source;
@@ -735,6 +725,50 @@ without a selector; `scripts/probe-claude-worktree-relocation.mjs` replays the
 moves on an isolated server in both store modes, and `--real-claude` repeats
 the CLI observations above. The Inbox warning still names no withheld session
 ([gap](../gaps/inbox-warning-names-no-withheld-session.md)).
+
+## Folder a resumed session runs in
+
+A session's project in YA is where it is filed, and the user may change it. Its
+next process normally starts in that project's folder. Three kinds of session
+keep their own folder whatever project they are filed under:
+
+- A sandboxed session runs in the folder its sandbox was built for.
+- A session created in a linked Git worktree of its project runs in that
+  worktree. This holds for every provider, including Claude and Codex.
+- An Antigravity, Grok or Pi session runs in the folder it started in. Those
+  adapters refuse to continue a conversation from any other folder.
+
+Every resume, wake and reactivation follows this rule, in the app and in HTTP
+API v0. The saved project does not change, so the session stays listed where
+the user put it, and its events, access checks and queue state go by that
+project too. If the folder it needs is gone, the resume is refused; the app
+names that folder with `project-folder-missing`, and so does the message of
+v0's failed receipt.
+`packages/server/src/supervisor/session-launch-folder.ts` owns the rule.
+
+A session created in a worktree saves three facts, together with its creation:
+
+- `session_identities.project_id` and `transcriptProjectId` name the worktree,
+  where the provider files its transcript.
+- `workingProjectId` names the owning project. Lists, access checks, queues and
+  v0's `projectId` go by it, during the session's life and after it.
+- `worktreePath` is the folder to run in. It is kept after the worktree is
+  removed, so history stays readable and a resume is refused rather than
+  started in the main checkout. Files queued for the session are stored for
+  this folder, or for the project's once it is gone.
+
+The launch must declare `worktreePath`, after checking it as
+[project paths](project-paths.md#linked-git-worktrees) describes. It is never
+inferred from a folder that differs from the project's: `/clear` starts the
+successor of a moved Antigravity, Grok or Pi session in the folder the source
+started in. That successor saves the first two facts, for its own folder, and
+no `worktreePath`. `/clear` in a worktree session declares the worktree again.
+
+A sandboxed session runs in the folder its sandbox record names, and counts
+under its `workingProjectId` like any other. A fork or clone follows its
+source's transcript, saves no `worktreePath` and runs in the project's folder.
+A Claude session that entered a worktree by itself has no `worktreePath` and
+keeps the [deleted worktree](#claude-transcript-relocation) rule.
 
 ## Selected behavior
 
@@ -1019,7 +1053,6 @@ Native input acceptance is separate: ACP confirms only after successful
 `thread/resume`. The earlier YA user echo is never confirmation. Lost acceptance proof preserves uncertainty and refuses fresh allocation
 on continuation; confirmed cold continuation addresses only the bound N/store.
 
-The frozen Gemini ACP protocol, target versions and model defaults are retained.
 This is internal identity migration, not an upstream refresh. The private host
 requires `session-creation-adapters-v1` from the running host and new worker for
 these additional adapters; an old host refuses before launch instead of
@@ -1210,7 +1243,7 @@ version changes are selected.
 time and nullable native family/scope/id columns. The three native columns are
 either all null or all present, with a unique composite index. Preserve metadata
 in its existing table and retain its public keys. Native family is the reader
-namespace (Claude, Codex, Gemini, OpenCode, Pi or Grok), not the launch variant.
+namespace (Claude, Codex, OpenCode, Pi or Grok), not the launch variant.
 The scope is the canonical provider storage root, resolved by trusted server
 configuration/discovery, including private routed/sandbox roots. It is never
 taken from a client field or inferred from the public id. Launch variant and

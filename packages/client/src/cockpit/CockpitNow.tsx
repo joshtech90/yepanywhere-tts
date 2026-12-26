@@ -31,7 +31,7 @@ import { useCockpitRuns } from "./useCockpitRuns";
 import { useCockpitSessionMenu } from "./useCockpitSessionMenu";
 
 /** A runs file the writer stopped refreshing says so instead of looking live. */
-export const COCKPIT_RUNS_STALE_MS = 5 * 60 * 1000;
+const COCKPIT_RUNS_STALE_MS = 5 * 60 * 1000;
 
 const RUN_TONE: Record<CockpitRunState, CockpitLedTone> = {
   running: "working",
@@ -56,7 +56,7 @@ function runStateLabel(state: CockpitRunState, t: TranslationFn): string {
   }
 }
 
-export function cockpitNowHasContent(
+function cockpitNowHasContent(
   view: CockpitNowView,
   runs: CockpitRunsResponse | null,
   queue: CockpitNowQueue | null = null,
@@ -200,7 +200,7 @@ export interface CockpitNowProps {
  * works, what finished unread, and the host's background runs. "Next" opens
  * the first session that needs the user.
  */
-export function CockpitNow({
+function CockpitNow({
   basePath,
   now,
   organization,

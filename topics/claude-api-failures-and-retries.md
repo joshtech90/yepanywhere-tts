@@ -119,7 +119,7 @@ After the retry budget is spent, two messages stream:
 { "type": "result", "subtype": "success", "is_error": true }
 ```
 
-Verified live markers (from `sdk-raw.jsonl`, logged pre-`convertMessage`):
+Verified live markers (from `sdk-raw.jsonl`, logged pre-`convertClaudeSdkMessage`):
 - terminal `assistant`: top-level `error: "server_error"`, `request_id`,
   `message.model: "<synthetic>"`, the text. **No `isApiErrorMessage`, no
   `apiErrorStatus`.**
@@ -148,8 +148,8 @@ These fields originate in the CLI binary that writes the transcript, not from
 YA and not from the streamed object. Verified three ways:
 - `sdk-raw.jsonl` (the raw streamed message) lacks both fields.
 - No code in `packages/server/src` or `packages/shared/src` assigns them (grep:
-  only reads/comparisons). `claude.ts wrapIterator` logs the raw message, then
-  `convertMessage` only normalizes content blocks — it adds no fields.
+  only reads/comparisons). `wrapClaudeMessages` (`claude-message-stream.ts`)
+  logs the raw message, then `convertClaudeSdkMessage` only normalizes content blocks — it adds no fields.
 - `@anthropic-ai/claude-agent-sdk@0.3.170` does not contain those identifiers in
   its shipped files.
 - One older transcript entry (2026-02-10) had `apiErrorStatus` absent entirely,
@@ -194,7 +194,7 @@ Three observations grounded in the text above:
 - **Schema** — `packages/shared/src/claude-sdk-schema/entry/AssistantEntrySchema.ts`
   declares `isApiErrorMessage` (optional bool). `apiErrorStatus` is **not** in
   the schema; it is read as an untyped field.
-- **Terminal fallback** — `packages/server/src/supervisor/Process.ts`:
+- **Terminal fallback** — `packages/server/src/supervisor/provider-message-stream.ts`:
   - `isClaudeSdkApiErrorMessage()` requires
     `message.isApiErrorMessage === true`; on match YA first records terminal
     provider-runtime status, then calls `abortFn()` and
@@ -203,7 +203,7 @@ Three observations grounded in the text above:
     `server_error`.
   - **For the observed 529 this hook did not fire**: the live terminal message
     lacks `isApiErrorMessage`, so the predicate is false. The trailing `result`
-    message then runs `transitionToIdle()` (L2724); the `result` handler does
+    message then runs `transitionToIdle()`; the `result` handler does
     **not** inspect `is_error`. Net live behavior: the session goes **idle**, not
     terminated, and no API error is surfaced to YA's state machine. With YA's
     default launch policy, retryable 429/529 failures should no longer reach
@@ -265,7 +265,8 @@ The `api_retry` messages never reach the UI, for two stacked reasons:
   `stop_hook_summary`; zero `api_retry`. So they are live-stream-only and absent
   from any reload / catch-up / resume (all of which read the transcript).
 - **Dropped by the client even live.** The server forwards everything
-  (`shouldEmitMessage()` is hardcoded `true`, Process.ts:159), so the client
+  (`shouldEmitMessage()` in `provider-message-classification.ts` is
+  hardcoded `true`), so the client
   does receive `api_retry` on the live stream. But `messageProjection.ts`
   (`packages/shared/src/transcript/messageProjection.ts`) renders
   only an allowlist of `system` subtypes (`compact_boundary`, `turn_aborted`,

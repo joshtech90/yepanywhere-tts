@@ -6,8 +6,8 @@ Status: the rule is in force. Trimmed 2026-11-15 from a proposed shared query
 architecture to a list of concrete readers; each fix updates the tables here.
 [Performance Contract](performance-contract.md#provider-tiers) defines the
 Tier-1 (Claude, Codex, Antigravity, Pi on its eligible history paths)
-bounded-history contract versus the Tier-2 (Copilot, OpenCode, Grok,
-read-only Gemini) non-toxicity contract.
+bounded-history contract versus the Tier-2 (Copilot, OpenCode, Grok)
+non-toxicity contract.
 
 ## The rule
 
@@ -88,7 +88,7 @@ triggers tie them to session metadata, so they cannot move without redesign.
 
 | Home | Holds | Notes |
 | --- | --- | --- |
-| [Claude durable index](claude.md#durable-source-facts-and-incremental-writer-ownership) (`claude_transcript_*`) | Source facts, logical positions, tool ownership, task checkpoints, summary witnesses. | In `cache.sqlite`. Ordinary appends update it without rebuilding the history graph. An unseen file and exceptional rewinds/branches still take a full pass. Its tip can diverge from `buildDag` ([gap](../gaps/claude-index-tip-diverges-from-dag-on-forward-parent.md)). |
+| [Claude durable index](claude.md#durable-source-facts-and-incremental-writer-ownership) (`claude_transcript_*`) | Source facts, logical positions, tool ownership, task checkpoints, summary witnesses. | In `cache.sqlite`. Ordinary appends update it without rebuilding the history graph. An unseen file and exceptional rewinds/branches still take a full pass. Its tip and current branch are `buildDag`'s ([forward parents](#claude-forward-parents)). |
 | [Codex compact-tail reader](codex-sessions.md#compact-tail-source-reads) | Blockwise native windows and an append cache. | In process only. Durable Codex facts are added when a measured query needs them, not before. |
 | [Session catalog and summary index](session-catalog-observation.md) | Cross-session lists and summaries, in `discovery.sqlite`. | [Summary fidelity](session-summary-fidelity.md) governs complete-summary claims. Not a transcript-window index. |
 | Tail reads (`sessions/transcript-tail.ts`) | Nothing durable: one retained answer per file version. | The default for latest-state questions. |
@@ -98,7 +98,7 @@ triggers tie them to session metadata, so they cannot move without redesign.
 Fold a one-off cache into a home when its owner is next changed, not as a
 project of its own. Known candidates to examine: `codexFullSummaryCache`
 (`sessions/codex-reader.ts`, a 256-entry in-process map) beside the SQL
-summary index, and the cache in `experimental/conversation-acquisition.ts`,
+summary index, and the cache in `conversation/conversation-acquisition.ts`,
 which hashes its committed prefix after each append and no longer serves
 production conversation reads. One JSON-file cache over provider history
 remains: `SessionDiscoveryIndex` (`indexes/SessionDiscoveryIndex.ts`) writes
@@ -121,12 +121,14 @@ consumer adds its row here before adding a reader.
 | Codex launch-settings recovery (`sessions/codex-launch-settings.ts`) | Latest state | **Done.** The latest `turn_context` from a tail read. A fork that references its parent (`history_base`), a compressed rollout or a final turn beyond the budget takes the named complete read, because a missing answer would launch with default permissions. |
 | Retired-provider resume guard (`supervisor/SessionActivationCoordinator.ts`) | Provider of one session | Reuses the exact list-summary lookup when a cold resume has no provider in the request, metadata or identity. Recorded IDs are checked directly. |
 | Session detail: tail, older pages, reconnect catch-up, in-session search (`routes/session-detail-routes.ts`, `sessions/bound-session-reader.ts`) | Window | **Bounded** for Claude after the first build, for eligible Codex rollouts and for Antigravity logs ([pages](antigravity.md#cold-history-from-the-log)). Claude and Codex preserve rewind groups, task snapshots, global IDs and counts; Antigravity's IDs are global, and its counts are those of the page read. A catch-up from a durable overlay's ID (recap, local command, synthetic done) keeps the bounded options. |
+| Message hydration (`routes/session-hydration-routes.ts`) | Window | **Bounded** as session detail is: it reads the same pages, newest first, through the same readers, stops when every requested message is found and otherwise at a limit on pages, rows and copied text. Two requests search at a time per server. A provider that returns complete history is read once and cut in memory. No scanner, cursor or cache of its own ([contract](conversation-view.md#what-the-server-sends)). |
 | Pi detail and v0 history (`sessions/pi-tail-window.ts`) | Window | **Bounded** for pages whose active suffix and tool pairing can be certified. A backward walk acquires up to 8 MiB and decodes up to 8,192 records, plus a 64 KiB head. An unsettled title allows a second head read up to 256 KiB. Model and post-compaction usage come from the active tail, which can extend past the page boundary within the same scan budget. Compactions and user turns are stable page boundaries. A byte cut can leave an earlier span in scope. The next older page starts from the observed offset for the first message on the current page. Offsets and current summary facts are retained for 128 cursors per reader and valid only for the same file version. Page counts describe the available source window. Absolute turn ordinals need the full prefix. |
 | Pi complete-reader fallbacks (`sessions/pi-reader.ts`) | Whole history | **Deliberate.** Explicit full history, transcripts at or below 256 KiB, missing or stale older/incremental anchors, rewind projections, and windows whose branch edges, retry placement, usable cut, tool pairing or summary facts cannot be certified. Complete summaries still derive active-path metadata, including the latest excerpt, directly from native message nodes. |
 | Pi session catalog (`sessions/catalog-adapters/pi-catalog-adapter.ts`) | Head | One 64 KiB prefix per eligible transcript supplies cwd, creation time and first saved prompt title. EOF can settle an empty title. An unsettled title yields identity fidelity. Sidebar and v0 lists use the same retained row. Transcript-file events publish point updates and explicit removals without opening unrelated headers. |
-| v0 conversation and read-follow (`experimental/provider-conversation-source.ts`, `core-api/conversation.ts`) | Window | **Bounded** on the same readers; Codex passes the summary hint. Message selection still happens after normalization ([gap](../gaps/conversation-window-acquisition-cost.md)). |
+| v0 conversation and read-follow (`conversation/provider-conversation-source.ts`, `core-api/conversation.ts`) | Window | **Bounded** on the same readers; Codex passes the summary hint. Message selection still happens after normalization ([gap](../gaps/conversation-window-acquisition-cost.md)). |
+| Conversation file (`conversation/conversation-files.ts`, rows from `sessions/conversation-rows.ts`) | Everything since last time | **Bounded per batch** on the content-search batch reader for Claude, Codex and Pi, to the end of the transcript, 60 s at most for a batch. The text goes to a file as each batch is read; only the position and two excerpts stay in process, for 256 sessions, and later runs read the appended bytes. A new server reads from the start. Two at a time per server. Runs when a boss is told of a session or a caller asks ([contract](http-api-v0.md#session-scope)). |
 | Antigravity queued compaction (`sdk/providers/antigravity-compaction.ts`) | Latest state | Reads bounded native JSONL tails around explicit compaction. A new completed system checkpoint confirms the outcome. There is no background reader or full-transcript fallback. |
-| Antigravity cold history (`sessions/antigravity-log-window.ts`) | Window | **Bounded.** Pages of `transcript_full.jsonl` read from the end or from a cursor found by halving on `step_index`. A record over 16 MiB is a placeholder from its 512-byte head, and in a tool group over 16 MiB each result over 64 KiB is too; neither is a reason for a whole read. Lines are found by offsets and bodies read only when shown. No cache: an append-only source check and a fresh read. A child's view, mappings and the hover excerpt read the latest page. A live session, new or resumed, is read through its owner's boundary and joined with the owner's recent rows (plan 195 steps 5 and 6); resume reads the latest page before and after `session/resume` to find that point, and the owner finds split points with no scan: a synchronous stat of the log as each turn's first prompt is sent, then, only when its window is over the soft budget, bounded reads at that offset (the head after it and the record ending there, each byte read once) and the pages a reader would be served for the span it retires (`antigravity-live-advance.ts`). The deliberate complete reads of the log are detail with `fullHistory=1` (including the saved preference and aside polling), public-share capture, restart and handoff sources, the maintenance comparison and instruction restoration. A missing or unknown log is answered with one row saying the history cannot be shown; nothing replays it (plan 195 step 8 removed the ACP `session/load` fallback, so no history read starts `agy`). |
+| Antigravity cold history (`sessions/antigravity-log-window.ts`) | Window | **Bounded.** Pages of `transcript_full.jsonl` read from the end or from a cursor found by halving on `step_index`. A record over 16 MiB is a placeholder from its 512-byte head, and in a tool group over 16 MiB each result over 64 KiB is too; neither is a reason for a whole read. Lines are found by offsets and bodies read only when shown. No cache: an append-only source check and a fresh read. A child's view, mappings and the hover excerpt read the latest page. A live session, new or resumed, is read through its owner's boundary and joined with the owner's recent rows (plan 195 steps 5 and 6); resume reads the latest page before and after `session/resume` to find that point, and the owner finds split points with no scan: a synchronous stat of the log as each turn's first prompt is sent, then, only when its window is over the soft budget, bounded reads at that offset (the head after it and the record ending there, each byte read once) and the pages a reader would be served for the span it retires (`antigravity-live-advance.ts`). The deliberate complete reads of the log are detail with `fullHistory=1` (including the saved preference and reopening an aside), public-share capture, restart and handoff sources, the maintenance comparison and instruction restoration. A missing or unknown log is answered with one row saying the history cannot be shown; nothing replays it (plan 195 step 8 removed the ACP `session/load` fallback, so no history read starts `agy`). |
 | Antigravity subagent links (`sessions/antigravity-subagent-links.ts`) | Launch correlation | Reads bounded native `brain/<parentId>/.system_generated/logs/transcript.jsonl` tails (`TRANSCRIPT_TAIL_POINT_BYTE_BUDGET`) to pair `invoke_subagent` calls with spawned child IDs, always cross-checked against `conversation_summaries.db` parent ownership. No whole-file fallback or background reader. |
 | Task lists and cross-window state (`claude-source-index.ts`, `claude-linear-writer.ts`) | State as of a point | **Bounded** by the Claude index. A tail must not lose state created before it. |
 | Rewind boundary row (`sessions/claude-rewind-bound.ts`) | Latest state | **Done.** The bound is the non-empty string uuid of the last non-progress row, in file order, among lines that parse, read from the tail. It needs no branch selection and does not depend on the rest of the transcript loading; whenever the complete read succeeds, the two agree. No such row inside the budget, a file that changed during the read, or a read error takes the named complete read, whose result or failure stands, because a missing bound makes the rewind group fall back to timestamps. |
@@ -134,9 +136,9 @@ consumer adds its row here before adding a reader.
 | Codex thread point location (`sessions/codex-thread-locator.ts`, for reader point methods and `CodexSessionScanner.getSessionProjectPath`) | One record by location | **Done.** A cold root answers a known thread from Codex's validated `threads` row and one head read, not an enumeration of every rollout ([contract](codex-metadata-scanner.md#thread-point-lookups)). Any unvalidated row falls back to the existing enumeration. Listing and `getNativeSessionRefs` still enumerate. |
 | Codex OSS gateway and model recovery (`sdk/providers/codex-oss.ts`) | Head and latest state | A scoped resume reads its verified rollout header for the original provider key. An unscoped resume uses the existing thread point locator and a bounded header read. Gateway resumes can also use the bounded Codex launch-settings query for the last model. If the point locator has no answer, Codex performs its native resume lookup where launch routing allows it. |
 | Codex hardware-key recovery (`sessions/codex-hardware-key-status.ts`) | Latest turn status | Reads one indexed native turn from the thread-history database beside the session's bound storage root. A missing or unreadable database leaves the live status as the only evidence. |
-| Restart and handoff source (`loadRestartSourceSession` in `routes/sessions.ts`, ten call sites) | Mixed | **Open.** Loads and normalizes the whole session. Some calls use only the title and the latest user message. |
+| Restart and handoff source (`loadRestartSourceSession` in `routes/session-restart-source.ts`, ten call sites) | Mixed | **Open.** Loads and normalizes the whole session. Some calls use only the title and the latest user message. |
 | Speech vocabulary (`services/voice/vocabulary-sessions.ts`) | Everything since last time | **Open.** A changed session is re-paged end to start, so any append rereads its history. Opt-in feature; live arrival is a separate input ([gap](../gaps/vocabulary-learning-has-no-live-tail.md)). |
-| Claude resume guard (`routes/session-claude-resume-guard.ts`) | Latest state on the current branch | **Deliberate complete read**, once per resume, until the index tip is exact ([gap](../gaps/claude-index-tip-diverges-from-dag-on-forward-parent.md)). The current branch is selected across the whole file, so a tail alone cannot certify it. |
+| Claude resume guard (`routes/session-claude-resume-guard.ts`) | Latest state on the current branch | **Bounded** ([contract](#claude-resume-guard)). The index names the tip, which is selected across the whole file, and a walk of at most 4 MiB back from it finds the latest assistant row and, behind an API-error tail, the last good one. A walk that cannot prove a step takes the named complete read. |
 | Instruction restoration (`readInstructionHistory` in `app.ts`) | Whole history | **Deliberate complete read**, once per resumed launch. The ledger folds every read since the session began: files opened before a compaction are the ones it restores after it. |
 | First build of an unseen Claude file; exceptional branch, rewind and queue selection | Whole history | **Deliberate.** One streaming pass, then indexed. |
 | Shares, exports, diagnostics (`PublicShareService`, `maintenance/debug-routes.ts`) | Window or whole history | **Deliberate.** Complete traversal is legitimate here. |
@@ -149,8 +151,58 @@ consumer adds its row here before adding a reader.
 | Content search (`routes/session-content-search.ts`, `sessions/issue-text-reader.ts`, `sessions/pi-issue-text.ts`) | Forward | Claude, Codex and Pi use the fenced append source and bounded, resumable batches. Pi searches saved user/assistant text under display IDs in native record order, including turns retained on other branches. See below. |
 | Issue associations (`services/issues/IssueIndexer.ts`) | Forward | Keeps its scheduler, eligibility and atomic output/checkpoint commits. |
 | Copilot CLI catalog and conversation | Head, whole history | The catalog reads up to 32 KiB per discovered or changed session. Conversation reads stream the complete transcript, including when refreshing an open conversation after an append. |
-| OpenCode, Grok and Gemini readers; Antigravity summaries, titles and launch links | Various | Not audited: unsupported or explicitly expensive until they are. |
+| Grok session enumeration (`grok-session-scan.ts`) | Head | One bounded walk per sessions directory serves every project's reader for five seconds, empty projects included, and rereads only changed `summary.json` files. A list can therefore lag a new session by that long. A lookup by id does not when the id names the session's directory, which it probes. For any other id it shares one more walk, at most one per directory in five seconds, so a new session under another name can also go unseen that long after an earlier miss. Walks are held for eight directories at most and released after five unused minutes; readers keep none. |
+| OpenCode and Grok readers otherwise; Antigravity summaries, titles and launch links | Various | Not audited: unsupported or explicitly expensive until they are. |
 | Proposed: usage ledger ([accounting](session-usage-accounting.md)), branch navigation ([session tree](provider-session-tree.md)) | Forward, position | Not built by this effort; facts should not preclude them. |
+
+## Claude forward parents
+
+`buildDag` reads the whole file, so a row can matter before its parent is
+written. The Claude index keeps every UUID that a row names as its parent, or
+as a compaction's logical parent, while no row has that UUID. In memory it is
+a set; in SQLite it is a `claude_transcript_nodes` row with `active = -1`,
+which needed no schema change.
+
+A row that arrives with such a UUID is not a linear extension, even as the
+tip's child or as a progress row. It can give the tip a rival, change a
+timestamp tie or route a branch differently, so it goes through the full
+metadata selector. That reads the saved metadata, not the transcript.
+
+Generations saved before this fact existed still serve unchanged reads. Their
+tip is not certified, and their first append rebuilds the writer's facts.
+
+## Claude resume guard
+
+An API error as the current branch's latest assistant row blocks a resume, or
+moves it back to the last good assistant row
+([failures and retries](claude-api-failures-and-retries.md)). The bounded
+answer equals the complete read's, or there is none.
+
+The walk follows `buildDag`'s own steps from the certified tip, including its
+file-order bridge over a progress parent. It ends when it has both rows it
+needs or reaches the branch's root. Otherwise the reader returns a reason and
+the complete read decides:
+
+| Reason | The walk proved nothing because |
+| --- | --- |
+| `tail_budget` | A row it needs lies more than 4 MiB before the end of the file. |
+| `parent_unproven` | A parent is not among the rows read; it could be older or missing. |
+| `index_unavailable` | The transcript cache keeps no index. |
+| `tip_uncertified` | An older writer saved the index, or a row's shape defeats it, such as a UUID that is not a string. |
+| `source_changed` | The transcript or its index changed during the walk. |
+| `error` | The index or the file could not be read. |
+
+Each such read of a file over 2 MiB logs `claude_full_read_fallback` with the
+reason and `consumer: "resume_guard"`. An `error` is logged at any size, by its
+code or name and never its message, which can hold a path
+([warnings](server-performance-observability.md)).
+
+An unseen transcript is read once to build its index, which the next detail
+read then uses. An index that a row's shape defeats is not saved, so there the
+guard costs a second read on every resume: one to build the index, which cannot
+name the tip, and the complete read. Measured, that is twice the file's bytes,
+or twice only the rows after the last saved index when one precedes the row.
+Of the transcripts measured below, 12 of 5,065 had no certified tip.
 
 ## Consumers own their projections
 
@@ -270,14 +322,19 @@ here.
    default-off feature whose catalog walk is already incremental via
    `readChanges`; resuming per-session re-paging from a saved position stays
    deferred under [Performance Contract](performance-contract.md#explicitly-outside-the-done-bar).
-6. **Claude index tip, then the resume guard (prioritized in
-   [Plan 204](../docs/tactical/204-performance-lock-in-and-cleanup.md) Stage 4).**
-   Fix the divergence in place: track durable unresolved parent ids that are
-   referenced but not yet present, verify progress-row parity against
-   `buildDag` across real transcripts and synthesized out-of-order cases, and
-   bound the resume guard (locating both the latest assistant and preceding
-   successful assistant across an API-error tail, with deliberate complete-read
-   fallback when bounded traversal cannot certify safety).
+6. **Claude index tip, then the resume guard (done 2026-12-24).** The index
+   keeps the parents that rows name before they exist, so its tip is exact,
+   and the resume guard walks back from it. Evidence on one maintainer host's
+   local data, all 5,065 transcripts (8.8 GB): the tip, the current branch,
+   the walk's row order and the guard's answer never differed from `buildDag`
+   and the complete read. 23 transcripts name a parent that never arrives, at
+   most two each, and 42 end in a blocking API error. The guard's walk
+   answered for 5,053. The other 12 have rows the index does not certify and
+   took the complete read. Replaying the last appends of 1,194 transcripts
+   through the saved index gave 6,799 more comparisons, none different; 4,763
+   extended the saved generation. In
+   `tier1-bounded-history-budget.test.ts` the guard reads 91 KB of the
+   transcript and three SQL rows, with 5 MB of history and with 52 MB.
 7. **Later, when measured:** a durable instruction-restoration fold, Codex
    position facts that survive a restart, and the unaudited readers above.
 
@@ -300,6 +357,5 @@ Related open gaps: [conversation acquisition](../gaps/conversation-window-acquis
 [rewind visibility](../gaps/rewind-records-ignored-by-secondary-readers.md),
 [search index](../gaps/all-sessions-search-index.md),
 [vocabulary live arrival](../gaps/vocabulary-learning-has-no-live-tail.md),
-[index tip divergence](../gaps/claude-index-tip-diverges-from-dag-on-forward-parent.md),
 [active-session cost](../gaps/active-session-tab-background-cost.md).
 The [roadmap](../docs/roadmap/README.md) owns priority.

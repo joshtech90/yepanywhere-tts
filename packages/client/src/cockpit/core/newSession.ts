@@ -8,7 +8,7 @@ import type {
   ProviderName,
   ThinkingMode,
 } from "@yep-anywhere/shared";
-import type { SessionOptions } from "../../api/client";
+import type { SessionOptions } from "../../api/sessionApiTypes";
 import {
   getEffortLevelOptions,
   getThinkingModeOptions,

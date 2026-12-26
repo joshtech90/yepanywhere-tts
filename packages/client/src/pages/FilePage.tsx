@@ -6,7 +6,7 @@ import {
   useSearchParams,
 } from "react-router-dom";
 import { BackArrowIcon } from "../components/BackArrowIcon";
-import { FileViewer } from "../components/FileViewer";
+import { LinkedFileViewer } from "../components/LinkedFileViewer";
 import { SidebarLauncher } from "../components/SidebarLauncher";
 import { buttonClassName } from "../components/ui/Button";
 import { GlossaryProjectBoundary } from "../contexts/GlossaryContext";
@@ -18,6 +18,7 @@ import { useLocalFileScope } from "../hooks/useLocalFileScope";
 import { useCurrentSourceRuntime } from "../contexts/SourceRuntimeContext";
 import { useRetainedVersionInfo } from "../hooks/useVersion";
 import { useNavigationLayout } from "../layouts";
+import { toProjectRelativeViewerPath } from "../lib/projectViewerFilePath";
 
 /**
  * FilePage - Standalone page for viewing files.
@@ -94,9 +95,9 @@ export function FilePage() {
     <GlossaryProjectBoundary projectId={projectId}>
       <div data-file-page className={filePageStyles.root}>
         <div className={filePageStyles.content}>
-          <FileViewer
+          <LinkedFileViewer
             projectId={projectId}
-            filePath={filePath}
+            filePath={toProjectRelativeViewerPath(projectId, filePath)}
             lineNumber={lineNumber}
             lineEnd={lineEnd}
             viewMode={viewMode}

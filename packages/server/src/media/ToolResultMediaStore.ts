@@ -1,35 +1,22 @@
-import type { Process } from "../supervisor/Process.js";
 import type {
   ProviderName,
   ToolResultMedia,
   ToolResultMediaRejectionReason,
   UrlProjectId,
 } from "@yep-anywhere/shared";
-import { createHash, randomUUID } from "node:crypto";
+import { createHash } from "node:crypto";
 import { createReadStream } from "node:fs";
-import {
-  lstat,
-  mkdir,
-  readFile,
-  realpath,
-  rename,
-  stat,
-  unlink,
-  writeFile,
-} from "node:fs/promises";
-import {
-  basename,
-  dirname,
-  isAbsolute,
-  join,
-  relative,
-  resolve,
-  sep,
-} from "node:path";
+import { lstat, mkdir, readFile, realpath, stat } from "node:fs/promises";
+import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { registerIdleSweep } from "../lib/processIdleSweep.js";
 import type { ProjectStoragePolicy } from "../projects/projectStoragePolicy.js";
+import type { ProcessEvent } from "../supervisor/types.js";
 import type { ToolResultMediaCandidate } from "./inlineImageData.js";
-import { ToolResultMediaMessageMaterializer } from "./ToolResultMediaMessageMaterializer.js";
+import {
+  type ToolResultMediaContext,
+  ToolResultMediaMessageMaterializer,
+} from "./ToolResultMediaMessageMaterializer.js";
+import { writeFileAtomically } from "../utils/writeFileAtomically.js";
 
 const STORE_VERSION = 1;
 const DEFAULT_MAX_IMAGE_BYTES = 25 * 1024 * 1024;
@@ -72,13 +59,6 @@ interface ToolResultMediaCatalogEntry {
   contentHash: string;
 }
 
-export interface ToolResultMediaContext {
-  provider: ProviderName;
-  projectId: UrlProjectId;
-  projectPath: string;
-  getSessionId: () => string;
-}
-
 export interface ToolResultMediaFile {
   path?: string;
   bytes?: Buffer;
@@ -105,6 +85,14 @@ export interface ToolResultMediaProviderSourceContext {
   provider: ProviderName;
   projectPath: string;
   sessionId: string;
+}
+
+/** A live session process whose messages the gallery indexes. */
+export interface GalleryProcess {
+  readonly sessionId: string;
+  readonly projectId: UrlProjectId;
+  readonly provider: ProviderName;
+  subscribe(listener: (event: ProcessEvent) => void): () => void;
 }
 
 export class ToolResultMediaStore {
@@ -143,7 +131,7 @@ export class ToolResultMediaStore {
       options.transientMediaTtlMs ?? DEFAULT_TRANSIENT_MEDIA_TTL_MS;
   }
 
-  private galleryObserver?: (process: Process, message: unknown) => void;
+  private galleryObserver?: (process: GalleryProcess, message: unknown) => void;
 
   setGalleryObserver(observer: typeof this.galleryObserver): void {
     this.galleryObserver = observer;
@@ -158,7 +146,7 @@ export class ToolResultMediaStore {
     this.unregisterTransientSweep = null;
   }
 
-  observeGalleryProcess(process: Process): void {
+  observeGalleryProcess(process: GalleryProcess): void {
     if (!this.galleryObserver) return;
     process.subscribe((event) => {
       if (event.type === "message")
@@ -783,16 +771,7 @@ async function fileMatchesContentHash(
 
 async function atomicWrite(path: string, bytes: Buffer): Promise<void> {
   await mkdir(dirname(path), { recursive: true });
-  const tempPath = join(
-    dirname(path),
-    `.${basename(path)}.${randomUUID()}.tmp`,
-  );
-  await writeFile(tempPath, bytes, { flag: "wx", mode: 0o600 });
-  try {
-    await rename(tempPath, path);
-  } finally {
-    await unlink(tempPath).catch(() => {});
-  }
+  await writeFileAtomically(path, bytes);
 }
 
 async function rejectSymlink(path: string): Promise<void> {
@@ -907,6 +886,29 @@ function extensionForMimeType(
   }
 }
 
+/**
+ * Checks every field that locates or serves the stored bytes. The optional
+ * descriptive fields are YA's own writes and are taken as saved.
+ */
+function isCatalogEntry(value: unknown): value is ToolResultMediaCatalogEntry {
+  return (
+    isRecord(value) &&
+    value.version === STORE_VERSION &&
+    typeof value.id === "string" &&
+    MEDIA_ID_RE.test(value.id) &&
+    typeof value.provider === "string" &&
+    typeof value.projectId === "string" &&
+    typeof value.sessionId === "string" &&
+    typeof value.toolCallId === "string" &&
+    typeof value.mediaIndex === "number" &&
+    typeof value.mimeType === "string" &&
+    typeof value.byteLength === "number" &&
+    typeof value.contentHash === "string" &&
+    CONTENT_HASH_RE.test(value.contentHash) &&
+    extensionForMimeType(value.mimeType) !== null
+  );
+}
+
 async function readCatalogEntry(
   path: string,
 ): Promise<ToolResultMediaCatalogEntry | null> {
@@ -914,25 +916,7 @@ async function readCatalogEntry(
     const stats = await lstat(path);
     if (!stats.isFile()) return null;
     const value = JSON.parse(await readFile(path, "utf8")) as unknown;
-    if (!isRecord(value)) return null;
-    if (
-      value.version !== STORE_VERSION ||
-      typeof value.id !== "string" ||
-      !MEDIA_ID_RE.test(value.id) ||
-      typeof value.provider !== "string" ||
-      typeof value.projectId !== "string" ||
-      typeof value.sessionId !== "string" ||
-      typeof value.toolCallId !== "string" ||
-      typeof value.mediaIndex !== "number" ||
-      typeof value.mimeType !== "string" ||
-      typeof value.byteLength !== "number" ||
-      typeof value.contentHash !== "string" ||
-      !CONTENT_HASH_RE.test(value.contentHash)
-    ) {
-      return null;
-    }
-    if (!extensionForMimeType(value.mimeType)) return null;
-    return value as unknown as ToolResultMediaCatalogEntry;
+    return isCatalogEntry(value) ? value : null;
   } catch {
     return null;
   }

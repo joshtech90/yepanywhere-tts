@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { mkdir, rm } from "node:fs/promises";
+import { mkdir, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -13,6 +13,11 @@ import { RemoteSessionService } from "../../src/remote-access/RemoteSessionServi
 import { ScriptedClaudeProvider } from "../support/scripted-provider.js";
 import { ServerSettingsService } from "../../src/services/ServerSettingsService.js";
 import { createApp } from "../setup/create-app.js";
+import { seedTestCatalog } from "../utils/session-catalog.js";
+import {
+  canonicalizeProjectPath,
+  encodeProjectId,
+} from "../../src/projects/paths.js";
 
 /**
  * A limited user's logins end with the logout, password, and account that
@@ -62,6 +67,19 @@ describe("limited-user logins through the users routes", () => {
       },
     });
 
+  const createInstance = () =>
+    createApp({
+      provider: new ScriptedClaudeProvider(),
+      dataDir: join(testDir, "data"),
+      projectsDir: join(testDir, "claude"),
+      getCatalogFamilies: () => ["claude"],
+      authService,
+      authDisabled: false,
+      limitedUsersService: limitedUsers,
+      serverSettingsService,
+      remoteSessionService: remoteSessions,
+    });
+
   beforeEach(async () => {
     testDir = join(tmpdir(), `limited-user-logins-${randomUUID()}`);
     const dataDir = join(testDir, "data");
@@ -84,22 +102,149 @@ describe("limited-user logins through the users routes", () => {
     await serverSettingsService.initialize();
     await serverSettingsService.updateSettings({ limitedUsersEnabled: true });
 
-    instance = createApp({
-      provider: new ScriptedClaudeProvider(),
-      dataDir,
-      projectsDir: join(testDir, "claude"),
-      authService,
-      authDisabled: false,
-      limitedUsersService: limitedUsers,
-      serverSettingsService,
-      remoteSessionService: remoteSessions,
-    });
+    instance = createInstance();
   });
 
   afterEach(async () => {
     remoteSessions.shutdown();
     await instance.disposeSessionReaders();
     await rm(testDir, { recursive: true, force: true });
+  });
+
+  /** Two projects the scanner finds through their Claude history. */
+  const writeProjects = async () => {
+    const write = async (name: string, reply: (project: string) => unknown) => {
+      await mkdir(join(testDir, name), { recursive: true });
+      const project = canonicalizeProjectPath(
+        await realpath(join(testDir, name)),
+      );
+      await writeFile(join(project, "notes.txt"), `${name} notes`);
+      const history = join(
+        testDir,
+        "claude",
+        "localhost",
+        project.replace(/[/\\:]/g, "-"),
+      );
+      await mkdir(history, { recursive: true });
+      const timestamp = new Date().toISOString();
+      const shared = { sessionId: `sess-${name}`, cwd: project, timestamp };
+      const rows = [
+        {
+          ...shared,
+          type: "user",
+          uuid: "u1",
+          parentUuid: null,
+          message: { role: "user", content: "Hello" },
+        },
+        {
+          ...shared,
+          type: "assistant",
+          uuid: "a1",
+          parentUuid: "u1",
+          message: { role: "assistant", id: "m1", content: reply(project) },
+        },
+      ];
+      await writeFile(
+        join(history, `sess-${name}.jsonl`),
+        rows.map((row) => `${JSON.stringify(row)}\n`).join(""),
+      );
+      return project;
+    };
+    const privateProject = await write("private", () => []);
+    await writeFile(join(privateProject, "photo.png"), "png");
+    const doc = "![photo](../private/photo)\n";
+    const grantedProject = await write("granted", (project) => [
+      {
+        type: "text",
+        text: `See ${join(privateProject, "notes.txt")} and ![photo](${join(privateProject, "photo")})`,
+      },
+      {
+        type: "tool_use",
+        id: "t1",
+        name: "Write",
+        input: { file_path: join(project, "doc.md"), content: doc },
+      },
+    ]);
+    // The scanner reads history once at startup, so start again over it, with
+    // the catalog a previous run would have left of the granted session.
+    await instance.disposeSessionReaders();
+    await seedTestCatalog(join(testDir, "data"), [
+      {
+        catalogFamily: "claude",
+        storeKey: "seed",
+        scan: async () => ({
+          sourceVersion: "v1",
+          rows: [
+            {
+              catalogFamily: "claude",
+              storeKey: "seed",
+              sessionId: "sess-granted",
+              projectId: encodeProjectId(grantedProject),
+              projectPath: grantedProject,
+              projectIdentityKey: grantedProject,
+              updatedAt: new Date().toISOString(),
+              fidelity: "head",
+              sourceVersion: "v1",
+              location: { kind: "provider", recordId: "sess-granted" },
+            },
+          ],
+        }),
+      },
+    ]);
+    instance = createInstance();
+    return { grantedProject, privateProject };
+  };
+
+  it("confines a project view grant to that project's own files", async () => {
+    const { grantedProject, privateProject } = await writeProjects();
+    const grantedId = encodeProjectId(grantedProject);
+    await limitedUsers.update("bob", { viewProjects: [grantedId] });
+    const bob = `${SESSION_COOKIE_NAME}=${await cookieSession("bob")}`;
+    const read = (cookie: string, route: string, path: string) =>
+      instance.app.request(
+        `/api/projects/${grantedId}/${route}?path=${encodeURIComponent(path)}`,
+        { headers: { Cookie: cookie, "X-Yep-Anywhere": "true" } },
+      );
+
+    const secret = join(privateProject, "notes.txt");
+    for (const route of ["files", "files/raw"]) {
+      const own = await read(bob, route, "notes.txt");
+      expect(own.status).toBe(200);
+      expect(await own.text()).toContain("granted notes");
+      const refused = await read(bob, route, secret);
+      expect(refused.status).toBe(403);
+      expect(await refused.json()).toEqual({ error: "Superuser required" });
+      // The file-access policy itself would serve this path.
+      expect((await read(superuserCookie, route, secret)).status).toBe(200);
+    }
+  });
+
+  it("renders a transcript for a view grant without looking up host files", async () => {
+    const { grantedProject, privateProject } = await writeProjects();
+    const grantedId = encodeProjectId(grantedProject);
+    await limitedUsers.update("bob", { viewProjects: [grantedId] });
+    const bob = `${SESSION_COOKIE_NAME}=${await cookieSession("bob")}`;
+    const read = async (cookie: string, path: string) => {
+      const response = await instance.app.request(path, {
+        headers: { Cookie: cookie, "X-Yep-Anywhere": "true" },
+      });
+      expect(response.status, path).toBe(200);
+      return response.text();
+    };
+
+    const transcript = `/api/projects/${grantedId}/sessions/sess-granted`;
+    const link = JSON.stringify(
+      `data-ya-path="${join(privateProject, "notes.txt")}"`,
+    ).slice(1, -1);
+    // The superuser goes first, so anything shared between readers shows.
+    const full = await read(superuserCookie, transcript);
+    expect(full).toContain(link);
+    expect(full.split("photo.png").length).toBeGreaterThan(2);
+
+    const limited = await read(bob, transcript);
+    expect(limited).toContain("notes.txt");
+    expect(limited).not.toContain(link);
+    expect(limited).not.toContain("photo.png");
   });
 
   it("tells a signed-out login page whether a named login can succeed", async () => {

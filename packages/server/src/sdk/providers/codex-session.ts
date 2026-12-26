@@ -15,7 +15,6 @@ import {
   hasInvocationCandidate,
   type McpAppProviderRequest,
   type ModelInfo,
-  PROVIDER_WORK_ITEM_LIMIT,
   routerModelSupportsThinking,
   type SlashCommand,
 } from "@yep-anywhere/shared";
@@ -125,6 +124,7 @@ import {
   codexRouterArguments,
   codexRouterEnvironment,
 } from "./router-transport.js";
+import { startSteerDeadline } from "./steer-timeout.js";
 import {
   type AgentSession,
   agentApiEnvironmentFor,
@@ -143,7 +143,11 @@ export interface CodexSessionHost
     CodexTurnStartHost {
   /** Overload retry timer (a test hook). */
   overloadRetryWait: CodexOverloadRetryWait;
+  steerTimeoutMs(): number;
 }
+
+/** How long provider-work observation waits for an app-server answer. */
+const PROVIDER_WORK_TIMEOUT_MS = 5_000;
 
 /** What the session loop's steps share about its app-server connection. */
 interface CodexSessionConnection {
@@ -238,19 +242,8 @@ export class CodexSession {
 
     this.providerWork = new CodexProviderWorkTracker(
       () => this.options.onProviderRetentionChange?.(),
-      async () => {
-        const client = this.client;
-        const threadId = this.runtimeState.threadId;
-        if (!client || !threadId) return null;
-        return await withCodexTimeout(
-          client.request("thread/backgroundTerminals/list", {
-            threadId,
-            limit: PROVIDER_WORK_ITEM_LIMIT,
-          }),
-          5_000,
-          "Codex background terminal list",
-        );
-      },
+      async (method, params) =>
+        await this.client?.request(method, params, PROVIDER_WORK_TIMEOUT_MS),
     );
     this.initialActiveClient = new Promise<CodexAppServerClient | null>(
       (resolve) => {
@@ -801,6 +794,7 @@ export class CodexSession {
     try {
       yield* sessionIterator;
     } finally {
+      this.providerWork.close();
       this.settleInitialActiveClient(null);
       await this.installationLease.release();
     }
@@ -811,7 +805,7 @@ export class CodexSession {
   ): Promise<void> {
     const client = this.client;
     let turnId = this.runtimeState.activeTurnId;
-    if (!turnId && this.runtimeState.pendingTurnStart) {
+    if (!turnId && this.runtimeState.pendingTurnStart !== null) {
       turnId = await this.runtimeState.pendingTurnStart;
     }
     const threadId = this.runtimeState.threadId;
@@ -1208,12 +1202,18 @@ export class CodexSession {
     if (!userPrompt) return true;
 
     try {
+      const remainingMs = startSteerDeadline(
+        this.host.steerTimeoutMs(),
+        "Codex steer",
+      );
       if (hasInvocationCandidate(userPrompt)) {
+        // Failing here leaves the steer unsent, so queueing cannot repeat it.
         await this.host.refreshCodexSkills(
           this.client,
           this.options.cwd,
           this.skillInventory,
           true,
+          remainingMs(),
         );
       }
       const prepared = createCodexUserInputs(
@@ -1235,6 +1235,7 @@ export class CodexSession {
               input: prepared.input,
               expectedTurnId,
             } satisfies TurnSteerParams,
+            remainingMs(),
           );
           break;
         } catch (error) {
@@ -1401,12 +1402,21 @@ function formatCodexThreadStatusProbeDetail(
 }
 
 /** The steering launch arguments and the state reported with `init`. */
-export interface CodexSteering {
+interface CodexSteering {
   args: string[];
   state: import("@yep-anywhere/shared").ProviderSteeringState;
 }
 
-export async function resolveCodexSteering(
+/**
+ * Codex 0.164 enables `instant_interrupt` by default, which makes
+ * `turn/steer` cancel the in-flight model response, including a tool call
+ * still being generated, instead of landing after the current tool call.
+ * YA's steer is the after-tool-call lane, so session launches disable the
+ * flag unless the mode is `immediate` or the user's own Codex config names
+ * it. `-c` rather than `--disable`: a CLI that lacks the feature rejects
+ * `--disable` but ignores an unknown `features.*` key.
+ */
+async function resolveCodexSteering(
   env: NodeJS.ProcessEnv,
   mode?: import("@yep-anywhere/shared").SteeringMode,
 ): Promise<CodexSteering> {

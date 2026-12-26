@@ -4,14 +4,19 @@ import { basename, dirname, join, relative } from "node:path";
 import {
   nativeSessionRef,
   parseNativeSessionId,
-  truncateSessionTitle,
   type NativeSessionRef,
   type ProviderChildSessionSummary,
 } from "@yep-anywhere/shared";
 import { getProjectIdentityKey, isAbsolutePath } from "../projects/paths.js";
 import { antigravitySummariesPath } from "../sdk/providers/antigravity-runtime.js";
 import type { FileChangeEvent } from "../watcher/EventBus.js";
-import { ANTIGRAVITY_SESSION_ID } from "./antigravity-metadata.js";
+import {
+  type AntigravityConversationRow,
+  antigravityNativeId,
+  classifyAntigravityLineage,
+  cleanTitle,
+  parseAntigravityConversationRows,
+} from "./antigravity-child-lineage.js";
 import {
   readAntigravityChildPromptSummary,
   readAntigravitySubagentLaunches,
@@ -44,23 +49,6 @@ const hash = (value: unknown) =>
 
 const sourceKey = (parent: NativeSessionRef) =>
   JSON.stringify([parent.storageScope, parent.id]);
-
-function antigravityNativeId(value: unknown): string | undefined {
-  if (typeof value !== "string" || !ANTIGRAVITY_SESSION_ID.test(value)) {
-    return undefined;
-  }
-  try {
-    return parseNativeSessionId(value);
-  } catch {
-    return undefined;
-  }
-}
-
-function cleanTitle(value: string | undefined): string | undefined {
-  if (!value) return undefined;
-  const trimmed = value.trim();
-  return trimmed ? truncateSessionTitle(trimmed) : undefined;
-}
 
 /**
  * Structural hash of a summaries snapshot: ignores activity/status fields so
@@ -171,15 +159,115 @@ async function statChildFilesMtime(
   return latest;
 }
 
-interface ParsedRow {
-  id: string;
-  parent?: string;
-  isChild: boolean;
-  cwd?: string;
-  title?: string;
-  agentName?: string;
-  nestingDepth?: number;
-  lastModifiedMs?: number;
+/** Runs `visit` over batches of `items`, one batch after another. */
+async function forEachStatBatch<T>(
+  items: readonly T[],
+  check: () => void,
+  visit: (batch: readonly T[]) => Promise<void>,
+): Promise<void> {
+  for (let i = 0; i < items.length; i += STAT_BATCH_SIZE) {
+    check();
+    await visit(items.slice(i, i + STAT_BATCH_SIZE));
+  }
+}
+
+/**
+ * Stat child .db / non-empty .db-wal files in bounded batches ONLY for
+ * running subagents whose `last_modified_time` is sentinel `0001-01-01`
+ * (`lastModifiedMs === undefined`), so completed children are never pushed
+ * past their real completion time by idle checkpoints or 0-byte WALs.
+ */
+async function readRunningFileMtimes(
+  scopeDir: string,
+  children: readonly AntigravityConversationRow[],
+  check: () => void,
+): Promise<Map<string, number | undefined>> {
+  const fileMtimes = new Map<string, number | undefined>();
+  await forEachStatBatch(
+    children.filter((row) => row.lastModifiedMs === undefined),
+    check,
+    async (batch) => {
+      const mtimes = await Promise.all(
+        batch.map((row) => statChildFilesMtime(scopeDir, row.id)),
+      );
+      batch.forEach((row, index) => {
+        fileMtimes.set(row.id, mtimes[index]);
+      });
+    },
+  );
+  return fileMtimes;
+}
+
+/** Titles for untitled children: the parent's launch, then the child's prompt. */
+async function readFallbackTitles(
+  scopeDir: string,
+  children: readonly AntigravityConversationRow[],
+  check: () => void,
+): Promise<Map<string, string>> {
+  const titles = new Map<string, string>();
+  const untitled = children.filter((row) => !row.title);
+  const launchParents = new Set(
+    untitled.flatMap((row) => (row.parent ? [row.parent] : [])),
+  );
+  for (const launchParentId of launchParents) {
+    check();
+    const launches = await readAntigravitySubagentLaunches(
+      scopeDir,
+      launchParentId,
+    ).catch(() => []);
+    for (const launch of launches) {
+      const candidate = cleanTitle(
+        launch.role ||
+          launch.prompt
+            ?.split("\n")
+            .map((l) => l.trim())
+            .find((l) => l.length > 0),
+      );
+      if (candidate && !titles.has(launch.childId)) {
+        titles.set(launch.childId, candidate);
+      }
+    }
+  }
+  await forEachStatBatch(
+    untitled.filter((row) => !titles.has(row.id)),
+    check,
+    async (batch) => {
+      const summaries = await Promise.all(
+        batch.map((row) => readAntigravityChildPromptSummary(scopeDir, row.id)),
+      );
+      batch.forEach((row, index) => {
+        const candidate = cleanTitle(summaries[index]);
+        if (candidate) titles.set(row.id, candidate);
+      });
+    },
+  );
+  return titles;
+}
+
+function observedAntigravityChild(
+  storageScope: string,
+  row: AntigravityConversationRow,
+  title: string | undefined,
+  updatedAt: string,
+): ObservedProviderChild {
+  const nativeRef = (id: string) =>
+    nativeSessionRef("antigravity", storageScope, parseNativeSessionId(id));
+  return {
+    native: nativeRef(row.id),
+    parent: nativeRef(row.parent!),
+    summary: {
+      id: row.id,
+      parentSessionId: row.parent!,
+      updatedAt,
+      ...(title ? { title } : {}),
+      ...(row.agentName ? { agentType: row.agentName } : {}),
+      ...(row.nestingDepth !== undefined && row.nestingDepth > 0
+        ? { spawnDepth: row.nestingDepth }
+        : {}),
+    },
+    metadataAvailable: !!title || !!row.agentName,
+    version: hash([row.id, row.parent, title, row.agentName, row.nestingDepth]),
+  };
 }
 
 interface ActiveParentEntry {
@@ -226,7 +314,7 @@ class SharedPhysicalStore {
 
   probe(probeKey: string): Promise<SharedProbeSnapshot> {
     const existing = this.probes.get(probeKey);
-    if (existing) return existing;
+    if (existing !== undefined) return existing;
     const work = Promise.resolve().then(() => this.runSharedProbe());
     this.probes.set(probeKey, work);
     if (this.probes.size > MAX_PROBES) {
@@ -285,9 +373,9 @@ class SharedPhysicalStore {
     return { hasParentIds, truncated, byId, byParent };
   }
 
-  close(): void {
+  close(): Promise<void> {
     this.probes.clear();
-    this.reader.close();
+    return this.reader.close();
   }
 }
 
@@ -322,19 +410,21 @@ export class AntigravityChildSourceOwner {
     },
   ) {}
 
-  close(): void {
+  async close(): Promise<void> {
+    const closing: Promise<void>[] = [];
     for (const scope of this.attachedScopes) {
       const store = sharedPhysicalStores.get(scope);
       if (!store) continue;
       store.owners.delete(this);
       if (store.owners.size === 0) {
-        store.close();
+        closing.push(store.close());
         sharedPhysicalStores.delete(scope);
       }
     }
     this.attachedScopes.clear();
     this.ownerProbes.clear();
     this.active.clear();
+    await Promise.all(closing);
   }
 
   /** Called by `SharedPhysicalStore` to gather active parent seeds across projects. */
@@ -388,7 +478,7 @@ export class AntigravityChildSourceOwner {
     parent: NativeSessionRef,
   ): Promise<ReadonlySet<string>> {
     const previous = this.ownerProbes.get(probeKey);
-    if (previous) return previous;
+    if (previous !== undefined) return previous;
     const work = this.evaluateSharedProbe(probeKey, parent);
     this.ownerProbes.set(probeKey, work);
     if (this.ownerProbes.size > MAX_PROBES) {
@@ -593,31 +683,9 @@ export class AntigravityChildSourceOwner {
       return belongs;
     };
 
-    let complete = snapshot.hasParentIds && !snapshot.truncated;
-    const rows = new Map<string, ParsedRow>();
-    for (const raw of snapshot.rows) {
-      const normalized = normalizeAntigravitySummaryRow(raw);
-      const id = normalized && antigravityNativeId(normalized.conversationId);
-      const parentId =
-        normalized?.parentConversationId !== undefined
-          ? antigravityNativeId(normalized.parentConversationId)
-          : undefined;
-      if (!normalized || !id || (normalized.isChild && !parentId)) {
-        complete = false;
-        continue;
-      }
-      rows.set(id, {
-        id,
-        parent: parentId,
-        isChild: normalized.isChild,
-        cwd: normalized.cwd,
-        title: cleanTitle(normalized.title),
-        agentName: normalized.agentName,
-        nestingDepth: normalized.nestingDepth,
-        lastModifiedMs: normalized.lastModifiedMs,
-      });
-    }
-
+    const { rows, complete: rowsComplete } = parseAntigravityConversationRows(
+      snapshot.rows,
+    );
     const root = rows.get(parent.id);
     if (!root || !(await matchesProject(root.cwd))) {
       throw new Error("Antigravity native parent unavailable in this project");
@@ -628,188 +696,45 @@ export class AntigravityChildSourceOwner {
       check();
       if (await matchesProject(row.cwd)) eligible.add(row.id);
     }
-
-    // Walk ancestors above parent.id to detect cycles involving parent.id and
-    // missing/ineligible ancestors.
-    const rootTrail: string[] = [];
-    const rootPositions = new Map<string, number>();
-    let ancestor: string | undefined = parent.id;
-    while (ancestor && rows.has(ancestor) && !rootPositions.has(ancestor)) {
-      rootPositions.set(ancestor, rootTrail.length);
-      rootTrail.push(ancestor);
-      ancestor = rows.get(ancestor)?.parent;
-    }
-    if (ancestor && !rows.has(ancestor)) {
-      complete = false;
-    }
-    const cyclic = new Set(
-      ancestor && rootPositions.has(ancestor)
-        ? rootTrail.slice(rootPositions.get(ancestor)!)
-        : [],
-    );
-    if (cyclic.size > 0) complete = false;
-
-    const relatedSet = new Set(usedRelated);
-    // Classify candidate rows:
-    // - Current descendants of `parent.id` with a cycle-free, project-eligible chain.
-    // - Previously observed children (`relatedSet`) explicitly reparented to another
-    //   valid, cycle-free, project-eligible parent so SQL supersedes the stale edge
-    //   even when the destination parent has not been opened.
-    const validChildren: ParsedRow[] = [];
-    const descendantIds = new Set<string>();
-    const runningDescendantIds = new Set<string>();
-    for (const row of rows.values()) {
-      check();
-      if (row.id === parent.id) continue;
-      if (!row.parent) {
-        if (!eligible.has(row.id)) complete = false;
-        continue;
-      }
-      if (!eligible.has(row.id) || cyclic.has(row.id)) {
-        complete = false;
-        continue;
-      }
-      const seen = new Set<string>([row.id]);
-      let cursor: string | undefined = row.parent;
-      let reachesParent = false;
-      let badChain = false;
-      while (cursor) {
-        if (cursor === parent.id) {
-          reachesParent = true;
-          break;
-        }
-        if (seen.has(cursor) || cyclic.has(cursor)) {
-          badChain = true;
-          break;
-        }
-        const parentRow = rows.get(cursor);
-        if (!parentRow || !eligible.has(cursor)) {
-          badChain = true;
-          break;
-        }
-        seen.add(cursor);
-        cursor = parentRow.parent;
-      }
-      if (badChain) {
-        complete = false;
-        continue;
-      }
-      if (reachesParent) {
-        descendantIds.add(row.id);
-        if (row.lastModifiedMs === undefined) {
-          runningDescendantIds.add(row.id);
-        }
-        validChildren.push(row);
-      } else if (relatedSet.has(row.id)) {
-        // Explicit reparenting to another valid project-eligible parent.
-        validChildren.push(row);
-      }
-    }
-
-    // Stat child .db / non-empty .db-wal files in bounded batches ONLY for
-    // running subagents whose `last_modified_time` is sentinel `0001-01-01`
-    // (`lastModifiedMs === undefined`), so completed children are never pushed
-    // past their real completion time by idle checkpoints or 0-byte WALs.
-    const fileMtimes = new Map<string, number | undefined>();
-    const needsFileMtime = validChildren.filter(
-      (row) => row.lastModifiedMs === undefined,
-    );
-    for (let i = 0; i < needsFileMtime.length; i += STAT_BATCH_SIZE) {
-      check();
-      const batch = needsFileMtime.slice(i, i + STAT_BATCH_SIZE);
-      const mtimes = await Promise.all(
-        batch.map((row) => statChildFilesMtime(parent.storageScope, row.id)),
-      );
-      batch.forEach((row, index) => {
-        fileMtimes.set(row.id, mtimes[index]);
-      });
-    }
     check();
 
-    const launchTitles = new Map<string, string>();
-    const parentsMissingTitles = new Set<string>();
-    for (const row of validChildren) {
-      if (!row.title && row.parent) parentsMissingTitles.add(row.parent);
-    }
-    for (const launchParentId of parentsMissingTitles) {
-      check();
-      const launches = await readAntigravitySubagentLaunches(
-        parent.storageScope,
-        launchParentId,
-      ).catch(() => []);
-      for (const launch of launches) {
-        const candidate = cleanTitle(
-          launch.role ||
-            launch.prompt
-              ?.split("\n")
-              .map((l) => l.trim())
-              .find((l) => l.length > 0),
-        );
-        if (candidate && !launchTitles.has(launch.childId)) {
-          launchTitles.set(launch.childId, candidate);
-        }
-      }
-    }
-    const stillMissingTitles = validChildren.filter(
-      (row) => !row.title && !launchTitles.has(row.id),
+    const lineage = classifyAntigravityLineage(
+      parent.id,
+      rows,
+      eligible,
+      new Set(usedRelated),
     );
-    for (let i = 0; i < stillMissingTitles.length; i += STAT_BATCH_SIZE) {
-      check();
-      const batch = stillMissingTitles.slice(i, i + STAT_BATCH_SIZE);
-      const summaries = await Promise.all(
-        batch.map((row) =>
-          readAntigravityChildPromptSummary(parent.storageScope, row.id),
-        ),
-      );
-      batch.forEach((row, index) => {
-        const candidate = cleanTitle(summaries[index]);
-        if (candidate) launchTitles.set(row.id, candidate);
-      });
-    }
+    const fileMtimes = await readRunningFileMtimes(
+      parent.storageScope,
+      lineage.children,
+      check,
+    );
+    check();
+    const fallbackTitles = await readFallbackTitles(
+      parent.storageScope,
+      lineage.children,
+      check,
+    );
     check();
 
-    const children: ObservedProviderChild[] = [];
-    for (const row of validChildren) {
-      const effectiveTitle = row.title || launchTitles.get(row.id);
-      const updatedAtMs = row.lastModifiedMs ?? fileMtimes.get(row.id) ?? 0;
-      const updatedAt = new Date(updatedAtMs).toISOString();
+    const children = lineage.children.map((row) => {
+      const updatedAt = new Date(
+        row.lastModifiedMs ?? fileMtimes.get(row.id) ?? 0,
+      ).toISOString();
       this.activity.remember(row.id, updatedAt);
-      const nativeParent = nativeSessionRef(
-        "antigravity",
+      return observedAntigravityChild(
         parent.storageScope,
-        parseNativeSessionId(row.parent!),
-      );
-      const native = nativeSessionRef(
-        "antigravity",
-        parent.storageScope,
-        parseNativeSessionId(row.id),
-      );
-      const summary: ProviderChildSessionSummary = {
-        id: row.id,
-        parentSessionId: row.parent!,
+        row,
+        row.title || fallbackTitles.get(row.id),
         updatedAt,
-        ...(effectiveTitle ? { title: effectiveTitle } : {}),
-        ...(row.agentName ? { agentType: row.agentName } : {}),
-        ...(row.nestingDepth !== undefined && row.nestingDepth > 0
-          ? { spawnDepth: row.nestingDepth }
-          : {}),
-      };
-      children.push({
-        native,
-        parent: nativeParent,
-        summary,
-        metadataAvailable: !!effectiveTitle || !!row.agentName,
-        version: hash([
-          row.id,
-          row.parent,
-          effectiveTitle,
-          row.agentName,
-          row.nestingDepth,
-        ]),
-      });
-    }
-
+      );
+    });
     children.sort((a, b) => a.native.id.localeCompare(b.native.id));
+    const complete =
+      snapshot.hasParentIds &&
+      !snapshot.truncated &&
+      rowsComplete &&
+      lineage.complete;
     const state = complete ? "complete" : "partial";
     const version = hashProviderChildObservation(state, children);
     const dbHash = structuralSnapshotHash(snapshot)!;
@@ -825,8 +750,8 @@ export class AntigravityChildSourceOwner {
       dbHash,
       activeStructure,
       usedRelated,
-      descendantIds,
-      runningDescendantIds,
+      descendantIds: lineage.descendantIds,
+      runningDescendantIds: lineage.runningDescendantIds,
       aliases: physicalAliases,
     };
   }

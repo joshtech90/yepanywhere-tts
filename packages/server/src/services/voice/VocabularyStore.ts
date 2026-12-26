@@ -21,7 +21,6 @@ import {
   type VocabularyCaseForms,
   vocabularyDistinctiveScore,
   vocabularyFrequency,
-  VOCABULARY_FLUSH_COUNTS,
 } from "@yep-anywhere/shared";
 import { parseByteSize } from "../../lib/byteSize.js";
 import { createCoalescingSaver } from "../../lib/coalescingSaver.js";
@@ -35,8 +34,6 @@ import {
   VocabularyDatabase,
   type VocabularyTable,
 } from "./vocabulary-database.js";
-
-export { VOCABULARY_FLUSH_COUNTS };
 
 export interface VocabularySettings {
   generation: number;
@@ -431,7 +428,8 @@ export class VocabularyStore {
   }
 
   private writeState(): void {
-    const temporary = `${this.statePath}.tmp`;
+    // The pid keeps two servers over one directory off the same staging name.
+    const temporary = `${this.statePath}.${process.pid}.tmp`;
     writeFileSync(temporary, JSON.stringify(this.state));
     renameSync(temporary, this.statePath);
   }

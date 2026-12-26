@@ -1,41 +1,16 @@
 {
   "$comment": "Per-file counts of repeating, zero-delay and dropped-handle timers in production source, checked by scripts/check-timer-ownership.mjs. Owned by topics/architecture-mandates.md#timer-ownership. Lower with `pnpm timers:check --record`; a new entry or a higher count needs maintainer approval.",
-  "updated": "2026-12-22",
+  "updated": "2026-12-24",
   "recurring": {
     "packages/client/src/components/EmulatorStream.tsx": {
       "count": 2,
       "kind": "poll",
       "stops": "Video-health and adaptive-bitrate checks for one mounted stream; each effect's cleanup clears its interval."
     },
-    "packages/client/src/components/ExternalSessionWarning.tsx": {
-      "count": 1,
-      "kind": "clock",
-      "stops": "Elapsed counter while the banner is visible; the effect cleanup clears it. gaps/one-second-clocks-have-private-intervals.md"
-    },
-    "packages/client/src/components/ForkSummaryDisplayObject.tsx": {
-      "count": 1,
-      "kind": "clock",
-      "stops": "Elapsed counter while the summary is generating; the effect cleanup clears it. gaps/one-second-clocks-have-private-intervals.md"
-    },
-    "packages/client/src/components/HostedRouterControls.tsx": {
-      "count": 1,
-      "kind": "clock",
-      "stops": "Pairing countdown while a pairing is pending; the effect cleanup clears it. gaps/one-second-clocks-have-private-intervals.md"
-    },
-    "packages/client/src/components/PendingToolWarning.tsx": {
-      "count": 1,
-      "kind": "clock",
-      "stops": "Elapsed counter while the warning is mounted; the effect cleanup clears it. gaps/one-second-clocks-have-private-intervals.md"
-    },
     "packages/client/src/components/ProcessingIndicator.tsx": {
       "count": 1,
       "kind": "clock",
       "stops": "Quiet-time tick while a turn is processing and the indicator is in the viewport; the effect cleanup clears it."
-    },
-    "packages/client/src/components/ProjectQueueSection.tsx": {
-      "count": 1,
-      "kind": "clock",
-      "stops": "Countdown tick while the project queue has items; the effect cleanup clears it. gaps/one-second-clocks-have-private-intervals.md"
     },
     "packages/client/src/components/RemoteAccessSetup.tsx": {
       "count": 1,
@@ -47,25 +22,10 @@
       "kind": "clock",
       "stops": "Auto-send countdown while the tab is visible and a send time is pending; clears itself at the send time and in the effect cleanup."
     },
-    "packages/client/src/components/TemplateCreationProgress.tsx": {
-      "count": 1,
-      "kind": "clock",
-      "stops": "Elapsed counter while template creation is active; the effect cleanup clears it. gaps/one-second-clocks-have-private-intervals.md"
-    },
     "packages/client/src/extension/sidepanel/SidePanel.tsx": {
       "count": 1,
       "kind": "poll",
       "stops": "Side-panel refresh while mounted, skipped when hidden; the effect cleanup clears it."
-    },
-    "packages/client/src/hooks/useBrowserDebugLease.ts": {
-      "count": 1,
-      "kind": "clock",
-      "stops": "Lease countdown while the debug lease is active; the effect cleanup clears it. gaps/one-second-clocks-have-private-intervals.md"
-    },
-    "packages/client/src/hooks/useFileActivity.ts": {
-      "count": 1,
-      "kind": "poll",
-      "stops": "Reads the activity bus connection flag each second while enabled, for want of a disconnect event; the effect cleanup clears it. gaps/one-second-clocks-have-private-intervals.md"
     },
     "packages/client/src/hooks/useGitStatus.ts": {
       "count": 1,
@@ -85,7 +45,7 @@
     "packages/client/src/hooks/useRelativeNow.ts": {
       "count": 2,
       "kind": "clock",
-      "stops": "The shared clocks: a minute clock that runs only while it has subscribers, and a per-caller interval cleared on unmount."
+      "stops": "The shared second and minute clocks, each running only while it has subscribers, and a per-caller interval cleared on unmount."
     },
     "packages/client/src/hooks/useSession.ts": {
       "count": 1,
@@ -167,7 +127,7 @@
       "kind": "sweep",
       "stops": "One grant and deletion sweep per artifact server, unref'd; close() clears it."
     },
-    "packages/server/src/indexes/SessionIndexService.ts": {
+    "packages/server/src/indexes/session-index-warmup.ts": {
       "count": 1,
       "kind": "sampler",
       "stops": "Warmup progress log while warmup jobs exist; stops itself when the last job ends."
@@ -207,7 +167,7 @@
       "kind": "heartbeat",
       "stops": "Transport liveness comment for one summary stream; cleared when the stream is cancelled."
     },
-    "packages/server/src/routes/ws-relay-handlers.ts": {
+    "packages/server/src/routes/ws-relay-subscriptions.ts": {
       "count": 3,
       "kind": "heartbeat",
       "stops": "One heartbeat per session-watch, glossary and worktree subscription; each subscription's cleanup clears its own."
@@ -257,11 +217,6 @@
       "kind": "heartbeat",
       "stops": "One heartbeat per session and per activity subscription; each subscription's cleanup clears its own."
     },
-    "packages/server/src/supervisor/Process.ts": {
-      "count": 1,
-      "kind": "sweep",
-      "stops": "Replay-bucket swap for one provider process, idle or not, until it terminates. gaps/replay-bucket-swap-is-a-per-session-interval.md"
-    },
     "packages/server/src/supervisor/Supervisor.ts": {
       "count": 2,
       "kind": "sweep",
@@ -282,10 +237,6 @@
     "packages/client/src/components/ConversationActivity.tsx": {
       "count": 1,
       "reason": "Chrome dispatches the adjusted touch click in the pointerup task; the guard drops on the next task. The handle is kept and cleared."
-    },
-    "packages/client/src/components/FileViewer.tsx": {
-      "count": 1,
-      "reason": "Reads the selection after the browser has applied the pointer or key event that changes it; coalesced and cleared in the effect cleanup."
     },
     "packages/client/src/components/MessageInput.tsx": {
       "count": 2,
@@ -335,6 +286,10 @@
       "count": 1,
       "reason": "Fallback where requestAnimationFrame is absent, for the post-send focus boundary."
     },
+    "packages/client/src/hooks/useFileViewerCommentMode.ts": {
+      "count": 1,
+      "reason": "Reads the selection after the browser has applied the pointer or key event that changes it; coalesced and cleared in the effect cleanup."
+    },
     "packages/client/src/hooks/useMessageListIsearch.tsx": {
       "count": 1,
       "reason": "Runs a history search page off the calling task where Worker is absent."
@@ -369,49 +324,21 @@
     }
   },
   "detached": {
-    "packages/client/src/components/FileViewer.tsx": {
-      "count": 1,
-      "reason": "Copied-state reset. gaps/copied-flash-timers-have-private-copies.md"
-    },
     "packages/client/src/components/QuestionAnswerPanel.tsx": {
       "count": 1,
       "reason": "Scrolls the Other input into view 100 ms after focus, a guess at when the on-screen keyboard has opened."
-    },
-    "packages/client/src/components/RemoteAccessSetup.tsx": {
-      "count": 1,
-      "reason": "Copied-state reset. gaps/copied-flash-timers-have-private-copies.md"
     },
     "packages/client/src/components/UserTurnNavigator.tsx": {
       "count": 1,
       "reason": "Releases marker-click suppression 800 ms after a long press opens the notch menu; nothing clears it on unmount."
     },
-    "packages/client/src/components/blocks/TextBlock.tsx": {
-      "count": 1,
-      "reason": "Copied-state reset. gaps/copied-flash-timers-have-private-copies.md"
-    },
     "packages/client/src/components/blocks/ToolCallRow.tsx": {
       "count": 1,
       "reason": "Repeats the expanded-row scroll 80 ms later, a guess at when the expanded content has laid out."
     },
-    "packages/client/src/components/blocks/ToolHeaderCopyButton.tsx": {
-      "count": 1,
-      "reason": "Copied-state reset. gaps/copied-flash-timers-have-private-copies.md"
-    },
-    "packages/client/src/components/renderers/tools/EditDiffPresentation.tsx": {
-      "count": 1,
-      "reason": "Copied-state reset. gaps/copied-flash-timers-have-private-copies.md"
-    },
     "packages/client/src/components/renderers/tools/ReadRenderer.tsx": {
       "count": 1,
       "reason": "Revokes a PDF object URL once the tab it was opened in has had time to load it; no owner outlives the click."
-    },
-    "packages/client/src/components/renderers/tools/outputPreview.tsx": {
-      "count": 1,
-      "reason": "Copied-state reset. gaps/copied-flash-timers-have-private-copies.md"
-    },
-    "packages/client/src/hooks/useCodeFenceRenderers.tsx": {
-      "count": 1,
-      "reason": "Copied-state reset on a code fence's copy button. gaps/copied-flash-timers-have-private-copies.md"
     },
     "packages/client/src/lib/connection/RelayProtocol.ts": {
       "count": 1,

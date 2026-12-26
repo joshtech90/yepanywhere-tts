@@ -1,3 +1,6 @@
+import type { UserMessage } from "../sdk/types.js";
+import type { DeferredDeliverySettings } from "./deferredDeliverySettings.js";
+
 /**
  * Compose-time context anchors for queued (deferred) message delivery.
  *
@@ -106,10 +109,36 @@ export function composeTimeAnchors(
  * the matching echo. No-op when `anchor` is absent — including always, by
  * default, since anchors are opt-in (YEP_COMPOSE_ANCHORS=1).
  */
-export function withComposeAnchor<T extends { text: string }>(
-  message: T,
+export function applyComposeAnchor(
+  message: UserMessage,
   anchor?: string | null,
-): T {
+): UserMessage {
   if (!anchor) return message;
   return { ...message, text: `${anchor}\n\n${message.text}` };
+}
+
+/**
+ * Absolute compose-time marker on provider-bound user turns
+ * (YEP_TURN_TIMESTAMPS=before|after; default off). Experimental: the
+ * model gets a wall-clock anchor in the same ISO-8601 format as the
+ * provider session jsonl; the client hides `[sent …]` in presentation.
+ * Applied after slash-command expansion (same placement invariant as
+ * applyComposeAnchor); "before" placement stays inside the compose
+ * anchor so a leading `(Ns ago)` still opens the delivered text.
+ */
+export function applyTurnTimestamp(
+  message: UserMessage,
+  placement: DeferredDeliverySettings["turnTimestamps"],
+): UserMessage {
+  if (placement === "off") return message;
+  const composedAt =
+    message.metadata?.serverReceivedAt ?? new Date().toISOString();
+  const marker = `[sent ${composedAt}]`;
+  return {
+    ...message,
+    text:
+      placement === "before"
+        ? `${marker}\n\n${message.text}`
+        : `${message.text}\n\n${marker}`,
+  };
 }

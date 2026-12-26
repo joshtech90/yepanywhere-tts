@@ -1,5 +1,10 @@
 import { describe, expect, it, vi } from "vitest";
-import { ClaudeSteerBackgroundController } from "../../../src/sdk/providers/claude-steer-background.js";
+import { MessageQueue } from "../../../src/sdk/messageQueue.js";
+import { prepareClaudeInput } from "../../../src/sdk/providers/claude-delivery.js";
+import {
+  ClaudeSteerBackgroundController,
+  waitForMessageYield,
+} from "../../../src/sdk/providers/claude-steer-background.js";
 import type { SDKMessage } from "../../../src/sdk/types.js";
 
 function assistantTools(
@@ -29,6 +34,81 @@ function toolResult(toolUseId: string): SDKMessage {
 }
 
 describe("ClaudeSteerBackgroundController", () => {
+  it("uses the now lane only while no tool call could be cancelled", () => {
+    const controller = new ClaudeSteerBackgroundController({
+      settings: { allowRegex: ".*", denyRegex: "" },
+      backgroundTask: async () => true,
+    });
+    const priority = () =>
+      prepareClaudeInput(
+        controller.withoutToolCancellation({
+          text: "also consider this",
+          uuid: "steer-1",
+          metadata: { deliveryIntent: "steer", steerNow: true },
+        }),
+      ).priority;
+    expect(priority()).toBe("now");
+    controller.observe({
+      type: "stream_event",
+      event: {
+        type: "content_block_start",
+        content_block: { type: "tool_use", id: "running", name: "Bash" },
+      },
+    } as SDKMessage);
+    expect(priority()).toBe("next");
+    controller.observe(
+      assistantTools([
+        { id: "running", name: "Bash", input: { command: "sleep 30" } },
+        { id: "waiting", name: "Edit", input: {} },
+      ]),
+    );
+    expect(priority()).toBe("next");
+    controller.observe(toolResult("running"));
+    expect(priority()).toBe("next");
+    controller.observe(toolResult("waiting"));
+    expect(priority()).toBe("now");
+    controller.observe(
+      assistantTools([{ id: "lost", name: "Bash", input: { command: "x" } }]),
+    );
+    controller.observe({ type: "result" } as SDKMessage);
+    expect(priority()).toBe("now");
+  });
+
+  it.each([true, false])(
+    "backgrounds the running Bash once Claude's queue sends a steer (now: %s)",
+    async (steerNow) => {
+      const backgroundTask = vi.fn(async () => true);
+      const controller = new ClaudeSteerBackgroundController({
+        settings: { allowRegex: ".*", denyRegex: "" },
+        backgroundTask,
+      });
+      controller.observe(
+        assistantTools([
+          { id: "long", name: "Bash", input: { command: "sleep 30" } },
+        ]),
+      );
+      // The real preparation copies a steer to set its priority.
+      const queue = new MessageQueue(prepareClaudeInput);
+      const input = queue.generator();
+      const steer = {
+        text: "status?",
+        uuid: "steer-1",
+        metadata: { deliveryIntent: "steer" as const, steerNow },
+      };
+      const yielded = waitForMessageYield(
+        queue,
+        steer,
+        new AbortController().signal,
+      );
+      queue.push(steer);
+      const backgrounded = controller.backgroundAfter(yielded);
+      expect(backgroundTask).not.toHaveBeenCalled();
+      await input.next();
+      await backgrounded;
+      expect(backgroundTask).toHaveBeenCalledExactlyOnceWith("long");
+    },
+  );
+
   it("targets only allowed foreground Bash calls", async () => {
     const backgroundTask = vi.fn(async () => true);
     const controller = new ClaudeSteerBackgroundController({

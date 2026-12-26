@@ -46,7 +46,7 @@ export interface TtsServiceOptions {
   serviceAccountPath?: string;
 }
 
-export type TtsBackend = "grok_web" | "gemini_web" | "google_cloud";
+type TtsBackend = "grok_web" | "gemini_web" | "google_cloud";
 
 export interface TtsStatus {
   enabled: boolean;
@@ -91,7 +91,7 @@ class WebReadAloud {
 
   /** Health check, cached for a minute. Never throws. */
   checkHealth(force: boolean): Promise<boolean> {
-    if (this.check) return this.check;
+    if (this.check !== null) return this.check;
     if (!force && Date.now() - this.checkedAt < WEB_HEALTH_TTL_MS) {
       return Promise.resolve(this.healthy);
     }
@@ -366,7 +366,7 @@ export class TtsService {
  * Strip markdown/code/URLs/emojis so the voice doesn't read backticks, raw
  * URLs or symbols. Mirrors strip_for_tts() from the PocketClaude tts_engine.
  */
-export function stripForTts(input: string): string {
+function stripForTts(input: string): string {
   let text = input;
   // Fenced code blocks
   text = text.replace(/```[\s\S]*?```/g, " ");

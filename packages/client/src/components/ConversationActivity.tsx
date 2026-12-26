@@ -9,6 +9,11 @@ import {
 } from "react";
 import { useTextTooltipAttributes } from "../hooks/useTooltipAppearance";
 import { useI18n } from "../i18n";
+import { useAbsentTurnBodyIds } from "../contexts/TrimmedRowsContext";
+import {
+  AbsentBodiesFailure,
+  AbsentBodiesLoading,
+} from "./blocks/AbsentBodyRow";
 import { ButtonBase, IconButton } from "./ui/Button";
 import type {
   ConversationRecentActivity,
@@ -301,6 +306,7 @@ export function ConversationActivitySummary({
   onDismissThinkingPreview?: (slot: ConversationThinkingPreviewSlot) => void;
   widerActivityPreviews: boolean;
 }) {
+  const absentIds = useAbsentTurnBodyIds(item);
   const { t } = useI18n();
   const rowRef = useRef<HTMLDivElement>(null);
   const activityListRef = useRef<HTMLUListElement>(null);
@@ -600,6 +606,7 @@ export function ConversationActivitySummary({
     if (autoHidePhase === "visible") return;
     reserveRef.current.reserve = null;
     syncHeightReserve();
+    return;
   }, [autoHidePhase, syncHeightReserve]);
   const elapsedSeconds =
     item.startedAtMs !== null &&
@@ -735,6 +742,8 @@ export function ConversationActivitySummary({
           </ul>
         ) : null}
       </div>
+      <AbsentBodiesLoading messageIds={absentIds} withSpinner />
+      <AbsentBodiesFailure messageIds={absentIds} />
       {showThinkingPreviews
         ? item.thinkingPreviews?.map((preview) => (
             <ConversationThinkingPreview

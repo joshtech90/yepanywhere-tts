@@ -1,13 +1,18 @@
 import { useCallback, useId, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import type { AgentActivity } from "../hooks/useFileActivity";
+import { useProviderChildStatuses } from "../hooks/useProviderChildStatuses";
 import { useI18n } from "../i18n";
 import {
-  countRecentlyActiveProviderChildren,
   providerChildActivityLevels,
   providerChildSessionHref,
   providerChildTitle,
 } from "../lib/providerChildSessions";
+import {
+  type ProviderChildDisplayStatus,
+  type ProviderChildTurn,
+  providerChildTurn,
+} from "../lib/providerChildStatus";
 import { formatBriefAge } from "../lib/sessionAge";
 import {
   rememberDistinctNativeViewer,
@@ -15,8 +20,13 @@ import {
 } from "../lib/sessionViewerUrl";
 import type { ProviderChildSessionSummary } from "../types";
 import { getSessionDisplayTitle } from "../utils";
+import {
+  PROVIDER_CHILD_STATUS_LABELS,
+  ProviderChildStatusBadge,
+  SpokenProviderChildStatus,
+} from "./ProviderChildStatus";
 import styles from "./SessionChildrenOutline.module.css";
-import type { SessionNavigationIntent } from "./SessionListItem";
+import type { SessionNavigationIntent } from "./sessionListItemTypes";
 import { SessionProviderCue } from "./SessionProviderCue";
 import { SessionProviderPhaseMark } from "./SessionProviderPhase";
 import {
@@ -36,26 +46,38 @@ export interface SessionChildrenSummary {
   expanded: boolean;
   outlineId: string;
   listLabel: string;
+  /** Names the native children alone. */
+  nativeLabel: string;
   disclosureLabel: string;
   tooltip: string;
   collapsedAriaLabel: string;
+  /** Each native child's shown status, by id. */
+  childStatuses: ReadonlyMap<string, ProviderChildDisplayStatus>;
   toggleExpanded: () => void;
 }
 
 export function useSessionChildrenState({
   visibleTitle,
   parentActivity,
+  childTurn = providerChildTurn(parentActivity),
   providerChildren,
   createdChildren,
   activeNestedSessionId,
   activeProviderChildId,
+  folder,
 }: {
   visibleTitle: string;
   parentActivity?: AgentActivity;
+  childTurn?: ProviderChildTurn;
   providerChildren: readonly ProviderChildSessionSummary[];
   createdChildren: readonly SidebarNestableSession[];
   activeNestedSessionId?: string;
   activeProviderChildId?: string;
+  /**
+   * The created children are the sessions this row holds: they alone are
+   * counted, and the open state is kept outside, where it outlives the row.
+   */
+  folder?: { open: boolean; onOpenChange: (open: boolean) => void };
 }): SessionChildrenSummary {
   const { t } = useI18n();
   const outlineId = useId();
@@ -66,10 +88,15 @@ export function useSessionChildrenState({
       ? `agent:${activeProviderChildId}`
       : null;
 
-  const [userExpanded, setUserExpanded] = useState(false);
+  const [ownExpanded, setOwnExpanded] = useState(false);
+  const userExpanded = folder?.open ?? ownExpanded;
+  const setUserExpanded = folder?.onOpenChange ?? setOwnExpanded;
   const [dismissedActiveKey, setDismissedActiveKey] = useState<string | null>(
     null,
   );
+  // Closed for this visit only; coming back to the child opens it again.
+  if (dismissedActiveKey !== null && dismissedActiveKey !== activeChildKey)
+    setDismissedActiveKey(null);
   const isAutoExpanded =
     activeChildKey !== null && activeChildKey !== dismissedActiveKey;
   const expanded = userExpanded || isAutoExpanded;
@@ -84,10 +111,11 @@ export function useSessionChildrenState({
       setUserExpanded(true);
       setDismissedActiveKey(null);
     }
-  }, [activeChildKey, expanded]);
+  }, [activeChildKey, expanded, setUserExpanded]);
 
-  const totalCount = createdChildren.length + providerChildren.length;
-  const hasChildren = totalCount > 0;
+  const countedNative = folder ? 0 : providerChildren.length;
+  const totalCount = createdChildren.length + countedNative;
+  const hasChildren = createdChildren.length + providerChildren.length > 0;
 
   let attentionCount = 0;
   let aliveCreatedCount = 0;
@@ -99,54 +127,67 @@ export function useSessionChildrenState({
       aliveCreatedCount += 1;
     }
   }
-  const aliveNativeCount = countRecentlyActiveProviderChildren(
-    providerChildren,
-    parentActivity,
-  );
+  const childStatuses = useProviderChildStatuses(providerChildren, childTurn);
+  let aliveNativeCount = 0;
+  for (const status of folder ? [] : childStatuses.values())
+    if (status === "running") aliveNativeCount += 1;
   const aliveCount = aliveCreatedCount + aliveNativeCount;
 
   const providerOnly = createdChildren.length === 0;
-  const listLabel = providerOnly
-    ? t(
-        providerChildren.length === 1
-          ? "providerChildrenCountOne"
-          : "providerChildrenCountMany",
-        { count: providerChildren.length },
-      )
-    : t(
-        totalCount === 1
-          ? "sidebarChildrenTotalOne"
-          : "sidebarChildrenTotalMany",
-        {
-          count: totalCount,
-        },
-      );
+  const nativeLabel = t(
+    providerChildren.length === 1
+      ? "providerChildrenCountOne"
+      : "providerChildrenCountMany",
+    { count: providerChildren.length },
+  );
+  const listLabel = folder
+    ? t("sidebarFolderCount", { count: totalCount })
+    : providerOnly
+      ? nativeLabel
+      : t(
+          totalCount === 1
+            ? "sidebarChildrenTotalOne"
+            : "sidebarChildrenTotalMany",
+          {
+            count: totalCount,
+          },
+        );
 
   const childTitles = [
     ...createdChildren.map((child) => getSessionDisplayTitle(child)),
-    ...providerChildren.map((child) =>
+    ...(folder ? [] : providerChildren).map((child) =>
       providerChildTitle(child, t("providerChildFallback")),
     ),
   ];
   const tooltip = [listLabel, ...childTitles].join("\n");
   const disclosureLabel = t(
-    expanded ? "providerChildrenCollapse" : "providerChildrenExpand",
+    folder
+      ? expanded
+        ? "sidebarFolderCollapse"
+        : "sidebarFolderExpand"
+      : expanded
+        ? "providerChildrenCollapse"
+        : "providerChildrenExpand",
     { title: visibleTitle },
   );
 
   const collapsedAriaLabel =
     attentionCount > 0
       ? t(
-          attentionCount === 1
-            ? "sidebarChildrenAttentionOne"
-            : "sidebarChildrenAttentionMany",
+          folder
+            ? "sidebarFolderAttention"
+            : attentionCount === 1
+              ? "sidebarChildrenAttentionOne"
+              : "sidebarChildrenAttentionMany",
           { count: attentionCount, total: totalCount },
         )
       : aliveCount > 0
         ? t(
-            aliveCount === 1
-              ? "sidebarChildrenActiveOne"
-              : "sidebarChildrenActiveMany",
+            folder
+              ? "sidebarFolderActive"
+              : aliveCount === 1
+                ? "sidebarChildrenActiveOne"
+                : "sidebarChildrenActiveMany",
             { active: aliveCount, total: totalCount },
           )
         : listLabel;
@@ -159,9 +200,11 @@ export function useSessionChildrenState({
     expanded,
     outlineId,
     listLabel,
+    nativeLabel,
     disclosureLabel,
     tooltip,
     collapsedAriaLabel,
+    childStatuses,
     toggleExpanded,
   };
 }
@@ -230,11 +273,12 @@ export function SessionChildrenCollapsedIndicator({
 }
 
 interface SessionChildrenOutlineProps {
-  id: string;
+  id?: string;
   basePath: string;
   projectId: string;
   sessionId: string;
   providerChildren: readonly ProviderChildSessionSummary[];
+  childStatuses: ReadonlyMap<string, ProviderChildDisplayStatus>;
   createdChildren: readonly SidebarNestableSession[];
   activeNestedSessionId?: string;
   activeProviderChildId?: string;
@@ -263,6 +307,7 @@ export function SessionChildrenOutline({
   projectId,
   sessionId,
   providerChildren,
+  childStatuses,
   createdChildren,
   activeNestedSessionId,
   activeProviderChildId,
@@ -424,6 +469,9 @@ export function SessionChildrenOutline({
         const activityAge = formatBriefAge(child.updatedAt);
         const tagLabel =
           child.agentType || t("providerChildCompactTagFallback");
+        const status = childStatuses.get(child.id) ?? "finished";
+        const ended = status === "failed" || status === "interrupted";
+        const titled = `${childTitle} — ${t(PROVIDER_CHILD_STATUS_LABELS[status])}`;
 
         return (
           <li key={`native:${child.id}`} className={styles.outlineItem}>
@@ -438,10 +486,10 @@ export function SessionChildrenOutline({
               aria-current={isCurrent ? "page" : undefined}
               title={
                 activityAge
-                  ? `${childTitle} — ${t("providerChildActivityAge", {
+                  ? `${titled} — ${t("providerChildActivityAge", {
                       age: activityAge,
                     })}`
-                  : childTitle
+                  : titled
               }
               onClick={(event) => {
                 event.stopPropagation();
@@ -457,15 +505,27 @@ export function SessionChildrenOutline({
               onAuxClick={(event) => event.stopPropagation()}
             >
               <span className={styles.statusSlot}>
-                <span
-                  className={getActivityRailClass(activityLevel)}
-                  data-activity={activityLevel}
-                  aria-hidden="true"
-                />
+                {status === "running" ? (
+                  <ThinkingIndicator />
+                ) : (
+                  <span
+                    className={getActivityRailClass(activityLevel)}
+                    data-activity={activityLevel}
+                    aria-hidden="true"
+                  />
+                )}
               </span>
               <span className={styles.outlineTitle}>{childTitle}</span>
-              {tagLabel !== childTitle && (
-                <span className={styles.outlineTag}>{tagLabel}</span>
+              {/* The row has room for one word; how it ended outranks its type. */}
+              {ended ? (
+                <ProviderChildStatusBadge status={status} />
+              ) : (
+                <>
+                  <SpokenProviderChildStatus status={status} />
+                  {tagLabel !== childTitle && (
+                    <span className={styles.outlineTag}>{tagLabel}</span>
+                  )}
+                </>
               )}
             </Link>
           </li>

@@ -1,11 +1,19 @@
-import { DEFAULT_PATIENT_QUEUE_PATIENCE_SECONDS } from "@yep-anywhere/shared";
+import {
+  DEFAULT_PATIENT_QUEUE_PATIENCE_SECONDS,
+  parseTaskBoundary,
+} from "@yep-anywhere/shared";
+import {
+  checkTaskIdle,
+  type TaskDelivery,
+  TaskLaunchUncertain,
+} from "../routes/task-boundary.js";
 import type {
   SessionQueuedMessageSummary,
   UserMessageMetadata,
 } from "@yep-anywhere/shared";
 import type { UserMessage } from "../sdk/types.js";
 import type { Process } from "../supervisor/Process.js";
-import type { Supervisor } from "../supervisor/Supervisor.js";
+import type { SessionProcessLookup } from "../supervisor/session-process-lookup.js";
 import type { SessionQueuePersistenceService } from "../services/SessionQueuePersistenceService.js";
 import {
   compactionContinuationRefusal,
@@ -18,7 +26,7 @@ import {
 } from "../routes/session-queue-summaries.js";
 import type {
   ApiReceipt,
-  InputProgress,
+  InputReceiptPatch,
   InputRequest,
 } from "./command-contracts.js";
 import type { ApiPendingInput } from "./input-contracts.js";
@@ -28,13 +36,12 @@ import type { ProjectStoragePolicy } from "../projects/projectStoragePolicy.js";
 import { MAX_CALLER_ATTACHMENT_BYTES } from "./attachment-contracts.js";
 import { prepareInputAttachments } from "./input-attachments.js";
 
-/** Receipt changes the input owner reports; SessionCommands applies them. */
-export type InputReceiptPatch = Partial<
-  Pick<ApiReceipt, "delivery" | "completion" | "failure">
-> & { input?: Partial<InputProgress> };
+export type { InputReceiptPatch } from "./command-contracts.js";
 
 export interface NativeSessionInputDeps extends SessionQueueSummaryDeps {
-  supervisor: Pick<Supervisor, "getProcessForSession">;
+  taskDelivery?: TaskDelivery;
+  globalInstructions?: () => string | undefined;
+  supervisor: SessionProcessLookup;
   sessionQueuePersistenceService?: SessionQueuePersistenceService;
   attachmentStoragePolicy?: ProjectStoragePolicy;
 }
@@ -83,6 +90,9 @@ function observeQueuedInput(
     done = true;
     active.delete(finish);
     unsubscribe();
+    unsubscribeConsumed();
+    unsubscribeCancelled();
+    unsubscribePushRejected();
   };
   const report = (key: string, patch: InputReceiptPatch) => {
     if (reported === key) return;
@@ -129,6 +139,12 @@ function observeQueuedInput(
     // A queued event never removes input; absence then is a requeue in
     // progress (an interrupt drains, then queues entries one by one).
     if (reason === "queued") return;
+    // Once handed to the provider queue, later deferred-queue events belong
+    // to other entries; stay subscribed for consumption or push rejection.
+    if (type === "prompt" && process.hasAcceptedApiInput(tempId)) {
+      report("released", { input: { status: "released" } });
+      return;
+    }
     if (reason === "cancelled") {
       report("cancelled", {
         delivery: "cancelled",
@@ -147,8 +163,6 @@ function observeQueuedInput(
         completion: "compacted",
         input: { status: "released", compaction: "compacted" },
       });
-    } else if (type === "prompt" && process.hasAcceptedApiInput(tempId)) {
-      report("released", { input: { status: "released" } });
     } else if (reason === "promoted" && eventTempId === undefined) {
       // A grouped promotion or an interrupt drain that requeues: keep
       // watching. Requeued input reappears; delivered input reports
@@ -190,6 +204,40 @@ function observeQueuedInput(
       finish();
     }
   });
+  const unsubscribeConsumed =
+    type === "prompt"
+      ? process.observeApiInputConsumed((id) => {
+          if (!armed || done || id !== tempId) return;
+          report("released", { input: { status: "released" } });
+          finish();
+        })
+      : () => {};
+  const unsubscribeCancelled =
+    type === "prompt"
+      ? process.observeApiInputCancelled((id) => {
+          if (!armed || done || id !== tempId) return;
+          finish();
+        })
+      : () => {};
+  const unsubscribePushRejected =
+    type === "prompt"
+      ? process.observeApiInputPushRejected((id, error, requeued) => {
+          if (!armed || done || id !== tempId) return;
+          if (requeued) {
+            reported = undefined;
+            report("queued", { input: { status: "queued" } });
+          } else {
+            report("rejected", {
+              delivery: "uncertain",
+              failure: {
+                code: "input_rejected",
+                message: error,
+              },
+            });
+            finish();
+          }
+        })
+      : () => {};
   const observer = {
     /** Start classifying queue changes; call just before admission mutates the queue. */
     arm() {
@@ -203,7 +251,7 @@ function observeQueuedInput(
         .some((item) => item.tempId === tempId);
       if (!queued) {
         report("released", { input: { status: "released" } });
-        finish();
+        if (type !== "prompt" || process.hasConsumedApiInput(tempId)) finish();
       }
     },
     release: finish,
@@ -251,6 +299,25 @@ export function nativeSessionInputs(deps: NativeSessionInputDeps) {
     },
     /** Refusals that need no receipt: provider/session cannot take this input. */
     async check(sessionId: string, request: InputRequest) {
+      if (request.type === "prompt") {
+        const task = parseTaskBoundary(request.text);
+        if (!task) return;
+        if ("error" in task)
+          throw new CoreApiError("invalid_request", task.error, 400);
+        const live = deps.supervisor.getProcessForSession(sessionId);
+        if (live) {
+          try {
+            checkTaskIdle(live);
+          } catch {
+            throw new CoreApiError(
+              "session_not_ready",
+              "A new task requires an idle session with no queued input.",
+              409,
+            );
+          }
+        }
+        return;
+      }
       if (request.type !== "compact") return;
       const process = deps.supervisor.getProcessForSession(sessionId);
       if (!process || process.isTerminated) return;
@@ -279,6 +346,7 @@ export function nativeSessionInputs(deps: NativeSessionInputDeps) {
       /** Rechecked immediately before the queue mutation, after any await. */
       admissible: () => boolean = () => true,
       attachments?: readonly ApiAttachment[],
+      taskStarted?: (process: Process) => void,
     ): Promise<InputAdmission> {
       const refusal = () => {
         if (!admissible()) return revoked;
@@ -289,6 +357,7 @@ export function nativeSessionInputs(deps: NativeSessionInputDeps) {
             process.isTerminated)
         )
           return sessionEnded;
+        return undefined;
       };
       const message = inputMessage(request, receipt);
       let prepared: Awaited<ReturnType<typeof prepareInputAttachments>>;
@@ -336,6 +405,59 @@ export function nativeSessionInputs(deps: NativeSessionInputDeps) {
         }
         if (!prepared) return refusal() ?? sessionEnded;
         message.attachments = prepared.attachments;
+      }
+      const task = request.type === "prompt" && parseTaskBoundary(request.text);
+      if (task) {
+        try {
+          if ("error" in task || !deps.taskDelivery)
+            throw new Error("Task boundary unavailable");
+          const refused = refusal();
+          if (refused) {
+            await prepared?.discard();
+            return refused;
+          }
+          const result = await deps.taskDelivery({
+            task,
+            message,
+            sessionId: process.sessionId,
+            projectId: process.projectId,
+            projectPath: process.projectPath,
+            live: process,
+            settings: {
+              providerName: process.provider,
+              globalInstructions: deps.globalInstructions?.(),
+            },
+            authorize: () => {
+              if (!admissible())
+                throw new Error("Input authority ended before delivery");
+            },
+            allowClear: receipt.creator.principal.kind === "superuser",
+            onStarted: taskStarted,
+          });
+          progress({
+            sessionId: result.sessionId,
+            input: {
+              type: request.type,
+              delivery: request.delivery,
+              status: "released",
+            },
+          });
+          return { accepted: true };
+        } catch (error) {
+          if (error instanceof TaskLaunchUncertain) {
+            if (error.sessionId) progress({ sessionId: error.sessionId });
+            throw error;
+          }
+          await prepared?.discard();
+          return {
+            accepted: false,
+            failure: {
+              code: "input_rejected",
+              message:
+                error instanceof Error ? error.message : "Task boundary failed",
+            },
+          };
+        }
       }
       let mayHaveQueued = false;
       progress({

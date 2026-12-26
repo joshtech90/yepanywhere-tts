@@ -1,7 +1,7 @@
 import { HttpError } from "../middleware/error-handler.js";
 import { sessionCreationSubmissionHash } from "../sessions/session-creation-acceptance.js";
 import { createHash } from "node:crypto";
-import type { SessionLaunchOptions } from "../supervisor/Supervisor.js";
+import type { SessionLaunchOptions } from "../supervisor/session-launch-contract.js";
 import type {
   SessionCreationStore,
   SavedSessionCreation,
@@ -14,12 +14,13 @@ import type {
  */
 
 import type { ReviewNewSessionOptions } from "@yep-anywhere/shared";
-import type { ModelSettings, Supervisor } from "../supervisor/Supervisor.js";
+import type { Supervisor } from "../supervisor/Supervisor.js";
 import {
   RouterRefusedBeforeProvider,
   type RouterBindingRef,
   routerSelectionFromBinding,
 } from "../services/AgentAuthRouter.js";
+import type { ModelSettings } from "../supervisor/model-settings.js";
 
 /**
  * What a review session's launch takes from the server and from the session
@@ -42,13 +43,13 @@ export interface ReviewLaunchDefaults {
     | undefined;
 }
 
-export type ReviewLaunchResult =
+type ReviewLaunchResult =
   | { status: "started"; sessionId: string }
   | { status: "queued"; sessionId?: string }
   | { status: "queue-full"; maxQueueSize?: number };
 
 /** Outcome of delivering a follow-up turn (possibly resuming a reaped session). */
-export type ReviewFollowUpResult =
+type ReviewFollowUpResult =
   | { status: "delivered" }
   | { status: "queued" }
   | { status: "queue-full"; maxQueueSize?: number };
@@ -107,7 +108,7 @@ export function createSupervisorReviewLauncher(
       if (submissionId) {
         const key = `${projectPath}\0${submissionId}`;
         const existing = followUps.get(key);
-        if (existing) return existing;
+        if (existing !== undefined) return existing;
         const pending = followUp(projectPath, sessionId, text, submissionId);
         followUps.set(key, pending);
         let result: ReviewFollowUpResult;

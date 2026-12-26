@@ -1,8 +1,9 @@
-import { readFile, rename, unlink, writeFile } from "node:fs/promises";
+import { readFile, unlink } from "node:fs/promises";
 import { getDataDir } from "../config.js";
 import { ProjectStoragePolicy } from "../projects/projectStoragePolicy.js";
 import { runGit } from "./gitExec.js";
 import { readHeadSha } from "./headSha.js";
+import { writeFileAtomically } from "../utils/writeFileAtomically.js";
 
 const PALETTE_VERSION = 1;
 const GIT_AUTHOR_PALETTE_FILE = "git-author-palette.json";
@@ -45,7 +46,7 @@ export function getGitAuthorPalette(
     GIT_AUTHOR_PALETTE_FILE,
   );
   const pending = inFlight.get(cacheKey);
-  if (pending) return pending;
+  if (pending !== undefined) return pending;
 
   const refresh = refreshPalette(projectPath, storagePolicy, cacheKey).finally(
     () => {
@@ -297,14 +298,9 @@ async function savePalette(
   filePath: string,
   palette: PersistedGitAuthorPalette,
 ): Promise<void> {
-  const tempPath = `${filePath}.${process.pid}.${Date.now()}.tmp`;
-  try {
-    await writeFile(tempPath, `${JSON.stringify(palette, null, 2)}\n`, "utf8");
-    await rename(tempPath, filePath);
-  } catch (error) {
-    await unlink(tempPath).catch(() => undefined);
-    throw error;
-  }
+  await writeFileAtomically(filePath, `${JSON.stringify(palette, null, 2)}\n`, {
+    mode: "umask",
+  });
 }
 
 function publicPalette(palette: PersistedGitAuthorPalette): GitAuthorPalette {

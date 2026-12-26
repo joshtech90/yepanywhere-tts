@@ -1,4 +1,5 @@
 import {
+  ALL_PROVIDERS,
   type ClientDefaults,
   DEFAULT_STEER_NOW_ENABLED,
   type ProviderInfo,
@@ -24,7 +25,7 @@ export interface SessionProviderCapabilities {
   supportsSteerNow: boolean;
 }
 
-export function providerHasStaticSteeringFallback(
+function providerHasStaticSteeringFallback(
   providerName?: ProviderName | null,
 ): boolean {
   return providerName
@@ -61,7 +62,8 @@ export function resolveSessionProviderCapabilities(params: {
       providerName === "copilot" ||
       (params.catalogLoaded === true &&
         !providerInfo &&
-        (providerName === "gemini" || providerName === "gemini-acp")),
+        providerName !== undefined &&
+        !ALL_PROVIDERS.includes(providerName)),
     generallySupportsSteering:
       metadataSupportsSteering || staticSupportsSteering,
     supportsCurrentTurnSteering: providerInfo

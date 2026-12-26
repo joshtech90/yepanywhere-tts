@@ -1,33 +1,46 @@
-import { randomUUID } from "node:crypto";
 import type * as fs from "node:fs";
-import { lstat, opendir, realpath } from "node:fs/promises";
-import { dirname, join, resolve } from "node:path";
+import { lstat, realpath } from "node:fs/promises";
+import { join } from "node:path";
 import type {
-  GitWorkingTreeFile,
   GitWorktreeCoverage,
-  GitWorktreeDirectory,
-  GitWorktreeSnapshotEvent,
   GitWorktreeSubscriptionEvent,
   UrlProjectId,
 } from "@yep-anywhere/shared";
-import { runGit } from "../git/gitExec.js";
 import { getLogger } from "../logging/logger.js";
 import { notifyProjectFileChange } from "./projectFileChanges.js";
 import { watchSharedDirectory } from "../watcher/SharedDirectoryWatcher.js";
 import {
   compareWorktreePaths,
+  sameOptionalWorktreeCoverage,
   sameWorktreeCoverage,
   unionExpandedWorktreeCoverage,
   unionWorktreeCoverage,
 } from "./projectWorktreeCoverage.js";
 import {
-  createProjectWorktreeInventory,
-  diffDirectories,
-  diffFiles,
+  createWorktreeSnapshot,
+  emitWorktreeDelta,
+} from "./projectWorktreeDelivery.js";
+import {
+  type GitMetadataPaths,
+  type GitMetadataWatchSpec,
+  gitMetadataWatchSetMayHaveChanged,
+  gitMetadataWatchSpecs,
+  ignoreGitMetadataEvent,
+  readGitMetadataFingerprint,
+  resolveGitMetadata,
+  rootGitMetadataChanged,
+  sameGitMetadata,
+} from "./projectWorktreeGitMetadata.js";
+import {
+  isDotGitPath,
+  listDirectories,
+  type NativeWatcherCircuitReason,
+  nativeWatcherErrorReason,
+  pathIsAtOrBelow,
+} from "./projectWorktreeNativeWatch.js";
+import {
   hasExpandedProjectWorktreeCorpus,
-  type ProjectWorktreeInventory,
-  projectWorktreeEndpoints,
-  projectWorktreeProjection,
+  type ProjectWorktreeProjectionLimits,
   projectWorktreeWatchScope,
   reconcileProjectWorktreeInventory,
 } from "./projectWorktreeProjection.js";
@@ -36,6 +49,13 @@ import {
   scanFilesystemWorktree,
   scanGitWorktree,
 } from "./projectWorktreeScan.js";
+import {
+  closeGitMetadataWatchers,
+  createProjectState,
+  type ProjectState,
+  type ReconciliationMode,
+  type Subscriber,
+} from "./projectWorktreeSubscriptionState.js";
 import type { ProjectScanner } from "./scanner.js";
 
 const DEFAULT_DEBOUNCE_MS = 150;
@@ -63,105 +83,6 @@ const FILESYSTEM_INVENTORY_FILE_LIMIT = 5_000;
 const NATIVE_WATCH_PLATFORM: NodeJS.Platform = "linux";
 const DEFAULT_REGISTRATION_CHURN_WINDOW_MS = 60_000;
 const DEFAULT_REGISTRATION_CHURN_FACTOR = 4;
-
-const GIT_ROOT_METADATA_NAMES = new Set([
-  "HEAD",
-  "index",
-  "packed-refs",
-  "config",
-  "config.worktree",
-  "FETCH_HEAD",
-  "MERGE_HEAD",
-  "CHERRY_PICK_HEAD",
-  "REVERT_HEAD",
-  "BISECT_LOG",
-  "refs",
-  "info",
-  "rebase-merge",
-  "rebase-apply",
-  "reftable",
-]);
-
-interface Subscriber {
-  coverage: GitWorktreeCoverage;
-  listener: (event: GitWorktreeSubscriptionEvent) => void;
-  ready: boolean;
-  projectedFiles: Map<string, GitWorkingTreeFile>;
-  projectedDirectories: Map<string, GitWorktreeDirectory> | null;
-}
-
-interface WatchedDirectory {
-  watcher: fs.FSWatcher;
-}
-
-export interface GitMetadataPaths {
-  gitDir: string;
-  commonDir: string;
-  headRefPath: string | null;
-}
-
-type GitMetadataWatchScope =
-  | "root"
-  | "refs"
-  | "info"
-  | "operation"
-  | "reftable";
-
-interface GitMetadataWatchSpec {
-  path: string;
-  recursive: boolean;
-  scope: GitMetadataWatchScope;
-}
-
-interface WatchedGitMetadata extends WatchedDirectory {
-  spec: GitMetadataWatchSpec;
-}
-
-type ReconciliationMode = "full" | "fingerprint";
-type NativeWatcherCircuitReason =
-  | "watcher-limit"
-  | "active-project-limit"
-  | "registration-churn"
-  | "EMFILE"
-  | "ENFILE"
-  | "ENOSPC"
-  | "ENOMEM";
-
-interface ProjectState {
-  projectId: UrlProjectId;
-  projectPath: string;
-  epoch: string;
-  sequence: number;
-  inventory: ProjectWorktreeInventory;
-  subscribers: Map<number, Subscriber>;
-  watchers: Map<string, WatchedDirectory>;
-  watchComplete: boolean;
-  watchersNeedFullSync: boolean;
-  gitMetadata: GitMetadataPaths | null;
-  gitMetadataWatchers: Map<string, WatchedGitMetadata>;
-  gitMetadataWatchComplete: boolean;
-  gitMetadataProbeNeeded: boolean;
-  gitMetadataWatchSyncNeeded: boolean;
-  gitMetadataFingerprint: string | null;
-  fingerprintPromise: Promise<void> | null;
-  initialized: boolean;
-  activationPromise: Promise<void> | null;
-  refreshPromise: Promise<void> | null;
-  refreshQueued: boolean;
-  /** A scan failed; reconcile on the clock until one succeeds again. */
-  reconciliationRecoveryNeeded: boolean;
-  watchSyncPromise: Promise<void> | null;
-  watchSyncQueued: boolean;
-  watchSyncNeedsRefresh: boolean;
-  watchSyncFull: boolean;
-  pendingPaths: Set<string>;
-  pendingWatchPaths: Set<string>;
-  debounceTimer: NodeJS.Timeout | null;
-  deadlineTimer: NodeJS.Timeout | null;
-  pollTimer: NodeJS.Timeout | null;
-  pollMode: ReconciliationMode | null;
-  lastUsedAt: number;
-}
 
 interface PendingSubscription {
   cancelled: boolean;
@@ -213,36 +134,6 @@ export interface ProjectWorktreeSubscriptionManagerOptions {
   ) => Promise<ProjectWorktreeScan>;
 }
 
-const ALL_COVERAGE: GitWorktreeCoverage = {
-  tracked: true,
-  untracked: true,
-  ignored: true,
-};
-
-function isDotGitPath(path: string): boolean {
-  return path.split("/").includes(".git");
-}
-
-function pathIsAtOrBelow(path: string, parent: string): boolean {
-  return path === parent || (parent !== "" && path.startsWith(`${parent}/`));
-}
-
-function nativeWatcherErrorReason(
-  error: unknown,
-): Extract<
-  NativeWatcherCircuitReason,
-  "EMFILE" | "ENFILE" | "ENOSPC" | "ENOMEM"
-> | null {
-  if (!error || typeof error !== "object" || !("code" in error)) return null;
-  const code = error.code;
-  return code === "EMFILE" ||
-    code === "ENFILE" ||
-    code === "ENOSPC" ||
-    code === "ENOMEM"
-    ? code
-    : null;
-}
-
 export class ProjectWorktreeSubscriptionManager {
   private readonly scanner: ProjectWorktreeSubscriptionManagerOptions["scanner"];
   private readonly debounceMs: number;
@@ -251,8 +142,7 @@ export class ProjectWorktreeSubscriptionManager {
   private readonly maxRetainedProjects: number;
   private readonly maxNativeWatchers: number;
   private readonly maxWatchedProjects: number;
-  private readonly fileLimit: number;
-  private readonly filesystemFileLimit: number;
+  private readonly projectionLimits: ProjectWorktreeProjectionLimits;
   private readonly platform: NodeJS.Platform;
   private readonly watchDirectory: NonNullable<
     ProjectWorktreeSubscriptionManagerOptions["watchDirectory"]
@@ -302,11 +192,11 @@ export class ProjectWorktreeSubscriptionManager {
       1,
       options.maxWatchedProjects ?? DEFAULT_MAX_WATCHED_PROJECTS,
     );
-    this.fileLimit = Math.max(1, options.fileLimit ?? DEFAULT_FILE_LIMIT);
-    this.filesystemFileLimit = Math.min(
-      this.fileLimit,
-      FILESYSTEM_INVENTORY_FILE_LIMIT,
-    );
+    const fileLimit = Math.max(1, options.fileLimit ?? DEFAULT_FILE_LIMIT);
+    this.projectionLimits = {
+      fileLimit,
+      filesystemFileLimit: Math.min(fileLimit, FILESYSTEM_INVENTORY_FILE_LIMIT),
+    };
     this.platform = options.platform ?? process.platform;
     this.nativeWatchingSupported = this.platform === NATIVE_WATCH_PLATFORM;
     this.registrationChurnWindowMs = Math.max(
@@ -336,7 +226,7 @@ export class ProjectWorktreeSubscriptionManager {
             : scanFilesystemWorktree(
                 projectPath,
                 coverage,
-                this.filesystemFileLimit,
+                this.projectionLimits.filesystemFileLimit,
               );
   }
 
@@ -558,7 +448,11 @@ export class ProjectWorktreeSubscriptionManager {
         return;
       }
       subscriber.ready = true;
-      const snapshot = this.snapshot(state, subscriber.coverage);
+      const snapshot = createWorktreeSnapshot(
+        state,
+        subscriber.coverage,
+        this.projectionLimits,
+      );
       subscriber.projectedFiles = new Map(
         snapshot.files.map((file) => [file.path, file]),
       );
@@ -649,7 +543,7 @@ export class ProjectWorktreeSubscriptionManager {
     for (const state of this.projects.values()) {
       for (const watched of state.watchers.values()) watched.watcher.close();
       state.watchers.clear();
-      this.closeGitMetadataWatchers(state);
+      closeGitMetadataWatchers(state);
       state.watchComplete = false;
       state.gitMetadataWatchComplete = false;
       state.pendingWatchPaths.clear();
@@ -677,40 +571,7 @@ export class ProjectWorktreeSubscriptionManager {
     const existing = this.projects.get(projectId);
     if (existing?.projectPath === projectPath) return existing;
     if (existing) this.deactivate(existing);
-    const state: ProjectState = {
-      projectId,
-      projectPath,
-      epoch: randomUUID(),
-      sequence: 0,
-      inventory: createProjectWorktreeInventory(),
-      subscribers: new Map(),
-      watchers: new Map(),
-      watchComplete: false,
-      watchersNeedFullSync: true,
-      gitMetadata: null,
-      gitMetadataWatchers: new Map(),
-      gitMetadataWatchComplete: false,
-      gitMetadataProbeNeeded: true,
-      gitMetadataWatchSyncNeeded: true,
-      gitMetadataFingerprint: null,
-      fingerprintPromise: null,
-      initialized: false,
-      activationPromise: null,
-      refreshPromise: null,
-      refreshQueued: false,
-      reconciliationRecoveryNeeded: false,
-      watchSyncPromise: null,
-      watchSyncQueued: false,
-      watchSyncNeedsRefresh: false,
-      watchSyncFull: false,
-      pendingPaths: new Set(),
-      pendingWatchPaths: new Set(),
-      debounceTimer: null,
-      deadlineTimer: null,
-      pollTimer: null,
-      pollMode: null,
-      lastUsedAt: Date.now(),
-    };
+    const state = createProjectState(projectId, projectPath);
     this.projects.set(projectId, state);
     return state;
   }
@@ -724,7 +585,7 @@ export class ProjectWorktreeSubscriptionManager {
     const wantedDirectories = unionExpandedWorktreeCoverage(
       state.subscribers.values(),
     );
-    if (state.activationPromise) return state.activationPromise;
+    if (state.activationPromise !== null) return state.activationPromise;
     if (
       state.initialized &&
       sameWorktreeCoverage(previousCoverage, wanted) &&
@@ -771,7 +632,7 @@ export class ProjectWorktreeSubscriptionManager {
     state.watchSyncQueued = true;
     state.watchSyncNeedsRefresh ||= refreshAfter;
     state.watchSyncFull ||= full;
-    if (state.watchSyncPromise) return;
+    if (state.watchSyncPromise !== null) return;
     state.watchSyncPromise = this.runWatcherSyncLoop(state)
       .catch((error) => {
         if (state.subscribers.size === 0) return;
@@ -844,7 +705,7 @@ export class ProjectWorktreeSubscriptionManager {
     const inventoryScope = projectWorktreeWatchScope(state.inventory);
     const listed = inventoryScope
       ? { ...inventoryScope, limitExceeded: false }
-      : await this.listDirectories(state.projectPath, "", availableForProject);
+      : await listDirectories(state.projectPath, "", availableForProject);
     const wanted = new Set(listed.directories);
     wanted.add("");
     if (listed.limitExceeded) {
@@ -963,7 +824,7 @@ export class ProjectWorktreeSubscriptionManager {
       this.openWatcherCircuit("watcher-limit");
       return false;
     }
-    const listed = await this.listDirectories(absolute, path, availableForPath);
+    const listed = await listDirectories(absolute, path, availableForPath);
     if (listed.limitExceeded) {
       this.openWatcherCircuit("watcher-limit");
       return false;
@@ -998,56 +859,12 @@ export class ProjectWorktreeSubscriptionManager {
     return changed;
   }
 
-  private async listDirectories(
-    projectPath: string,
-    initialRelative = "",
-    limit = this.maxNativeWatchers,
-  ): Promise<{
-    directories: Set<string>;
-    complete: boolean;
-    limitExceeded: boolean;
-  }> {
-    const directories = new Set<string>([initialRelative]);
-    if (directories.size > limit) {
-      return { directories, complete: false, limitExceeded: true };
-    }
-    const pending = [{ absolute: projectPath, relative: initialRelative }];
-    let complete = true;
-    while (pending.length > 0) {
-      const current = pending.pop();
-      if (!current) break;
-      let entries: Awaited<ReturnType<typeof opendir>>;
-      try {
-        entries = await opendir(current.absolute);
-      } catch {
-        complete = false;
-        continue;
-      }
-      for await (const entry of entries) {
-        if (!entry.isDirectory() || entry.name === ".git") continue;
-        const childRelative = current.relative
-          ? `${current.relative}/${entry.name}`
-          : entry.name;
-        if (isDotGitPath(childRelative)) continue;
-        directories.add(childRelative);
-        if (directories.size > limit) {
-          return { directories, complete: false, limitExceeded: true };
-        }
-        pending.push({
-          absolute: join(current.absolute, entry.name),
-          relative: childRelative,
-        });
-      }
-    }
-    return { directories, complete, limitExceeded: false };
-  }
-
   private async syncGitMetadataWatchers(state: ProjectState): Promise<void> {
     if (state.gitMetadataProbeNeeded) {
       const next = await this.resolveGitMetadata(state.projectPath);
       state.gitMetadataProbeNeeded = false;
       if (!sameGitMetadata(state.gitMetadata, next)) {
-        this.closeGitMetadataWatchers(state);
+        closeGitMetadataWatchers(state);
         state.gitMetadata = next;
         state.gitMetadataFingerprint = null;
       }
@@ -1055,17 +872,17 @@ export class ProjectWorktreeSubscriptionManager {
 
     state.gitMetadataWatchSyncNeeded = false;
     if (this.platform !== NATIVE_WATCH_PLATFORM) {
-      this.closeGitMetadataWatchers(state);
+      closeGitMetadataWatchers(state);
       state.gitMetadataWatchComplete = false;
       return;
     }
     if (!state.gitMetadata) {
-      this.closeGitMetadataWatchers(state);
+      closeGitMetadataWatchers(state);
       state.gitMetadataWatchComplete = true;
       return;
     }
     if (this.watcherCircuitReason) {
-      this.closeGitMetadataWatchers(state);
+      closeGitMetadataWatchers(state);
       state.gitMetadataWatchComplete = false;
       return;
     }
@@ -1177,13 +994,6 @@ export class ProjectWorktreeSubscriptionManager {
     this.scheduleRefresh(state);
   }
 
-  private closeGitMetadataWatchers(state: ProjectState): void {
-    for (const watched of state.gitMetadataWatchers.values()) {
-      watched.watcher.close();
-    }
-    state.gitMetadataWatchers.clear();
-  }
-
   private reconcileGitMetadataFingerprint(state: ProjectState): void {
     if (state.fingerprintPromise || !state.gitMetadata) return;
     state.fingerprintPromise = readGitMetadataFingerprint(state.gitMetadata)
@@ -1269,7 +1079,7 @@ export class ProjectWorktreeSubscriptionManager {
   }
 
   private async refresh(state: ProjectState, emit: boolean): Promise<void> {
-    if (state.refreshPromise) {
+    if (state.refreshPromise !== null) {
       state.refreshQueued = true;
       await state.refreshPromise;
       return;
@@ -1359,7 +1169,7 @@ export class ProjectWorktreeSubscriptionManager {
       if (inventoryUpdate.changed) {
         notifyProjectFileChange(state.projectPath);
         state.sequence += 1;
-        if (emit) this.emit(state, pendingPaths);
+        if (emit) emitWorktreeDelta(state, pendingPaths, this.projectionLimits);
       }
       if (
         !sameWorktreeCoverage(
@@ -1374,74 +1184,6 @@ export class ProjectWorktreeSubscriptionManager {
         state.refreshQueued = true;
       }
     } while (state.refreshQueued && state.subscribers.size > 0);
-  }
-
-  private snapshot(
-    state: ProjectState,
-    coverage: GitWorktreeCoverage,
-  ): GitWorktreeSnapshotEvent {
-    const projection = this.project(state, coverage);
-    const endpoints = projectWorktreeEndpoints(state.inventory);
-    return {
-      type: "git-worktree-snapshot",
-      generation: { epoch: state.epoch, sequence: state.sequence },
-      coverage,
-      ...endpoints,
-      files: [...projection.files.values()],
-      ...(projection.directories
-        ? { directories: [...projection.directories.values()] }
-        : {}),
-      truncated: projection.truncated,
-      ...(projection.totalFiles === null
-        ? {}
-        : { totalFiles: projection.totalFiles }),
-      timestamp: new Date().toISOString(),
-    };
-  }
-
-  private project(state: ProjectState, coverage: GitWorktreeCoverage) {
-    return projectWorktreeProjection(state.inventory, coverage, {
-      fileLimit: this.fileLimit,
-      filesystemFileLimit: this.filesystemFileLimit,
-    });
-  }
-
-  private emit(state: ProjectState, pendingPaths: ReadonlySet<string>): void {
-    const endpoints = projectWorktreeEndpoints(state.inventory);
-    for (const subscriber of state.subscribers.values()) {
-      if (!subscriber.ready) continue;
-      const projection = this.project(state, subscriber.coverage);
-      const { changes } = diffFiles(
-        subscriber.projectedFiles,
-        projection.files,
-        pendingPaths,
-      );
-      const { directoryChanges } = diffDirectories(
-        subscriber.projectedDirectories,
-        projection.directories ?? undefined,
-      );
-      subscriber.projectedFiles = projection.files;
-      subscriber.projectedDirectories = projection.directories;
-      try {
-        subscriber.listener({
-          type: "git-worktree-delta",
-          generation: { epoch: state.epoch, sequence: state.sequence },
-          ...endpoints,
-          changes,
-          ...(projection.directories || directoryChanges.length > 0
-            ? { directoryChanges }
-            : {}),
-          truncated: projection.truncated,
-          totalFiles: projection.totalFiles,
-          timestamp: new Date().toISOString(),
-        });
-      } catch (error) {
-        getLogger().warn(
-          { error, projectId: state.projectId },
-          "WORKTREE_WATCH: subscriber failed",
-        );
-      }
-    }
   }
 
   private syncReconciliationPoll(state: ProjectState): void {
@@ -1489,7 +1231,7 @@ export class ProjectWorktreeSubscriptionManager {
   private deactivate(state: ProjectState): void {
     for (const watched of state.watchers.values()) watched.watcher.close();
     state.watchers.clear();
-    this.closeGitMetadataWatchers(state);
+    closeGitMetadataWatchers(state);
     if (state.debounceTimer) clearTimeout(state.debounceTimer);
     if (state.deadlineTimer) clearTimeout(state.deadlineTimer);
     if (state.pollTimer) clearInterval(state.pollTimer);
@@ -1527,215 +1269,3 @@ export class ProjectWorktreeSubscriptionManager {
     }
   }
 }
-
-function sameOptionalWorktreeCoverage(
-  left: GitWorktreeCoverage | null,
-  right: GitWorktreeCoverage | null,
-): boolean {
-  return (
-    left === right ||
-    (left !== null && right !== null && sameWorktreeCoverage(left, right))
-  );
-}
-
-function sameGitMetadata(
-  left: GitMetadataPaths | null,
-  right: GitMetadataPaths | null,
-): boolean {
-  return (
-    left === right ||
-    Boolean(
-      left &&
-        right &&
-        left.gitDir === right.gitDir &&
-        left.commonDir === right.commonDir &&
-        left.headRefPath === right.headRefPath,
-    )
-  );
-}
-
-async function resolveGitMetadata(
-  projectPath: string,
-): Promise<GitMetadataPaths | null> {
-  let gitDirOutput: string;
-  try {
-    ({ stdout: gitDirOutput } = await runGit(
-      projectPath,
-      ["rev-parse", "--absolute-git-dir"],
-      { env: { LC_ALL: "C" } },
-    ));
-  } catch (error) {
-    if (isNotGitRepositoryError(error)) return null;
-    throw error;
-  }
-
-  const gitDir = gitDirOutput.trim();
-  if (!gitDir) throw new Error("Git returned an empty administrative path");
-  const { stdout: commonDirOutput } = await runGit(projectPath, [
-    "rev-parse",
-    "--git-common-dir",
-  ]);
-  const commonDir = resolve(projectPath, commonDirOutput.trim());
-  const headRefPath = await resolveHeadRefPath(projectPath);
-  return { gitDir, commonDir, headRefPath };
-}
-
-async function resolveHeadRefPath(projectPath: string): Promise<string | null> {
-  let headRef: string;
-  try {
-    const { stdout } = await runGit(projectPath, [
-      "symbolic-ref",
-      "--quiet",
-      "HEAD",
-    ]);
-    headRef = stdout.trim();
-  } catch (error) {
-    if (gitExitCode(error) === 1) return null;
-    throw error;
-  }
-  if (!headRef) return null;
-  const { stdout } = await runGit(projectPath, [
-    "rev-parse",
-    "--git-path",
-    headRef,
-  ]);
-  return resolve(projectPath, stdout.trim());
-}
-
-function gitExitCode(error: unknown): string | number | undefined {
-  if (!error || typeof error !== "object" || !("code" in error)) {
-    return undefined;
-  }
-  const code = (error as { code?: unknown }).code;
-  return typeof code === "number" || typeof code === "string"
-    ? code
-    : undefined;
-}
-
-function isNotGitRepositoryError(error: unknown): boolean {
-  if (
-    !error ||
-    typeof error !== "object" ||
-    gitExitCode(error) !== 128 ||
-    !("stderr" in error)
-  ) {
-    return false;
-  }
-  return String(error.stderr).toLowerCase().includes("not a git repository");
-}
-
-async function gitMetadataWatchSpecs(
-  metadata: GitMetadataPaths,
-): Promise<GitMetadataWatchSpec[]> {
-  const specs = new Map<string, GitMetadataWatchSpec>();
-  const add = (spec: GitMetadataWatchSpec) => {
-    if (!specs.has(spec.path)) specs.set(spec.path, spec);
-  };
-  add({ path: metadata.gitDir, recursive: false, scope: "root" });
-  add({ path: metadata.commonDir, recursive: false, scope: "root" });
-
-  const candidates: GitMetadataWatchSpec[] = [];
-  for (const root of new Set([metadata.gitDir, metadata.commonDir])) {
-    candidates.push(
-      { path: join(root, "refs"), recursive: true, scope: "refs" },
-      { path: join(root, "info"), recursive: false, scope: "info" },
-      { path: join(root, "reftable"), recursive: true, scope: "reftable" },
-    );
-  }
-  candidates.push(
-    {
-      path: join(metadata.gitDir, "rebase-merge"),
-      recursive: true,
-      scope: "operation",
-    },
-    {
-      path: join(metadata.gitDir, "rebase-apply"),
-      recursive: true,
-      scope: "operation",
-    },
-  );
-  for (const candidate of candidates) {
-    if (await isDirectory(candidate.path)) add(candidate);
-  }
-  return [...specs.values()];
-}
-
-async function isDirectory(path: string): Promise<boolean> {
-  try {
-    return (await lstat(path)).isDirectory();
-  } catch (error) {
-    if (isMissingPathError(error)) return false;
-    throw error;
-  }
-}
-
-function ignoreGitMetadataEvent(name: string): boolean {
-  const base = name.split("/").at(-1) ?? name;
-  return base.endsWith(".lock") || base.startsWith(".watchman-cookie-");
-}
-
-function rootGitMetadataChanged(name: string): boolean {
-  const rootName = name.split("/")[0] ?? name;
-  return (
-    GIT_ROOT_METADATA_NAMES.has(rootName) || rootName.startsWith("sharedindex.")
-  );
-}
-
-function gitMetadataWatchSetMayHaveChanged(name: string): boolean {
-  const rootName = name.split("/")[0] ?? name;
-  return (
-    rootName === "refs" ||
-    rootName === "info" ||
-    rootName === "rebase-merge" ||
-    rootName === "rebase-apply" ||
-    rootName === "reftable"
-  );
-}
-
-export async function readGitMetadataFingerprint(
-  metadata: GitMetadataPaths,
-): Promise<string> {
-  const paths = new Set<string>([
-    metadata.gitDir,
-    metadata.commonDir,
-    join(metadata.gitDir, "HEAD"),
-    join(metadata.gitDir, "index"),
-    join(metadata.gitDir, "FETCH_HEAD"),
-    join(metadata.gitDir, "MERGE_HEAD"),
-    join(metadata.gitDir, "CHERRY_PICK_HEAD"),
-    join(metadata.gitDir, "REVERT_HEAD"),
-    join(metadata.gitDir, "BISECT_LOG"),
-    join(metadata.gitDir, "config.worktree"),
-    join(metadata.commonDir, "packed-refs"),
-    join(metadata.commonDir, "config"),
-    join(metadata.commonDir, "info", "exclude"),
-    join(metadata.commonDir, "reftable"),
-  ]);
-  if (metadata.headRefPath) {
-    paths.add(metadata.headRefPath);
-    paths.add(dirname(metadata.headRefPath));
-  }
-  return (
-    await Promise.all(
-      [...paths].sort(compareWorktreePaths).map(pathFingerprint),
-    )
-  ).join("\n");
-}
-
-export async function pathFingerprint(path: string): Promise<string> {
-  try {
-    const value = await lstat(path);
-    return `${path}\0${value.dev}:${value.ino}:${value.size}:${value.mtimeMs}:${value.ctimeMs}`;
-  } catch (error) {
-    if (isMissingPathError(error)) return `${path}\0missing`;
-    throw error;
-  }
-}
-
-function isMissingPathError(error: unknown): boolean {
-  if (!error || typeof error !== "object" || !("code" in error)) return false;
-  const code = (error as { code?: unknown }).code;
-  return code === "ENOENT" || code === "ENOTDIR";
-}
-
-export { ALL_COVERAGE, diffFiles, resolveGitMetadata };

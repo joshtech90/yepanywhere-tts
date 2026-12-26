@@ -1,3 +1,4 @@
+import { projectBossRowRole } from "../services/sidebar-named-section.js";
 import { truncateSessionTitle } from "@yep-anywhere/shared";
 import type { ProjectedCatalogRow } from "../sessions/catalog-identity.js";
 import {
@@ -10,8 +11,8 @@ import {
 } from "../sessions/recap-overlays.js";
 import { sessionRowRuntimeOverlay } from "../sessions/session-runtime-overlay.js";
 import { isSessionAutoArchived } from "./session-list-options.js";
-import type { GlobalSessionItem } from "./global-sessions.js";
-import type { RetainedItemsDeps } from "./retained-session-collections.js";
+import type { GlobalSessionItem } from "../services/global-session-types.js";
+import type { RetainedItemsDeps } from "./global-sessions-deps.js";
 
 export function retainedNativeItem(
   row: ProjectedCatalogRow,
@@ -72,6 +73,7 @@ export function retainedNativeItem(
     isArchived,
     isStarred: metadata?.isStarred ?? false,
     sidebarCategory: metadata?.sidebarCategory,
+    projectBossRole: projectBossRowRole(metadata?.projectBoss),
     createdByUser: metadata?.createdByUser,
     apiClient: metadata?.apiClient,
     customTitle: metadata?.customTitle,

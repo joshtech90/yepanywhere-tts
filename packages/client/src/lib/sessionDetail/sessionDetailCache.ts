@@ -45,8 +45,6 @@ export interface SessionDetailMemoryCacheStats {
   entries: SessionDetailMemoryCacheEntryStats[];
 }
 
-export type SessionDetailStoreStats = SessionDetailMemoryCacheStats;
-
 // Boundary paths (loads, snapshot writes) measure every row; per-action
 // dispatch estimates skip serializing not-yet-measured rows (the growing
 // streaming row) and charge them a calibrated flat fallback instead.
@@ -188,9 +186,10 @@ export class SessionDetailCache {
       return currentState;
     }
 
+    // Hydration restores the bodies the flat per-row charge would hide.
     const approxBytes = estimateStateBytes(
       nextState,
-      isEntryCreatingAction(action),
+      isEntryCreatingAction(action) || action.type === "hydrateTrimmedMessages",
     );
     entry.applyState(nextState, at, options, approxBytes);
     const actionScrollSnapshot =

@@ -94,9 +94,9 @@ settings in **Settings → Local Access**, both off by default:
 - **Agent session commands** additionally allows creating sessions, sending
   input, answering requests, cancelling, stopping, and uploading attachments.
 
-Eligible launches are local, unrestricted Claude-family sessions and
-bypass-permissions Codex or Antigravity sessions. Sandboxed, restricted, and
-remote-executor launches receive no connection, and limited users cannot use
+Eligible launches are local Claude-family, Antigravity and Pi sessions, and
+Codex sessions in Bypass permissions mode. Sandboxed and remote-executor
+launches receive no connection, and limited users cannot use
 the command surface. Turning a setting off revokes access for running
 sessions; turning it on applies to new launches. A paired server's own
 settings decide what it accepts.
@@ -151,10 +151,45 @@ Every resource names its target server, so the same calls work locally
 - **Trace work.** Sessions record who created them; the `relationships`
   resource shows creation provenance and related sessions.
 
-The source repository includes `scripts/ya-v0.mjs`, a small command-line
-driver for these calls (`status`, `servers`, `projects`, `models`, `new`,
+Yep Anywhere includes `ya-v0.mjs` (in `scripts/` in the source repository, in
+`dist/agent-api/` in the npm package), a small command-line driver for these calls (`status`, `servers`, `projects`, `models`, `new`,
 `send`, and more). It uses the same environment variables and never guesses a
 port.
+
+With session management access, use `ya-v0 new --title "Parser tests"`
+when starting a worker, or `ya-v0 title ID "Parser tests"` to rename one.
+`ya-v0 title ID --clear` restores its underlying title. Check
+`hasCustomTitle` before renaming. A generated or provider-chosen title can
+already be meaningful.
+
+For one-shot work, use `ya-v0 new --stop-on-idle` to release the provider
+process as soon as it settles. Use `--idle-timeout 90` to keep it available
+for 90 seconds instead. The corresponding `createSession` field is
+`idleTimeoutSeconds` (zero for immediate cleanup). The session keeps its
+timeout when you resume it from history.
+
+By default, API launches use the server's idle limit or one minute past
+estimated prompt cache expiry, whichever comes first. If YA has no cache
+estimate, the server limit applies. In **Settings → Providers**, enable
+**Limit idle time to prompt cache life** to apply the same cap to interactive
+sessions. **Never** disables automatic timeouts unless you give a launch an
+explicit timeout.
+
+YA waits for viewers to leave, queued inputs and approval requests to clear,
+and provider jobs and keepalive leases to finish before it stops the process.
+With the cache cap, YA allows up to a minute for a viewer to reconnect
+after the cache expires, within the server limit.
+
+For a distinct assignment, use `ya-v0 send ID --new-task --prompt "Check mobile layout"`.
+Add `--above 60%` or `--on-exceed clear` to change the
+[task boundary](/docs/sessions-and-approvals#give-an-idle-session-a-new-task).
+The CLI places the header before the prompt. If clearing starts a fresh
+session, use the session ID in the receipt for follow-ups.
+
+`ya-v0 read ID` returns a bounded conversation snapshot. For longer
+sessions, `ya-v0 scope ID` refreshes the readable conversation file where
+available and returns its path. Check `complete` before treating the file
+as the full conversation.
 
 A session routed through the [Agent Auth Router](/docs/agent-auth-router)
 passes its routing on only when it creates a session for the **same
@@ -168,9 +203,10 @@ Sessions created on a paired server use that server's own routing selection.
 ## Limits
 
 - `/v0` is alpha and has no compatibility promise.
-- Created sessions are independent: there is no automatic result delivery,
-  parent wakeup, cancellation propagation, or repository transfer. Agents
-  decide how to arrange and collect work.
+- Created sessions run independently. A [project boss](/docs/project-boss)
+  can receive automatic updates from workers on its roster. Other callers
+  can use `follow` to wait for progress. Cancellation and repository
+  contents don't propagate automatically.
 - The API is authenticated access, not a shell sandbox; a full-shell agent can
   read its own environment.
 - Peer connections do not chain: a paired server cannot route onward to a

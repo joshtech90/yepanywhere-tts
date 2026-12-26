@@ -6,7 +6,7 @@ import type {
 
 const MAX_INPUT_PREVIEW_CHARS = 4_000;
 
-export interface CockpitAttentionOption {
+interface CockpitAttentionOption {
   description?: string;
   label: string;
   value: string;

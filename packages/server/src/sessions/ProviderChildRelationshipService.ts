@@ -12,7 +12,10 @@ import {
 } from "@yep-anywhere/shared";
 import { runOutsideRequestContext } from "../lib/outsideRequestContext.js";
 import type { SqliteDatabase } from "../storage/sqlite.js";
-import { projectRelationshipBatch } from "./session-relationship-query.js";
+import {
+  projectRelationshipBatch,
+  type ProjectedRelationship,
+} from "./session-relationship-query.js";
 import {
   readCreatedSessionCandidates,
   readCreatedSessionParents,
@@ -20,10 +23,12 @@ import {
 import {
   SessionRelationshipStore,
   relationshipResourceKey,
-  type RelationshipFact,
-  type RelationshipResource,
-  type RelationshipMetadata,
 } from "./SessionRelationshipStore.js";
+import type {
+  RelationshipFact,
+  RelationshipResource,
+  RelationshipMetadata,
+} from "./session-relationship-records.js";
 
 /** Native addresses are internal. Public projections retain the parent's YA id. */
 export interface ObservedProviderChild {
@@ -97,11 +102,29 @@ interface Work {
   staleRetries: number;
   mode: AcquisitionMode;
   runningMode?: AcquisitionMode;
+  nextRead?: Array<(complete: boolean) => void>;
   lastAttemptAt: number;
   release?: () => void;
 }
 
 type AcquisitionMode = "full" | "metadata" | "metadata-or-full";
+
+type RelationshipReader = ReturnType<SessionRelationshipStore["batch"]>;
+type RelationshipPages = ReturnType<RelationshipReader["pages"]>;
+type RelationshipPage =
+  RelationshipPages extends Map<string, infer Page> ? Page : never;
+
+/** One requested parent while its outgoing edges are paged. */
+interface ParentProjection {
+  native: NativeSessionRef;
+  sessionId: string;
+  resource: RelationshipResource;
+  children: ProviderChildSessionSummary[];
+  filtered: boolean;
+  after: string | undefined;
+  /** Told each accepted child's native address, which summaries leave out. */
+  onChild?: (parentSessionId: string, child: NativeSessionRef) => void;
+}
 
 const SNAPSHOT_PRODUCER = "provider-child-snapshot-v1";
 const MAX_SOURCES = 128;
@@ -194,19 +217,23 @@ export class ProviderChildRelationshipService {
   /** One bounded projection of selected parents; no provider I/O or retained row cache. */
   acceptedMany(
     parents: readonly { native: NativeSessionRef; sessionId: string }[],
+    onChild?: ParentProjection["onChild"],
   ) {
     const result = new Map<string, ProviderChildSessionSummary[] | undefined>();
     if (this.retired || !parents.length) return result;
     const reader = this.index.batch();
     // Raw pages are capped at 64 parents × 32 edges. Evidence is read/released per page.
     for (let offset = 0; offset < parents.length; offset += 64) {
-      const selected = parents.slice(offset, offset + 64).map((parent) => ({
-        ...parent,
-        resource: this.resource(parent.native),
-        children: [] as ProviderChildSessionSummary[],
-        filtered: false,
-        after: undefined as string | undefined,
-      }));
+      const selected = parents
+        .slice(offset, offset + 64)
+        .map<ParentProjection>((parent) => ({
+          ...parent,
+          resource: this.resource(parent.native),
+          children: [],
+          filtered: false,
+          after: undefined,
+          onChild,
+        }));
       let pending = selected;
       while (pending.length) {
         const outgoing = reader.pages(
@@ -226,67 +253,14 @@ export class ProviderChildRelationshipService {
           "provider_child",
           2,
         );
-        const next: typeof pending = [];
-        for (const parent of pending) {
-          const key = relationshipResourceKey(parent.resource);
-          const page = outgoing.get(key)!;
-          const evidence = reader.evidence(page.edges.map((edge) => edge.id));
-          const projected = projectRelationshipBatch(
-            {
-              list: (input) =>
-                input.direction === "outgoing"
-                  ? page
-                  : incoming.get(relationshipResourceKey(input.resource))!,
-              evidence: (id) => evidence.get(id) ?? [],
-            },
-            {
-              resources: [parent.resource],
-              direction: "outgoing",
-              type: "provider_child",
-              after: parent.after,
-              limit: 32,
-            },
-            {
-              anchor: (candidate) => relationshipResourceKey(candidate) === key,
-              endpoint: (candidate, _edge, position) => {
-                if (candidate.kind !== "native") return undefined;
-                if (position === "target") {
-                  const parents = incoming.get(
-                    relationshipResourceKey(candidate),
-                  )!;
-                  if (parents.edges.length !== 1 || parents.next)
-                    return undefined;
-                }
-                return candidate.native;
-              },
-              evidence: (entry) =>
-                entry.trust === "provider-observed"
-                  ? { metadata: entry.metadata, observedAt: entry.observedAt }
-                  : undefined,
-            },
-          )!;
-          parent.filtered ||= projected.withheld;
-          for (const edge of projected.relationships) {
-            const evidence = edge.evidence.sort((a, b) =>
-              b.observedAt.localeCompare(a.observedAt),
-            )[0]!;
-            const m = evidence.metadata;
-            parent.children.push({
-              id: edge.target.id,
-              parentSessionId: parent.sessionId,
-              ...(m.title ? { title: m.title } : {}),
-              ...(m.agentType ? { agentType: m.agentType } : {}),
-              ...(m.toolUseId ? { toolUseId: m.toolUseId } : {}),
-              ...(m.spawnDepth !== undefined
-                ? { spawnDepth: m.spawnDepth }
-                : {}),
-              updatedAt: m.nativeUpdatedAt ?? evidence.observedAt,
-            });
-          }
-          parent.after = projected.scanAfter ?? undefined;
-          if (parent.after) next.push(parent);
-        }
-        pending = next;
+        for (const parent of pending)
+          projectOutgoingPage(
+            reader,
+            parent,
+            outgoing.get(relationshipResourceKey(parent.resource))!,
+            incoming,
+          );
+        pending = pending.filter((parent) => parent.after);
       }
       const empty = selected.filter(
         (parent) => !parent.children.length && !parent.filtered,
@@ -300,21 +274,16 @@ export class ProviderChildRelationshipService {
           (a, b) =>
             b.updatedAt.localeCompare(a.updatedAt) || a.id.localeCompare(b.id),
         );
-        const checkpoint = checkpoints.get(
-          relationshipResourceKey(parent.resource),
-        );
         result.set(
           parent.sessionId,
           parent.children.length
             ? (this.sources
                 .get(this.key(parent.native))
                 ?.source.overlayActivity?.(parent.children) ?? parent.children)
-            : !parent.filtered &&
-                checkpoint &&
-                (checkpoint.state === "complete" ||
-                  hadComplete(checkpoint.cursor))
-              ? []
-              : undefined,
+            : acceptedEmpty(
+                parent,
+                checkpoints.get(relationshipResourceKey(parent.resource)),
+              ),
         );
       }
     }
@@ -330,6 +299,7 @@ export class ProviderChildRelationshipService {
   private forget(key: string, source?: ProviderChildSource): void {
     const work = this.sources.get(key);
     if (!work || (source && work.source !== source)) return;
+    for (const resolve of work.nextRead ?? []) resolve(false);
     work.release?.();
     work.generation++;
     this.sources.delete(key);
@@ -351,6 +321,23 @@ export class ProviderChildRelationshipService {
       retire?.();
       metadata?.();
     };
+  }
+
+  /** A freeze needs a full observation begun after the capture request.
+   * Use the regular queue so concurrent captures share its limits. */
+  async refreshForCapture(
+    native: NativeSessionRef,
+    owner: ProviderChildOwner,
+    source: ProviderChildSource,
+  ): Promise<boolean> {
+    if (!this.demand(native, owner, source)) return false;
+    const work = this.sources.get(this.key(native));
+    if (!work) return false;
+    if (work.running) work.dirty = true;
+    return new Promise((resolve) => {
+      work.nextRead ??= [];
+      work.nextRead.push(resolve);
+    });
   }
 
   /** Register explicit demand; native acquisition begins outside the request. */
@@ -701,12 +688,22 @@ export class ProviderChildRelationshipService {
           const mode = work.mode;
           work.runningMode = mode;
           work.lastAttemptAt = this.now();
+          const waiting = work.nextRead;
+          work.nextRead = undefined;
+          let complete = false;
           const promise = this.acquire(key, work, mode)
+            .then((result) => {
+              complete = result === true;
+            })
             .catch((error) => {
               if (!this.retired) this.onError(error);
             })
             .finally(() => {
               work.running = false;
+              for (const resolve of waiting ?? [])
+                resolve(
+                  complete && !work.dirty && this.sources.get(key) === work,
+                );
               work.runningMode = undefined;
               if (work.dirty) {
                 work.dirty = false;
@@ -730,10 +727,10 @@ export class ProviderChildRelationshipService {
     key: string,
     work: Work,
     mode: AcquisitionMode,
-  ): Promise<void> {
+  ): Promise<boolean | undefined> {
     const source = work.source;
     try {
-      await this.acquireObservation(key, work, source, mode);
+      return await this.acquireObservation(key, work, source, mode);
     } finally {
       source.releaseObservation?.();
     }
@@ -744,7 +741,7 @@ export class ProviderChildRelationshipService {
     work: Work,
     source: ProviderChildSource,
     mode: AcquisitionMode,
-  ): Promise<void> {
+  ): Promise<boolean | undefined> {
     const generation = work.generation;
     let metadataOnly = mode !== "full";
     let producer = metadataOnly
@@ -851,7 +848,7 @@ export class ProviderChildRelationshipService {
       previous.state === observation.state &&
       readThrough(previous.cursor) >= observation.children.length
     )
-      return;
+      return !metadataOnly && observation.state === "complete";
     let changed = false;
     const owners = new Map([[work.owner.sessionId, work.owner]]);
     let expectedRevision = previous?.revision ?? null;
@@ -929,6 +926,7 @@ export class ProviderChildRelationshipService {
       if (changed && !this.retired)
         for (const owner of owners.values()) this.onCommitted(owner);
     }
+    return !metadataOnly && observation.state === "complete";
   }
 
   private recordChild(
@@ -1029,6 +1027,88 @@ export class ProviderChildRelationshipService {
     // shutdown wait for a filesystem operation that cannot honor cancellation.
     if (!this.sharedIndex) this.store?.dispose();
   }
+}
+
+/** Appends one outgoing page's accepted children and advances the scan. */
+function projectOutgoingPage(
+  reader: RelationshipReader,
+  parent: ParentProjection,
+  page: RelationshipPage,
+  incoming: RelationshipPages,
+): void {
+  const key = relationshipResourceKey(parent.resource);
+  const evidence = reader.evidence(page.edges.map((edge) => edge.id));
+  const projected = projectRelationshipBatch(
+    {
+      list: (input) =>
+        input.direction === "outgoing"
+          ? page
+          : incoming.get(relationshipResourceKey(input.resource))!,
+      evidence: (id) => evidence.get(id) ?? [],
+    },
+    {
+      resources: [parent.resource],
+      direction: "outgoing",
+      type: "provider_child",
+      after: parent.after,
+      limit: 32,
+    },
+    {
+      anchor: (candidate) => relationshipResourceKey(candidate) === key,
+      endpoint: (candidate, _edge, position) => {
+        if (candidate.kind !== "native") return undefined;
+        if (position === "target") {
+          const parents = incoming.get(relationshipResourceKey(candidate))!;
+          if (parents.edges.length !== 1 || parents.next) return undefined;
+        }
+        return candidate.native;
+      },
+      evidence: (entry) =>
+        entry.trust === "provider-observed"
+          ? { metadata: entry.metadata, observedAt: entry.observedAt }
+          : undefined,
+    },
+  )!;
+  parent.filtered ||= projected.withheld;
+  for (const edge of projected.relationships) {
+    parent.children.push(childSummary(edge, parent.sessionId));
+    parent.onChild?.(parent.sessionId, edge.target);
+  }
+  parent.after = projected.scanAfter ?? undefined;
+}
+
+/** A child as its most recently observed evidence describes it. */
+function childSummary(
+  edge: ProjectedRelationship<
+    NativeSessionRef,
+    { metadata: RelationshipMetadata; observedAt: string }
+  >,
+  parentSessionId: string,
+): ProviderChildSessionSummary {
+  const evidence = edge.evidence.sort((a, b) =>
+    b.observedAt.localeCompare(a.observedAt),
+  )[0]!;
+  const m = evidence.metadata;
+  return {
+    id: edge.target.id,
+    parentSessionId,
+    ...(m.title ? { title: m.title } : {}),
+    ...(m.agentType ? { agentType: m.agentType } : {}),
+    ...(m.toolUseId ? { toolUseId: m.toolUseId } : {}),
+    ...(m.spawnDepth !== undefined ? { spawnDepth: m.spawnDepth } : {}),
+    updatedAt: m.nativeUpdatedAt ?? evidence.observedAt,
+  };
+}
+
+/** [] once a childless parent was completely observed, else unpublished. */
+function acceptedEmpty(
+  parent: ParentProjection,
+  checkpoint: { state: string; cursor?: string } | undefined,
+): [] | undefined {
+  if (parent.filtered || !checkpoint) return undefined;
+  return checkpoint.state === "complete" || hadComplete(checkpoint.cursor)
+    ? []
+    : undefined;
 }
 
 function hadComplete(cursor: string | undefined): boolean {

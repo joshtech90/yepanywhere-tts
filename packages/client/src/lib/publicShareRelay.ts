@@ -18,7 +18,6 @@ import {
 export { fetchPublicShareV2ViaRelay } from "./publicShareFrozenTransfer";
 export {
   PublicShareRelayConnection,
-  fetchPublicShareRelayResponse,
   type PublicShareRelayRequestOptions,
 } from "./publicShareRelayConnection";
 export { PublicShareRelayError } from "./publicShareRelayResponse";
@@ -69,6 +68,8 @@ export async function fetchPublicShareBlobViaRelay(
 
 export async function fetchPublicShareViaRelay(options: {
   afterMessageId?: string;
+  beforeMessageId?: string;
+  memberKey?: string;
   connection?: PublicShareRelayConnection;
   relayUrl: string;
   relayUsername: string;

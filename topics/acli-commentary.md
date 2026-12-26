@@ -192,8 +192,10 @@ provider-to-DOM pipeline has linear total cost.
 `POST /api/projects/:projectId/tool-commentary/render` accepts a strict
 `{texts: string[]}` body, at most 32 nonempty strings and 64 KiB of request
 bytes. Its ordered `{html: string[]}` response uses the existing cached
-assistant Markdown renderer and project-path index. At most four requests
-render concurrently per server app. Oversized requests return 413, malformed
+assistant Markdown renderer and project-path index. Bare host paths are looked
+up and linked only for the superuser: a limited user picks the text, so a link
+would disclose which host files exist. At most four requests render
+concurrently per server app. Oversized requests return 413, malformed
 bodies 400, and overload 503. The client sends bounded sequential batches per
 output stream and aborts them on unmount. Failed rendering retains the affected
 original records and reports the failure; it never strips unseen commentary.
@@ -215,8 +217,9 @@ Markdown/math/link/media rendering and request bounds.
 
 `pnpm --filter @yep-anywhere/client exec playwright test --config
 playwright.commentary.config.ts` starts a fresh isolated Vite server and the
-real commentary endpoint. It verifies desktop and phone rendering, unchanged
-transcript dimensions when opening context, no horizontal overflow, the
-minimizable viewer, and no rendering requests when disabled. Set
-`ACLI_FIXTURE_JSON` to a JSON file with `stdout` and `stderr` strings to repeat
-the check using actual producer output.
+real commentary endpoint. Its one desktop case verifies rendered Markdown, math
+and side-by-side images, unchanged transcript dimensions when opening context,
+no horizontal overflow, the minimizable viewer, and no rendering requests when
+disabled. The encodings, workflow composition and the capture command's own
+output are covered by the unit and component tests above and
+`packages/client/scripts/capture-artifact.test.ts`.

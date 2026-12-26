@@ -6,15 +6,16 @@ import type {
 import type { UserMessage } from "../sdk/types.js";
 import { whilePreparingInput } from "../supervisor/input-preparation.js";
 import type { Process } from "../supervisor/Process.js";
-import type { ModelSettings, Supervisor } from "../supervisor/Supervisor.js";
+import type { Supervisor } from "../supervisor/Supervisor.js";
 import { persistLaunchMetadata } from "../sessions/session-launch-metadata.js";
-import { parseOptionalExecutor } from "../sessions/session-launch-settings.js";
+import { retiredExecutorError } from "../sessions/session-launch-settings.js";
 import {
   livePatientEntriesNewerThan,
   recoveredPatientQueueItems,
   recoveredPatientUserMessage,
   sessionQueueSummaries,
 } from "./session-queue-summaries.js";
+import type { ModelSettings } from "../supervisor/model-settings.js";
 
 export interface RecoveredQueueDeps {
   sessionQueuePersistenceService?: SessionQueuePersistenceService;
@@ -35,11 +36,11 @@ export async function ensureProcessForRecoveredItem(
   let process = existing;
   const mode = item.message.mode ?? item.mode;
   const metadata = deps.sessionMetadataService?.getMetadata(sessionId);
-  const parsedExecutor = parseOptionalExecutor(
+  const executorError = retiredExecutorError(
     item.executor ?? metadata?.executor,
   );
-  if (parsedExecutor.error) {
-    return { error: parsedExecutor.error, status: 400 };
+  if (executorError) {
+    return { error: executorError, status: 400 };
   }
   const rawModel = item.model ?? metadata?.requestedModel;
   const model = rawModel && rawModel !== "default" ? rawModel : undefined;
@@ -55,7 +56,6 @@ export async function ensureProcessForRecoveredItem(
           requestedModel: item.model,
           serviceTier: item.serviceTier,
           providerName: item.provider,
-          executor: parsedExecutor.executor,
           globalInstructions: deps.getGlobalInstructions(),
           recapAfterSeconds: metadata?.recapAfterSeconds,
           promptSuggestionMode: metadata?.promptSuggestionMode,

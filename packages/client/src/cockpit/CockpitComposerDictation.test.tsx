@@ -36,7 +36,7 @@ vi.mock("../hooks/useProviders", () => ({
 vi.mock("../hooks/useVersion", () => ({
   useVersion: () => ({ version: { voiceBackends: mocks.voiceBackends } }),
 }));
-vi.mock("../lib/speechProviders/YaServerProvider", () => ({
+vi.mock("../lib/speechProviders/yaServerSpeechTransport", () => ({
   transcribeSpeechAudio: mocks.transcribe,
 }));
 

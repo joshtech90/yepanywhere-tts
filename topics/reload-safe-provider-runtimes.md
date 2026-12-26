@@ -23,6 +23,10 @@ Codex OSS all use the shared provider host. The former
 `codexReloadSafeSessions` setting remains accepted and stored for compatibility
 but is inert and hidden from the current client.
 
+On Linux a reloaded server can also replace an outdated provider host without
+stopping its workers; see [Rolling provider-host
+rollover](#rolling-provider-host-rollover). macOS keeps one host.
+
 Stable same-user discovery, headless startup, verified attach-or-start
 recovery, bounded auxiliary session turns, detached turn observation, recent
 orderly-restart relaunch, and the authenticated Hono adapter are implemented.
@@ -369,7 +373,7 @@ still verifies provider teardown before replacement ownership is released.
 Every worker event receives a monotonically increasing sequence number before
 it can be exposed to Hono. The worker retains unacknowledged events in order.
 The proxy acknowledges an event only when its iterator advances past the event,
-which means `Process.processMessages` finished applying it to the YA projection.
+which means `ProviderMessageStream.run` finished applying it to the YA projection.
 After reattach, the replacement starts at the last acknowledged sequence and
 receives the remaining suffix in its original order. An event being applied
 exactly when Hono exits may be replayed once because acknowledgement follows
@@ -410,7 +414,7 @@ Hono does not lose a policy transition.
 ### Launch facts and sandbox ownership
 
 Only cloneable launch facts cross into a worker: provider name, project path,
-resume identity, model/permission/thinking settings, executor and environment,
+resume identity, model/permission/thinking settings, environment,
 provider runtime configuration, and the session-sandbox preparation request.
 Functions and open descriptors do not cross the boundary.
 
@@ -500,7 +504,7 @@ Routing is evaluated on every provider launch, including a durable resume:
 | Launch | Runtime backend |
 |---|---|
 | Any provider, shared host available | shared provider host |
-| Shared host unavailable or incompatible | Supported boot attaches or starts the host; if that fails, ordinary in-Hono provider plus a non-dismissible degraded banner. SSH remote executors still launch from this server |
+| Shared host unavailable or incompatible | Supported boot attaches or starts the host; if that fails, ordinary in-Hono provider plus a non-dismissible degraded banner. |
 
 The retained Codex setting does not participate in this decision. A runtime
 keeps the owner selected when it launched until it reaches terminal cleanup.
@@ -796,7 +800,7 @@ reload. A real viewer reconnect refreshes only that session's runtime.
 
 `idleReapHours` is the server-wide number of idle hours after which a harness
 process may be reaped. It is a finite floating-point value and defaults to
-`24`. Negative values disable idle reaping. Zero makes a truly idle process
+`1`. Negative values disable default idle reaping. Zero makes a truly idle process
 immediately eligible, but this remains a best-effort cleanup threshold rather
 than a promise to terminate at an exact wall-clock instant.
 
@@ -816,9 +820,26 @@ one absolute deadline. A deadline beyond Node's maximum single-timer delay is
 armed in bounded chunks, so a long legacy `IDLE_TIMEOUT` cannot overflow into
 near-immediate teardown.
 
+Agent API v0 creates use the earlier of this deadline and estimated prompt
+cache expiry plus 60 seconds. The optional server setting
+`idleReapAtCacheExpiry` applies the same cap to other launches. The billing
+monitor uses the latest root usage or cache refresh, falling back to the
+provider/model retention window from idle settlement when telemetry is
+missing. Unknown windows leave the server deadline alone. A viewer leaving
+starts another idle grace but cannot extend the cache shelf.
+
+The API's explicit `idleTimeoutSeconds` replaces both limits for that
+session, even with **Never** selected. The saved creation carries the
+override through queueing, dispatch retries, hosted reattachment and cold
+resume. Neither an expired cache nor a zero timeout
+overrides the eligibility checks below.
+
 An idle process that is temporarily ineligible because another owner retains
 it, or because input for it is being prepared, is rechecked periodically. An explicit retention-release signal starts a
-fresh full grace; the periodic check is the backstop for retention sources
+fresh grace. With a cache cap, a release or last viewer departure allows
+at least a minute for follow-up work or reconnect, bounded by the server
+timeout. Explicit zero still requires the provider to signal pending work
+before releasing retention. The periodic check is the backstop for sources
 without such a signal. Rechecks use a nonzero interval even when the configured
 grace is zero, avoiding a busy timer loop.
 
@@ -1032,11 +1053,126 @@ attach; an incompatible replacement cannot claim the runtime, and the host's
 attach deadline terminates the unclaimed owner rather than starting a second
 writer.
 
-Source changes inside `scripts/dev.js`, the lifecycle host, its control
-protocol, or process-launch/sandbox boundary are not reload-safe. The banner
-cannot replace those wrapper-lifetime components; applying such changes
-requires an explicit terminal wrapper restart. V1 does not run overlapping
-old/new host generations merely to claim that every source edit hot-reloaded.
+Source changes inside `scripts/dev.js` are not reload-safe. The banner cannot
+replace the wrapper; applying such changes requires an explicit terminal
+wrapper restart. Changes to `scripts/provider-runtime-host.mjs` and the local
+modules it imports are applied on Linux by a rolling rollover and elsewhere by
+that same restart. A provider-adapter or Hono edit is neither: it reaches new
+workers after an ordinary reload.
+
+### Rolling provider-host rollover
+
+A server normally uses one provider host, the **base** host that its wrapper
+or `pnpm provider-host` owns. On Linux a running server can start a second,
+current-code host beside an outdated one and send new work to it. Existing
+workers keep running where they are, so a rollover interrupts no turn. It
+needs only a reloaded server: an older running wrapper and base host take part
+unchanged. Slot files, adoption checks and the `retire` operation are specified
+in the [provider host API](provider-host-api.md).
+
+A rollover runs when requested with `POST /api/dev/provider-host/rollover`.
+With the server setting `providerHostAutoRollover`, which is off by default, it
+also runs when the setting is turned on and after each server start, once
+retained workers have been reattached. A host is outdated when its recorded
+digests of the host script and its imports differ from the source checkout, or
+when it recorded no import digest. If the live host is current, a rollover
+starts nothing.
+
+Hosts have two roles:
+
+- The **active** host takes every new launch and cold resume.
+- A **draining** host keeps the workers it has and gets no new ones.
+
+`GET /api/provider-host/status` reports the active host at its top level and
+all hosts, with their roles, under `rollover`. `GET
+/api/provider-host/runtimes` labels each worker with its `hostId` and
+`hostRole`.
+
+The new host runs headless with `--rolling`, in a subdirectory of the base
+runtime directory named `r-` and eight hex digits of its import digest.
+Concurrent rollovers to the same source share one host. Rules that hold
+throughout:
+
+- Two outdated hosts with provider work block a third start. Workers
+  (including closing workers), launches and turns count on every host.
+  Retained groups and project services count only on rolling hosts because
+  the wrapper keeps those resources on the base for its entire lifetime.
+  At the limit the newer host stays active and status reports
+  `deferredReason: "at-host-limit"`. An empty active host also stays
+  available until a replacement registers.
+- A session has at most one worker across all hosts. A launch is refused while
+  another host has, or might still have, a live or closing worker for it.
+- Legacy hosts can hide unbound or closing workers from their runtime list.
+  If the list length disagrees with the runtime count, the server retries
+  both reads twice, 100 ms apart. A persistent mismatch defers rollover
+  with `hidden-runtime-ownership` and blocks launches on another host.
+- After a failed discovery or lost registration, the next launch, submission
+  lookup or session turn rechecks the base and rolling slots without spawning
+  a host. Concurrent requests share a check. Failed checks keep new launches
+  fenced and allow another attempt after two seconds. A healthy check
+  restores routing without a manual rollover.
+- Each host is reattached independently after a reload, so one slow host does
+  not use up another's attach deadline. Base registration, status and list
+  requests have 15 seconds to accommodate server startup stalls.
+- Shared project apps and retained process groups, such as Claude Gateway
+  services, stay on the base host in every state. They must outlive any
+  rolling host.
+- A sandboxed worker sees none of the hosts' sockets or credentials.
+
+A server never signals a host or shuts down the base host. It asks a rolling
+host that is no longer active to `retire`. That host refuses new launches at
+once, exits when its last worker, launch, turn and process group is gone, and
+removes its directory. A rolling host with no work and no registered server
+exits after 60 seconds. Hosts not started with `--rolling` refuse `retire`.
+Terminal wrapper shutdown stops every host.
+
+Other platforms report `deferredReason: "unsupported-platform"`. macOS keeps a
+single host because a server-started host there is owned over IPC, and a second
+one would have no owner after that server exits.
+
+### Moving idle sessions to the active host
+
+An outdated host drains sooner if its idle sessions leave it. When a turn
+arrives for an idle session on a draining host, YA stops that worker, verifies
+that it is gone, and resumes the session on the active host with the turn. The
+session keeps its id, transcript, model, effort, permission mode and other
+launch settings. A client that sent the turn to a live session sees the same
+`restarted: true` response as for a settings change that needs a restart. If
+another launch takes the freed worker slot first, the turn waits in the worker
+queue and the response has no `processId`.
+
+Moving is only an optimization. If any condition is not met, or a check fails,
+the turn goes to the worker that is already running and the worker is not
+stopped:
+
+- The session is verified idle: no turn, question, queued or deferred input,
+  retained background work, pending compaction or configuration change, and no
+  other input being prepared.
+- The provider is Claude, Claude Gateway, Claude Ollama or Antigravity. Codex
+  stays, because its background terminals do not count as retained work, so an
+  idle worker can still be running one.
+- A cold resume would succeed: the project folder, the provider executable and
+  the session's own exact native transcript exist, a saved creation has
+  confirmed its first input, and a routed session's account is available.
+- The active host answers, is not retiring, and supports what a relaunch
+  needs. A worker slot will be free, and memory admission would accept the
+  launch without counting what stopping the worker frees.
+- Before stopping the worker, the server can verify runtime ownership on
+  every other host using the same check as a cold launch.
+
+These also stay on the running worker: slash commands, compact-first resumes,
+and session wakes, which carry no launch settings to relaunch with. Only a new
+turn moves a session. Reattaching, recaps, forks, steering and recovered queues
+do not.
+
+Turns that arrive during a move wait for it and then go to the new worker, in
+no case to the one being stopped. If the stop cannot be verified, the turn
+fails, nothing is relaunched, and the session stays fenced as an unverified
+teardown, as after any failed stop.
+
+The server logs `draining_host_idle_transition` with both host ids before each
+stop. At debug level, `draining_host_idle_transition_skipped` gives the reason
+a check kept a session in place.
 
 ## Provider Backends
 
@@ -1068,7 +1204,7 @@ README, `ThreadResumeParams`, the running-thread resume path, and WebSocket
 disconnect tests. They establish upstream capability, not YA integration.
 
 The first implementation kept one app-server per YA runtime entry. YA's outer
-Bubblewrap session sandbox, environment, executor, launch configuration, and
+Bubblewrap session sandbox, environment, launch configuration, and
 owned-tree teardown are process-scoped. Sharing one daemon is outside v1; it
 would require a separately proven isolation partition and teardown contract.
 
@@ -1117,12 +1253,8 @@ no backend is shown once and settles. Idle reap leaves no worker or `agy`
 process, and the conversation resumes afterwards. Its window stays in the
 worker; what the backend reads of it, and how a replacement rebuilds that, is
 in [Antigravity in the Provider Host](antigravity.md#in-the-provider-host).
-Linux and hosted CI have not run it.
-
-For remote executor sessions, the local worker owns the SSH transport and its
-provider SDK state. The remote provider PID alone remains insufficient. The
-local worker boundary is complete; its release validation still needs to prove
-terminal SSH/provider cleanup.
+Linux x64 passed on 2026-12-19 with `agy` 1.6.1; no hosted CI result is
+recorded.
 
 ## Compatibility Setting And Platform Gate
 
@@ -1229,7 +1361,10 @@ the install is out of date. Lockfile and core manifest changes mark the
 backend dirty. Filesystem events report the current dependency state to
 connected tabs when an install replaces the installed lockfile. On Windows,
 the watcher uses pnpm's `.modules.yaml` to observe installs without holding a
-handle on the virtual store. The reload
+handle on the virtual store. Backend source and dependency changes that the
+operating system does not report while watches start or restart are still
+announced: YA compares the files with their last reported state until the
+watches settle, and an unchanged comparison announces nothing. The reload
 banner and Development settings disable immediate restart while dependencies
 are stale and re-enable it without requiring a browser refresh. While the
 backend is blocked, Ctrl+Shift+R reloads a pending frontend or falls through
@@ -1278,7 +1413,6 @@ pnpm --filter @yep-anywhere/server exec vitest run \
   test/scripts/provider-host-ownership.test.mjs \
   test/scripts/provider-host-system.test.mjs \
   test/sdk/providers/provider-runtime-host.test.ts \
-  test/sdk/providers/provider-host-status.test.ts \
   test/sdk/providers/managed-runner.test.ts \
   test/supervisor/sessionActivationCoordinator.test.ts \
   --maxWorkers=1 --testTimeout=20000

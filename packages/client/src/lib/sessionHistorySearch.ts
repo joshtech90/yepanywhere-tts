@@ -10,7 +10,7 @@ import {
   getUserTurnSearchAnchors,
 } from "./sessionDetail/search";
 import { groupRenderItemsIntoTurns } from "./sessionDetail/renderItems";
-import { canonicalizeToolName } from "./toolNames";
+import { canonicalizeToolName } from "@yep-anywhere/shared/transcript/toolNames";
 import { insertTranscriptDisplayObjects } from "./transcriptDisplayObjects";
 import { compileWebTranscriptProjection } from "./webTranscriptProjection";
 import type { Message } from "../types";
@@ -34,7 +34,7 @@ export interface SessionHistorySearchPageInput {
   transcriptDisplayObjects?: readonly TranscriptDisplayObject[];
 }
 
-export interface SessionHistorySearchMatch {
+interface SessionHistorySearchMatch {
   id: string;
   preview: string;
   targetId?: string;

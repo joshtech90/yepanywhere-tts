@@ -17,7 +17,7 @@ export interface CockpitProjectFavorite {
 
 export const MAX_COCKPIT_PROJECT_FAVORITES = 24;
 export const MAX_COCKPIT_PROJECT_FAVORITE_LABEL_LENGTH = 40;
-export const MAX_COCKPIT_PROJECT_FAVORITE_PATH_LENGTH = 4096;
+const MAX_COCKPIT_PROJECT_FAVORITE_PATH_LENGTH = 4096;
 
 /**
  * The favourites a stored or submitted value describes. Entries without a

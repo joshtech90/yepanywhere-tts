@@ -12,7 +12,6 @@ import type {
 } from "../metadata/index.js";
 import { codexOSSProvider } from "../sdk/providers/codex-oss.js";
 import { getSessionSandboxSettingsError } from "../session-sandbox.js";
-import type { ModelSettings } from "../supervisor/Supervisor.js";
 import {
   type SuccessorLaunchSettings,
   inheritSuccessorLaunchSettings,
@@ -22,26 +21,17 @@ import {
   resolveCompactModelSettings,
 } from "./session-compact-thresholds.js";
 import { persistedSandboxNetworkFirewall } from "./session-sandbox-inheritance.js";
+import type { ModelSettings } from "../supervisor/model-settings.js";
 
 /**
- * The executor a launch may name, from a request or a session's saved
- * metadata. SSH executors were removed, so a named one is an error and every
- * launch runs locally.
+ * Why a launch naming this executor is refused, from a request or a session's
+ * saved metadata. SSH executors were removed, so any named one is refused and
+ * every launch runs locally.
  */
-export function parseOptionalExecutor(rawExecutor: unknown): {
-  executor: string | undefined;
-  error?: string;
-} {
-  if (rawExecutor === undefined || rawExecutor === null) {
-    return { executor: undefined };
-  }
-  if (typeof rawExecutor !== "string") {
-    return { executor: undefined, error: "executor must be a string" };
-  }
-
-  return rawExecutor.trim()
-    ? { executor: undefined, error: "SSH executors have been removed" }
-    : { executor: undefined };
+export function retiredExecutorError(rawExecutor: unknown): string | undefined {
+  if (rawExecutor === undefined || rawExecutor === null) return undefined;
+  if (typeof rawExecutor !== "string") return "executor must be a string";
+  return rawExecutor.trim() ? "SSH executors have been removed" : undefined;
 }
 
 /**
@@ -56,8 +46,6 @@ export interface ResumeLaunchRequest {
   serviceTier?: ModelSettings["serviceTier"];
   thinking?: ModelSettings["thinking"];
   effort?: ModelSettings["effort"];
-  /** SSH host alias the request names; absent recovers the saved one. */
-  executor?: string;
   permissions?: ModelSettings["permissions"];
   recapMode?: ModelSettings["recapMode"];
   recapAfterSeconds?: number;
@@ -131,15 +119,13 @@ export function createSessionLaunchSettings(deps: SessionLaunchSettingsDeps) {
 
   /**
    * The one assembly of an existing session's resume launch: the request's
-   * choices over the session's saved model, executor, helper preferences and
-   * settled sandbox. The resume route and `/clearloop` iterations both use it.
+   * choices over the session's saved model, helper preferences and settled
+   * sandbox. The resume route and `/clearloop` iterations both use it.
    */
   const buildResumeLaunch = (input: {
     sessionId: string;
     providerName: ProviderName;
     workingProjectPath: string;
-    /** Model the replaced process reported, a compact-window lookup key. */
-    previousResolvedModel?: string;
     request: ResumeLaunchRequest;
   }): { projectPath: string; settings: ModelSettings } | { error: string } => {
     const { sessionId, providerName, request } = input;
@@ -154,14 +140,8 @@ export function createSessionLaunchSettings(deps: SessionLaunchSettingsDeps) {
       requestedModel && requestedModel !== "default"
         ? requestedModel
         : undefined;
-    let executor = request.executor;
-    if (!executor) {
-      const savedExecutor = parseOptionalExecutor(
-        saved?.getExecutor(sessionId),
-      );
-      if (savedExecutor.error) return { error: savedExecutor.error };
-      executor = savedExecutor.executor;
-    }
+    const executorError = retiredExecutorError(saved?.getExecutor(sessionId));
+    if (executorError) return { error: executorError };
     const recapMode = request.recapMode ?? metadata?.recapMode;
     const sandboxLevel = metadata?.sandboxLevel ?? "none";
     const sandboxError = getSessionSandboxSettingsError(
@@ -181,7 +161,6 @@ export function createSessionLaunchSettings(deps: SessionLaunchSettingsDeps) {
         thinking: request.thinking,
         effort: request.effort,
         providerName,
-        executor,
         sandboxLevel,
         sandboxNetworkFirewall: persistedSandboxNetworkFirewall(metadata),
         sandboxStateKey: metadata?.sandboxStateKey,
@@ -199,7 +178,6 @@ export function createSessionLaunchSettings(deps: SessionLaunchSettingsDeps) {
         ...resolveCompactModelSettings(deps, {
           provider: providerName,
           yaModelId: requestedModel,
-          modelCandidates: [requestedModel, model, input.previousResolvedModel],
         }),
       },
     };
@@ -219,13 +197,6 @@ export function createSessionLaunchSettings(deps: SessionLaunchSettingsDeps) {
     sourceMetadata: SessionMetadata | undefined;
     sourceProvider: ProviderName;
     providerName: ProviderName;
-    /**
-     * Models the source ran, newest first: compact-window fallbacks when
-     * the successor's own model has no known window and keeps the source's
-     * provider.
-     */
-    sourceModels: (string | undefined)[];
-    executor: string | undefined;
     sandboxLevel: SessionSandboxLevel;
     sandboxNetworkFirewall: boolean;
     /**
@@ -263,7 +234,6 @@ export function createSessionLaunchSettings(deps: SessionLaunchSettingsDeps) {
       thinking: inherited.thinking,
       effort: inherited.effort,
       providerName,
-      executor: input.executor,
       sandboxLevel: input.sandboxLevel,
       sandboxNetworkFirewall: input.sandboxNetworkFirewall,
       instructionUsername: input.instructionUsername,
@@ -280,9 +250,6 @@ export function createSessionLaunchSettings(deps: SessionLaunchSettingsDeps) {
       ...resolveCompactModelSettings(deps, {
         provider: providerName,
         yaModelId: requestedModel,
-        modelCandidates:
-          // The source's models name another provider's windows.
-          sameProvider ? [model, ...input.sourceModels] : [model],
       }),
     };
     return { ...inherited, settings };

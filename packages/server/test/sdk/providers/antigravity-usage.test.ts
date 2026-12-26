@@ -9,6 +9,7 @@ const agy = `#!/usr/bin/env node
 const { appendFileSync } = require('node:fs');
 if (process.stdin.isTTY || process.argv.slice(2).join(' ') !== 'usage --json') process.exit(1);
 if (process.env.AGENT_YA_V0_AUTHORIZATION) process.exit(2);
+if (process.env.AGY_TEST_FAIL) process.exit(3);
 appendFileSync(process.env.AGY_TEST_RUNS, process.pid + '\\n');
 console.log(JSON.stringify({
   status: 'SUCCESS',
@@ -33,6 +34,7 @@ it.skipIf(!["darwin", "linux"].includes(process.platform))(
       await writeFile(executable, agy, { mode: 0o755 });
       vi.stubEnv("ANTIGRAVITY_ACP_PATH", executable);
       vi.stubEnv("AGY_TEST_RUNS", runs);
+      vi.stubEnv("HOME", directory);
       vi.stubEnv("AGENT_YA_V0_AUTHORIZATION", "test-private-credential");
       for (const key of [
         "CLOUD_CODE_URL",
@@ -106,10 +108,17 @@ it.skipIf(!["darwin", "linux"].includes(process.platform))(
       });
       expect(results[1]).toEqual(results[0]);
       expect(results[2]).toEqual(results[0]);
-      expect(await (await routes.request(url)).json()).toEqual(results[0]);
+      // The Gemini window reset long ago, so later views leave it out.
+      const later = await (await routes.request(url)).json();
+      expect(later.usage.windows).toEqual(results[0].usage.windows.slice(1));
       const pids = (await readFile(runs, "utf8")).trim().split("\n");
       expect(pids).toHaveLength(1);
       expect(() => process.kill(Number(pids[0]), 0)).toThrow(/ESRCH/);
+
+      vi.stubEnv("AGY_TEST_FAIL", "1");
+      const failed = await (await routes.request(`${url}?refresh=1`)).json();
+      expect(failed.usage.fetchedAt).toBe(results[0].usage.fetchedAt);
+      expect(failed.usage.windows).toEqual(results[0].usage.windows.slice(1));
 
       vi.stubEnv("CLOUD_CODE_URL", "http://127.0.0.1:8421");
       expect(await (await routes.request(`${url}?refresh=1`)).json()).toEqual({

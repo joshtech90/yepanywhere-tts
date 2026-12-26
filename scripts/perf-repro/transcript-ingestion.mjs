@@ -78,7 +78,7 @@ const { SessionMetadataService } = await load(
 );
 const { encodeProjectId } = await load("projects/paths.js");
 const { createSessionsRoutes } = await load("routes/sessions.js");
-const { SessionReader } = await load("sessions/reader.js");
+const { ClaudeSessionReader } = await load("sessions/reader.js");
 const { CodexSessionReader } = await load("sessions/codex-reader.js");
 const projectId = encodeProjectId(projectPath);
 const project = {
@@ -101,7 +101,7 @@ await metadata.initialize();
 const reader =
   provider === "codex"
     ? new CodexSessionReader({ sessionsDir: source, projectPath })
-    : new SessionReader({ sessionDir: source });
+    : new ClaudeSessionReader({ sessionDir: source });
 let native, identity;
 try {
   native = await reader.getNativeSessionRef(id);
@@ -155,6 +155,10 @@ try {
   for (const name of [
     "routes/session-detail-routes.js",
     "sessions/codex-reader.js",
+    "sessions/codex-entry-reader.js",
+    "sessions/codex-session-enumeration.js",
+    "sessions/codex-agent-mapping-store.js",
+    "sessions/codex-child-source.js",
     "sessions/bound-session-reader.js",
     "sessions/codex-rollout-window.js",
     "sessions/claude-transcript-cache.js",

@@ -160,9 +160,17 @@
       "count": 1,
       "reason": "Model list rows: grouped under 'Previous models' labels, each with its own inline save button and badges; a listbox inside a Modal, which neither SegmentedControl nor Menu holds."
     },
-    "components/NewSessionForm.tsx": {
-      "count": 5,
-      "reason": "Composer submit, queue and attach controls, and the new-session project picker's options: excluded until the plan 182's composer control swaps."
+    "components/NewSessionAttachments.tsx": {
+      "count": 1,
+      "reason": "Composer attach control: excluded until the plan 182's composer control swaps."
+    },
+    "components/NewSessionDeliveryActions.tsx": {
+      "count": 2,
+      "reason": "Composer submit and queue controls: excluded until the plan 182's composer control swaps."
+    },
+    "components/NewSessionProjectChooser.tsx": {
+      "count": 2,
+      "reason": "The new-session project picker's options: excluded until the plan 182's composer control swaps."
     },
     "components/NewSessionQueueOptions.tsx": {
       "count": 2,
@@ -186,7 +194,7 @@
     }
   },
   "roleButtons": {
-    "components/blocks/ToolCallRow.tsx": {
+    "components/blocks/ToolRowHeader.tsx": {
       "count": 1,
       "reason": "Inline text that toggles in place (a <span> inside running text), with its own Enter/Space handling; predates the button family."
     },
@@ -286,17 +294,13 @@
       "count": 1,
       "reason": "The composer toolbar's context-usage popover: plan 182's composer control swaps."
     },
-    "components/FileViewer.tsx": {
-      "count": 1,
-      "reason": "Tracks a pointer selection in the viewed document before offering a selection comment; not a dismissal."
-    },
-    "components/MessageList.tsx": {
-      "count": 1,
-      "reason": "A window click on a search match row accepts the match and closes incremental search; it acts on the row, not as an outside dismissal."
-    },
-    "components/NewSessionForm.tsx": {
+    "hooks/useNewSessionProjectChooser.ts": {
       "count": 2,
       "reason": "The new-session project chooser, a combobox driven by its search field (press and focus leaving it): plan 182's composer control swaps."
+    },
+    "hooks/useTranscriptKeyboard.ts": {
+      "count": 1,
+      "reason": "A window click on a search match row accepts the match and closes incremental search; it acts on the row, not as an outside dismissal."
     },
     "components/SpeechControlMenu.tsx": {
       "count": 1,
@@ -313,6 +317,10 @@
     "hooks/useComposerBeacon.ts": {
       "count": 1,
       "reason": "Records which element holds focus for the composer beacon; not a dismissal."
+    },
+    "hooks/useFileViewerCommentMode.ts": {
+      "count": 1,
+      "reason": "Tracks a pointer selection in the viewed document before offering a selection comment; not a dismissal."
     },
     "hooks/useNativePullToRefresh.ts": {
       "count": 1,
@@ -346,7 +354,7 @@
       "count": 1,
       "reason": "Script text injected into a played share's frame to route its links; not a dismissal."
     },
-    "pages/PublicSharePage.tsx": {
+    "components/PublicShareTranscriptPane.tsx": {
       "count": 1,
       "reason": "Routes link activation inside a public share's rendered content; not a dismissal."
     }
@@ -365,7 +373,15 @@
       "reason": "The address-name input sits chromeless inside a frame that also draws the https:// prefix and the domain suffix."
     },
     "components/NewSessionForm.tsx": {
-      "count": 4,
+      "count": 1,
+      "reason": "Composer (the session input and new-session form): awaits plan 182's composer control swaps."
+    },
+    "components/NewProjectSection.tsx": {
+      "count": 2,
+      "reason": "Composer (the session input and new-session form): awaits plan 182's composer control swaps."
+    },
+    "components/NewSessionProjectChooser.tsx": {
+      "count": 1,
       "reason": "Composer (the session input and new-session form): awaits plan 182's composer control swaps."
     },
     "components/NewSessionQueueOptions.tsx": {

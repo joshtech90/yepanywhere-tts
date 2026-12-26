@@ -1,12 +1,12 @@
 import { ConversationActivitySummary } from "./ConversationActivity";
 import promptStyles from "./blocks/UserPromptBlock.module.css";
 import collapsibleStyles from "./Collapsible.module.css";
-import { memo, useCallback, useRef } from "react";
+import { type Ref, memo, useCallback, useRef } from "react";
 import { MACHINE_CONTROL_INSTRUCTIONS_NOTICE } from "@yep-anywhere/shared/machine-control-instructions";
 import { AGENT_API_BOOTSTRAP_NOTICE } from "@yep-anywhere/shared/agent-api-bootstrap";
 import { readModelRefusalFallback } from "@yep-anywhere/shared/transcript/capabilityRestriction";
 import { useSessionRewind } from "../contexts/SessionRewindContext";
-import { useI18n } from "../i18n";
+import { type TranslationFn, useI18n } from "../i18n";
 import { getRenderItemRewoundGroupId } from "../lib/sessionDetail/renderItems";
 import { ButtonBase } from "./ui/Button";
 import { CopyTextButton } from "./ui/CopyTextButton";
@@ -22,12 +22,14 @@ import {
 } from "../lib/deliveryState";
 import { getSteerTiming } from "../lib/steerPlacement";
 import { getDeliveredBySession } from "../lib/deliveredBySession";
+import { logRenderSnapshot } from "../lib/diagnostics/renderSnapshot";
 import { useQuoteableTextSource } from "../hooks/useQuoteableTextSource";
 import type { CommentAnchor } from "../lib/commentAnchors";
 import type { ContentBlock } from "../types";
 import type {
   ConversationThinkingPreviewSlot,
   RenderItem,
+  SystemItem,
 } from "@yep-anywhere/shared/transcript/items";
 import { MessageAge } from "./MessageAge";
 import {
@@ -36,6 +38,8 @@ import {
 } from "./BangCommandDisplayObject";
 import { ForkSummaryDisplayObject } from "./ForkSummaryDisplayObject";
 import { GoalNotice } from "./GoalNotice";
+import { absentBodyIds } from "../lib/sessionDetail/trimmedRows";
+import { AbsentBodyRow } from "./blocks/AbsentBodyRow";
 import { SessionSetupBlock } from "./blocks/SessionSetupBlock";
 import { TaskNotificationBlock } from "./blocks/TaskNotificationBlock";
 import { TextBlock } from "./blocks/TextBlock";
@@ -84,112 +88,6 @@ interface Props {
   ) => void;
 }
 
-function getMessageIdLike(message: Record<string, unknown>): string {
-  if (typeof message.uuid === "string" && message.uuid.length > 0) {
-    return message.uuid;
-  }
-  if (typeof message.id === "string" && message.id.length > 0) {
-    return message.id;
-  }
-  return "<missing>";
-}
-
-function summarizeSourceMessages(messages: RenderItem["sourceMessages"]) {
-  const bySource: Record<string, number> = {
-    sdk: 0,
-    jsonl: 0,
-    unknown: 0,
-  };
-  const byType: Record<string, number> = {};
-  const ids: string[] = [];
-  let streamEventCount = 0;
-  let streamingPlaceholderCount = 0;
-
-  for (const message of messages) {
-    const source =
-      message._source === "sdk" || message._source === "jsonl"
-        ? message._source
-        : "unknown";
-    bySource[source] = (bySource[source] ?? 0) + 1;
-
-    const type = typeof message.type === "string" ? message.type : "unknown";
-    byType[type] = (byType[type] ?? 0) + 1;
-    if (type === "stream_event") {
-      streamEventCount++;
-    }
-    if (message._isStreaming) {
-      streamingPlaceholderCount++;
-    }
-
-    ids.push(getMessageIdLike(message as Record<string, unknown>));
-  }
-
-  return {
-    total: messages.length,
-    bySource,
-    byType,
-    streamEventCount,
-    streamingPlaceholderCount,
-    ids,
-  };
-}
-
-function buildDebugSnapshot(
-  item: RenderItem,
-  props: {
-    isStreaming: boolean;
-    thinkingExpanded: boolean;
-    sessionProvider?: string;
-  },
-) {
-  const sourceSummary = summarizeSourceMessages(item.sourceMessages);
-
-  return {
-    render: {
-      id: item.id,
-      type: item.type,
-      isSubagent: item.isSubagent ?? false,
-    },
-    uiContext: {
-      sessionProvider: props.sessionProvider ?? "unknown",
-      sessionIsStreaming: props.isStreaming,
-      thinkingExpanded: props.thinkingExpanded,
-    },
-    itemContext:
-      item.type === "tool_call"
-        ? {
-            toolName: item.toolName,
-            status: item.status,
-            hasToolResult: Boolean(item.toolResult),
-            hasStructuredResult: item.toolResult?.structured !== undefined,
-            toolUseId: item.id,
-          }
-        : item.type === "text"
-          ? {
-              isStreamingTextBlock: item.isStreaming ?? false,
-              hasAugmentHtml: Boolean(item.augmentHtml),
-            }
-          : item.type === "thinking"
-            ? {
-                status: item.status,
-                thinkingLength: item.thinking.length,
-              }
-            : item.type === "system"
-              ? {
-                  subtype: item.subtype,
-                  status: item.status ?? null,
-                }
-              : item.type === "session_setup"
-                ? {
-                    promptCount: item.prompts.length,
-                  }
-                : null,
-    sourceSummary,
-    sourceMessages: item.sourceMessages,
-    renderItem: item,
-  };
-}
-
 function systemDetailToText(detail: string | ContentBlock[]): string {
   if (typeof detail === "string") {
     return detail;
@@ -236,11 +134,7 @@ interface RewoundGroupDetails {
  * history). The group's body rows are shown or hidden by the display filter
  * through the shared rewind context; this row only owns the toggle.
  */
-function RewoundGroupHeader({
-  item,
-}: {
-  item: Extract<RenderItem, { type: "system" }>;
-}) {
+function RewoundGroupHeader({ item }: { item: SystemItem }) {
   const { t } = useI18n();
   const rewind = useSessionRewind();
   const groupId = getRenderItemRewoundGroupId(item);
@@ -366,11 +260,7 @@ function ContentFilterBlockNotice({ guidance }: { guidance: string }) {
  * A refusal the provider answered by retrying on a fallback model: the
  * transcript spot the restricted capability badge points at.
  */
-function ModelRefusalFallbackNotice({
-  item,
-}: {
-  item: Extract<RenderItem, { type: "system" }>;
-}) {
+function ModelRefusalFallbackNotice({ item }: { item: SystemItem }) {
   const { t } = useI18n();
   const fallback = readModelRefusalFallback(
     (item.sourceMessages[0] ?? {}) as Record<string, unknown>,
@@ -401,7 +291,7 @@ function CollapsibleSystemMessage({
   icon,
   label,
 }: {
-  item: Extract<RenderItem, { type: "system" }>;
+  item: SystemItem;
   icon: string;
   label?: string;
 }) {
@@ -526,6 +416,154 @@ function CollapsibleSystemMessage({
   );
 }
 
+function systemItemIcon(subtype: SystemItem["subtype"]): string {
+  switch (subtype) {
+    case "error":
+    case "warning":
+      return "!";
+    case "informational":
+      return "i";
+    case "config_ack":
+      return "✓";
+    case "local_command":
+      return "/";
+    case "tool_output":
+      return "<";
+    case "subagent_activity":
+      return "↳";
+    case "no_model_turn":
+      return "∅";
+    case "history_search_gap":
+      return "⋯";
+    default:
+      return "⟳";
+  }
+}
+
+function isCollapsibleSystemItem(item: SystemItem): boolean {
+  switch (item.subtype) {
+    case "compact_boundary":
+    case "local_command":
+    case "tool_output":
+      return true;
+    case "informational":
+      return (item.details?.length ?? 0) > 0;
+    default:
+      return false;
+  }
+}
+
+/** A label replacing the item's own content, when YA words that row itself. */
+function collapsibleSystemLabel(
+  item: SystemItem,
+  t: TranslationFn,
+): string | undefined {
+  if (item.content === AGENT_API_BOOTSTRAP_NOTICE) {
+    return t("agentApiInstructionsAdded");
+  }
+  if (item.content === MACHINE_CONTROL_INSTRUCTIONS_NOTICE) {
+    return t("machineControlInstructionsAdded");
+  }
+  if (item.subtype !== "tool_output") return undefined;
+  return item.content
+    ? t("toolOutputFrom", { tool: item.content })
+    : t("toolOutput");
+}
+
+function RecapMessage({
+  content,
+  quoteRef,
+}: {
+  content: string;
+  quoteRef: Ref<HTMLSpanElement>;
+}) {
+  return (
+    <div className={styles.systemMessageRecap} data-system-message-recap>
+      <span
+        className={styles.systemMessageRecapMark}
+        data-system-message-recap-mark
+      >
+        ※
+      </span>
+      <span
+        ref={quoteRef}
+        className={styles.systemMessageRecapBody}
+        data-system-message-recap-body
+      >
+        <LinkifiedText text={content} />
+      </span>
+    </div>
+  );
+}
+
+/** A one-line system row with no detail body to expand. */
+function FlatSystemMessage({ item }: { item: SystemItem }) {
+  // Different styling for compacting vs completed compaction
+  const isCompacting =
+    item.subtype === "status" && item.status === "compacting";
+  const isError = item.subtype === "error";
+  const isWarning = item.subtype === "warning";
+  const isHighlightedConfigAck =
+    item.subtype === "config_ack" && item.configChanged !== false;
+  const icon = systemIconForText(systemItemIcon(item.subtype), item.content);
+  return (
+    <div
+      className={`${styles.systemMessage} ${isCompacting ? styles.systemMessageCompacting : ""} ${isError ? styles.systemMessageError : ""} ${isWarning ? styles.systemMessageWarning : ""} ${isHighlightedConfigAck ? styles.systemMessageConfigAck : ""} `}
+      data-system-message
+      data-system-message-compacting={isCompacting || undefined}
+      data-system-message-error={isError || undefined}
+      data-system-message-warning={isWarning || undefined}
+      data-system-message-config-ack={isHighlightedConfigAck || undefined}
+    >
+      {isCompacting && <Spinner size="small" />}
+      {!isCompacting && icon && (
+        <span className={styles.systemMessageIcon} data-system-message-icon>
+          {icon}
+        </span>
+      )}
+      <span className={styles.systemMessageText} data-system-message-text>
+        <LinkifiedText text={item.content} />
+      </span>
+    </div>
+  );
+}
+
+function SystemItemContent({
+  item,
+  recapQuoteRef,
+}: {
+  item: SystemItem;
+  recapQuoteRef: Ref<HTMLSpanElement>;
+}) {
+  const { t } = useI18n();
+  switch (item.subtype) {
+    case "rewound_group":
+      return <RewoundGroupHeader item={item} />;
+    case "away_summary":
+      return <RecapMessage content={item.content} quoteRef={recapQuoteRef} />;
+    case "content_filter_block":
+      return <ContentFilterBlockNotice guidance={item.content} />;
+    case "model_refusal_fallback":
+      return <ModelRefusalFallbackNotice item={item} />;
+  }
+  if (item.subtype === "local_command" && item.content === "/goal") {
+    const [objective = "", ...status] = (item.details ?? []).map(
+      systemDetailToText,
+    );
+    return <GoalNotice objective={objective} status={status.join("\n")} />;
+  }
+  if (isCollapsibleSystemItem(item)) {
+    return (
+      <CollapsibleSystemMessage
+        item={item}
+        icon={systemItemIcon(item.subtype)}
+        label={collapsibleSystemLabel(item, t)}
+      />
+    );
+  }
+  return <FlatSystemMessage item={item} />;
+}
+
 export const RenderItemComponent = memo(function RenderItemComponent({
   item,
   isStreaming,
@@ -555,7 +593,6 @@ export const RenderItemComponent = memo(function RenderItemComponent({
   onToggleConversationThinkingPreview,
   onDismissConversationThinkingPreview,
 }: Props) {
-  const { t } = useI18n();
   const staticAgeNowMsRef = useRef(Date.now());
   const timestampMs = getLatestMessageTimestampMs(item.sourceMessages);
   const hasTimestamp =
@@ -586,40 +623,45 @@ export const RenderItemComponent = memo(function RenderItemComponent({
       if (e.shiftKey && !e.ctrlKey && !e.metaKey) {
         e.preventDefault();
         e.stopPropagation();
-        console.log(
-          "[DEBUG] Render snapshot",
-          buildDebugSnapshot(item, {
-            isStreaming,
-            thinkingExpanded,
-            sessionProvider,
-          }),
-        );
+        logRenderSnapshot(item, {
+          isStreaming,
+          thinkingExpanded,
+          sessionProvider,
+        });
       }
     },
     [item, isStreaming, thinkingExpanded, sessionProvider],
   );
 
   const renderContent = () => {
+    if (
+      (item.type === "tool_call" || item.type === "thinking") &&
+      absentBodyIds(item).length > 0
+    ) {
+      return <AbsentBodyRow item={item} />;
+    }
     switch (item.type) {
       case "text":
         return (
           <AsyncQuestionMessage
             renderId={item.id}
+            text={item.text}
+            askProseHtml={item.askProseHtml}
             projectPathLinks={item.projectPathLinks}
-            fallback={
+            fallback={(text, html) => (
               <TextBlock
-                text={item.text}
+                text={text}
                 isStreaming={item.isStreaming}
                 abortedMidStream={item.abortedMidStream}
                 isProgressSummary={item.isProgressSummary}
-                augmentHtml={item.augmentHtml}
+                augmentHtml={html ?? item.augmentHtml}
                 projectPathLinks={item.projectPathLinks}
                 renderItemId={item.id}
                 onQuoteBlock={onQuoteTextBlock}
                 alwaysShowQuoteCircle={alwaysShowQuoteCircle}
                 paragraphQuoteCirclesEnabled={paragraphQuoteCirclesEnabled}
               />
-            }
+            )}
           />
         );
 
@@ -729,128 +771,8 @@ export const RenderItemComponent = memo(function RenderItemComponent({
           />
         );
 
-      case "system": {
-        if (item.subtype === "rewound_group") {
-          return <RewoundGroupHeader item={item} />;
-        }
-        if (item.subtype === "local_command" && item.content === "/goal") {
-          const [objective = "", ...status] = (item.details ?? []).map(
-            systemDetailToText,
-          );
-          return (
-            <GoalNotice objective={objective} status={status.join("\n")} />
-          );
-        }
-        if (item.subtype === "away_summary") {
-          return (
-            <div
-              className={styles.systemMessageRecap}
-              data-system-message-recap
-            >
-              <span
-                className={styles.systemMessageRecapMark}
-                data-system-message-recap-mark
-              >
-                ※
-              </span>
-              <span
-                ref={recapQuoteRef}
-                className={styles.systemMessageRecapBody}
-                data-system-message-recap-body
-              >
-                <LinkifiedText text={item.content} />
-              </span>
-            </div>
-          );
-        }
-        if (item.subtype === "content_filter_block") {
-          return <ContentFilterBlockNotice guidance={item.content} />;
-        }
-        if (item.subtype === "model_refusal_fallback") {
-          return <ModelRefusalFallbackNotice item={item} />;
-        }
-
-        // Different styling for compacting vs completed compaction
-        const isCompacting =
-          item.subtype === "status" && item.status === "compacting";
-        const isError = item.subtype === "error";
-        const isWarning = item.subtype === "warning";
-        const isInformational = item.subtype === "informational";
-        const isConfigAck = item.subtype === "config_ack";
-        const isLocalCommand = item.subtype === "local_command";
-        const isToolOutput = item.subtype === "tool_output";
-        const isSubagentActivity = item.subtype === "subagent_activity";
-        const isNoModelTurn = item.subtype === "no_model_turn";
-        const isHistorySearchGap = item.subtype === "history_search_gap";
-        const isHighlightedConfigAck =
-          isConfigAck && item.configChanged !== false;
-        const icon =
-          isError || isWarning
-            ? "!"
-            : isInformational
-              ? "i"
-              : isConfigAck
-                ? "✓"
-                : isLocalCommand
-                  ? "/"
-                  : isToolOutput
-                    ? "<"
-                    : isSubagentActivity
-                      ? "↳"
-                      : isNoModelTurn
-                        ? "∅"
-                        : isHistorySearchGap
-                          ? "⋯"
-                          : "⟳";
-        if (
-          item.subtype === "compact_boundary" ||
-          (isInformational && (item.details?.length ?? 0) > 0) ||
-          isLocalCommand ||
-          isToolOutput
-        ) {
-          return (
-            <CollapsibleSystemMessage
-              item={item}
-              icon={icon}
-              label={
-                item.content === AGENT_API_BOOTSTRAP_NOTICE
-                  ? t("agentApiInstructionsAdded")
-                  : item.content === MACHINE_CONTROL_INSTRUCTIONS_NOTICE
-                    ? t("machineControlInstructionsAdded")
-                    : isToolOutput
-                      ? item.content
-                        ? t("toolOutputFrom", { tool: item.content })
-                        : t("toolOutput")
-                      : undefined
-              }
-            />
-          );
-        }
-        return (
-          <div
-            className={`${styles.systemMessage} ${isCompacting ? styles.systemMessageCompacting : ""} ${isError ? styles.systemMessageError : ""} ${isWarning ? styles.systemMessageWarning : ""} ${isHighlightedConfigAck ? styles.systemMessageConfigAck : ""} ${isLocalCommand ? styles.systemMessageLocalCommand : ""}`}
-            data-system-message
-            data-system-message-compacting={isCompacting || undefined}
-            data-system-message-error={isError || undefined}
-            data-system-message-warning={isWarning || undefined}
-            data-system-message-config-ack={isHighlightedConfigAck || undefined}
-            data-system-message-local-command={isLocalCommand || undefined}
-          >
-            {isCompacting && <Spinner size="small" />}
-            {!isCompacting && systemIconForText(icon, item.content) && (
-              <span
-                className={styles.systemMessageIcon}
-                data-system-message-icon
-              >
-                {systemIconForText(icon, item.content)}
-              </span>
-            )}
-            <span className={styles.systemMessageText} data-system-message-text>
-              <LinkifiedText text={item.content} />
-            </span>
-          </div>
-        );
-      }
+      case "system":
+        return <SystemItemContent item={item} recapQuoteRef={recapQuoteRef} />;
 
       default:
         return null;

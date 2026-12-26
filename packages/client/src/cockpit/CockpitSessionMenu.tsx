@@ -37,7 +37,7 @@ export interface CockpitSessionMenuProps {
   actions?: CockpitItemMenuAction[];
 }
 
-export interface CockpitItemMenuAction {
+interface CockpitItemMenuAction {
   id: string;
   icon: ReactNode;
   label: string;
@@ -45,7 +45,7 @@ export interface CockpitItemMenuAction {
   onSelect: () => void;
 }
 
-export interface CockpitItemMenuCopy {
+interface CockpitItemMenuCopy {
   ariaLabel: string;
   renameInput: string;
   renameError: string;

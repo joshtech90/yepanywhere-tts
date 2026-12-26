@@ -22,7 +22,9 @@ import type {
   EventBus,
   ProcessStateEvent,
   ProcessTerminatedEvent,
+  SessionUpdatedEvent,
 } from "../watcher/EventBus.js";
+import { TextAskPushes } from "./text-ask-pushes.js";
 import type { PushService } from "./PushService.js";
 import type {
   DismissPayload,
@@ -124,6 +126,9 @@ interface NotificationState {
   errorNotified: boolean;
 }
 
+const shorten = (text: string) =>
+  text.length > 60 ? `${text.slice(0, 57)}...` : text;
+
 export class PushNotifier {
   private eventBus: EventBus;
   private pushService: PushService;
@@ -140,6 +145,11 @@ export class PushNotifier {
   // and terminated processes do not leave an unbounded session-id ledger.
   private processStates = new WeakMap<Process, NotificationState>();
   private disposed = false;
+  private readonly textAsks = new TextAskPushes({
+    allowed: (sessionId) => this.mayAsk(sessionId),
+    send: (event, title, key) => this.sendTextAsk(event, title, key),
+    dismiss: (sessionId) => this.sendDismiss(sessionId),
+  });
 
   constructor(options: PushNotifierOptions) {
     this.eventBus = options.eventBus;
@@ -160,6 +170,8 @@ export class PushNotifier {
         event.type === "session-stop-requested"
       ) {
         this.suppressSession(event.sessionId);
+      } else if (event.type === "session-updated") {
+        void this.textAsks.observe(event);
       }
     });
   }
@@ -177,8 +189,12 @@ export class PushNotifier {
     // Consume the edge before any asynchronous dismiss/send. Iterator closure
     // can publish another idle event while the first delivery is still pending.
     const completed = state?.active === true && event.activity === "idle";
+    const started = state?.active === false && event.activity !== "idle";
     if (state) {
       state.active = event.activity !== "idle";
+    }
+    if (started || event.activity === "in-turn") {
+      void this.textAsks.turnStarted(event.sessionId);
     }
 
     // Send dismiss when leaving waiting-input (if we sent a notification for it)
@@ -272,29 +288,75 @@ export class PushNotifier {
       ...(sessionTitle ? { sessionTitle } : {}),
     };
 
+    await this.sendPendingInput(payload, () => {
+      pending.delivered = true;
+    });
+    // An answer can arrive before the transport acknowledges the push.
+    // Use the answer's event time, never the later delivery time.
+    if (pending.delivered && pending.dismissedAt)
+      await this.sendDismiss(event.sessionId, pending.dismissedAt);
+    if (
+      (!pending.delivered || pending.dismissedAt) &&
+      this.sessionsWithNotification.get(event.sessionId) === pending
+    ) {
+      this.sessionsWithNotification.delete(event.sessionId);
+    }
+  }
+
+  /**
+   * Whether a device got it while this notifier still runs; `onSent` runs
+   * before any event that follows the delivery.
+   */
+  private async sendPendingInput(
+    payload: PendingInputPayload,
+    onSent?: () => void,
+  ): Promise<boolean> {
     try {
       const results = await this.pushService.sendToAll(payload);
       const successCount = results.filter((r) => r.success).length;
-      if (successCount > 0 && !this.disposed) {
-        console.log(
-          `[PushNotifier] Sent pending-input notification to ${successCount}/${results.length} devices`,
-        );
-        pending.delivered = true;
-        // An answer can arrive before the transport acknowledges the push.
-        // Use the answer's event time, never the later delivery time.
-        if (pending.dismissedAt)
-          await this.sendDismiss(event.sessionId, pending.dismissedAt);
-      }
+      if (successCount === 0 || this.disposed) return false;
+      console.log(
+        `[PushNotifier] Sent pending-input notification to ${successCount}/${results.length} devices`,
+      );
+      onSent?.();
+      return true;
     } catch (error) {
       console.error("[PushNotifier] Failed to send push notification:", error);
-    } finally {
-      if (
-        (!pending.delivered || pending.dismissedAt) &&
-        this.sessionsWithNotification.get(event.sessionId) === pending
-      ) {
-        this.sessionsWithNotification.delete(event.sessionId);
-      }
+      return false;
     }
+  }
+
+  private mayAsk(sessionId: string): boolean {
+    const process = this.supervisor.getProcessForSession(sessionId);
+    return (
+      this.pushService.getSubscriptionCount() > 0 &&
+      this.pushService.isNotificationTypeEnabled("userQuestion") &&
+      // The harness's own request already notifies under the same tag.
+      process?.state.type !== "waiting-input" &&
+      (!process ||
+        this.getNotificationState(process).stoppedAtUserTurn === undefined)
+    );
+  }
+
+  private async sendTextAsk(
+    event: SessionUpdatedEvent,
+    title: string,
+    key: string,
+  ): Promise<boolean> {
+    const sessionTitle =
+      this.resolveSessionTitle &&
+      (await this.getSessionTitle(event.projectId, event.sessionId));
+    return this.sendPendingInput({
+      type: "pending-input",
+      sessionId: event.sessionId,
+      projectId: event.projectId,
+      projectName: this.getProjectName(event.projectId),
+      inputType: "user-question",
+      summary: shorten(title),
+      requestId: key,
+      timestamp: event.timestamp,
+      ...(sessionTitle ? { sessionTitle } : {}),
+    });
   }
 
   /**
@@ -453,7 +515,7 @@ export class PushNotifier {
    */
   private async sendDismiss(
     sessionId: string,
-    timestamp: string,
+    timestamp = new Date().toISOString(),
   ): Promise<void> {
     if (this.pushService.getSubscriptionCount() === 0) {
       return;
@@ -530,11 +592,7 @@ export class PushNotifier {
     }
 
     // For questions/choices, use the prompt text (truncated)
-    const prompt = request.prompt ?? "Waiting for input";
-    if (prompt.length > 60) {
-      return `${prompt.slice(0, 57)}...`;
-    }
-    return prompt;
+    return shorten(request.prompt ?? "Waiting for input");
   }
 
   private getDurationMs(
@@ -556,6 +614,7 @@ export class PushNotifier {
   dispose(): void {
     this.disposed = true;
     this.sessionsWithNotification.clear();
+    this.textAsks.clear();
     this.processStates = new WeakMap();
     if (this.unsubscribe) {
       this.unsubscribe();

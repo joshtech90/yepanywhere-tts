@@ -8,6 +8,10 @@ import {
 import { isUnconfirmedSelfSend } from "../deliveryState";
 import { reconcileCodexToolMessages } from "../codexToolReconciliation";
 import {
+  isChildFrame,
+  withoutChildFrames,
+} from "@yep-anywhere/shared/transcript/childFrame";
+import {
   collapseMessageSnapshots,
   getMessageId,
 } from "@yep-anywhere/shared/transcript/message";
@@ -18,21 +22,15 @@ import {
 } from "../mergeMessages";
 import { getProvider } from "../../providers/registry";
 import type { Message } from "../../types";
-import type {
-  AgentContextUsage,
-  AgentContent,
-  AgentContentMap,
-  MarkdownAugmentMap,
-  SessionDetailAction,
-  SessionDetailState,
-} from "./types";
+import type { SessionDetailAction, SessionDetailState } from "./types";
+import type { MarkdownAugmentMap } from "../sessionRouteSnapshots";
+import { hydrateTrimmedMessages, keepLoadedBodies } from "./trimmedBodyMerge";
 import { trimSessionDetailLoadedWindow } from "./trimLoadedWindow";
 
 export function createInitialSessionDetailState(): SessionDetailState {
   return {
     messages: [],
     session: null,
-    agentContent: {},
     markdownAugments: {},
     toolUseToAgentEntries: [],
     maxPersistedTimestampMs: Number.NEGATIVE_INFINITY,
@@ -99,7 +97,7 @@ function updatePersistedTimestampWatermark(
   return maxMs;
 }
 
-export function tagJsonlMessages(messages: readonly Message[]): Message[] {
+function tagJsonlMessages(messages: readonly Message[]): Message[] {
   return collapseMessageSnapshots(
     messages.map((message) => ({
       ...message,
@@ -127,7 +125,7 @@ function replacePersistedTailForProvider(
   taggedMessages: Message[],
   provider: string | undefined,
 ): Message[] {
-  let messages = taggedMessages;
+  let messages = keepLoadedBodies(previousMessages, taggedMessages);
   for (const previousMessage of previousMessages) {
     if (!isUnconfirmedSelfSend(previousMessage)) {
       continue;
@@ -137,9 +135,7 @@ function replacePersistedTailForProvider(
   return maybeReconcileApprox(messages, provider);
 }
 
-export function clearStreamingPlaceholderMessages(
-  messages: Message[],
-): Message[] {
+function clearStreamingPlaceholderMessages(messages: Message[]): Message[] {
   const filtered = messages.filter((message) => !message._isStreaming);
   return filtered.length === messages.length ? messages : filtered;
 }
@@ -353,67 +349,7 @@ function applyStreamMessage(
   return messages === state.messages ? state : { ...state, messages };
 }
 
-export function applyStreamSubagentMessageToMap(
-  agentContent: AgentContentMap,
-  agentId: string,
-  message: Message,
-  streamingEnabled?: boolean,
-): AgentContentMap {
-  const existing = agentContent[agentId] ?? {
-    messages: [],
-    status: "running" as const,
-  };
-
-  if (message._isStreaming === true && streamingEnabled === false) {
-    const messages = clearStreamingPlaceholderMessages(existing.messages);
-    if (messages === existing.messages) {
-      return agentContent;
-    }
-    if (messages.length === 0 && existing.contextUsage === undefined) {
-      const next = { ...agentContent };
-      delete next[agentId];
-      return next;
-    }
-    return {
-      ...agentContent,
-      [agentId]: {
-        ...existing,
-        messages,
-      },
-    };
-  }
-
-  const incomingId = getMessageId(message);
-  if (findMessageIndexById(existing.messages, incomingId) !== -1) {
-    return agentContent;
-  }
-
-  return {
-    ...agentContent,
-    [agentId]: {
-      ...existing,
-      messages: [...existing.messages, message],
-      status: "running",
-    },
-  };
-}
-
-function applyStreamSubagentMessage(
-  state: SessionDetailState,
-  action: Extract<SessionDetailAction, { type: "applyStreamSubagentMessage" }>,
-): SessionDetailState {
-  const agentContent = applyStreamSubagentMessageToMap(
-    state.agentContent,
-    action.agentId,
-    action.message,
-    action.streamingEnabled,
-  );
-  return agentContent === state.agentContent
-    ? state
-    : { ...state, agentContent };
-}
-
-export function upsertStreamingPlaceholderMessages(
+function upsertStreamingPlaceholderMessages(
   messages: Message[],
   streamingMessage: Message,
 ): Message[] {
@@ -428,100 +364,6 @@ export function upsertStreamingPlaceholderMessages(
     return updated;
   }
   return [...messages, streamingMessage];
-}
-
-export function upsertAgentStreamingPlaceholderMap(
-  agentContent: AgentContentMap,
-  agentId: string,
-  streamingMessage: Message,
-): AgentContentMap {
-  const existing = agentContent[agentId] ?? {
-    messages: [],
-    status: "running" as const,
-  };
-  const messages = upsertStreamingPlaceholderMessages(
-    existing.messages,
-    streamingMessage,
-  );
-  if (messages === existing.messages) {
-    return agentContent;
-  }
-  return {
-    ...agentContent,
-    [agentId]: {
-      ...existing,
-      messages,
-    },
-  };
-}
-
-export function mergeLoadedAgentContentMap(
-  agentContent: AgentContentMap,
-  agentId: string,
-  content: AgentContent,
-): AgentContentMap {
-  const existing = agentContent[agentId];
-  if (existing) {
-    const loadedIds = new Set(
-      content.messages.map((message) => getMessageId(message)),
-    );
-    const liveOnlyMessages = existing.messages.filter(
-      (message) => !loadedIds.has(getMessageId(message)),
-    );
-    return {
-      ...agentContent,
-      [agentId]: {
-        messages: [...content.messages, ...liveOnlyMessages],
-        status: existing.status === "running" ? "running" : content.status,
-      },
-    };
-  }
-
-  return {
-    ...agentContent,
-    [agentId]: content,
-  };
-}
-
-export function updateAgentContextUsageMap(
-  agentContent: AgentContentMap,
-  agentId: string,
-  contextUsage: AgentContextUsage,
-): AgentContentMap {
-  const existing = agentContent[agentId] ?? {
-    messages: [],
-    status: "running" as const,
-  };
-  return {
-    ...agentContent,
-    [agentId]: {
-      ...existing,
-      contextUsage,
-    },
-  };
-}
-
-export function clearAgentStreamingPlaceholdersMap(
-  agentContent: AgentContentMap,
-  agentId: string,
-): AgentContentMap {
-  const existing = agentContent[agentId];
-  if (!existing) {
-    return agentContent;
-  }
-
-  const messages = clearStreamingPlaceholderMessages(existing.messages);
-  if (messages === existing.messages) {
-    return agentContent;
-  }
-
-  return {
-    ...agentContent,
-    [agentId]: {
-      ...existing,
-      messages,
-    },
-  };
 }
 
 function findEquivalentJsonlMessageId(
@@ -619,7 +461,6 @@ function reduceSessionDetailStateUnchecked(
         messages: collapseMessageSnapshots(action.snapshot.messages),
         session: action.snapshot.session,
         pagination: action.snapshot.pagination,
-        agentContent: action.snapshot.agentContent,
         markdownAugments: action.snapshot.markdownAugments ?? {},
         toolUseToAgentEntries: action.snapshot.toolUseToAgentEntries,
         deferredMessages: [],
@@ -630,7 +471,10 @@ function reduceSessionDetailStateUnchecked(
       };
 
     case "loadPersistedTranscript": {
-      const taggedMessages = tagJsonlMessages(action.messages);
+      const taggedMessages = keepLoadedBodies(
+        state.messages,
+        tagJsonlMessages(action.messages),
+      );
       const messages = maybeReconcileApprox(
         taggedMessages,
         action.session.provider,
@@ -643,7 +487,6 @@ function reduceSessionDetailStateUnchecked(
         messages,
         session: action.session,
         pagination: action.pagination,
-        agentContent: action.agentContent ?? {},
         markdownAugments: reconcileMarkdownAugmentMessageIds(
           state,
           messages,
@@ -669,55 +512,12 @@ function reduceSessionDetailStateUnchecked(
     case "applyStreamMessage":
       return applyStreamMessage(state, action);
 
-    case "applyStreamSubagentMessage":
-      return applyStreamSubagentMessage(state, action);
-
     case "upsertStreamingPlaceholder": {
-      if (action.agentId) {
-        const agentContent = upsertAgentStreamingPlaceholderMap(
-          state.agentContent,
-          action.agentId,
-          action.message,
-        );
-        return agentContent === state.agentContent
-          ? state
-          : { ...state, agentContent };
-      }
       const messages = upsertStreamingPlaceholderMessages(
         state.messages,
         action.message,
       );
       return messages === state.messages ? state : { ...state, messages };
-    }
-
-    case "mergeLoadedAgentContent":
-      return {
-        ...state,
-        agentContent: mergeLoadedAgentContentMap(
-          state.agentContent,
-          action.agentId,
-          action.content,
-        ),
-      };
-
-    case "updateAgentContextUsage":
-      return {
-        ...state,
-        agentContent: updateAgentContextUsageMap(
-          state.agentContent,
-          action.agentId,
-          action.contextUsage,
-        ),
-      };
-
-    case "clearAgentStreamingPlaceholders": {
-      const agentContent = clearAgentStreamingPlaceholdersMap(
-        state.agentContent,
-        action.agentId,
-      );
-      return agentContent === state.agentContent
-        ? state
-        : { ...state, agentContent };
     }
 
     case "clearStreamingPlaceholders": {
@@ -831,6 +631,11 @@ function reduceSessionDetailStateUnchecked(
       };
     }
 
+    case "hydrateTrimmedMessages": {
+      const messages = hydrateTrimmedMessages(state.messages, action.messages);
+      return messages === state.messages ? state : { ...state, messages };
+    }
+
     case "applyFinalMarkdownAugment": {
       const existing = state.markdownAugments[action.messageId];
       if (existing?.html === action.augment.html) {
@@ -847,12 +652,29 @@ function reduceSessionDetailStateUnchecked(
   }
 }
 
+/**
+ * The action without a child's frames, which belong to the child's own page.
+ * Every way into the transcript passes here: the stream, a load from live
+ * process history, catch-up and older pages.
+ */
+function ownTranscriptAction(
+  action: SessionDetailAction,
+): SessionDetailAction | undefined {
+  if ("message" in action)
+    return isChildFrame(action.message) ? undefined : action;
+  if (!("messages" in action)) return action;
+  const messages = withoutChildFrames(action.messages);
+  return messages === action.messages ? action : { ...action, messages };
+}
+
 /** A late REST/route snapshot cannot relock input after a newer startup event. */
 export function reduceSessionDetailState(
   state: SessionDetailState,
   action: SessionDetailAction,
 ): SessionDetailState {
-  const next = reduceSessionDetailStateUnchecked(state, action);
+  const own = ownTranscriptAction(action);
+  if (!own) return state;
+  const next = reduceSessionDetailStateUnchecked(state, own);
   if (
     !state.session ||
     !next.session ||

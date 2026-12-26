@@ -8,7 +8,11 @@ import {
   openTestDiscoveryDatabase,
   closeTestDiscoveryDatabases,
 } from "../utils/session-metadata-database.js";
-import { toUrlProjectId, type UrlProjectId } from "@yep-anywhere/shared";
+import {
+  type ProjectBossMembership,
+  toUrlProjectId,
+  type UrlProjectId,
+} from "@yep-anywhere/shared";
 import { Hono } from "hono";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
@@ -26,7 +30,6 @@ import {
 } from "../../src/routes/global-sessions.js";
 import type { SessionCatalogRow } from "../../src/sessions/catalog-types.js";
 import type { CodexSessionReader } from "../../src/sessions/codex-reader.js";
-import type { GeminiSessionReader } from "../../src/sessions/gemini-reader.js";
 import type { ISessionReader } from "../../src/sessions/types.js";
 import type { ExternalSessionTracker } from "../../src/supervisor/ExternalSessionTracker.js";
 import type { Supervisor } from "../../src/supervisor/Supervisor.js";
@@ -111,6 +114,7 @@ describe("Global Sessions Routes", () => {
       createdByUser?: string;
       apiClient?: string;
       autoResumeDisabled?: boolean;
+      projectBoss?: ProjectBossMembership;
     }
   >;
   let externalSessions: Set<string>;
@@ -458,6 +462,67 @@ describe("Global Sessions Routes", () => {
         expect(result.sessions).toHaveLength(1);
       }
       expect(vi.mocked(mockScanner.listProjects).mock.calls).toHaveLength(1);
+    });
+
+    it("shows a child's current state over a shared walk", async () => {
+      const eventBus = new EventBus();
+      setUpOneSession(eventBus);
+      let status: "running" | "completed" = "running";
+      const read = vi.fn(() => ({
+        retained: false,
+        reasons: [],
+        subagents: [{ id: "agent-1", status }],
+      }));
+      const routes = createGlobalSessionsRoutes(
+        getDeps({
+          eventBus,
+          readerFactory: (project) => ({
+            ...mockReaderFactory(project),
+            listProviderChildSessions: async () => [
+              {
+                id: "agent-1",
+                parentSessionId: "sess1",
+                updatedAt: minutesAgo(1),
+              },
+            ],
+          }),
+          supervisor: {
+            getProcessForSession: () => ({
+              id: "process-1",
+              state: { type: "in-turn" },
+              permissionMode: "default",
+              modeVersion: 1,
+              getPendingInputRequest: () => null,
+              getProviderRetentionSnapshot: read,
+            }),
+          } as unknown as Supervisor,
+        }),
+      );
+      const childStatus = (read: GlobalSessionsResponse) =>
+        read.sessions[0]?.providerChildren?.[0]?.status;
+
+      const first = await readCollection(routes);
+      expect(childStatus(first)).toBe("running");
+      status = "completed";
+      expect(childStatus(await readCollection(routes))).toBe("completed");
+
+      // A client that holds the earlier rows is told they changed.
+      eventBus.emit({
+        type: "session-provider-phase-changed",
+        sessionId: "sess1",
+        projectId: "proj1" as UrlProjectId,
+        providerPhase: null,
+        timestamp: new Date().toISOString(),
+      });
+      const known = `?knownGeneration=${first.generation}`;
+      const second = await readCollection(routes, known);
+      expect(second.unchanged).toBeUndefined();
+      expect(childStatus(second)).toBe("completed");
+      expect(vi.mocked(mockScanner.listProjects).mock.calls).toHaveLength(1);
+      // Listing rows must not start native reconciliation.
+      expect(read.mock.calls).not.toHaveLength(0);
+      for (const call of read.mock.calls)
+        expect(call).toEqual([{ reconcile: false }]);
     });
 
     it("re-walks a herd that arrives after the collection changed", async () => {
@@ -838,6 +903,20 @@ describe("Global Sessions Routes", () => {
       expect(page.sessions.map((s) => s.id)).toEqual(["older"]);
     });
 
+    it("keeps boss roles from limited users", async () => {
+      const rows = [createCatalogRow("worker", "proj1", minutesAgo(1))];
+      metadataMap.set("worker", {
+        projectBoss: { role: "member", projectId: "proj2" as UrlProjectId },
+      });
+      const query = "?summaryMode=retained";
+      const deps = { retainedCollections: await retainedCollections(rows) };
+      const own = await makeRequest(query, deps);
+      expect(own.sessions[0]?.projectBossRole).toBe("member");
+      const theirs = await makeLimitedRequest(query, deps);
+      expect(theirs.sessions.map(({ id }) => id)).toEqual(["worker"]);
+      expect(theirs.sessions[0]).not.toHaveProperty("projectBossRole");
+    });
+
     it("scopes limited-user retained rows before pagination and stats", async () => {
       const rows = [
         createCatalogRow("hidden", "proj2", minutesAgo(1), {
@@ -893,11 +972,11 @@ describe("Global Sessions Routes", () => {
         "paged-2",
       ]);
       expect(result.hasMore).toBe(true);
-      expect(childReads.mock.calls.map(([id]) => id).sort()).toEqual([
-        "paged-0",
-        "paged-1",
-        "paged-2",
-      ]);
+      expect(
+        childReads.mock.calls
+          .map(([id]) => id)
+          .sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)),
+      ).toEqual(["paged-0", "paged-1", "paged-2"]);
     });
 
     it("limits results to specified limit", async () => {
@@ -1137,68 +1216,6 @@ describe("Global Sessions Routes", () => {
       expect(codexReader.listSessions).not.toHaveBeenCalled();
       expect(result.sessions.some((s) => s.id === "codex-sess-1")).toBe(true);
     });
-
-    it("uses session index cache for gemini sessions merged into claude projects", async () => {
-      const project = createProject("proj1", "project-one", "/sessions/proj1");
-      vi.mocked(mockScanner.listProjects).mockResolvedValue([project]);
-      sessionsByDir.set("/sessions/proj1", []);
-
-      const geminiSession = createSession(
-        "gemini-sess-1",
-        "proj1",
-        minutesAgo(1),
-        {
-          provider: "gemini",
-        },
-      );
-      const geminiReader = {
-        listSessions: vi.fn(async () => [geminiSession]),
-      } as unknown as GeminiSessionReader;
-      const geminiReaderFactory = vi.fn(() => geminiReader);
-      const geminiScanner = {
-        listProjects: vi.fn(async () => [{ ...project, provider: "gemini" }]),
-        getHashToCwd: vi.fn(async () => new Map()),
-      };
-      const sessionIndexService = {
-        getSessionsWithCache: vi.fn(
-          async (
-            sessionDir: string,
-            _projectId: string,
-            reader: ISessionReader,
-          ) => {
-            if (sessionDir === "/gemini/tmp") {
-              expect(reader).toBe(geminiReader);
-              return [geminiSession];
-            }
-            return reader.listSessions(_projectId as UrlProjectId);
-          },
-        ),
-      } as unknown as SessionIndexService;
-
-      const routes = createGlobalSessionsRoutes({
-        ...getDeps({ sessionIndexService }),
-        geminiScanner:
-          geminiScanner as unknown as GlobalSessionsDeps["geminiScanner"],
-        geminiSessionsDir: "/gemini/tmp",
-        geminiReaderFactory:
-          geminiReaderFactory as unknown as GlobalSessionsDeps["geminiReaderFactory"],
-      });
-
-      const response = await routes.request("/");
-      expect(response.status).toBe(200);
-      const result = (await response.json()) as GlobalSessionsResponse;
-
-      expect(
-        vi.mocked(sessionIndexService.getSessionsWithCache),
-      ).toHaveBeenCalledWith(
-        "/gemini/tmp",
-        project.id,
-        geminiReader,
-        undefined,
-      );
-      expect(geminiReader.listSessions).not.toHaveBeenCalled();
-      expect(result.sessions.some((s) => s.id === "gemini-sess-1")).toBe(true);
-    });
   });
 
   describe("enrichment", () => {
@@ -1418,7 +1435,16 @@ describe("Global Sessions Routes", () => {
         createSession("loose", "proj1", minutesAgo(6)),
         createSession("limited", "proj1", minutesAgo(7)),
         createSession("harness", "proj1", minutesAgo(8)),
+        createSession("under-boss", "proj1", minutesAgo(9)),
+        createSession("taken-off", "proj1", minutesAgo(10)),
       ]);
+      const projectId = project.id;
+      metadataMap.set("under-boss", {
+        projectBoss: { role: "member", projectId },
+      });
+      metadataMap.set("taken-off", {
+        projectBoss: { role: "removed", projectId },
+      });
       metadataMap.set("filed", {
         sidebarCategory: "Paper",
         createdByUser: "archer",
@@ -1441,6 +1467,7 @@ describe("Global Sessions Routes", () => {
         "filed",
         "limited",
         "harness",
+        "under-boss",
       ]);
     });
   });

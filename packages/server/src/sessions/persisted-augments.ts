@@ -1,12 +1,11 @@
 import { citationOptionsForMessages } from "../augments/citation-sources.js";
 import {
   augmentEditToolUsesInMessage,
-  augmentExitPlanModeAndReadResultsInMessage,
   augmentFinalizedMessage,
-  augmentWriteToolUsesInMessage,
 } from "../augments/finalized-message-augmenter.js";
 import {
-  type MarkdownAugmentCacheResult,
+  type MarkdownAugmentCacheObserver,
+  type MarkdownUnretainedReason,
   observeMarkdownAugmentCache,
 } from "../augments/markdown-augments.js";
 import type { SafeMarkdownRenderOptions } from "../augments/safe-markdown.js";
@@ -17,6 +16,8 @@ export interface PersistedAugmentDiagnostics {
   cacheJoins: number;
   cacheMisses: number;
   unretainedCount: number;
+  /** The unretained misses by cause. */
+  unretainedReasons: Partial<Record<MarkdownUnretainedReason, number>>;
   changedMessages: number;
   inputMessages: number;
 }
@@ -24,6 +25,11 @@ export interface PersistedAugmentDiagnostics {
 export interface PersistedAugmentOptions {
   /** Test-only delay used to validate the session-detail augmentation clock. */
   delayMs?: number;
+  /**
+   * Rejects once aborted, but only after every message has finished the phase
+   * it was in, so the caller still owns all work under way until then.
+   */
+  signal?: AbortSignal;
 }
 
 const AUGMENT_OUTPUT_FIELDS = new Set([
@@ -61,44 +67,13 @@ function waitForDelay(delayMs: number | undefined): Promise<void> | undefined {
   return new Promise((resolve) => setTimeout(resolve, delayMs));
 }
 
-function asAugmentableMessage(message: Message): Record<string, unknown> {
-  return message as unknown as Record<string, unknown>;
-}
-
 /**
  * Embed Edit augment data directly into tool_use inputs.
  * Adds _structuredPatch and _diffHtml to Edit tool_use input blocks.
  */
 export async function augmentEditToolUses(messages: Message[]): Promise<void> {
   await Promise.all(
-    messages.map((message) =>
-      augmentEditToolUsesInMessage(asAugmentableMessage(message)),
-    ),
-  );
-}
-
-/**
- * Embed Write augment data directly into tool_use inputs.
- * Adds syntax-highlighted fields to Write tool_use input blocks.
- */
-export async function augmentWriteToolUses(messages: Message[]): Promise<void> {
-  await Promise.all(
-    messages.map((message) =>
-      augmentWriteToolUsesInMessage(asAugmentableMessage(message)),
-    ),
-  );
-}
-
-/**
- * Render ExitPlanMode plan HTML and augment structured Read tool results.
- */
-export async function augmentExitPlanModeAndReadResults(
-  messages: Message[],
-): Promise<void> {
-  await Promise.all(
-    messages.map((message) =>
-      augmentExitPlanModeAndReadResultsInMessage(asAugmentableMessage(message)),
-    ),
+    messages.map((message) => augmentEditToolUsesInMessage(message)),
   );
 }
 
@@ -110,13 +85,18 @@ export async function augmentExitPlanModeAndReadResults(
  */
 function countCacheResults(
   diagnostics: PersistedAugmentDiagnostics,
-): (result: MarkdownAugmentCacheResult, retained: boolean) => void {
-  return (result, retained) => {
+): MarkdownAugmentCacheObserver {
+  return (result, retained, unretainedReason) => {
     if (result === "hit") diagnostics.cacheHits += 1;
     else if (result === "joined") diagnostics.cacheJoins += 1;
     else {
       diagnostics.cacheMisses += 1;
-      if (!retained) diagnostics.unretainedCount += 1;
+      if (!retained && unretainedReason) {
+        const { unretainedReasons } = diagnostics;
+        diagnostics.unretainedCount += 1;
+        unretainedReasons[unretainedReason] =
+          (unretainedReasons[unretainedReason] ?? 0) + 1;
+      }
     }
   };
 }
@@ -138,6 +118,7 @@ export async function augmentPersistedSessionMessages(
     cacheJoins: 0,
     cacheMisses: 0,
     unretainedCount: 0,
+    unretainedReasons: {},
     changedMessages: 0,
     inputMessages: messages.length,
   };
@@ -147,18 +128,19 @@ export async function augmentPersistedSessionMessages(
       await waitForDelay(options.delayMs);
       await Promise.all(
         messages.map(async (message) => {
-          const augmentableMessage = asAugmentableMessage(message);
-          const fieldsBefore = countAugmentOutputFields(augmentableMessage);
-          await augmentFinalizedMessage(augmentableMessage, {
+          const fieldsBefore = countAugmentOutputFields(message);
+          await augmentFinalizedMessage(message, {
             safeMarkdownOptions,
+            signal: options.signal,
           });
-          if (countAugmentOutputFields(augmentableMessage) !== fieldsBefore) {
+          if (countAugmentOutputFields(message) !== fieldsBefore) {
             diagnostics.changedMessages += 1;
           }
         }),
       );
     },
   );
+  options.signal?.throwIfAborted();
 
   return diagnostics;
 }

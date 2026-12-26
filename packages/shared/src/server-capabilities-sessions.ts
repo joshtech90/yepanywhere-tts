@@ -1,4 +1,6 @@
+import { condensedSessionDetail } from "./server-capabilities-condensed-detail.js";
 import { inboxHierarchy } from "./server-capabilities-inbox-hierarchy.js";
+import { projectBoss } from "./server-capabilities-project-boss.js";
 import { sessionLabels } from "./server-capabilities-session-labels.js";
 import { ANTIGRAVITY_ROUTER_SERVER_CAPABILITIES } from "./server-capabilities-router-antigravity.js";
 import { HOSTED_ROUTER_SERVER_CAPABILITIES } from "./server-capabilities-router-hosted.js";
@@ -6,6 +8,7 @@ import { CAPABILITY_ID_ALLOCATIONS } from "./capability-ids.js";
 import type { ServerCapabilityDefinition } from "./server-capability-definition.js";
 
 export const SESSIONS_SERVER_CAPABILITIES = {
+  condensedSessionDetail,
   sidebarSessionSnapshot: {
     id: CAPABILITY_ID_ALLOCATIONS.sidebarSessionSnapshot.id,
     name: "sidebar-session-snapshot",
@@ -31,6 +34,30 @@ export const SESSIONS_SERVER_CAPABILITIES = {
       responseFields: ["rows", "windows", "catalog", "nextTransitionAt"],
     },
     lifecycle: { kind: "transitional" },
+  },
+  taskBoundary: {
+    id: CAPABILITY_ID_ALLOCATIONS.taskBoundary.id,
+    name: "task-boundary",
+    kind: "permanent",
+    area: "sessions",
+    introducedIn: "0.15.2",
+    advertisement: { kind: "version-implied" },
+    description:
+      "Admit /new-task and /clear with a prompt only at an idle boundary. A reset may return a new session ID.",
+    clientFallback:
+      "Keep the draft and ask for a server update without sending it. Bare /clear [N] keeps its existing behavior.",
+    serverContract: {
+      routes: [
+        "POST /api/sessions/:sessionId/messages",
+        "POST /api/projects/:projectId/sessions/:sessionId/resume",
+      ],
+      requestFields: ["message"],
+      responseFields: ["sessionId"],
+    },
+    lifecycle: {
+      kind: "permanent",
+      reason: "Older servers can pass a reset command through to the provider.",
+    },
   },
   queuedSessionCompaction: {
     id: CAPABILITY_ID_ALLOCATIONS.queuedSessionCompaction.id,
@@ -708,6 +735,7 @@ export const SESSIONS_SERVER_CAPABILITIES = {
     },
   },
   sessionLabels,
+  projectBoss,
   inboxHierarchy,
   sessionContentSearch: {
     id: CAPABILITY_ID_ALLOCATIONS.sessionContentSearch.id,
@@ -818,6 +846,7 @@ export const SESSIONS_SERVER_CAPABILITIES = {
     id: CAPABILITY_ID_ALLOCATIONS.experimentalConversation.id,
     name: "experimental-simple-client-conversation",
     kind: "permanent",
+    retired: true,
     area: "sessions",
     introducedIn: "0.8.2",
     advertisement: {
@@ -825,29 +854,12 @@ export const SESSIONS_SERVER_CAPABILITIES = {
       index: CAPABILITY_ID_ALLOCATIONS.experimentalConversation.id,
     },
     description:
-      "Experimental bounded Conversation reads and snapshot subscriptions with an exact schema revision.",
+      "Retired in 0.15.2: experimental Conversation reads and subscriptions for the preview clients. ID reserved.",
     clientFallback:
-      "Show this source as update-required and offer its existing full client; send no experimental requests.",
-    serverContract: {
-      routes: [
-        "GET /api/experimental/conversation",
-        "GET /api/experimental/conversation/subscribe",
-      ],
-      requestFields: [
-        "apiRevision",
-        "subscriptionId",
-        "sessionId",
-        "maxMessages",
-        "anchorMessageId",
-        "query",
-      ],
-      responseFields: ["experimentalSimpleClientApiRevision"],
-      events: ["snapshot", "closed"],
-    },
+      "Send no experimental conversation requests; use the full client.",
     lifecycle: {
       kind: "permanent",
-      reason:
-        "The allocation remains reserved when the experimental API is promoted or retired.",
+      reason: "Cached preview clients can still ask about this allocation.",
     },
   },
   draftSync: {

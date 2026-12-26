@@ -21,6 +21,7 @@ const context = (
 ): ComposerSubmissionContext => ({
   correctionOriginalText: null,
   rewindSupported: true,
+  taskBoundarySupported: true,
   manualCompactSupported: true,
   queuedCompactionSupported: true,
   syntheticDoneEnabled: true,
@@ -489,6 +490,10 @@ describe("Project Queue decisions", () => {
 
   it("prepares a prompt and refuses commands that cannot be queued", () => {
     expect(command("Run the checks")).toEqual({ kind: "prepare" });
+    expect(command("/new-task\nReview")).toMatchObject({ kind: "refuse" });
+    expect(command("/clear\n2", { rewindSupported: false })).toMatchObject({
+      kind: "refuse",
+    });
     expect(command("/model")).toEqual({
       kind: "refuse",
       message: "t:projectQueueComposerOnlyCommand:model",
@@ -748,7 +753,7 @@ describe("deriveComposerNewSessionSettings", () => {
     expect(
       derive(
         { provider: "claude", sandboxLevel: "project-write" },
-        { keepsProvider: false, newSessionProvider: "gemini" },
+        { keepsProvider: false, newSessionProvider: "antigravity" },
       ),
     ).toEqual({ refuse: "composerNewSessionSandboxUnsupported" });
   });

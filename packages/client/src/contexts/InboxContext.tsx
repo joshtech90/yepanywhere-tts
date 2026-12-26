@@ -1,3 +1,5 @@
+import type { AppSessionSummary } from "@yep-anywhere/shared";
+import { openBlockingAsks } from "@yep-anywhere/shared/transcript/yaAskBlocks";
 /**
  * InboxContext - Fetch lifecycle and compatibility context for inbox data.
  *
@@ -20,7 +22,8 @@ import {
   useRef,
   useState,
 } from "react";
-import { type InboxItem, type InboxResponse, api } from "../api/client";
+import { api } from "../api/client";
+import type { InboxItem, InboxResponse } from "../api/inbox";
 import { useInboxIncludeHiddenForSource } from "../hooks/useInboxIncludeHidden";
 import {
   type RetainedClientQueryEvent,
@@ -60,8 +63,7 @@ import {
 } from "../lib/collectionUpdates";
 
 // Re-export types for consumers
-export type { InboxItem, InboxResponse } from "../api/client";
-export { INBOX_TIERS, type InboxTier } from "../lib/inboxTiers";
+export type { InboxItem, InboxResponse } from "../api/inbox";
 
 const INBOX_STALE_TIME_MS = 0;
 
@@ -200,6 +202,17 @@ function getEventSessionId(data: unknown): string | null {
     return null;
   }
   return data.sessionId;
+}
+
+/** Whether an update's questions put its session in or out of attention. */
+function changesAttention(data: unknown, listed: boolean): boolean {
+  const { asyncQuestions } = data as {
+    asyncQuestions?: AppSessionSummary["asyncQuestions"];
+  };
+  return (
+    asyncQuestions !== undefined &&
+    openBlockingAsks(asyncQuestions).length > 0 !== listed
+  );
 }
 
 interface InboxContextValue {
@@ -406,7 +419,14 @@ export function InboxProvider({
 
         const sessionId = getEventSessionId(event.data);
         return (
-          sessionId === null || !patchableIdsRef.current[view].has(sessionId)
+          sessionId === null ||
+          !patchableIdsRef.current[view].has(sessionId) ||
+          changesAttention(
+            event.data,
+            orderingRef.current[view].tierOrder.needsAttention.includes(
+              sessionId,
+            ),
+          )
         );
       },
     [runtime],

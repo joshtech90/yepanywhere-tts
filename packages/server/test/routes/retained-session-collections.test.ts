@@ -60,6 +60,7 @@ import {
   catalogFileVersion,
   catalogProjectIdentity,
 } from "../../src/sessions/catalog-adapters/row.js";
+import type { Supervisor } from "../../src/supervisor/Supervisor.js";
 import type { Project } from "../../src/supervisor/types.js";
 import type { ISessionIndexService } from "../../src/indexes/types.js";
 import {
@@ -320,11 +321,6 @@ it("publishes native heads before questions and refreshes only a modified sessio
       },
       codexSessionsDir: dataDir,
       codexReaderFactory: () => reader,
-      geminiScanner: {
-        getHashToCwd: async () => {
-          throw new Error("Unexpected Gemini lookup");
-        },
-      },
       getCatalogFamilies: () => ["codex"],
     }),
   });
@@ -620,11 +616,6 @@ it("keeps a reaped Claude session at its content time, not its shutdown mtime", 
       codexReaderFactory: () => {
         throw new Error("Unexpected Codex reader");
       },
-      geminiScanner: {
-        getHashToCwd: async () => {
-          throw new Error("Unexpected Gemini lookup");
-        },
-      },
       getCatalogFamilies: () => ["claude"],
     }),
   });
@@ -717,11 +708,6 @@ it("adds a new Claude session in a known store without rediscovering providers",
       codexReaderFactory: () => {
         throw new Error("Unexpected Codex reader");
       },
-      geminiScanner: {
-        getHashToCwd: async () => {
-          throw new Error("Unexpected Gemini lookup");
-        },
-      },
       getCatalogFamilies: () => ["claude"],
     }),
   });
@@ -808,12 +794,16 @@ it("maps an event's session id to the native id the catalog keys rows by", () =>
   expect(resolve("public-pending")).toBeUndefined();
 });
 
-it("rescans only the store of an unwatched session that reports activity", async () => {
+it("refreshes only the store of an unwatched session that reports activity", async () => {
   dataDir = await mkdtemp(join(tmpdir(), "retained-unwatched-"));
   const projectPath = join(dataDir, "project");
   const row = (
-    catalogFamily: "claude" | "grok",
+    catalogFamily: "claude" | "grok" | "opencode",
     sessionId: string,
+    location: SessionCatalogRow["location"] = {
+      kind: "file",
+      path: join(dataDir, `${sessionId}.jsonl`),
+    },
   ): SessionCatalogRow => ({
     catalogFamily,
     storeKey: `${catalogFamily}-store`,
@@ -822,9 +812,19 @@ it("rescans only the store of an unwatched session that reports activity", async
     updatedAt: "2026-09-08T00:00:00.000Z",
     fidelity: "head",
     sourceVersion: "v1",
-    location: { kind: "file", path: join(dataDir, `${sessionId}.jsonl`) },
+    location,
   });
-  const rows = [row("claude", "watched"), row("grok", "unwatched")];
+  const databasePath = join(dataDir, "opencode.db");
+  const rows = [
+    row("claude", "watched"),
+    row("grok", "unwatched"),
+    row("opencode", "legacy"),
+    row("opencode", "stored", {
+      kind: "database",
+      path: databasePath,
+      recordId: "stored",
+    }),
+  ];
   const requests: (string[] | undefined)[] = [];
   const bus = new EventBus();
   collections = new RetainedSessionCollections({
@@ -833,8 +833,8 @@ it("rescans only the store of an unwatched session that reports activity", async
     eventBus: bus,
     adapters: async (_rows, _signal, paths) => {
       requests.push(paths && [...paths]);
-      return ["claude", "grok"].map((family) => ({
-        catalogFamily: family as "claude" | "grok",
+      return (["claude", "grok", "opencode"] as const).map((family) => ({
+        catalogFamily: family,
         storeKey: `${family}-store`,
         scan: async () => ({
           sourceVersion: "v1",
@@ -855,6 +855,13 @@ it("rescans only the store of an unwatched session that reports activity", async
   bus.emit(event("unwatched"));
   await vi.waitFor(() => expect(requests).toHaveLength(2));
   expect(requests[1]).toEqual(["grok-store"]);
+  // OpenCode's active sessions are in its database, which is read alone.
+  bus.emit(event("stored"));
+  await vi.waitFor(() => expect(requests).toHaveLength(3));
+  expect(requests[2]).toEqual([databasePath]);
+  bus.emit(event("legacy"));
+  await vi.waitFor(() => expect(requests).toHaveLength(4));
+  expect(requests[3]).toEqual(["opencode-store"]);
 });
 
 it("rescans a native store and rereads a known file from one changed set", async () => {
@@ -977,11 +984,6 @@ it("reads a row an older build stored for an unchanged file once more", async ()
       },
       codexSessionsDir: dataDir,
       codexReaderFactory: () => reader,
-      geminiScanner: {
-        getHashToCwd: async () => {
-          throw new Error("Unexpected Gemini lookup");
-        },
-      },
       getCatalogFamilies: () => ["codex"],
     }),
   });
@@ -1460,6 +1462,21 @@ it("joins durable scoped children into retained global rows after SQL reopen whi
       sessionMetadataService: metadata,
       providerChildRelationships: index,
       eventBus: bus,
+      supervisor: {
+        getAllProcesses: () => [],
+        getProcessForSession: (sessionId: string) =>
+          sessionId === "public-a"
+            ? {
+                state: { type: "in-turn" },
+                getPendingInputRequest: () => null,
+                getProviderRetentionSnapshot: () => ({
+                  retained: false,
+                  reasons: [],
+                  foregroundWaits: [{ id: "same-child", kind: "subagent" }],
+                }),
+              }
+            : undefined,
+      } as unknown as Supervisor,
     });
     const read = async (): Promise<GlobalSessionsResponse> =>
       (await routes.request("/?summaryMode=retained&knownGeneration=1")).json();
@@ -1468,11 +1485,23 @@ it("joins durable scoped children into retained global rows after SQL reopen whi
       first.sessions.map((r) => [r.id, r]),
     );
     expect(byId.get("public-a")?.providerChildren).toMatchObject([
-      { id: "same-child", parentSessionId: "public-a", title: "A child" },
+      {
+        id: "same-child",
+        parentSessionId: "public-a",
+        title: "A child",
+        status: "running",
+      },
     ]);
     expect(byId.get("public-b")?.providerChildren).toMatchObject([
       { id: "same-child", parentSessionId: "public-b", title: "B child" },
     ]);
+    // The status is overlaid on the one parent that is running, never stored.
+    expect(byId.get("public-b")?.providerChildren?.[0]).not.toHaveProperty(
+      "status",
+    );
+    expect(
+      index.accepted(parents[0]!.native, "public-a")?.[0],
+    ).not.toHaveProperty("status");
     expect(byId.get(managed.sessionId)?.providerChildren).toMatchObject([
       {
         id: "same-child",
@@ -1614,11 +1643,6 @@ it("keeps a session's creation time while an agent is appending to it", async ()
           },
           codexSessionsDir: dataDir,
           codexReaderFactory: () => reader,
-          geminiScanner: {
-            getHashToCwd: async () => {
-              throw new Error("Unexpected Gemini lookup");
-            },
-          },
           getCatalogFamilies: () => ["codex"],
         },
         rows,
@@ -1723,11 +1747,6 @@ it("takes a creation time from the index for a session first seen mid-run", asyn
           },
           codexSessionsDir: dataDir,
           codexReaderFactory: () => reader,
-          geminiScanner: {
-            getHashToCwd: async () => {
-              throw new Error("Unexpected Gemini lookup");
-            },
-          },
           getCatalogFamilies: () => ["codex"],
         },
         rows,

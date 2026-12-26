@@ -64,9 +64,11 @@ Ownership changes preserve user typography, responsive geometry and interaction
 states. Cross-module cascade ties have explicit winners; DOM consumers and
 fixtures use stable data boundaries. Sequential typing stays independent of
 streaming updates and acknowledges every key within 100 ms. Copy feedback and
-exact source selection remain part of those contracts. Remaining composer swaps,
-non-button overrides, specialized ButtonBase surfaces and semantic typography
-exceptions are listed in plan 191's follow-ups.
+exact source selection remain part of those contracts. Remaining composer swaps
+belong to [plan 182](../docs/tactical/182-design-playground-and-shared-controls.md).
+Other exceptions carry a reason per entry in
+`packages/client/design/census/*-allowlist.json`; the conditions for closing
+generated contexts are in `scripts/css-architecture-baseline.json`.
 
 **Buttons.** `src/components/ui/Button.tsx` owns the button family:
 
@@ -437,6 +439,16 @@ confirmation of an action a toast; a label beside content is a `Badge`;
 work in progress is a `Spinner`, or `busy` on the button that started it;
 switching between panes of one surface is `Tabs`, choosing a value a
 `SegmentedControl`.
+
+A copy control confirms on itself for two seconds (`COPIED_FEEDBACK_MS`).
+Copying again restarts the period. Use `CopyTextButton` or `CopyButton`, or
+`useCopiedFeedback` where the control needs its own markup.
+
+Token counts go through `formatTokenCount` (`src/lib/formatTokenCount.ts`):
+uppercase `K` and `M`, abbreviated from 1,000 with one decimal. A surface
+may drop the decimal on thousands where room is short, or keep more counts
+exact: user-usage cells do so below 10,000, and the cache-miss event table
+never abbreviates.
 
 **Dialogs.** `src/components/ui/Modal.tsx` is the modal surface: overlay,
 Escape through the layer stack, Android back (`closeOnBackGesture`),

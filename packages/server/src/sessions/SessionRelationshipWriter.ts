@@ -2,13 +2,13 @@ import { createHash } from "node:crypto";
 import { isYaSessionId } from "@yep-anywhere/shared";
 import type { ApiOutbound, ApiReceipt } from "../core-api/command-contracts.js";
 import { readServerIdentity } from "../core-api/server-identity.js";
-import type { SessionMetadata } from "../metadata/SessionMetadataService.js";
+import type { SessionMetadata } from "../metadata/session-metadata-types.js";
 import type { SqliteDatabase } from "../storage/sqlite.js";
-import {
-  SessionRelationshipStore,
-  type RelationshipFact,
-  type RelationshipResource,
-} from "./SessionRelationshipStore.js";
+import { SessionRelationshipStore } from "./SessionRelationshipStore.js";
+import type {
+  RelationshipFact,
+  RelationshipResource,
+} from "./session-relationship-records.js";
 
 /** Server-owned lineage, never accepted from descriptive provenance or prompts. */
 export interface CreationLineage {
@@ -165,7 +165,15 @@ export class SessionRelationshipWriter {
       // Receipts live only in the server process that admitted them; a
       // creation replayed after a restart finds none and records no creator.
       const receipt = this.receiptLookup?.(source.nativeReceiptId);
-      if (receipt?.kind === "createSession") {
+      // A full clear admits a fresh creation under the input or resume
+      // receipt. Its original destination is the old conversation. Only
+      // this durable creation proves that a new session was created.
+      if (receipt?.kind === "input" || receipt?.kind === "resumeSession") {
+        this.receiptWithinTransaction(
+          { ...receipt, kind: "createSession", sessionId: source.sessionId },
+          resolveId,
+        );
+      } else if (receipt?.kind === "createSession") {
         if (
           receipt.sessionId &&
           resolveId(receipt.sessionId) !== resolveId(source.sessionId)

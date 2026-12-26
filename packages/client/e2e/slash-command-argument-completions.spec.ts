@@ -1,6 +1,6 @@
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
-import type { Page } from "@playwright/test";
+import type { Locator, Page } from "@playwright/test";
 import {
   decodeJsonFrame,
   type RemoteClientMessage,
@@ -21,23 +21,23 @@ test.use({ serviceWorkers: "block" });
 
 // Provider controls use the invocation's built client. Cold Vite imports in
 // CI 40760723114 consumed 9.6 s before session acquisition even began.
-async function dismissOnboardingIfVisible(page: Page) {
-  const dialog = page.getByText("Welcome to yepanywhere");
-  const appeared = await dialog
-    .waitFor({ state: "visible", timeout: 2_000 })
-    .then(() => true)
-    .catch(() => false);
-  if (!appeared) return;
-  await page.getByRole("button", { name: "Skip all" }).click({ force: true });
-  await expect(dialog).not.toBeVisible();
-}
-
 async function capture(page: Page, name: string) {
   const directory = process.env.YEP_E2E_UI_CAPTURE_DIR;
   if (!directory) return;
   mkdirSync(directory, { recursive: true });
-  await page.waitForTimeout(1_000);
-  await page.screenshot({ path: join(directory, name) });
+  await page.screenshot({
+    animations: "disabled",
+    path: join(directory, name),
+  });
+}
+
+/** Typing suppresses tooltips briefly, so re-enter the target until one shows. */
+async function hoverForTooltip(page: Page, away: Locator, target: Locator) {
+  await expect(async () => {
+    await away.hover();
+    await target.hover();
+    await expect(page.getByRole("tooltip")).toBeVisible({ timeout: 500 });
+  }).toPass();
 }
 
 async function captureMenu(page: Page, name: string) {
@@ -98,7 +98,6 @@ test("shows provider-owned slash hints and argument completions", async ({
 
   await page.setViewportSize({ width: 1000, height: 600 });
   await page.goto(`${baseURL}/projects/${projectId}/sessions/${sessionId}`);
-  await dismissOnboardingIfVisible(page);
 
   const composer = page.locator("[data-composer-input]");
   await expect(composer).toBeVisible({ timeout: 10_000 });
@@ -121,9 +120,7 @@ test("shows provider-owned slash hints and argument completions", async ({
   await expect(composer).toHaveValue("");
   await composer.hover();
   await composer.fill("   ");
-  await page.waitForTimeout(150); // Let the typing tooltip suppression expire.
-  await flag.hover();
-  await expect(page.getByRole("tooltip")).toBeVisible();
+  await hoverForTooltip(page, composer, flag);
   await flag.click({ button: "right" });
   await expect(composer).toHaveValue(`/goal ${objective}`);
   await expect(composer).toBeFocused();
@@ -152,7 +149,6 @@ test("shows provider-owned slash hints and argument completions", async ({
   await capture(page, "goal-hint-desktop-1000x600.png");
 
   await page.reload();
-  await dismissOnboardingIfVisible(page);
   await expect(composer).toBeVisible({ timeout: 10_000 });
   await expect(
     page.getByText("Previous message", { exact: true }).last(),
@@ -166,7 +162,6 @@ test("shows provider-owned slash hints and argument completions", async ({
 
   await page.setViewportSize({ width: 375, height: 812 });
   await page.reload();
-  await dismissOnboardingIfVisible(page);
   await expect(composer).toBeVisible({ timeout: 10_000 });
   await expect(
     page.getByText("Previous message", { exact: true }).last(),
@@ -186,7 +181,6 @@ test("shows provider-owned slash hints and argument completions", async ({
   await capture(page, "goal-hint-mobile-375x812.png");
 
   await page.reload();
-  await dismissOnboardingIfVisible(page);
   await expect(composer).toBeVisible({ timeout: 10_000 });
   await expect(
     page.getByText("Previous message", { exact: true }).last(),
@@ -492,8 +486,7 @@ test("inspects and explicitly changes the goal without consuming the draft", asy
   await expect(flag).toHaveAttribute("data-goal-status", "active");
   await expect.poll(() => !!publish).toBe(true);
   await composer.fill("Keep this draft while the agent works");
-  await page.waitForTimeout(150);
-  await flag.hover();
+  await hoverForTooltip(page, composer, flag);
   await expect(page.getByRole("tooltip")).toContainText("Goal: Active");
   await flag.click();
   const panel = page.getByRole("dialog", { name: "Current goal", exact: true });
@@ -586,7 +579,7 @@ test("inspects and explicitly changes the goal without consuming the draft", asy
   await recordTyping(testInfo, "goal-editor", acks, maxTypingLatency);
   expect(acks).toHaveLength(" Keep every keystroke.".length);
   expect(acks.every((ack) => ack.focused)).toBe(true);
-  expect(maxTypingLatency).toBeLessThan(typingAckLimitMs);
+  expect(maxTypingLatency).toBeLessThan(typingAckLimitMs());
   console.log(`Goal editor typing: ${maxTypingLatency.toFixed(1)} ms maximum`);
   await panel.getByRole("button", { name: "Cancel", exact: true }).click();
   await expect(panel).toContainText(objective);

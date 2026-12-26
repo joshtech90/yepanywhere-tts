@@ -2,6 +2,7 @@
 
 // Re-export PermissionMode from shared
 export type { PermissionMode } from "@yep-anywhere/shared";
+import type { ProviderSubagentState } from "@yep-anywhere/shared/provider-child-status";
 import type {
   CodexAsyncUserInputQuestion,
   PermissionMode,
@@ -96,6 +97,11 @@ export interface SDKMessage {
   };
   /** Codex agent message delivered while its originating turn kept running. */
   codexAgentMessageDelivery?: "async";
+  /**
+   * Directory this Codex message's relative file links start from, when it is
+   * not the project; null when its files are on another computer.
+   */
+  codexFileLinkBase?: string | null;
   /** Structured questions attached to an asynchronous Codex agent message. */
   codexAsyncQuestions?: CodexAsyncUserInputQuestion[];
   // Result metadata
@@ -120,12 +126,22 @@ export type TimestampedSDKMessage<T extends SDKMessage = SDKMessage> = T & {
   timestamp: string;
 };
 
+export interface HeldNote {
+  id: string;
+  /** Exactly what was put into the text, to take that and nothing else out. */
+  block: string;
+}
+
 export interface UserMessage {
   /** Server-owned queue control; never accepted from client message JSON. */
   queuedCompact?: { command: "compact"; argument: string };
   text: string;
   /** YA-internal automatic-turn source; never treated as fresh user intent. */
-  automaticSource?: "project-queue" | "wake" | "instruction-restoration";
+  automaticSource?:
+    | "project-queue"
+    | "wake"
+    | "instruction-restoration"
+    | "project-boss";
   /** YA-internal guard so deferred/recovered delivery is not re-accepted. */
   recapResumeHandled?: true;
   images?: string[]; // base64 or file paths
@@ -143,6 +159,8 @@ export interface UserMessage {
    * clear all delivered queued chips by identity, not by re-matching turn text.
    */
   tempIds?: string[];
+  /** YA-internal: the project boss note this text carries, until it is read. */
+  heldNote?: HeldNote;
   /** YA-internal submission timing and delivery-intent metadata. */
   metadata?: UserMessageMetadata;
   /**
@@ -205,10 +223,20 @@ export interface ProviderRetentionSnapshot {
   sessionCronCount?: number;
   liveTaskCount?: number;
   lastUpdatedAt?: Date | null;
-  /** Recorded independently of `retained`; Codex work never retains. */
+  /** Recorded independently of `retained`; Codex terminals never retain. */
   backgroundWork?: ProviderWorkItem[];
   foregroundWaits?: ProviderWorkItem[];
+  /** Subagent states; see `SessionProviderRetentionSnapshot.subagents`. */
+  subagents?: ProviderSubagentState[];
 }
+
+/**
+ * Read a provider's retention snapshot. Unless `reconcile` is false, a read
+ * may also check native settlement evidence.
+ */
+export type ProviderRetentionRead = (options?: {
+  reconcile?: boolean;
+}) => ProviderRetentionSnapshot;
 
 export interface ProviderCommandOutput {
   /** Collapsed local-command row label. */

@@ -1,10 +1,12 @@
 import type {
+  AgentStatus,
   ProviderChildSessionSummary,
   NativeSessionRef,
   UrlProjectId,
 } from "@yep-anywhere/shared";
 import type { Message, SessionSummary } from "../supervisor/types.js";
 import type {
+  CurrentBranchWalk,
   GetSessionOptions,
   GetSessionSummaryOptions,
   ISessionReader,
@@ -135,6 +137,18 @@ export class MergedSessionReader implements ISessionReader {
     throw new Error("Bounded issue acquisition unavailable for this session");
   }
 
+  async readConversationRows(
+    sessionId: string,
+    options: import("./conversation-rows.js").ConversationRowQuery,
+  ) {
+    for (const reader of this.readers) {
+      const path = await reader.getSessionFilePath?.(sessionId);
+      if (path && reader.readConversationRows)
+        return reader.readConversationRows(sessionId, options);
+    }
+    throw new Error("Session source unavailable");
+  }
+
   async close(): Promise<void> {
     await Promise.all(this.readers.map(async (reader) => reader.close?.()));
   }
@@ -165,6 +179,18 @@ export class MergedSessionReader implements ISessionReader {
     for (const reader of this.readers) {
       const read = (await reader.readRewindBound?.(sessionId)) ?? "unknown";
       if (read !== "absent") return read;
+    }
+    return "absent";
+  }
+
+  async walkCurrentBranch(
+    ...args: Parameters<NonNullable<ISessionReader["walkCurrentBranch"]>>
+  ): Promise<CurrentBranchWalk> {
+    for (const reader of this.readers) {
+      const walk = (await reader.walkCurrentBranch?.(...args)) ?? {
+        unknown: "index_unavailable" as const,
+      };
+      if (walk !== "absent") return walk;
     }
     return "absent";
   }
@@ -273,7 +299,7 @@ export class MergedSessionReader implements ISessionReader {
   async getAgentSession(
     agentId: string,
     parentSessionId?: string,
-  ): Promise<{ messages: Message[]; status: string } | null> {
+  ): Promise<{ messages: Message[]; status: AgentStatus } | null> {
     for (const reader of this.readers) {
       const session = await reader.getAgentSession(agentId, parentSessionId);
       if (session) return session;

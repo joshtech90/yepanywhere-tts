@@ -25,7 +25,7 @@ export const PUBLIC_LOGIN_POLICY: LoginThrottlePolicy = {
   maxLockMs: 2 * 60 * 60_000,
 };
 
-export const PRIVATE_LOGIN_POLICY: LoginThrottlePolicy = {
+const PRIVATE_LOGIN_POLICY: LoginThrottlePolicy = {
   maxFailures: 10,
   windowMs: 15 * 60_000,
   lockMs: 5 * 60_000,

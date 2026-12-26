@@ -15,6 +15,10 @@ import {
   readClaudeProjectDirectory,
   type ClaudeProjectDirectory,
 } from "./claude-project-discovery.js";
+import {
+  ProjectDiscoveryHandover,
+  type ProjectScanTiming,
+} from "./project-discovery-handover.js";
 import type { CatalogProjectSource } from "./catalog-projects.js";
 import {
   changedProjects,
@@ -45,8 +49,14 @@ import type { ProjectMetadataService } from "../metadata/index.js";
 import type { Project } from "../supervisor/types.js";
 import type { EventBus, FileChangeEvent } from "../watcher/index.js";
 import { CODEX_SESSIONS_DIR, CodexSessionScanner } from "./codex-scanner.js";
-import { GEMINI_TMP_DIR, GeminiSessionScanner } from "./gemini-scanner.js";
 import { enrichProjectPaths, isLaunchablePath } from "./launch-project.js";
+import {
+  areSourceStatesCompatible,
+  isValidCachedSnapshot,
+  PROJECT_SCAN_CACHE_VERSION,
+  type CachedProjectSnapshotData,
+  type ProjectScanSourceState,
+} from "./project-scan-cache-file.js";
 import {
   CLAUDE_PROJECTS_DIR,
   canonicalizeProjectPath,
@@ -65,12 +75,9 @@ export interface ScannerOptions {
   catalogProjects?: CatalogProjectSource;
   projectsDir?: string; // override for testing
   codexSessionsDir?: string; // override for testing
-  geminiSessionsDir?: string; // override for testing
   projectScanCachePath?: string; // optional persistent cache path
   codexScanner?: CodexSessionScanner | null; // shared provider scanner
-  geminiScanner?: GeminiSessionScanner | null; // shared provider scanner
   enableCodex?: boolean; // whether to include Codex projects (default: true)
-  enableGemini?: boolean; // whether to include Gemini projects (default: true)
   projectMetadataService?: ProjectMetadataService; // for persisting added projects
   /** Optional EventBus for watcher-driven cache invalidation */
   eventBus?: EventBus;
@@ -95,32 +102,6 @@ export interface GetProjectOptions {
 }
 
 const CLAUDE_PROJECT_SCAN_BATCH_SIZE = 16;
-const PROJECT_SCAN_CACHE_VERSION = 6;
-
-interface ProjectScanSourceState {
-  projectsDir: string;
-  projectsDirMtimeMs: number | null;
-  projectsDirExists: boolean;
-  projectsDirEntries: string[];
-  codexSessionsDir: string;
-  codexSessionsDirMtimeMs: number | null;
-  codexSessionsDirExists: boolean;
-  geminiSessionsDir: string;
-  geminiSessionsDirMtimeMs: number | null;
-  geminiSessionsDirExists: boolean;
-  projectMetadataFilePath: string | null;
-  projectMetadataFileMtimeMs: number | null;
-  projectMetadataFileExists: boolean;
-  enableCodex: boolean;
-  enableGemini: boolean;
-}
-
-interface CachedProjectSnapshotData {
-  cacheVersion: number;
-  generatedAt: number;
-  sourceState: ProjectScanSourceState;
-  projects: Project[];
-}
 
 function addProviderSessionCount(
   project: Project,
@@ -158,11 +139,8 @@ function withProviderSessionCounts(project: Project): Project {
 export class ProjectScanner {
   private projectsDir: string;
   private codexSessionsDir: string;
-  private geminiSessionsDir: string;
   private codexScanner: CodexSessionScanner | null;
-  private geminiScanner: GeminiSessionScanner | null;
   private enableCodex: boolean;
-  private enableGemini: boolean;
   private projectMetadataService: ProjectMetadataService | null;
   private projectMetadataFilePath: string | null;
   private projectScanCachePath: string | null;
@@ -172,6 +150,7 @@ export class ProjectScanner {
     | null;
   private cacheRevision = 0;
   private cleanRevision = 0;
+  private snapshotRevision = -1;
   private snapshot: ProjectSnapshot | null = null;
   private claudeDirectories: Map<string, ClaudeProjectDirectory> | null = null;
   private changedClaudeDirectories = new Set<string>();
@@ -192,36 +171,30 @@ export class ProjectScanner {
   private retainedTimer: ReturnType<typeof setTimeout> | null = null;
   private retainedNeedsRefresh = true;
   private retainedRetryAfter = 0;
+  private retainedDiscardStreak = 0;
   private retainedRefreshError: string | undefined;
   private eventBus: EventBus | undefined;
   private unsubscribeEventBus: (() => void) | null = null;
   private disposed = false;
-  private catalogProjects?: CatalogProjectSource;
+  readonly catalogProjects?: CatalogProjectSource;
   private joined?: {
     base: ProjectSnapshot | null;
     version: string;
     snapshot: ProjectSnapshot;
   };
   private projectFacts?: ProjectDiscoveryFacts;
+  private readonly handover = new ProjectDiscoveryHandover();
   private published?: ReturnType<typeof changedProjects>;
 
   constructor(options: ScannerOptions = {}) {
     this.catalogProjects = options.catalogProjects;
     this.projectsDir = options.projectsDir ?? CLAUDE_PROJECTS_DIR;
     this.codexSessionsDir = options.codexSessionsDir ?? CODEX_SESSIONS_DIR;
-    this.geminiSessionsDir = options.geminiSessionsDir ?? GEMINI_TMP_DIR;
     this.enableCodex = options.enableCodex ?? true;
-    this.enableGemini = options.enableGemini ?? true;
     this.codexScanner = this.enableCodex
       ? (options.codexScanner ??
         new CodexSessionScanner({
           sessionsDir: this.codexSessionsDir,
-        }))
-      : null;
-    this.geminiScanner = this.enableGemini
-      ? (options.geminiScanner ??
-        new GeminiSessionScanner({
-          sessionsDir: this.geminiSessionsDir,
         }))
       : null;
     this.projectMetadataService = options.projectMetadataService ?? null;
@@ -237,7 +210,6 @@ export class ProjectScanner {
         scope: () => ({
           claude: this.projectsDir,
           codex: this.enableCodex ? this.codexSessionsDir : null,
-          gemini: this.enableGemini ? this.geminiSessionsDir : null,
           metadata: this.projectMetadataFilePath,
           metadataRevision:
             this.projectMetadataService?.getDiscoveryRevision?.() ?? 0,
@@ -417,7 +389,6 @@ export class ProjectScanner {
       sessionCountsByProvider: { claude: 0 },
       sessionDir: join(this.projectsDir, claudeCwdProjectDirectory(path)),
       hasCodexSessions: false,
-      hasGeminiSessions: false,
       activeOwnedCount: 0,
       activeExternalCount: 0,
       lastActivity: addedAt,
@@ -464,20 +435,25 @@ export class ProjectScanner {
       (!this.retainedNeedsRefresh && this.cleanRevision === this.cacheRevision)
     )
       return;
-    this.retainedTimer = setTimeout(
-      () => {
-        this.retainedTimer = null;
-        void this.refreshRetainedProjects();
-      },
-      this.snapshot ? 300 : 0,
-    );
+    // Single invalidations coalesce at 300ms; sustained write storms that
+    // repeatedly discard retained refreshes back off exponentially up to 5s
+    // so external bulk writers cannot pin the main thread in a discard loop.
+    const delayMs = !this.snapshot
+      ? 0
+      : this.retainedDiscardStreak >= 2
+        ? Math.min(5_000, 300 * 2 ** (this.retainedDiscardStreak - 1))
+        : 300;
+    this.retainedTimer = setTimeout(() => {
+      this.retainedTimer = null;
+      void this.refreshRetainedProjects();
+    }, delayMs);
     this.retainedTimer.unref?.();
   }
 
   /** One finite refresh owns retained project discovery and its notification. */
   refreshRetainedProjects(): Promise<void> {
     if (this.disposed) return Promise.resolve();
-    if (this.retainedRefresh) return this.retainedRefresh;
+    if (this.retainedRefresh !== null) return this.retainedRefresh;
     if (this.retainedTimer) clearTimeout(this.retainedTimer);
     this.retainedTimer = null;
     this.retainedNeedsRefresh = false;
@@ -518,7 +494,6 @@ export class ProjectScanner {
   invalidateCache(): void {
     this.resetClaudeDiscovery();
     this.codexScanner?.invalidateCache();
-    this.geminiScanner?.invalidateCache();
     this.invalidateProjectSnapshot();
   }
 
@@ -568,14 +543,29 @@ export class ProjectScanner {
       forceRefresh,
       scanRevision,
     )
-      .then(({ snapshot, shouldPersist, proof }) => {
-        if (!this.disposed && this.cacheRevision === scanRevision) {
+      .then(({ snapshot, shouldPersist, proof, timing }) => {
+        const accepted = !this.disposed && this.cacheRevision === scanRevision;
+        if (timing && !this.disposed)
+          this.handover.settle(timing, accepted, snapshot.projects.length);
+        if (accepted) {
+          this.retainedDiscardStreak = 0;
           this.projectFacts?.replace(snapshot.projects, proof);
           this.snapshot = snapshot;
+          this.snapshotRevision = scanRevision;
           this.cleanRevision = scanRevision;
           if (shouldPersist) {
             this.scheduleSnapshotSave(snapshot, scanRevision);
           }
+        } else if (!this.disposed) {
+          this.retainedDiscardStreak += 1;
+          // Advance the display snapshot for newer revisions even during a
+          // sustained write storm (fencing obsolete older scans), while keeping
+          // cleanRevision behind cacheRevision so a trailing refresh converges.
+          if (scanRevision > this.snapshotRevision) {
+            this.snapshot = snapshot;
+            this.snapshotRevision = scanRevision;
+          }
+          this.scheduleRetainedRefresh();
         }
         return snapshot;
       })
@@ -597,6 +587,7 @@ export class ProjectScanner {
     snapshot: ProjectSnapshot;
     shouldPersist: boolean;
     proof?: ProjectDiscoveryObservation;
+    timing?: ProjectScanTiming;
   }> {
     if (!forceRefresh && this.cleanRevision === scanRevision) {
       const cached = await this.loadSnapshotFromDisk(now);
@@ -605,16 +596,21 @@ export class ProjectScanner {
       }
     }
 
+    const observeStartedAt = performance.now();
     const proof = await this.projectFacts?.beginObservation();
+    const startedAt = performance.now();
     const handover = this.projectFacts?.observationHandover(proof);
-    if (handover) {
-      if (handover === "changed") this.catalogProjects?.invalidate?.();
+    const coverage = handover ? this.handover.adopt(proof) : undefined;
+    if (coverage) {
+      if (handover === "changed" && [...coverage.values()].includes("moved"))
+        this.catalogProjects?.invalidate?.();
       this.codexScanner?.invalidateUnlessObserved();
-      this.geminiScanner?.invalidateCache();
     }
     const reuseUnchangedProviders =
       !handover && this.cleanRevision !== scanRevision;
-    if (!reuseUnchangedProviders) this.resetClaudeDiscovery();
+    // Unlike the provider scanners, these directories have no TTL of their own.
+    if (!reuseUnchangedProviders && coverage?.get("claude") !== "covered")
+      this.resetClaudeDiscovery();
     const registrations = new Map<string, string>();
     const projects = await this.scanProjects(
       reuseUnchangedProviders,
@@ -622,7 +618,16 @@ export class ProjectScanner {
     );
     if (proof) proof.registrations = registrations;
     const snapshot = this.buildSnapshot(projects);
-    return { snapshot, shouldPersist: true, proof };
+    return {
+      snapshot,
+      shouldPersist: true,
+      proof,
+      timing: {
+        handover,
+        observeMs: startedAt - observeStartedAt,
+        startedAt,
+      },
+    };
   }
 
   private buildSnapshot(
@@ -645,7 +650,7 @@ export class ProjectScanner {
     try {
       const content = await readFile(this.projectScanCachePath, "utf-8");
       const parsed = JSON.parse(content) as unknown;
-      if (!this.isValidCachedSnapshot(parsed)) {
+      if (!isValidCachedSnapshot(parsed)) {
         return null;
       }
 
@@ -658,19 +663,14 @@ export class ProjectScanner {
         if (
           source.projectsDir !== this.projectsDir ||
           source.codexSessionsDir !== this.codexSessionsDir ||
-          source.geminiSessionsDir !== this.geminiSessionsDir ||
           source.projectMetadataFilePath !== this.projectMetadataFilePath ||
-          source.enableCodex !== this.enableCodex ||
-          source.enableGemini !== this.enableGemini
+          source.enableCodex !== this.enableCodex
         )
           return null;
       } else {
         const currentSourceState = await this.getSourceState();
         if (
-          !this.areSourceStatesCompatible(
-            currentSourceState,
-            parsed.sourceState,
-          )
+          !areSourceStatesCompatible(currentSourceState, parsed.sourceState)
         ) {
           return null;
         }
@@ -782,13 +782,11 @@ export class ProjectScanner {
       projectsDirEntries,
       projectsDirState,
       codexSessionsState,
-      geminiSessionsState,
       metadataState,
     ] = await Promise.all([
       this.getDirectoryEntries(this.projectsDir),
       this.getPathState(this.projectsDir),
       this.getPathState(this.codexSessionsDir),
-      this.getPathState(this.geminiSessionsDir),
       this.projectMetadataFilePath
         ? this.getPathState(this.projectMetadataFilePath)
         : Promise.resolve({ exists: false, mtimeMs: null }),
@@ -802,14 +800,10 @@ export class ProjectScanner {
       codexSessionsDir: this.codexSessionsDir,
       codexSessionsDirMtimeMs: codexSessionsState.mtimeMs,
       codexSessionsDirExists: codexSessionsState.exists,
-      geminiSessionsDir: this.geminiSessionsDir,
-      geminiSessionsDirMtimeMs: geminiSessionsState.mtimeMs,
-      geminiSessionsDirExists: geminiSessionsState.exists,
       projectMetadataFilePath: this.projectMetadataFilePath,
       projectMetadataFileMtimeMs: metadataState.mtimeMs,
       projectMetadataFileExists: metadataState.exists,
       enableCodex: this.enableCodex,
-      enableGemini: this.enableGemini,
     };
   }
 
@@ -836,78 +830,8 @@ export class ProjectScanner {
     }
   }
 
-  private areSourceStatesCompatible(
-    current: ProjectScanSourceState,
-    cached: ProjectScanSourceState,
-  ): boolean {
-    return (
-      current.projectsDir === cached.projectsDir &&
-      current.projectsDirExists === cached.projectsDirExists &&
-      current.projectsDirMtimeMs === cached.projectsDirMtimeMs &&
-      current.projectsDirEntries.length === cached.projectsDirEntries.length &&
-      current.projectsDirEntries.every(
-        (entry, index) => entry === cached.projectsDirEntries[index],
-      ) &&
-      current.codexSessionsDir === cached.codexSessionsDir &&
-      current.codexSessionsDirExists === cached.codexSessionsDirExists &&
-      current.codexSessionsDirMtimeMs === cached.codexSessionsDirMtimeMs &&
-      current.geminiSessionsDir === cached.geminiSessionsDir &&
-      current.geminiSessionsDirExists === cached.geminiSessionsDirExists &&
-      current.geminiSessionsDirMtimeMs === cached.geminiSessionsDirMtimeMs &&
-      current.projectMetadataFilePath === cached.projectMetadataFilePath &&
-      current.projectMetadataFileExists === cached.projectMetadataFileExists &&
-      current.projectMetadataFileMtimeMs ===
-        cached.projectMetadataFileMtimeMs &&
-      current.enableCodex === cached.enableCodex &&
-      current.enableGemini === cached.enableGemini
-    );
-  }
-
-  private isValidCachedSnapshot(
-    value: unknown,
-  ): value is CachedProjectSnapshotData {
-    if (typeof value !== "object" || value === null) return false;
-
-    const snapshot = value as Partial<CachedProjectSnapshotData>;
-    if (snapshot.cacheVersion !== PROJECT_SCAN_CACHE_VERSION) return false;
-    if (typeof snapshot.generatedAt !== "number") return false;
-    if (!Array.isArray(snapshot.projects)) return false;
-    if (!this.isValidSourceState(snapshot.sourceState)) return false;
-
-    return true;
-  }
-
-  private isValidSourceState(value: unknown): value is ProjectScanSourceState {
-    if (typeof value !== "object" || value === null) return false;
-    const state = value as Partial<ProjectScanSourceState>;
-
-    return (
-      typeof state.projectsDir === "string" &&
-      (state.projectsDirMtimeMs === null ||
-        typeof state.projectsDirMtimeMs === "number") &&
-      typeof state.projectsDirExists === "boolean" &&
-      Array.isArray(state.projectsDirEntries) &&
-      state.projectsDirEntries.every((entry) => typeof entry === "string") &&
-      typeof state.codexSessionsDir === "string" &&
-      (state.codexSessionsDirMtimeMs === null ||
-        typeof state.codexSessionsDirMtimeMs === "number") &&
-      typeof state.codexSessionsDirExists === "boolean" &&
-      typeof state.geminiSessionsDir === "string" &&
-      (state.geminiSessionsDirMtimeMs === null ||
-        typeof state.geminiSessionsDirMtimeMs === "number") &&
-      typeof state.geminiSessionsDirExists === "boolean" &&
-      (state.projectMetadataFilePath === null ||
-        typeof state.projectMetadataFilePath === "string") &&
-      (state.projectMetadataFileMtimeMs === null ||
-        typeof state.projectMetadataFileMtimeMs === "number") &&
-      typeof state.projectMetadataFileExists === "boolean" &&
-      typeof state.enableCodex === "boolean" &&
-      typeof state.enableGemini === "boolean"
-    );
-  }
-
   private sessionDirToSuffix(sessionDir: string): string {
-    // Claude session dirs live under projectsDir; codex/gemini do not.
+    // Claude session dirs live under projectsDir; Codex does not.
     const relative = sessionDir.startsWith(this.projectsDir)
       ? sessionDir.slice(this.projectsDir.length)
       : sessionDir;
@@ -1025,30 +949,50 @@ export class ProjectScanner {
   }
 
   private handleFileChange(event: FileChangeEvent): void {
-    if (this.projectFacts?.observe(event)) return;
-    if (event.fileType !== "session" && event.fileType !== "agent-session") {
+    const observed = this.projectFacts?.observe(event) ?? false;
+    const isCodexDateDir =
+      event.provider === "codex" &&
+      event.fileType === "other" &&
+      this.isCodexDateDirPath(event.path);
+    if (
+      event.fileType !== "session" &&
+      event.fileType !== "agent-session" &&
+      !isCodexDateDir
+    ) {
       return;
     }
 
-    if (!["claude", "codex", "gemini"].includes(event.provider)) return;
+    if (!["claude", "codex"].includes(event.provider)) return;
     if (event.provider === "claude") {
       const parts = relative(this.projectsDir, event.path).split(sep);
       const first = parts[0] ?? "";
       const depth = first.startsWith("-") || /^[a-zA-Z]--/.test(first) ? 1 : 2;
       if (first === ".." || parts.length <= depth) {
-        this.resetClaudeDiscovery();
+        if (!observed) this.resetClaudeDiscovery();
       } else {
+        // Even when accepted facts take the change: an invalidation can drop
+        // that point update, and only this reaches the next discovery.
         this.changedClaudeDirectories.add(
           join(this.projectsDir, ...parts.slice(0, depth)),
         );
       }
     }
+    if (observed) return;
     this.invalidateProjectSnapshot();
     if (event.provider === "codex") {
       this.codexScanner?.invalidateCache(event.path);
-    } else if (event.provider === "gemini") {
-      this.geminiScanner?.invalidateCache(event.path);
     }
+  }
+
+  private isCodexDateDirPath(targetPath: string): boolean {
+    const rel = relative(this.codexSessionsDir, targetPath);
+    if (!rel || rel.startsWith("..")) return false;
+    const parts = rel.split(sep).filter(Boolean);
+    return (
+      parts.length >= 1 &&
+      parts.length <= 3 &&
+      parts.every((segment) => /^\d{2,4}$/.test(segment))
+    );
   }
 
   private async scanProjects(
@@ -1056,7 +1000,6 @@ export class ProjectScanner {
     registrations?: Map<string, string>,
   ): Promise<Project[]> {
     const projects: Project[] = [];
-    const seenPaths = new Set<string>();
     const seenIdentityKeys = new Set<string>();
     // Map from normalized path to project index for cross-machine dedup
     const normalizedIndex = new Map<string, number>();
@@ -1070,7 +1013,6 @@ export class ProjectScanner {
     ) => {
       const projectPath = canonicalizeProjectPath(rawProjectPath);
       if (this.isHiddenProjectPath(projectPath)) return;
-      seenPaths.add(projectPath);
       seenIdentityKeys.add(getProjectIdentityKey(projectPath));
 
       const normalized = normalizeProjectPathForDedup(projectPath);
@@ -1135,7 +1077,6 @@ export class ProjectScanner {
           sessionCountsByProvider: { claude: sessionCount },
           sessionDir,
           hasCodexSessions: false,
-          hasGeminiSessions: false,
           activeOwnedCount: 0, // populated by route
           activeExternalCount: 0, // populated by route
           lastActivity,
@@ -1186,11 +1127,9 @@ export class ProjectScanner {
             existing.lastActivity,
             codexProject.lastActivity,
           );
-          seenPaths.add(projectPath);
           seenIdentityKeys.add(getProjectIdentityKey(projectPath));
           continue;
         }
-        seenPaths.add(projectPath);
         seenIdentityKeys.add(getProjectIdentityKey(projectPath));
         const project: Project = {
           ...withProviderSessionCounts(codexProject),
@@ -1198,50 +1137,6 @@ export class ProjectScanner {
           path: projectPath,
           name: getProjectName(projectPath),
           hasCodexSessions: true,
-          hasGeminiSessions: false,
-        };
-        projects.push(project);
-        projectsByIdentity.set(identity, project);
-      }
-    }
-
-    // Merge Gemini projects if enabled
-    if (this.geminiScanner) {
-      // Register known paths for hash resolution before scanning
-      await this.geminiScanner.registerKnownPaths(Array.from(seenPaths));
-
-      const geminiProjects = await this.geminiScanner.listProjects({
-        allowStaleSnapshot: reuseUnchangedProviders,
-      });
-      for (const geminiProject of geminiProjects) {
-        const projectPath = canonicalizeProjectPath(geminiProject.path);
-        if (this.isHiddenProjectPath(projectPath)) continue;
-        const identity = getProjectIdentityKey(projectPath);
-        const existing = projectsByIdentity.get(identity);
-        if (existing) {
-          addProviderSessionCount(
-            existing,
-            geminiProject.provider,
-            geminiProject.sessionCount,
-          );
-          existing.hasGeminiSessions = true;
-          existing.lastActivity = latestActivity(
-            existing.lastActivity,
-            geminiProject.lastActivity,
-          );
-          seenPaths.add(projectPath);
-          seenIdentityKeys.add(getProjectIdentityKey(projectPath));
-          continue;
-        }
-        seenPaths.add(projectPath);
-        seenIdentityKeys.add(getProjectIdentityKey(projectPath));
-        const project: Project = {
-          ...withProviderSessionCounts(geminiProject),
-          id: encodeProjectId(projectPath),
-          path: projectPath,
-          name: getProjectName(projectPath),
-          hasCodexSessions: false,
-          hasGeminiSessions: true,
         };
         projects.push(project);
         projectsByIdentity.set(identity, project);
@@ -1267,7 +1162,6 @@ export class ProjectScanner {
           continue;
         }
 
-        seenPaths.add(projectPath);
         seenIdentityKeys.add(getProjectIdentityKey(projectPath));
         projects.push(this.registeredProject(projectPath, metadata.addedAt));
       }
@@ -1333,7 +1227,7 @@ export class ProjectScanner {
    */
   async getOrCreateProject(
     projectId: string,
-    preferredProvider?: "claude" | "codex" | "gemini",
+    preferredProvider?: "claude" | "codex",
     options?: GetProjectOptions,
   ): Promise<Project | null> {
     let resolvedProjectId = projectId;
@@ -1371,7 +1265,7 @@ export class ProjectScanner {
     if (!options?.savedSession && !(await isLaunchablePath(projectPath)))
       return null;
 
-    // Determine provider: use preferred if specified, otherwise check for Codex/Gemini sessions
+    // Determine provider: use preferred if specified, otherwise check for Codex sessions
     let provider: ProviderName = preferredProvider ?? DEFAULT_PROVIDER;
     if (!preferredProvider) {
       // Check if Codex sessions exist for this path
@@ -1380,15 +1274,6 @@ export class ProjectScanner {
           await this.codexScanner.getSessionsForProject(projectPath);
         if (codexSessions.length > 0) {
           provider = "codex";
-        }
-      }
-
-      // Check if Gemini sessions exist for this path (only if no Codex sessions)
-      if (provider === "claude" && this.geminiScanner) {
-        const geminiSessions =
-          await this.geminiScanner.getSessionsForProject(projectPath);
-        if (geminiSessions.length > 0) {
-          provider = "gemini";
         }
       }
     }
@@ -1401,8 +1286,6 @@ export class ProjectScanner {
     let sessionDir: string;
     if (provider === "codex") {
       sessionDir = CODEX_SESSIONS_DIR;
-    } else if (provider === "gemini") {
-      sessionDir = GEMINI_TMP_DIR;
     } else {
       sessionDir = join(this.projectsDir, encodedPath);
     }
@@ -1460,7 +1343,7 @@ export class ProjectScanner {
     Map<string, ClaudeProjectDirectory>
   > {
     if (this.disposed) throw new Error("Project scanner is disposed");
-    if (this.claudeDiscovery) {
+    if (this.claudeDiscovery !== null) {
       await this.claudeDiscovery;
       return this.readClaudeDirectories();
     }
@@ -1541,6 +1424,3 @@ export class ProjectScanner {
 
   private getProjectDirInfo = readClaudeProjectDirectory;
 }
-
-// Singleton for convenience
-export const projectScanner = new ProjectScanner();

@@ -1,18 +1,13 @@
-import type { PaginationInfo } from "../../api/client";
+import type { PaginationInfo } from "../../api/sessionApiTypes";
 import type { Message, SessionMetadata } from "../../types";
-import type {
-  AgentContentMap,
-  MarkdownAugmentMap,
-  SessionDetailState,
-} from "./types";
+import type { SessionDetailState } from "./types";
+import type { MarkdownAugmentMap } from "../sessionRouteSnapshots";
 
 const EMPTY_RETURNED_MESSAGES: Message[] = [];
-const EMPTY_RETURNED_AGENT_CONTENT: AgentContentMap = {};
 const EMPTY_RETURNED_MARKDOWN_AUGMENTS: MarkdownAugmentMap = {};
 
 export interface ReturnedDetailStoreState {
   messages: Message[];
-  agentContent: AgentContentMap;
   markdownAugments: MarkdownAugmentMap;
   toolUseToAgentEntries: Array<[string, string]>;
   activeWindowTrimRevision: number;
@@ -59,7 +54,6 @@ export function createStoreBackedSessionDetailSelector(
       revealed =
         previousRevealed &&
         previousRevealed.messages === state.messages &&
-        previousRevealed.agentContent === state.agentContent &&
         previousRevealed.markdownAugments === state.markdownAugments &&
         previousRevealed.toolUseToAgentEntries ===
           state.toolUseToAgentEntries &&
@@ -68,7 +62,6 @@ export function createStoreBackedSessionDetailSelector(
           ? previousRevealed
           : {
               messages: state.messages,
-              agentContent: state.agentContent,
               markdownAugments: state.markdownAugments,
               toolUseToAgentEntries: state.toolUseToAgentEntries,
               activeWindowTrimRevision: state.activeWindowTrimRevision,
@@ -93,12 +86,6 @@ export function getReturnedSessionMessages(
   detail: StoreBackedSessionDetail | undefined,
 ): Message[] {
   return detail?.revealed?.messages ?? EMPTY_RETURNED_MESSAGES;
-}
-
-export function getReturnedAgentContent(
-  detail: StoreBackedSessionDetail | undefined,
-): AgentContentMap {
-  return detail?.revealed?.agentContent ?? EMPTY_RETURNED_AGENT_CONTENT;
 }
 
 export function getReturnedMarkdownAugments(

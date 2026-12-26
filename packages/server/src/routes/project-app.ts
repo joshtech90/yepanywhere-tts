@@ -35,7 +35,7 @@ import {
 } from "../projects/ProjectServiceManager.js";
 import type { ProjectAppHostPorts } from "../projects/ProjectAppHostPorts.js";
 import type { TailscaleFunnel } from "../projects/TailscaleFunnel.js";
-import type { ProjectScanner } from "../projects/scanner.js";
+import type { GetProjectOptions, ProjectScanner } from "../projects/scanner.js";
 import type { Principal } from "../auth/principal.js";
 import type { Project } from "../supervisor/types.js";
 import {
@@ -78,6 +78,7 @@ export function createProjectAppRoutes(deps: {
   const authorize = async (
     c: Context,
     required: "view" | "new-session" = "view",
+    options?: GetProjectOptions,
   ) => {
     const projectId = c.req.param("projectId");
     if (!projectId || !isUrlProjectId(projectId))
@@ -93,7 +94,9 @@ export function createProjectAppRoutes(deps: {
           message: "Project execution is not permitted",
         });
     }
-    const project = await deps.scanner.getProject(projectId);
+    const project =
+      (options && (await deps.scanner.getProject(projectId, options))) ||
+      (await deps.scanner.getProject(projectId));
     if (!project)
       throw new HTTPException(404, { message: "Project not found" });
     return project;
@@ -249,7 +252,10 @@ export function createProjectAppRoutes(deps: {
   };
 
   routes.get("/projects/:projectId/app", async (c) => {
-    return c.json(await appInfo(await authorize(c), principalFor(c)));
+    // The Projects list reads this for every project; a project already known
+    // must not wait for a transcript scan, and an unknown one still gets it.
+    const project = await authorize(c, "view", { allowStaleSnapshot: true });
+    return c.json(await appInfo(project, principalFor(c)));
   });
 
   const administrator = (c: Context) => {
@@ -512,6 +518,48 @@ export function createProjectAppRoutes(deps: {
     return c.json({ stopped: true });
   });
 
+  /** The named or latest associated artifact, if this reader may open its file. */
+  const openableArtifact = async (
+    c: Context,
+    project: Project,
+    artifactId: string | undefined,
+  ): Promise<{ path: string; id: string }> => {
+    const association = artifactId
+      ? await deps.store.artifact(project.id, artifactId)
+      : await deps.store.latestArtifact(project.id);
+    if (!association)
+      throw new HTTPException(404, {
+        message: "Artifact association is unavailable",
+      });
+    const scope = association.sessionId
+      ? await deps.sessionPathScope(c, association.path, association.sessionId)
+      : { allowedPaths: () => [project.path], includeProjects: () => false };
+    if ("status" in scope)
+      throw new HTTPException(404, {
+        message: "Artifact source session is unavailable",
+      });
+    if (
+      association.sessionId &&
+      (await deps.sessionAccess.resolve(association.sessionId))?.projectId !==
+        project.id
+    )
+      throw new HTTPException(404, {
+        message: "Artifact source session is unavailable",
+      });
+    // The retained path is already host-canonical; do not remap private /tmp a second time.
+    const policy = createLocalResourcePathPolicy({
+      ...scope,
+      scanner: deps.scanner,
+    });
+    const allowed = await policy.resolveAllowedFilePath(association.path);
+    if (!allowed.ok)
+      throw new HTTPException(allowed.status, { message: allowed.error });
+    // The grant serves the entry's whole directory.
+    if (!(await policy.isAllowedDirectory(dirname(allowed.file.resolvedPath))))
+      throw new HTTPException(403, { message: "Directory holds hidden files" });
+    return { path: allowed.file.resolvedPath, id: association.id };
+  };
+
   routes.post("/projects/:projectId/app/open", async (c) => {
     const project = await authorize(c);
     const parsed = openRequest.safeParse(await c.req.json().catch(() => null));
@@ -538,45 +586,7 @@ export function createProjectAppRoutes(deps: {
     let id: string;
     let kind: ProjectAppView["kind"];
     if (request.target === "artifact") {
-      const association = request.artifactId
-        ? await deps.store.artifact(project.id, request.artifactId)
-        : await deps.store.latestArtifact(project.id);
-      if (!association)
-        throw new HTTPException(404, {
-          message: "Artifact association is unavailable",
-        });
-      const scope = association.sessionId
-        ? deps.sessionPathScope(c, association.path, association.sessionId)
-        : { allowedPaths: () => [project.path], includeProjects: () => false };
-      if ("status" in scope)
-        throw new HTTPException(404, {
-          message: "Artifact source session is unavailable",
-        });
-      if (
-        association.sessionId &&
-        (await deps.sessionAccess.resolve(association.sessionId))?.projectId !==
-          project.id
-      )
-        throw new HTTPException(404, {
-          message: "Artifact source session is unavailable",
-        });
-      // The retained path is already host-canonical; do not remap private /tmp a second time.
-      const policy = createLocalResourcePathPolicy({
-        ...scope,
-        scanner: deps.scanner,
-      });
-      const allowed = await policy.resolveAllowedFilePath(association.path);
-      if (!allowed.ok)
-        throw new HTTPException(allowed.status, { message: allowed.error });
-      // The grant serves the entry's whole directory.
-      if (
-        !(await policy.isAllowedDirectory(dirname(allowed.file.resolvedPath)))
-      )
-        throw new HTTPException(403, {
-          message: "Directory holds hidden files",
-        });
-      path = allowed.file.resolvedPath;
-      id = association.id;
+      ({ path, id } = await openableArtifact(c, project, request.artifactId));
       kind = "artifact";
     } else {
       if (await deps.services.upstream(project.id))

@@ -61,6 +61,10 @@ export interface AgentMessageQueue {
   removeByTempId(tempId: string): UserMessage[];
   /** Observe messages when the provider input iterator actually consumes them. */
   subscribeYielded?(listener: (messages: UserMessage[]) => void): () => void;
+  /** Observe a remote worker rejecting a previously pushed message. */
+  subscribePushRejected?(
+    listener: (message: UserMessage, error: string) => void,
+  ): () => void;
   /** Positive bounded API-input evidence; false never proves nondelivery. */
   hasYieldedApiInput?(id: string): boolean;
   /** This provider reported taking an input to an earlier server. */
@@ -106,6 +110,9 @@ export function concatUserMessages(
     text: parts.join("\n\n"),
     uuid: first.uuid,
     tempId: first.tempId,
+    ...(first.automaticSource
+      ? { automaticSource: first.automaticSource }
+      : {}),
     ...(first.metadata ? { metadata: first.metadata } : {}),
     ...(first.mode ? { mode: first.mode } : {}),
   };
@@ -129,6 +136,8 @@ export function concatUserMessages(
     .map((msg) => msg.tempId)
     .filter((id): id is string => Boolean(id));
   if (tempIds.length) combined.tempIds = tempIds;
+  const heldNote = messages.find((message) => message.heldNote)?.heldNote;
+  if (heldNote) combined.heldNote = heldNote;
   const priority = mostUrgentPriority(messages);
   if (priority) combined.priority = priority;
   if (

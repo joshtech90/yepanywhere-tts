@@ -177,52 +177,80 @@ landed in the file that composes it. The guard addresses the inflow.
 threshold puts its logic in a domain-named module (the
 [naming rules](#naming-and-placement) apply) and adds only the wiring to the
 hub — the import, the call, the mount, the prop. If the wiring itself would
-push the hub over its budget, offset it with a move-only extraction from the
+push the hub over its limit, offset it with a move-only extraction from the
 same file, ideally along a seam already named in the tactical ledger, in a
 separate commit ahead of the feature.
 
-**Mechanism.** `pnpm lint` runs `scripts/check-source-file-budgets.mjs`
-(`pnpm source:budgets` alone; `--list` prints every budgeted file with its
-count and budget). Scope: tracked and untracked-not-ignored TS/JS files in
-direct package source roots (`:(glob)packages/*/src/**`, so nested trees
-such as `packages/android/app/src` are out), excluding tests, `__tests__/`,
-`test/`, `*.test-support.*`, `generated/` trees and `.d.ts` files.
+**What is scored.** `pnpm lint` runs three checks over TS/JS files in direct
+package source roots (`packages/*/src/`), without tests, `__tests__/`, `test/`,
+`*.test-support.*`, `generated/` trees and `.d.ts` files. `--list` on each
+prints what it found.
 
-- Every in-scope file over the threshold (1,500 lines) needs an entry in
-  `scripts/source-file-budgets.json`, and may not exceed its `maxLines`.
-  The threshold is a constant in the script, not a budget-file field, so
-  changing it is a reviewed code change rather than a one-number edit that
-  would switch off the new-file ceiling. The 2026-11-06 baseline
-  grandfathered the 55 files then over the threshold at their current
-  length.
-- A new file over the threshold fails. Split it before landing rather than
-  adding an entry.
-- `--record` only lowers budgets to current counts and retires entries for
-  files now at or under the threshold. Run it in the same commit as any
-  extraction, so freed lines cannot silently regrow.
-- Raising a budget, or adding an entry, needs maintainer approval and a
-  `"raise": { "from": <base maxLines or null>, "reason": "..." }` record on
-  that entry. Raises are compared with a base revision: `HEAD` locally, so an
-  unrecorded raise fails before commit, and in CI the pull request base or
-  the commit before the push (`SOURCE_BUDGET_BASE`, fetched explicitly into
-  the shallow checkout), so committing the raise does not hide it. An
-  unavailable explicit base fails the check rather than skipping the
-  comparison. In review the record is the visible, greppable trace of the
-  exception. Explicit re-export names in a barrel, and importers split
-  across owning modules when a star barrel is removed, are accepted reasons:
-  `export *` is banned
-  ([code quality](../docs/development/code-quality.md#name-re-exports-explicitly)),
-  so it is not an offset.
-- A stale entry (file deleted or moved out of scope) fails until removed.
+| Check | Command | A file's score | One change may add to a file |
+|---|---|---|---|
+| `source-file-size` | `pnpm source:budgets` | Lines over 1,500 | 100 |
+| `function-complexity` | `pnpm complexity:check` | Each function's cognitive complexity over 50, summed | 25 |
+| `double-casts` | `pnpm casts:check` | `value as unknown as Type` casts | 1 |
 
-Tests are outside the guard: scenario-ledger tests may stay long (see the
-Phase 6 rules in the tactical worklog).
+**Per file.** Growth past the allowance fails only if the total over all files
+also rises. Moving code between files, or paying for growth in one file with a
+larger cut elsewhere, always passes. Growth is measured from the pull request
+base or the commit before the push in CI (`SOURCE_BUDGET_BASE`), and locally
+from where `HEAD` left `origin/main`, so unpublished commits share one
+allowance.
+
+**In total.** Each check's total has a ceiling in
+`scripts/quality-ceilings.json`. The ceiling is what stops many small additions
+from accumulating. It is set with headroom and changes rarely, so ordinary
+commits never touch the file and branches do not conflict over it. An earlier
+design recorded every file's exact value; its line-count file changed in 240
+commits in seven weeks.
+
+`scripts/lib/quality-ceiling.mjs` owns the comparison. A `biome-ignore` comment
+that covers the complexity rule fails, because Biome would drop the finding
+silently. Tests are outside the guard: scenario-ledger tests may stay long (see
+the Phase 6 rules in the tactical worklog).
+
+### Improving A Score
+
+- **Aim for one large improvement, not many small ones.** Work done because a
+  check complained should start from a plan: find the boundary that divides the
+  file or function into parts that each make sense alone, and split there.
+  Carving off fragments until the number just passes leaves code that is
+  harder to follow, and the next change hits the same limit.
+- **An improvement does not lower the ceiling by itself.** Leave the file alone
+  after small or incidental gains. A ceiling may be lowered only by at least
+  15%, and only when the total is at least 10% under the new value; lint checks
+  both, and says when a lower ceiling is available. A ceiling set at the score
+  just reached would block the next ordinary change.
+- **Raising a ceiling** needs maintainer approval and a new `reason` beside it.
+
+### Exempting An Urgent Fix
+
+A bug or security fix should not wait for a refactor. Add an entry to
+`exemptions` in `scripts/quality-ceilings.json`:
+
+```json
+{ "check": "function-complexity", "file": "packages/…", "reason": "…" }
+```
+
+The file is then left out of that check until someone changes it again. That
+change must bring the file back within the rules and drop the entry, even if it
+did not cause the excess. Another urgent fix may restate the reason instead.
+
+### After A Merge
+
+Two changes that each passed can fail together: each used part of the same
+headroom, or each added one import of a cycle that neither had alone. Then the
+ceiling that Git or the merge driver kept settles nothing. Compare what the two
+sides did to the score (`git reflog` still has both tips after a rebase), and
+decide whether to fix the combined code or set the ceiling again.
 
 ## Non-Goals
 
 - Enforcing a hard repository-wide LOC limit. The growth guard is a
-  per-file ratchet on existing oversized files plus a ceiling for new ones;
-  it does not require shrinking any file to a target.
+  per-change allowance plus a ceiling on the total; it does not require
+  shrinking any file to a target.
 - Introducing a new folder taxonomy across the repo.
 - Converting large components to compound component patterns.
 - Replacing existing store/transport/session-detail plans.

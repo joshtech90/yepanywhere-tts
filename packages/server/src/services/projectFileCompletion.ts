@@ -15,7 +15,7 @@ import {
   pathFingerprint,
   readGitMetadataFingerprint,
   resolveGitMetadata,
-} from "../projects/projectWorktreeSubscriptionManager.js";
+} from "../projects/projectWorktreeGitMetadata.js";
 import type { EventBus } from "../watcher/EventBus.js";
 import { enumerateProjectFiles } from "./projectFileEnumeration.js";
 
@@ -40,7 +40,7 @@ const EMPTY_GIT_ENV = {
 };
 
 /** An inventory path, and whether Git's index lists it. */
-export interface InventoryEntry extends ProjectFileCompletionEntry {
+interface InventoryEntry extends ProjectFileCompletionEntry {
   tracked: boolean;
 }
 
@@ -165,7 +165,7 @@ export class ProjectFileCompletion {
       return Promise.reject(new Error("File completion disposed"));
     const queryKey = JSON.stringify(key);
     const existing = this.queries.get(queryKey);
-    if (existing) return existing as Promise<T>;
+    if (existing !== undefined) return existing as Promise<T>;
     if (this.queries.size >= MAX_ACTIVE_QUERIES)
       return Promise.reject(
         new Error("File completion is busy; try again shortly"),

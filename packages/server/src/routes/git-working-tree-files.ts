@@ -199,7 +199,7 @@ export function createGitWorkingTreeFilesRoutes(
   return routes;
 }
 
-export async function listWorkingTreeFiles(
+async function listWorkingTreeFiles(
   cwd: string,
   limit = DEFAULT_WORKING_TREE_FILE_LIMIT,
   cachedUntracked?: string[],

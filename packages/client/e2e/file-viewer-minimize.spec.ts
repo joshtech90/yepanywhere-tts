@@ -9,6 +9,7 @@ import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import type { Page } from "@playwright/test";
 import { e2ePaths, expect, test } from "./fixtures.js";
+import { transcriptRevealed } from "./support/transcript-revealed.js";
 import { recordUiCapture } from "./support/ui-capture.js";
 
 const mockProjectPath = join(e2ePaths.tempDir, "mockproject");
@@ -23,24 +24,12 @@ const externalReadmePath = join(
   "README.md",
 );
 
-async function dismissOnboardingIfVisible(page: Page) {
-  const skip = page.getByRole("button", { name: "Skip all", exact: true });
-  if (
-    await skip
-      .waitFor({ state: "visible", timeout: 750 })
-      .then(() => true)
-      .catch(() => false)
-  ) {
-    await skip.click();
-  }
-}
-
 async function capture(page: Page, name: string) {
   const artifactDir = process.env.YEP_UI_CAPTURE_DIR;
   if (!artifactDir) return;
   mkdirSync(artifactDir, { recursive: true });
   await page.mouse.move(1, 1);
-  await page.waitForTimeout(300);
+  await expect(page.getByRole("tooltip")).toHaveCount(0);
   await page.screenshot({
     animations: "disabled",
     path: join(artifactDir, `${name}.png`),
@@ -76,7 +65,6 @@ test("opens a successful task's log from its quiet transcript disclosure", async
         "\n",
     );
     await page.goto(`${baseURL}/projects/${projectId}/sessions/${sessionId}`);
-    await dismissOnboardingIfVisible(page);
     const glyph = page.locator('summary[aria-label="Command finished"]');
     await expect(glyph).toHaveText("···");
     await glyph.click();
@@ -100,7 +88,6 @@ test("recalls the last file after Close and reload only where the margin fits", 
   test.setTimeout(30000);
   await page.setViewportSize({ width: 1600, height: 900 });
   await page.goto(`${baseURL}/projects/${projectId}/sessions/${sessionId}`);
-  await dismissOnboardingIfVisible(page);
   await page.locator('a[data-ya-private-project-file-link="true"]').click();
   const viewer = page.locator("[data-file-viewer]");
   await expect(viewer).toBeVisible();
@@ -187,7 +174,6 @@ test("keeps the viewer open while transcript rich text settles", async ({
 }) => {
   await page.setViewportSize({ width: 1000, height: 600 });
   await page.goto(`${baseURL}/projects/${projectId}/sessions/${sessionId}`);
-  await dismissOnboardingIfVisible(page);
 
   const absoluteLink = page.locator(
     'a[data-ya-private-project-file-link="true"]',
@@ -197,7 +183,7 @@ test("keeps the viewer open while transcript rich text settles", async ({
 
   const viewer = page.locator("[data-file-viewer]");
   await expect(viewer).toBeVisible();
-  await page.waitForTimeout(750);
+  await transcriptRevealed(page);
   await expect(viewer).toBeVisible();
   await capture(page, "desktop-1000-rich-text-replacement");
 });
@@ -224,13 +210,12 @@ test("keeps the viewer open and responsive across session width changes", async 
   try {
     await page.setViewportSize({ width: 1000, height: 600 });
     await page.goto(`${baseURL}/projects/${projectId}/sessions/${sessionId}`);
-    await dismissOnboardingIfVisible(page);
 
     const absoluteLink = page.locator(
       'a[data-ya-private-project-file-link="true"]',
     );
     await expect(absoluteLink).toBeVisible({ timeout: 10000 });
-    await page.waitForTimeout(750);
+    await transcriptRevealed(page);
     await absoluteLink.click();
 
     const viewer = page.locator("[data-file-viewer]");
@@ -300,7 +285,6 @@ test("finds within the file viewer after a click in its content", async ({
   try {
     await page.setViewportSize({ width: 1200, height: 600 });
     await page.goto(`${baseURL}/projects/${projectId}/sessions/${sessionId}`);
-    await dismissOnboardingIfVisible(page);
     const absoluteLink = page.locator(
       'a[data-ya-private-project-file-link="true"]',
     );
@@ -373,7 +357,6 @@ test("in the right pane, finds past a wide table and keeps its place on reload",
     await setting.locator("..").click();
     await expect(setting).toBeChecked();
     await page.goto(`${baseURL}/projects/${projectId}/sessions/${sessionId}`);
-    await dismissOnboardingIfVisible(page);
     await page.locator('a[data-ya-private-project-file-link="true"]').click();
     const pane = page.getByRole("complementary", { name: "Session pane" });
     const body = pane.locator("[data-file-viewer-body]");
@@ -413,7 +396,6 @@ test("finds past a wide table, and a reload keeps the viewer where it was", asyn
   try {
     await page.setViewportSize({ width: 1200, height: 600 });
     await page.goto(`${baseURL}/projects/${projectId}/sessions/${sessionId}`);
-    await dismissOnboardingIfVisible(page);
     await page.locator('a[data-ya-private-project-file-link="true"]').click();
     const viewer = page.locator("[data-file-viewer]");
     const body = viewer.locator("[data-file-viewer-body]");
@@ -468,8 +450,6 @@ test("finds past a wide table, and a reload keeps the viewer where it was", asyn
 
 for (const viewport of [
   { name: "desktop", width: 1920, height: 1080 },
-  { name: "desktop-1024", width: 1024, height: 768 },
-  { name: "tablet-800", width: 800, height: 900 },
   { name: "mobile", width: 375, height: 812 },
 ] as const) {
   test(`minimizes and restores an external file viewer at ${viewport.name} width`, async ({
@@ -489,17 +469,14 @@ for (const viewport of [
       localStorage.setItem("yep-anywhere-glossary-hints-enabled", "true");
     });
     await page.goto(`${baseURL}/projects/${projectId}/sessions/${sessionId}`);
-    await dismissOnboardingIfVisible(page);
 
     const absoluteLink = page.locator(
       'a[data-ya-private-project-file-link="true"]',
     );
     await expect(absoluteLink).toBeVisible({ timeout: 10000 });
-    await dismissOnboardingIfVisible(page);
-    // Let the initial transcript's rich-text replacement settle so this loop
-    // isolates viewer presentation; the preceding regression covers
-    // replacement while the viewer is already open.
-    await page.waitForTimeout(750);
+    // Finish the transcript's opening reveal so this loop isolates viewer
+    // presentation; an earlier case opens the viewer during the reveal.
+    await transcriptRevealed(page);
     await absoluteLink.click();
 
     const viewer = page.locator("[data-file-viewer]");

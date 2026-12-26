@@ -95,6 +95,19 @@ for (const viewport of [
         },
       }),
     );
+    // The inbox carries session titles too; the server's own would replace the
+    // fixture's whenever that response arrives last.
+    await page.route(/\/api\/inbox(?:\?|$)/, (route) =>
+      route.fulfill({
+        json: {
+          needsAttention: [],
+          active: [],
+          recentActivity: [],
+          unread8h: [],
+          unread24h: [],
+        },
+      }),
+    );
     await page.route("**/api/processes?includeTerminated=true", (route) =>
       route.fulfill({
         json: {
@@ -280,7 +293,7 @@ for (const viewport of [
     }
     await expect.poll(() => metadataReads).toBeGreaterThan(0);
     const summary = page.getByRole("button", {
-      name: /Subagents 1 active · 1 done 1 approval/,
+      name: /Subagents 1 active · 1 finished 1 approval/,
     });
     await expect(summary).toBeVisible();
     await expect(composer).toBeFocused();
@@ -349,6 +362,6 @@ for (const viewport of [
     await page.mouse.move(0, 0);
     await recordUiCapture(page, `subagent-creator-${viewport.name}`, viewport);
     // Preserve the visual evidence even when the input timing gate fails.
-    expect(slowest).toBeLessThan(typingAckLimitMs);
+    expect(slowest).toBeLessThan(typingAckLimitMs());
   });
 }

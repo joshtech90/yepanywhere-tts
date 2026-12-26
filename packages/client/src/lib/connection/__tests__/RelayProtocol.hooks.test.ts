@@ -4,8 +4,8 @@ import type {
   UploadedFile,
 } from "@yep-anywhere/shared";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { RelayProtocol, type RelayTransport } from "../RelayProtocol";
-import { ConnectionReconnectingError } from "../types";
+import { RelayProtocol } from "../RelayProtocol";
+import { type RelayTransport, ConnectionReconnectingError } from "../types";
 
 function testFile(name: string, body: string, type: string): File {
   const bytes = new TextEncoder().encode(body);
@@ -238,7 +238,7 @@ describe("RelayProtocol hooks", () => {
     const subscribeIds = sent
       .filter((message) => message.type === "subscribe")
       .map((message) => message.subscriptionId)
-      .sort();
+      .sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
 
     for (const subscription of subscriptions) {
       subscription.close();
@@ -248,7 +248,7 @@ describe("RelayProtocol hooks", () => {
     const unsubscribeIds = sent
       .filter((message) => message.type === "unsubscribe")
       .map((message) => message.subscriptionId)
-      .sort();
+      .sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
     expect(unsubscribeIds).toEqual(subscribeIds);
     expect(onClose).toHaveBeenCalledTimes(5);
     expect(protocol.subscriptions.size).toBe(0);

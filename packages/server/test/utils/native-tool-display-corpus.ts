@@ -18,7 +18,7 @@ import {
   type ToolDisplayName,
 } from "../../../client/src/components/renderers/tools/toolDisplayContracts.js";
 import type { ToolCallItem } from "@yep-anywhere/shared/transcript/items";
-import { ClaudeProvider } from "../../src/sdk/providers/claude.js";
+import { convertClaudeSdkMessage } from "../../src/sdk/providers/claude-message-stream.js";
 import {
   convertNotificationToSDKMessages,
   createLiveEventState,
@@ -53,14 +53,7 @@ function loaded(data: UnifiedSession): LoadedSession {
 }
 export interface NativeDisplayCase {
   id: string;
-  provider:
-    | "claude"
-    | "codex"
-    | "codex-oss"
-    | "gemini"
-    | "opencode"
-    | "grok"
-    | "pi";
+  provider: "claude" | "codex" | "codex-oss" | "opencode" | "grok" | "pi";
   rawOutput?: unknown;
   provenance?: string;
   expectedKind?: "rich" | "partial" | "raw";
@@ -107,6 +100,14 @@ const codexTools = [
   "update_goal",
   "ViewImage",
   "spawn_agent",
+  "send_message",
+  "followup_task",
+  "wait_agent",
+  "interrupt_agent",
+  "stop_agent",
+  "close_agent",
+  "resume_agent",
+  "list_agents",
   "Exec",
 ] as const;
 const syntheticOnly = new Set([
@@ -211,16 +212,14 @@ export async function runNativeDisplayCase(fixture: NativeDisplayCase) {
   const callId = `display-${fixture.id}`;
   if (fixture.provider === "claude") {
     const { use, result, entries } = claudeDisplayRecords(fixture);
-    const provider = new ClaudeProvider();
     return {
       live: await runStreamPipeline([
-        provider["convertMessage"](use),
-        provider["convertMessage"](result),
+        convertClaudeSdkMessage(use),
+        convertClaudeSdkMessage(result),
       ]),
       durable: await readClaudeDisplayEntries(entries),
     };
   }
-  if (fixture.provider === "gemini") return runGeminiHistory(fixture);
   if (fixture.provider === "opencode") return runOpenCodePair(fixture);
   if (fixture.provider === "grok") return runGrokPair(fixture);
   if (fixture.provider === "pi") return runPiPair(fixture);
@@ -348,20 +347,22 @@ export function preparedNativeRecord(item: ToolCallItem) {
   };
 }
 
-import { OpenCodeProvider } from "../../src/sdk/providers/opencode.js";
-import { GrokACPProvider } from "../../src/sdk/providers/grok-acp.js";
+import { getLogger } from "../../src/logging/logger.js";
+import { convertUpdateToSDKMessage } from "../../src/sdk/providers/grok-acp-event-conversion.js";
+import {
+  convertSSEEventToSDKMessage,
+  type OpenCodeStreamState,
+} from "../../src/sdk/providers/opencode-event-conversion.js";
 import { GrokSessionReader } from "../../src/sessions/grok-reader.js";
 
 const renamedCases = [
   {
     tool: "Read",
-    gemini: "read_file",
     opencode: "read",
     input: { file_path: "/tmp/contract.js" },
   },
   {
     tool: "Edit",
-    gemini: "replace",
     opencode: "edit",
     input: {
       file_path: "/tmp/contract.js",
@@ -371,55 +372,46 @@ const renamedCases = [
   },
   {
     tool: "Write",
-    gemini: "write_file",
     opencode: "write",
     input: { file_path: "/tmp/contract.js", content: "contract content" },
   },
   {
     tool: "Glob",
-    gemini: "glob",
     opencode: "glob",
     input: { pattern: "*.js" },
   },
   {
     tool: "Grep",
-    gemini: "search_file_content",
     opencode: "grep",
     input: { pattern: "contract" },
   },
   {
     tool: "Bash",
-    gemini: "run_shell_command",
     opencode: "bash",
     input: { command: "printf contract" },
   },
 ] as const;
 for (const fixture of renamedCases) {
-  for (const provider of ["gemini", "opencode"] as const) {
-    const renames: Record<string, string> =
-      provider === "opencode"
-        ? {
-            file_path: "filePath",
-            old_string: "oldString",
-            new_string: "newString",
-          }
-        : { old_string: "old_content", new_string: "new_content" };
-    const input = Object.fromEntries(
-      Object.entries(fixture.input).map(([key, value]) => [
-        renames[key] ?? key,
-        value,
-      ]),
-    );
-    nativeDisplayCases.push({
-      id: `${provider}/${fixture.tool}/plain-text`,
-      provider,
-      tool: fixture.tool,
-      nativeName: fixture[provider],
-      input,
-      result: "Contract text output",
-      text: "Contract text output",
-    });
-  }
+  const renames: Record<string, string> = {
+    file_path: "filePath",
+    old_string: "oldString",
+    new_string: "newString",
+  };
+  const input = Object.fromEntries(
+    Object.entries(fixture.input).map(([key, value]) => [
+      renames[key] ?? key,
+      value,
+    ]),
+  );
+  nativeDisplayCases.push({
+    id: `opencode/${fixture.tool}/plain-text`,
+    provider: "opencode",
+    tool: fixture.tool,
+    nativeName: fixture.opencode,
+    input,
+    result: "Contract text output",
+    text: "Contract text output",
+  });
 }
 for (const [tool, nativeName, input] of [
   [
@@ -474,68 +466,23 @@ for (const [tool, nativeName, input] of [
     text: "Contract text output",
   });
 
-async function runGeminiHistory(fixture: NativeDisplayCase) {
-  const callId = `display-${fixture.id}`;
-  const nativeName = fixture.nativeName ?? fixture.tool;
-  const input = z.record(z.string(), z.unknown()).parse(fixture.input);
-  const output = z.string().parse(fixture.result);
-  const durable = await runPersistedPipeline(
-    loaded({
-      provider: "gemini",
-      session: {
-        sessionId: "display-corpus",
-        projectHash: "fixture",
-        startTime: timestamp,
-        lastUpdated: timestamp,
-        messages: [
-          {
-            id: `${callId}-message`,
-            timestamp,
-            type: "gemini",
-            content: "",
-            toolCalls: [
-              {
-                id: callId,
-                name: nativeName,
-                args: input,
-                status: fixture.isError ? "error" : "success",
-                result: [
-                  {
-                    functionResponse: {
-                      id: callId,
-                      name: nativeName,
-                      response: { output },
-                    },
-                  },
-                ],
-              },
-            ],
-          },
-        ],
-      },
-    }),
-  );
-  return { live: null, durable };
-}
 async function runOpenCodePair(fixture: NativeDisplayCase) {
   const callId = `display-${fixture.id}`;
-  const provider = new OpenCodeProvider();
-  const state: Parameters<OpenCodeProvider["convertSSEEventToSDKMessage"]>[2] =
-    {
-      messageRolesById: new Map(),
-      partMessageIdsById: new Map(),
-      partTypesById: new Map(),
-      partTextById: new Map(),
-      textPartIdsByMessageId: new Map(),
-      completedMessageIds: new Set(),
-      changedMessageIds: new Set(),
-      publishedStreamingByMessageId: new Map(),
-      toolUseEmitted: new Set(),
-      toolResultEmitted: new Set(),
-      stepUsageByPartId: new Map(),
-      sawAssistantContent: false,
-      usedPostBodyFallback: false,
-    };
+  const state: OpenCodeStreamState = {
+    messageRolesById: new Map(),
+    partMessageIdsById: new Map(),
+    partTypesById: new Map(),
+    partTextById: new Map(),
+    textPartIdsByMessageId: new Map(),
+    completedMessageIds: new Set(),
+    changedMessageIds: new Set(),
+    publishedStreamingByMessageId: new Map(),
+    toolUseEmitted: new Set(),
+    toolResultEmitted: new Set(),
+    stepUsageByPartId: new Map(),
+    sawAssistantContent: false,
+    usedPostBodyFallback: false,
+  };
   const part = {
     id: `${callId}-part`,
     messageID: `${callId}-message`,
@@ -550,7 +497,7 @@ async function runOpenCodePair(fixture: NativeDisplayCase) {
     },
   };
   const live = await runStreamPipeline(
-    provider["convertSSEEventToSDKMessage"](
+    convertSSEEventToSDKMessage(
       { type: "message.part.updated", properties: { part } },
       "display-corpus",
       state,
@@ -578,9 +525,7 @@ async function runOpenCodePair(fixture: NativeDisplayCase) {
 }
 async function runGrokPair(fixture: NativeDisplayCase) {
   const callId = `display-${fixture.id}`;
-  const provider = new GrokACPProvider();
-  const states: Parameters<GrokACPProvider["convertUpdateToSDKMessage"]>[2] =
-    new Map();
+  const states: Parameters<typeof convertUpdateToSDKMessage>[2] = new Map();
   const updates = [
     {
       sessionUpdate: "tool_call" as const,
@@ -597,9 +542,14 @@ async function runGrokPair(fixture: NativeDisplayCase) {
   ];
   const messages = updates
     .map((update) =>
-      provider["convertUpdateToSDKMessage"](update, "display-corpus", states, {
-        commands: [],
-      }),
+      convertUpdateToSDKMessage(
+        update,
+        "display-corpus",
+        states,
+        { commands: [] },
+        undefined,
+        getLogger(),
+      ),
     )
     .filter((message) => message !== null);
   const reader = new GrokSessionReader();
@@ -754,16 +704,6 @@ for (const [tool, nativeName, input, text] of [
     result: "Contract text output",
     text,
   });
-nativeDisplayCases.push({
-  id: "gemini/Write/rejected",
-  provider: "gemini",
-  tool: "Write",
-  nativeName: "write_file",
-  input: { content: "validation-test" },
-  result: "Missing file_path",
-  text: "file_path",
-  isError: true,
-});
 
 for (const [tool, cmd, result, text] of [
   ["Read", "cat /tmp/contract.ts", "contract content", "contract content"],
@@ -854,7 +794,7 @@ export function claudeDisplayRecords(fixture: NativeDisplayCase) {
         },
       ],
     },
-  } satisfies Parameters<ClaudeProvider["convertMessage"]>[0];
+  } satisfies Parameters<typeof convertClaudeSdkMessage>[0];
   const result = {
     type: "user",
     uuid: resultUuid,
@@ -875,7 +815,7 @@ export function claudeDisplayRecords(fixture: NativeDisplayCase) {
         },
       ],
     },
-  } satisfies Parameters<ClaudeProvider["convertMessage"]>[0];
+  } satisfies Parameters<typeof convertClaudeSdkMessage>[0];
   const entries: ClaudeSessionEntry[] = [
     {
       type: "assistant",

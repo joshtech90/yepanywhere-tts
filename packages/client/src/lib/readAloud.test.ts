@@ -69,10 +69,10 @@ class MockAudio {
 }
 
 class MockURL extends URL {
-  static createObjectURL = vi.fn(
+  static override createObjectURL = vi.fn(
     () => `blob:audio-${MockAudio.instances.length}`,
   );
-  static revokeObjectURL = vi.fn();
+  static override revokeObjectURL = vi.fn();
 }
 
 beforeEach(() => {

@@ -14,17 +14,8 @@ import {
   type UserMessageMetadata,
 } from "@yep-anywhere/shared";
 import { getProvider } from "../sdk/providers/index.js";
-import {
-  isRetiredProvider,
-  RETIRED_GEMINI_MESSAGE,
-} from "../sdk/providers/retired-provider.js";
 import type { PermissionMode } from "../sdk/types.js";
-import type { ResumeMode } from "../supervisor/Supervisor.js";
-
-export function resumeRouterError(body: StartSessionBody) {
-  if (namesRouterSelection(body))
-    return "Router account selection is only supported when creating a session; resumed sessions retain their pin";
-}
+import type { ResumeMode } from "../supervisor/resume-compaction.js";
 
 export function isPermissionRules(value: unknown): value is PermissionRules {
   if (!value || typeof value !== "object" || Array.isArray(value)) {
@@ -61,6 +52,10 @@ export function modelProviderError(value: unknown): string | undefined {
     : "Invalid model provider";
 }
 
+/**
+ * A request body as the client sent it. No field is certain until its check
+ * runs; `hasSessionMessageContent` settles `message`.
+ */
 export interface StartSessionBody {
   intent?: "prepare";
   requestId?: string;
@@ -79,7 +74,7 @@ export interface StartSessionBody {
   creationProvenance?: SessionCreationProvenance;
   computerControl?: boolean;
   machineControl?: boolean;
-  message: string;
+  message?: string;
   images?: string[];
   documents?: string[];
   attachments?: UploadedFile[];
@@ -96,7 +91,7 @@ export interface StartSessionBody {
   messageMetadata?: UserMessageMetadata;
   /** Client-generated temp ID for optimistic UI tracking */
   tempId?: string;
-  /** SSH host alias for remote execution (undefined = local) */
+  /** Retired SSH host alias; a request naming one is refused. */
   executor?: string;
   /** Default-off YA host filesystem confinement settled at session creation. */
   sandboxLevel?: SessionSandboxLevel;
@@ -161,7 +156,9 @@ export function namesRouterSelection(body: StartSessionBody): boolean {
   );
 }
 
-export function hasSessionMessageContent(body: StartSessionBody): boolean {
+export function hasSessionMessageContent<Body extends StartSessionBody>(
+  body: Body,
+): body is Body & { message: string } {
   return (
     typeof body.message === "string" &&
     (body.message.length > 0 ||
@@ -191,7 +188,7 @@ export interface CreateSessionBody {
   /** Display preference for thinking rows (default/on/off). */
   showThinking?: ShowThinking;
   provider?: ProviderName;
-  /** SSH host alias for remote execution (undefined = local) */
+  /** Retired SSH host alias; a request naming one is refused. */
   executor?: string;
   /** Default-off YA host filesystem confinement settled at session creation. */
   sandboxLevel?: SessionSandboxLevel;
@@ -279,8 +276,6 @@ export function parseOptionalRestartSessionBody(
       return { error: `${label} must be a string` };
     }
   }
-  if (isRetiredProvider(body.provider))
-    return { error: RETIRED_GEMINI_MESSAGE };
   if (
     body.provider !== undefined &&
     (typeof body.provider !== "string" ||

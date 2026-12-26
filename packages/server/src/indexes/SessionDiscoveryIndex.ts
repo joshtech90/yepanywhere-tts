@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
 import { getLogger } from "../logging/logger.js";
+import { writeFileAtomically } from "../utils/writeFileAtomically.js";
 
 const CURRENT_VERSION = 1;
 
@@ -229,7 +230,7 @@ export class SessionDiscoveryIndex {
     if (cached) return cached;
 
     const existing = this.shardLoadPromises.get(shardKey);
-    if (existing) return existing;
+    if (existing !== undefined) return existing;
 
     const loadPromise = this.readShardFromDisk(shardKey).then((shard) => {
       this.shardCache.set(shardKey, shard);
@@ -318,20 +319,12 @@ export class SessionDiscoveryIndex {
     if (!shard) return;
 
     const shardPath = this.getShardPath(shardKey);
-    const tempPath = `${shardPath}.tmp-${process.pid}-${Date.now()}-${Math.random()
-      .toString(16)
-      .slice(2)}`;
-
-    try {
-      await fs.mkdir(path.dirname(shardPath), { recursive: true });
-      await fs.writeFile(tempPath, `${JSON.stringify(shard, null, 2)}\n`);
-      await fs.rename(tempPath, shardPath);
-    } catch (error) {
-      await fs.unlink(tempPath).catch(() => {
-        // Best-effort cleanup for failed atomic writes.
-      });
-      throw error;
-    }
+    await fs.mkdir(path.dirname(shardPath), { recursive: true });
+    await writeFileAtomically(
+      shardPath,
+      `${JSON.stringify(shard, null, 2)}\n`,
+      { mode: "umask" },
+    );
   }
 }
 

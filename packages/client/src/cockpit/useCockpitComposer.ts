@@ -1,6 +1,6 @@
 import type { UploadedFile } from "@yep-anywhere/shared";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import type { DeferredQueueMessage } from "../api/client";
+import type { DeferredQueueMessage } from "../api/sessionApiTypes";
 import { useCurrentSourceRuntime } from "../contexts/SourceRuntimeContext";
 import {
   getAttachmentUploadProfile,

@@ -12,6 +12,35 @@ const execFileAsync = promisify(execFile);
  */
 export const GIT_DECODE_PATHS_ARGS = ["-c", "core.quotePath=false"];
 
+/**
+ * Pass to `diff`, `diff-tree`, `show`, `log -G` and `blame` so viewing changes
+ * or history never runs the repository's `diff.external`,
+ * `diff.<driver>.command` or `diff.<driver>.textconv` programs.
+ */
+export const GIT_NO_EXTERNAL_DIFF_ARGS = ["--no-ext-diff", "--no-textconv"];
+
+/**
+ * Reading a repository must not make the server run programs its own config
+ * names: a sandboxed session can write `.git/config` and `.git/hooks`, and
+ * these commands run outside its sandbox. `log.showSignature` would run the
+ * configured signature verifier for every commit a history read prints.
+ */
+const GIT_HOST_SAFETY_ARGS = [
+  "-c",
+  "core.fsmonitor=false",
+  "-c",
+  "log.showSignature=false",
+];
+const GIT_NO_HOOKS_ARGS = ["-c", "core.hooksPath=/dev/null"];
+
+export interface GitProcessOptions {
+  /**
+   * Run the repository's hooks. Only for the superuser's own pull, push and
+   * commit, where the repository's checks and Git LFS depend on them.
+   */
+  allowRepoHooks?: boolean;
+}
+
 const DEFAULT_MAX_BUFFER = 1024 * 1024;
 
 /**
@@ -25,24 +54,36 @@ function gitProcessEnv(extra?: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
   return { ...process.env, ...extra, LC_ALL: "C.UTF-8", LANGUAGE: "" };
 }
 
-/** Add the process-wide Source Control invariant to arbitrary Git arguments. */
-export function buildGitProcessArgs(args: readonly string[]): string[] {
-  return ["--no-optional-locks", ...args];
+/** Add the process-wide Git invariants to arbitrary Git arguments. */
+export function buildGitProcessArgs(
+  args: readonly string[],
+  options?: GitProcessOptions,
+): string[] {
+  return [
+    "--no-optional-locks",
+    ...GIT_HOST_SAFETY_ARGS,
+    ...(options?.allowRepoHooks ? [] : GIT_NO_HOOKS_ARGS),
+    ...args,
+  ];
 }
 
 /** Build Git arguments scoped to one working tree without optional locks. */
-export function buildGitArgs(cwd: string, args: readonly string[]): string[] {
+export function buildGitArgs(
+  cwd: string,
+  args: readonly string[],
+  options?: GitProcessOptions,
+): string[] {
   const directory = hostGitDirectory(cwd);
   if (directory === null) {
     const stderr = "fatal: not a git repository";
     throw Object.assign(new Error(stderr), { code: 128, stderr });
   }
-  return buildGitProcessArgs(["-C", directory, ...args]);
+  return buildGitProcessArgs(["-C", directory, ...args], options);
 }
 
 /**
- * Run `git --no-optional-locks -C <cwd> <args>` and resolve its
- * `{ stdout, stderr }`. The shared git exec primitive disables opportunistic
+ * Run `git <args>` in `cwd` under the {@link buildGitProcessArgs} invariants
+ * and resolve its `{ stdout, stderr }`. The shared git exec primitive disables opportunistic
  * index refreshes and maintenance so observation never briefly locks a
  * project against concurrent user or agent Git work. Explicit mutations still
  * take their required locks. No shell — args are passed as an array, so there
@@ -51,6 +92,10 @@ export function buildGitArgs(cwd: string, args: readonly string[]): string[] {
  *
  * `maxBuffer` defaults to 1 MB (fine for status/diff); pass a larger value for
  * `log`/`blame`/`show` whose output can exceed it.
+ *
+ * Aborting `signal` terminates the child, closes its output pipes and rejects;
+ * a signal that has already aborted starts no child. Pass one only for reads:
+ * an accepted mutation outlives the client that asked for it.
  */
 export async function runGit(
   cwd: string,
@@ -61,16 +106,20 @@ export async function runGit(
     maxBuffer?: number;
     input?: string;
     env?: NodeJS.ProcessEnv;
-  },
+    signal?: AbortSignal;
+  } & GitProcessOptions,
 ): Promise<{ stdout: string; stderr: string }> {
+  // execFile would spawn first and only then notice the aborted signal.
+  options?.signal?.throwIfAborted();
   return new Promise((resolve, reject) => {
     const timeout = options?.timeout ?? 10_000;
     const child = execFile(
       "git",
-      buildGitArgs(cwd, args),
+      buildGitArgs(cwd, args, options),
       {
         maxBuffer: options?.maxBuffer ?? DEFAULT_MAX_BUFFER,
         timeout,
+        signal: options?.signal,
         env: gitProcessEnv({
           ...options?.env,
           ...(options?.disableTerminalPrompt
@@ -118,12 +167,12 @@ export async function runGitBytes(
     maxBuffer?: number;
   },
 ): Promise<{ stdout: Buffer; stderr: Buffer }> {
-  return (await execFileAsync("git", buildGitArgs(cwd, args), {
+  return await execFileAsync("git", buildGitArgs(cwd, args), {
     encoding: "buffer",
     maxBuffer: options?.maxBuffer ?? DEFAULT_MAX_BUFFER,
     timeout: options?.timeout ?? 10_000,
     env: gitProcessEnv(
       options?.disableTerminalPrompt ? { GIT_TERMINAL_PROMPT: "0" } : undefined,
     ),
-  })) as unknown as { stdout: Buffer; stderr: Buffer };
+  });
 }

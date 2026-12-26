@@ -14,7 +14,7 @@ import {
   readRegisteredProcess,
   unregisterProcess,
 } from "./support/process-registry.js";
-import { recordUiCapture, presentUiCaptures } from "./support/ui-capture.js";
+import { recordUiCapture } from "./support/ui-capture.js";
 import {
   startTypingDiagnostics,
   typingAckLimitMs,
@@ -35,7 +35,6 @@ test.beforeAll(async () => {
   [relay, frontend] = await Promise.all([startWorkerRelay(), remoteVite()]);
 });
 test.afterAll(async () => {
-  await presentUiCaptures();
   if (frontend) await frontend.vite.close();
   if (relay) {
     await terminateChildProcess(
@@ -115,11 +114,11 @@ test("phone-width relay interruption recovers the accepted session without a sec
       (client) => {
         const server = client.connectToServer();
         disconnects.push(() => {
-          client.close({
+          void client.close({
             code: 1011,
             reason: "owned acceptance response interruption",
           });
-          server.close();
+          void server.close();
         });
         client.onMessage((message) => server.send(message));
         server.onMessage((message) => {
@@ -390,7 +389,9 @@ test("a delayed accepted reply cannot navigate or clear another relay host's dra
     expect(acks.map((ack) => ack.value)).toEqual(prefixes);
     const slowest = Math.max(...acks.map((ack) => ack.latency));
     await recordTyping(testInfo, "remote-creation-handoff", acks, slowest);
-    expect(slowest, JSON.stringify(acks)).toBeLessThanOrEqual(typingAckLimitMs);
+    expect(slowest, JSON.stringify(acks)).toBeLessThanOrEqual(
+      typingAckLimitMs(),
+    );
     await expect
       .poll(() =>
         page.evaluate(

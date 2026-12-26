@@ -40,8 +40,6 @@ import {
 import { Menu, MenuGroup, MenuItem, MenuSeparator } from "./ui/Menu";
 import styles from "./FileResourceActions.module.css";
 
-export type FileViewPresentation = "preview" | "source";
-
 export function supportsSourceAndPreview(
   filePath: string,
   renderMarkdown = false,
@@ -743,6 +741,3 @@ export function ResourceContextMenu({
     </Menu>
   );
 }
-
-/** File-oriented compatibility name for existing call sites. */
-export const FilePathContextMenu = ResourceContextMenu;

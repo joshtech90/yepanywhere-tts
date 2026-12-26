@@ -10,7 +10,7 @@
 
 import { UI_KEYS } from "../storageKeys";
 
-export type MicCaptureMode = "worklet" | "script-processor";
+type MicCaptureMode = "worklet" | "script-processor";
 
 /** Browser-local, default on: "false" forces ScriptProcessor capture. */
 export function getSpeechAudioWorkletSetting(): boolean {
@@ -97,7 +97,7 @@ export function prepareMicSampleTap(
   // Not cached: a long-lived context must follow a later setting change.
   if (!getSpeechAudioWorkletSetting()) return Promise.resolve(false);
   const prepared = preparedContexts.get(context);
-  if (prepared) return prepared;
+  if (prepared !== undefined) return prepared;
   let loading: Promise<boolean>;
   if (!workletSupported(context)) {
     loading = Promise.resolve(false);

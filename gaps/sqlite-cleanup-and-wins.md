@@ -242,7 +242,7 @@ invalidation from the issue indexer, double publication) are recorded in
     - Fixed 2026-11-26: project cards with creations now use indexed counts
       in the shared retained query. [Generated rollout results](active-session-tab-background-cost.md#project-card-counts-with-saved-creations--2026-11-26)
       cover individual and retained-list requests.
-    - The experimental conversation source does a full read to resolve one
+    - The v0 conversation source does a full read to resolve one
       session (`app.ts:3573`).
     - Sorted issue lists without a session filter and `GET /api/issues/sessions`
       still project the complete catalog. Session-filtered issue lists now
@@ -276,15 +276,10 @@ invalidation from the issue indexer, double publication) are recorded in
     catalog invalidation. The project page still uses the older per-project
     walk (`projects.ts:1052`). Fold the catalog's list columns into the
     summary table and serve the project page from it.
-18. **`gemini-project-map.json` records every Claude/Codex project path.**
-    It holds 3.64 MB and 20,053 entries; 19,914 are temp-directory paths and
-    69 still exist. The cause is that every project scan registers all seen
-    paths (`scanner.ts:1206` → `gemini-scanner.ts:111` →
-    `gemini-project-map.ts:221`). Any new path copies the whole map and
-    rewrites the whole pretty-printed file (`gemini-project-map.ts:91-118`).
-    `clean()` (`:200`) has no production caller. Persist only hashes that
-    match an existing Gemini directory, then purge. A table would fix the
-    write cost but keep the junk.
+18. Resolved 2026-12-24: `gemini-project-map.json` recorded every Claude/Codex
+    project path (3.64 MB, 20,053 entries). Nothing reads or writes it since
+    the Gemini CLI provider was removed. An existing file stays in the data
+    directory and can be deleted by hand.
 19. Fixed 2026-11-09 by plan 189 step 2: a later start or enable that finds
     the migration marker already complete deletes the backup. Original finding:
     **`public-shares.legacy-backup.json` (2.1 MB) has no cleanup.** The
@@ -315,11 +310,7 @@ invalidation from the issue indexer, double publication) are recorded in
 
 Not candidates: the small capped stores
 also stay files: security clients, recents, project metadata and queues,
-review comments, browser profiles, and remote sessions. Line numbers for
-the fixed-`.tmp` writers in
-[atomic file writes](atomic-file-writes-have-many-private-copies.md) are
-stale. SecurityClientService is now `:1741`, ProjectQueueService `:1311`
-and DirtyFileEditorService `:598`.
+review comments, browser profiles, and remote sessions.
 
 ## Third sweep, 2026-11-09: by pattern
 
@@ -447,8 +438,7 @@ catalog table:
     catalog event's.
 31. The legacy `ProjectScanner` still rescans on every session file change
     (`scanner.ts:506-550`): one `readdir` of the changed Claude directory
-    (1,253 entries for this repository), the Gemini path registration of
-    item 18, a rewrite of its cache file, and its own `projects-changed`
+    (1,253 entries for this repository), a rewrite of its cache file, and its own `projects-changed`
     with every project id (`scanner.ts:473-484`). Changes are coalesced
     over 300 ms. It duplicates the catalog's project view; serving
     projects from the catalog instead touches about 90 call sites.

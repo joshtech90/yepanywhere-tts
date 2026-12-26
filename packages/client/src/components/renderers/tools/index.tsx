@@ -1,12 +1,16 @@
 import type { ReactNode } from "react";
-import { canonicalizeToolName } from "../../../lib/toolNames";
+import { canonicalizeToolName } from "@yep-anywhere/shared/transcript/toolNames";
 import type { ToolCallItem } from "@yep-anywhere/shared/transcript/items";
+import { createToolResultRenderer } from "../blocks/ToolResultRenderer";
+import { createToolUseRenderer } from "../blocks/ToolUseRenderer";
+import { contentRegistry } from "../contentRegistry";
 import type { RenderContext } from "../types";
 import type { DisplayRecord, CheckedToolDefinition } from "./defineTool";
 import { defineTool } from "./defineTool";
 import { recordFromLegacyArgs } from "./prepareDisplay";
 import { z } from "zod";
 // Import and register tool renderers
+import { agentControlRenderers } from "./AgentControlRenderer";
 import { askUserQuestionRenderer } from "./AskUserQuestionRenderer";
 import { bashOutputRenderer } from "./BashOutputRenderer";
 import { bashRenderer } from "./BashRenderer";
@@ -61,6 +65,7 @@ const registeredTools = {
   update_goal: updateGoalToolRenderer,
   ViewImage: viewImageRenderer,
   spawn_agent: spawnAgentRenderer,
+  ...agentControlRenderers,
   Exec: codeModeExecRenderer,
   BashOutput: bashOutputRenderer,
   TaskOutput: taskOutputRenderer,
@@ -71,7 +76,6 @@ const registeredTools = {
   [K in ToolDisplayName]: CheckedToolDefinition & { readonly tool: K };
 };
 export const toolDefinitions = Object.values(registeredTools);
-export type RegisteredToolName = keyof typeof registeredTools;
 const definitions = new Map<string, CheckedToolDefinition>(
   toolDefinitions.map((definition) => [definition.tool, definition]),
 );
@@ -113,6 +117,9 @@ export const toolRegistry = {
       getDefinition(name)?.operations.includes("renderInteractiveSummary") ??
       false
     );
+  },
+  summarizesPendingCall(name: string) {
+    return getDefinition(name)?.operations.includes("pendingSummary") ?? false;
   },
   hasCollapsedPreview(name: string) {
     return (
@@ -198,3 +205,6 @@ export const toolRegistry = {
     ).renderInline(context);
   },
 };
+
+contentRegistry.register(createToolUseRenderer(toolRegistry));
+contentRegistry.register(createToolResultRenderer(toolRegistry));

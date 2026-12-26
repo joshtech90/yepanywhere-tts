@@ -101,6 +101,11 @@ Move API-only checks to server tests and pure state checks to unit/component
 tests when doing so preserves their contract. Do not skip or weaken a failing
 case to improve suite time.
 
+Navigate the shared `baseURL`, or a private server started with
+`serveBuiltClient: true`. A Vite server costs a cold module load per case, so
+start one only when the case imports source modules or a fixture page. Every
+suite build disables onboarding: do not wait for or dismiss its dialog.
+
 ## Verification cadence
 
 During implementation, run the relevant unit, component, route, and focused
@@ -162,6 +167,10 @@ median, so it still runs exactly once; stale durations only cost balance.
 Each shard uploads its JSON report; refresh the record from a green run with
 `node scripts/e2e-shard-plan.mjs record --run <ci-run-id>` when shard times
 drift apart or the plan notes ten or more unrecorded specs.
+Run the script without a command to see the planned total against the budget
+and the name of each unrecorded spec. Specs that another configuration owns are
+listed in `packages/client/e2e/specs-outside-default-suite.mjs`, which both the
+default configuration and the planner read.
 Compare the slower shard's wall time with the single-job gate and also report
 the sum of shard job times as runner cost. A partial local run stopped by the
 failure limit is not a valid speed comparison; the current measurements are in
@@ -198,7 +207,7 @@ fixture explicitly; test-auto fixtures run after `beforeAll`.
 Listener health is insufficient readiness for file mutation. Production
 defers provider watcher attachment after binding, so a write made earlier can
 enter the initial baseline without notifying an already-enumerated catalog.
-Worker setup waits for named Claude/Codex/Gemini observation and completed
+Worker setup waits for named Claude/Codex observation and completed
 baselines in maintenance `/status`, then for a settled seeded catalog. Reading
 these diagnostics never activates watchers or probes provider storage. Keep
 live discovery and append assertions unchanged.

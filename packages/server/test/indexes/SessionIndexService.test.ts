@@ -13,14 +13,12 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { toUrlProjectId, type UrlProjectId } from "@yep-anywhere/shared";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import {
-  SessionIndexService,
-  type SessionIndexState,
-} from "../../src/indexes/SessionIndexService.js";
+import { SessionIndexService } from "../../src/indexes/SessionIndexService.js";
+import type { SessionIndexState } from "../../src/indexes/session-index-types.js";
 import { SqliteSessionSummaryIndex } from "../../src/indexes/SqliteSessionSummaryIndex.js";
 import { getLogger } from "../../src/logging/logger.js";
 import { GrokSessionReader } from "../../src/sessions/grok-reader.js";
-import { SessionReader } from "../../src/sessions/reader.js";
+import { ClaudeSessionReader } from "../../src/sessions/reader.js";
 import type { ISessionReader } from "../../src/sessions/types.js";
 import type { SessionSummary } from "../../src/supervisor/types.js";
 import { EventBus } from "../../src/watcher/EventBus.js";
@@ -35,7 +33,7 @@ describe("SessionIndexService", () => {
   let projectsDir: string;
   let sessionDir: string;
   let service: SessionIndexService;
-  let reader: SessionReader;
+  let reader: ClaudeSessionReader;
   let projectId: UrlProjectId;
 
   beforeEach(async () => {
@@ -54,7 +52,7 @@ describe("SessionIndexService", () => {
     });
     await service.initialize();
 
-    reader = new SessionReader({ sessionDir });
+    reader = new ClaudeSessionReader({ sessionDir });
     projectId = toUrlProjectId("/test/project");
   });
 
@@ -68,14 +66,9 @@ describe("SessionIndexService", () => {
   function withSummaryStore<T>(
     use: (store: SqliteSessionSummaryIndex) => T,
   ): T {
-    const store = new SqliteSessionSummaryIndex(
-      openTestDiscoveryDatabase(testDir),
+    return use(
+      new SqliteSessionSummaryIndex(openTestDiscoveryDatabase(testDir)),
     );
-    try {
-      return use(store);
-    } finally {
-      store.dispose();
-    }
   }
 
   function readPersistedIndex(scope = sessionDir) {
@@ -383,7 +376,7 @@ describe("SessionIndexService", () => {
         fullValidationIntervalMs: 60000,
       });
       await firstRun.initialize();
-      const firstReader = new SessionReader({ sessionDir });
+      const firstReader = new ClaudeSessionReader({ sessionDir });
       vi.spyOn(firstReader, "getSessionSummary").mockResolvedValue(null);
       expect(
         await firstRun.getSessionsWithCache(sessionDir, projectId, firstReader),
@@ -397,7 +390,7 @@ describe("SessionIndexService", () => {
         fullValidationIntervalMs: 60000,
       });
       await secondRun.initialize();
-      const secondReader = new SessionReader({ sessionDir });
+      const secondReader = new ClaudeSessionReader({ sessionDir });
       const parseSpy = vi
         .spyOn(secondReader, "getSessionSummary")
         .mockResolvedValue(null);
@@ -564,10 +557,9 @@ describe("SessionIndexService", () => {
         reader,
       );
       expect(sessions2).toHaveLength(2);
-      expect(sessions2.map((s) => s.id).sort()).toEqual([
-        "session-1",
-        "session-2",
-      ]);
+      expect(
+        sessions2.map((s) => s.id).sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)),
+      ).toEqual(["session-1", "session-2"]);
     });
   });
 
@@ -789,7 +781,7 @@ describe("SessionIndexService", () => {
           )
         )
           .map((session) => session.id)
-          .sort(),
+          .sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)),
       ).toEqual(["session-a", "session-b"]);
     });
 
@@ -840,7 +832,7 @@ describe("SessionIndexService", () => {
           )
         )
           .map((session) => session.id)
-          .sort(),
+          .sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)),
       ).toEqual(["session-a", "session-b"]);
     });
 
@@ -1207,7 +1199,9 @@ describe("SessionIndexService", () => {
         projectId,
         reader,
       );
-      expect(fresh.map((s) => s.id).sort()).toEqual(["session-1", "session-2"]);
+      expect(
+        fresh.map((s) => s.id).sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)),
+      ).toEqual(["session-1", "session-2"]);
     });
 
     it("does not emit for sessions the background walk found unchanged", async () => {
@@ -1274,7 +1268,7 @@ describe("SessionIndexService", () => {
         fullValidationIntervalMs: 60000,
       });
       await secondRun.initialize();
-      const freshReader = new SessionReader({ sessionDir });
+      const freshReader = new ClaudeSessionReader({ sessionDir });
       const parseSpy = vi.spyOn(freshReader, "getSessionSummary");
 
       const sessions = await secondRun.getSessionsWithCache(
@@ -1723,10 +1717,11 @@ describe("SessionIndexService", () => {
         projectId,
         reader,
       );
-      expect(archive.map((session) => session.id).sort()).toEqual([
-        "session-new",
-        "session-old",
-      ]);
+      expect(
+        archive
+          .map((session) => session.id)
+          .sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)),
+      ).toEqual(["session-new", "session-old"]);
     });
 
     it("does not prune archive rows when provider enumeration is active-window filtered", async () => {
@@ -1796,10 +1791,11 @@ describe("SessionIndexService", () => {
         projectId,
         reader,
       );
-      expect(archive.map((session) => session.id).sort()).toEqual([
-        "session-new",
-        "session-old",
-      ]);
+      expect(
+        archive
+          .map((session) => session.id)
+          .sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)),
+      ).toEqual(["session-new", "session-old"]);
     });
   });
 
@@ -1960,7 +1956,7 @@ describe("SessionIndexService", () => {
       lruService.getSessionsWithCache(
         dir,
         projectId,
-        new SessionReader({ sessionDir: dir }),
+        new ClaudeSessionReader({ sessionDir: dir }),
       );
     const internals = lruService as unknown as {
       indexCache: Map<string, unknown>;

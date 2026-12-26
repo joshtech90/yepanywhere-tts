@@ -7,7 +7,10 @@ import {
 } from "../../lib/sessionInteractionOrder";
 import {
   createClientSummaryHostSourceKey,
+  reportGlobalSessionsCollectionSnapshot,
   setCurrentClientSummarySourceKey,
+  useCategorizedSessionRecords,
+  useSessionRecordsById,
 } from "../../lib/clientSummaryStore";
 import { invalidateLocalStorageValues } from "../../lib/localStorageValue";
 import type { SessionCollectionRecord } from "../../lib/clientSummaryCollections";
@@ -297,4 +300,92 @@ describe("sidebar named sections", () => {
     // A feed-only session waits for the recent pages to reach it.
     expect(ungrouped.older.map(({ id }) => id)).toEqual(["bob-old"]);
   });
+
+  it("files a boss above Starred, with its unstarred sessions inside", () => {
+    const rows: SessionCollectionRecord[] = [
+      { id: "boss", isStarred: true, sidebarCategory: "Work", observedAt: 0 },
+      { id: "worker", isStarred: true, observedAt: 0 },
+      { id: "filed", sidebarCategory: "Work", observedAt: 0 },
+      // Its boss is archived, so nothing shows it.
+      { id: "left", sidebarCategory: "Work", observedAt: 0 },
+    ];
+    const starred = rows.filter(({ isStarred }) => isStarred);
+    // Added long ago, and in none of the sidebar's own lists.
+    const old: SessionCollectionRecord = {
+      id: "old-member",
+      projectBossRole: "member",
+      observedAt: 0,
+    };
+    // This boss is older than every loaded page of sessions.
+    const distant = { id: "old-boss", sidebarCategory: "Work", observedAt: 0 };
+    const archived = { id: "gone", isArchived: true, observedAt: 0 };
+    const { result } = renderHook(() =>
+      useSidebarSessionOrder(
+        rows,
+        starred,
+        [distant, archived],
+        false,
+        new Map([
+          ["boss", "boss"],
+          ["old-boss", "old-boss"],
+          ["gone", "gone"],
+          ["worker", "boss"],
+          ["filed", "boss"],
+          ["old-member", "boss"],
+          ["left", "gone"],
+        ]),
+        [...rows, distant, archived, old],
+      ),
+    );
+    expect(result.current.bosses.map((row) => row.id)).toEqual([
+      "boss",
+      "old-boss",
+    ]);
+    expect(result.current.starred.map((row) => row.id)).toEqual(["worker"]);
+    expect(
+      result.current.bossMembers.map(({ name, rows }) => [
+        name,
+        rows.map(({ id }) => id),
+      ]),
+    ).toEqual([["boss", ["filed", "old-member"]]]);
+    expect(
+      result.current.categories.flatMap(({ rows }) => rows.map(({ id }) => id)),
+    ).toEqual(["left"]);
+  });
+});
+
+it("keeps a boss from the categorized feed, however old it is", () => {
+  const source = createClientSummaryHostSourceKey("order-old-boss");
+  setCurrentClientSummarySourceKey(source);
+  const query = { scope: "global-sessions" as const, categorized: true };
+  const old = "2026-01-01T00:00:00Z";
+  reportGlobalSessionsCollectionSnapshot(source, {
+    query,
+    sessions: [
+      {
+        id: "old-boss",
+        projectId: "p",
+        projectName: "p",
+        title: "Old boss",
+        createdAt: old,
+        updatedAt: old,
+        provider: "claude",
+        messageCount: 1,
+        projectBossRole: "boss",
+      } as never,
+    ],
+    hasMore: false,
+  });
+  const bossIds = new Map([["old-boss", "old-boss"]]);
+  const { result } = renderHook(() =>
+    useSidebarSessionOrder(
+      [],
+      [],
+      useCategorizedSessionRecords(query),
+      true,
+      bossIds,
+      useSessionRecordsById(bossIds),
+    ),
+  );
+  expect(result.current.bosses.map(({ id }) => id)).toEqual(["old-boss"]);
 });

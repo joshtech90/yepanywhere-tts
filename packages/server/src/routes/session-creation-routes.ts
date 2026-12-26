@@ -1,7 +1,7 @@
 import {
-  isRetiredProvider,
-  RETIRED_GEMINI_MESSAGE,
-} from "../sdk/providers/retired-provider.js";
+  isUnsupportedProvider,
+  UNSUPPORTED_PROVIDER_MESSAGE,
+} from "../sdk/providers/unsupported-provider.js";
 import { sessionCreationReceipt } from "../sessions/session-creation-acceptance.js";
 import { readLimitedJsonObject } from "./limited-json-body.js";
 import { RETIRED_COMPUTER_CONTROL_ERROR } from "../machine-control/legacy-retirement.js";
@@ -37,7 +37,7 @@ import {
   type CompactModelSettingsDeps,
   resolveCompactModelSettings,
 } from "../sessions/session-compact-thresholds.js";
-import { parseOptionalExecutor } from "../sessions/session-launch-settings.js";
+import { retiredExecutorError } from "../sessions/session-launch-settings.js";
 import { buildThinkingOptions } from "./session-thinking-options.js";
 import {
   actingUsername,
@@ -77,14 +77,12 @@ export function registerSessionCreationRoutes(
   const { creationAcceptance, getGlobalInstructions } = closures;
 
   const ensureDetachedProjectPath = async (
-    executor?: string,
     username?: string,
   ): Promise<string> => {
     const projectPath = username
       ? limitedDetachedProjectPath(username)
       : DETACHED_PROJECT_PATH;
     await ensureDetachedProjectDirectory(projectPath);
-    if (executor) throw new Error("SSH executors have been removed");
     return projectPath;
   };
 
@@ -102,13 +100,13 @@ export function registerSessionCreationRoutes(
       body = (await readLimitedJsonObject(
         c.req.raw,
         256 * 1024,
-      )) as unknown as StartSessionBody;
+      )) as StartSessionBody;
     } catch {
       return c.json({ error: "Invalid JSON body" }, 400);
     }
 
-    if (isRetiredProvider(body.provider))
-      return c.json({ error: RETIRED_GEMINI_MESSAGE }, 409);
+    if (isUnsupportedProvider(body.provider))
+      return c.json({ error: UNSUPPORTED_PROVIDER_MESSAGE }, 409);
 
     const acceptance = creationAcceptance(c, body, projectId);
     if (acceptance instanceof Response) return acceptance;
@@ -155,9 +153,7 @@ export function registerSessionCreationRoutes(
     if (!hasSessionMessageContent(body) && body.intent !== "prepare") {
       return c.json({ error: "Message is required" }, 400);
     }
-    const { executor, error: executorError } = parseOptionalExecutor(
-      body.executor,
-    );
+    const executorError = retiredExecutorError(body.executor);
     if (executorError) {
       return c.json({ error: executorError }, 400);
     }
@@ -191,7 +187,7 @@ export function registerSessionCreationRoutes(
 
     const serverTimestamp = Date.now();
     const userMessage: UserMessage = {
-      text: body.message,
+      text: acceptance.message,
       images: body.images,
       documents: body.documents,
       attachments: body.attachments,
@@ -215,7 +211,6 @@ export function registerSessionCreationRoutes(
     // Debug: log what we received
     console.log("[startSession] Request body:", {
       provider: body.provider,
-      executor,
       model: body.model,
       serviceTier,
     });
@@ -243,7 +238,6 @@ export function registerSessionCreationRoutes(
         computerControl: body.computerControl,
         machineControl: body.machineControl,
         modelProvider: body.modelProvider,
-        executor,
         sandboxLevel: sandboxSelection.sandboxLevel,
         sandboxNetworkFirewall: sandboxSelection.sandboxNetworkFirewall,
         instructionUsername: actingUsername(c),
@@ -256,7 +250,6 @@ export function registerSessionCreationRoutes(
         ...resolveCompactModelSettings(deps, {
           provider: body.provider ?? project.provider,
           yaModelId: body.model,
-          modelCandidates: [body.model, model],
         }),
       },
       {
@@ -285,13 +278,13 @@ export function registerSessionCreationRoutes(
       body = (await readLimitedJsonObject(
         c.req.raw,
         256 * 1024,
-      )) as unknown as StartSessionBody;
+      )) as StartSessionBody;
     } catch {
       return c.json({ error: "Invalid JSON body" }, 400);
     }
 
-    if (isRetiredProvider(body.provider))
-      return c.json({ error: RETIRED_GEMINI_MESSAGE }, 409);
+    if (isUnsupportedProvider(body.provider))
+      return c.json({ error: UNSUPPORTED_PROVIDER_MESSAGE }, 409);
 
     const acceptance = creationAcceptance(c, body, "detached");
     if (acceptance instanceof Response) return acceptance;
@@ -321,9 +314,7 @@ export function registerSessionCreationRoutes(
     if (!hasSessionMessageContent(body) && body.intent !== "prepare") {
       return c.json({ error: "Message is required" }, 400);
     }
-    const { executor, error: executorError } = parseOptionalExecutor(
-      body.executor,
-    );
+    const executorError = retiredExecutorError(body.executor);
     if (executorError) {
       return c.json({ error: executorError }, 400);
     }
@@ -346,13 +337,10 @@ export function registerSessionCreationRoutes(
       return c.json({ error: sandboxSettingsError }, 400);
     }
 
-    const projectPath = await ensureDetachedProjectPath(
-      executor,
-      actingUsername(c),
-    );
+    const projectPath = await ensureDetachedProjectPath(actingUsername(c));
     const serverTimestamp = Date.now();
     const userMessage: UserMessage = {
-      text: body.message,
+      text: acceptance.message,
       images: body.images,
       documents: body.documents,
       attachments: body.attachments,
@@ -394,7 +382,6 @@ export function registerSessionCreationRoutes(
         computerControl: body.computerControl,
         machineControl: body.machineControl,
         modelProvider: body.modelProvider,
-        executor,
         sandboxLevel: sandboxSelection.sandboxLevel,
         sandboxNetworkFirewall: sandboxSelection.sandboxNetworkFirewall,
         globalInstructions: getGlobalInstructions(),

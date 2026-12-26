@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
 import { createCodexCreationFixture } from "./support/codex-creation-fixture.js";
-import { presentUiCaptures, recordUiCapture } from "./support/ui-capture.js";
+import { recordUiCapture } from "./support/ui-capture.js";
 import {
   startTypingDiagnostics,
   typingAckLimitMs,
@@ -11,7 +11,6 @@ test.skip(
   process.platform === "win32",
   "Controlled native peer uses a POSIX executable",
 );
-test.afterAll(() => presentUiCaptures());
 
 test("Queue preserves compact order through reload and acknowledges typing during completion", async ({
   browser,
@@ -227,7 +226,7 @@ test("Queue preserves compact order through reload and acknowledges typing durin
     const maxMs = Math.max(...acks.map((ack) => ack.latency));
     await attachTypingDiagnostics(testInfo, "queued-compaction", acks, maxMs);
     expect(acks).toHaveLength(text.length);
-    expect(maxMs).toBeLessThanOrEqual(typingAckLimitMs);
+    expect(maxMs).toBeLessThanOrEqual(typingAckLimitMs());
     await expect
       .poll(
         async () =>
@@ -255,7 +254,7 @@ test("Send still steers while the provider compacts mid-turn", async ({
   const f = await createCodexCreationFixture(
     true,
     false,
-    {},
+    { YEP_E2E_HOLD_TURN_COMPLETION: "true" },
     { serveBuiltClient: true },
   );
   const context = await browser.newContext({ serviceWorkers: "block" });
@@ -297,12 +296,18 @@ test("Send still steers while the provider compacts mid-turn", async ({
     );
     const input = page.locator("textarea[data-composer-input]").first();
     await expect(input).toBeEditable();
-    // Start the compacting turn with the page watching its live status.
+    // Send between the final reply and its completed turn. Codex refuses the
+    // steer by then, so the message must start the next, compacting turn.
     await f.releaseReply();
     await expect(page.getByText("OWNED_CODEX_CREATION_REPLY")).toBeVisible();
     await input.pressSequentially("AUTO_COMPACT_WORK");
     await input.press("Enter");
+    const steers = async () =>
+      (await requests("turn/steer")).map((r) => r.params.input[0].text);
+    await expect.poll(steers).toEqual(["AUTO_COMPACT_WORK"]);
+    await f.releaseTurnCompletion();
     await expect(page.getByText("Compacting context...").first()).toBeVisible();
+    await expect(input).toHaveAttribute("placeholder", /^Queue/);
 
     await input.pressSequentially("FIRST_DURING_COMPACT");
     await input.press("Enter");
@@ -310,10 +315,12 @@ test("Send still steers while the provider compacts mid-turn", async ({
     await input.pressSequentially("SECOND_DURING_COMPACT");
     await input.press("Enter");
     await expect
-      .poll(async () =>
-        (await requests("turn/steer")).map((r) => r.params.input[0].text),
-      )
-      .toEqual(["FIRST_DURING_COMPACT", "SECOND_DURING_COMPACT"]);
+      .poll(steers)
+      .toEqual([
+        "AUTO_COMPACT_WORK",
+        "FIRST_DURING_COMPACT",
+        "SECOND_DURING_COMPACT",
+      ]);
     const waiting = page.locator("[data-deferred-message]");
     await expect(waiting).toHaveCount(0);
 
@@ -335,7 +342,7 @@ test("Send still steers while the provider compacts mid-turn", async ({
         "Patient",
       );
     }
-    expect(await requests("turn/steer")).toHaveLength(2);
+    expect(await steers()).toHaveLength(3);
     await f.releaseCompactBoundary();
     await f.releaseCompactCompletion();
     await expect

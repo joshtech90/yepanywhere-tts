@@ -35,25 +35,11 @@ export function resolveStandingPermissionMode(
 export function applyStandingPermissionMode(
   requested: PermissionMode | undefined,
   provider?: ProviderName,
+  fallback: PermissionMode = "default",
 ): PermissionMode {
-  return resolveProviderPermissionMode(
-    provider,
-    requested,
-    standingSource?.(),
-    "default",
-  );
-}
-
-/**
- * Codex OSS offers "default" as its deliberate Workspace-write choice, so only
- * an absent request inherits the standing mode there.
- */
-export function resolveProviderPermissionMode(
-  provider: ProviderName | undefined,
-  requested: PermissionMode | undefined,
-  standing: PermissionMode | undefined,
-  fallback: PermissionMode,
-): PermissionMode {
+  const standing = standingSource?.();
+  // Codex OSS offers "default" as its deliberate Workspace-write choice, so
+  // only an absent request inherits the standing mode there.
   return provider === "codex-oss"
     ? (requested ?? standing ?? fallback)
     : resolveStandingPermissionMode(requested, standing, fallback);

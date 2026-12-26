@@ -2,6 +2,7 @@
  * Message parsing utilities for augmentation processing.
  * Extracts text deltas, message IDs, and other data from SDK messages.
  */
+import { isChildFrame } from "@yep-anywhere/shared/transcript/childFrame";
 
 /**
  * Extract text delta from stream_event messages.
@@ -47,7 +48,7 @@ export function extractMessageIdFromStart(
 }
 
 /**
- * Extract text from assistant messages (Gemini/non-delta).
+ * Extract text from non-delta assistant messages.
  * Returns the text content if this is an assistant message with string content.
  */
 export function extractTextFromAssistant(
@@ -65,7 +66,7 @@ export function extractTextFromAssistant(
 }
 
 /**
- * Extract UUID from assistant messages (Gemini/non-delta).
+ * Extract UUID from non-delta assistant messages.
  * Returns the UUID if present on an assistant message.
  */
 export function extractIdFromAssistant(
@@ -81,21 +82,21 @@ export function extractIdFromAssistant(
 /**
  * Check if a message is a message_stop event (end of response).
  */
-export function isMessageStop(message: Record<string, unknown>): boolean {
+function isMessageStop(message: Record<string, unknown>): boolean {
   if (message.type !== "stream_event") return false;
   const event = message.event as Record<string, unknown> | undefined;
   return event?.type === "message_stop";
 }
 
 /**
- * Check if a message is a result event (Gemini end of response).
+ * Check if a message is a result event (end of response).
  */
-export function isResultMessage(message: Record<string, unknown>): boolean {
+function isResultMessage(message: Record<string, unknown>): boolean {
   return message.type === "result";
 }
 
 /**
- * Check if a message signals end of streaming (Claude message_stop or Gemini result).
+ * Check if a message signals end of streaming (Claude message_stop or a result).
  */
 export function isStreamingComplete(message: Record<string, unknown>): boolean {
   return isMessageStop(message) || isResultMessage(message);
@@ -123,13 +124,7 @@ export function markSubagent<
     };
   }
   // SDK 0.2.76+: agentId + isSidechain identifies subagent messages
-  if (message.agentId && message.isSidechain) {
-    return {
-      ...message,
-      isSubagent: true,
-    };
-  }
-  return message;
+  return isChildFrame(message) ? { ...message, isSubagent: true } : message;
 }
 
 /**

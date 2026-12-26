@@ -2,7 +2,8 @@ import {
   createClaudeSteerBackgroundBashMatcher,
   type ClaudeSteerBackgroundBashSettings,
 } from "@yep-anywhere/shared";
-import type { SDKMessage } from "../types.js";
+import type { MessageQueue } from "../messageQueue.js";
+import type { SDKMessage, UserMessage } from "../types.js";
 
 const DEFAULT_RETRY_DELAY_MS = 1_000;
 const DEFAULT_MAX_ATTEMPTS = 13;
@@ -35,6 +36,37 @@ function waitForRetry(signal?: AbortSignal): Promise<void> {
   });
 }
 
+/**
+ * Resolves true once the queue hands `message` to the SDK, false if it is
+ * removed first. Matches by uuid: the queue may hold a prepared copy, so the
+ * pushed object itself need never appear.
+ */
+export function waitForMessageYield(
+  queue: MessageQueue,
+  message: UserMessage,
+  signal: AbortSignal,
+): Promise<boolean> {
+  if (signal.aborted) return Promise.resolve(false);
+  const isMessage = (other: UserMessage) =>
+    other === message || (!!message.uuid && other.uuid === message.uuid);
+  return new Promise((resolve) => {
+    const finish = (yielded: boolean) => {
+      unsubscribeYielded();
+      unsubscribeRemoved();
+      signal.removeEventListener("abort", onAbort);
+      resolve(yielded);
+    };
+    const onAbort = () => finish(false);
+    const unsubscribeYielded = queue.subscribeYielded((messages) => {
+      if (messages.some(isMessage)) finish(true);
+    });
+    const unsubscribeRemoved = queue.subscribeRemoved((messages) => {
+      if (messages.some(isMessage)) finish(false);
+    });
+    signal.addEventListener("abort", onAbort, { once: true });
+  });
+}
+
 function messageContent(message: SDKMessage) {
   return Array.isArray(message.message?.content) ? message.message.content : [];
 }
@@ -45,6 +77,8 @@ function messageContent(message: SDKMessage) {
  * its synthetic tool_result will later confirm the same transition.
  */
 export class ClaudeSteerBackgroundController {
+  /** Main-turn tool calls of any kind that have no result yet. */
+  private readonly unsettledTools = new Set<string>();
   private readonly foregroundBash = new Map<string, ForegroundBash>();
   private readonly backgroundInFlight = new Map<string, Promise<void>>();
   private readonly matchesCommand: (command: string) => boolean;
@@ -65,6 +99,25 @@ export class ClaudeSteerBackgroundController {
 
   observe(message: SDKMessage): void {
     if (message.parent_tool_use_id) return;
+    if (message.type === "result") {
+      this.unsettledTools.clear();
+      return;
+    }
+
+    // A call counts from its first streamed byte: `now` would discard a command
+    // Claude is still writing, or cancel it in the gap before it starts.
+    if (message.type === "stream_event") {
+      const event = message.event as
+        | { type?: string; content_block?: { type?: string; id?: unknown } }
+        | undefined;
+      if (
+        event?.type === "content_block_start" &&
+        event.content_block?.type === "tool_use" &&
+        typeof event.content_block.id === "string"
+      )
+        this.unsettledTools.add(event.content_block.id);
+      return;
+    }
 
     if (message.type === "assistant") {
       for (const block of messageContent(message)) {
@@ -73,6 +126,8 @@ export class ClaudeSteerBackgroundController {
             ? (block.input as Record<string, unknown>)
             : null;
         const command = input?.command;
+        if (block.type === "tool_use" && typeof block.id === "string")
+          this.unsettledTools.add(block.id);
         if (
           block.type === "tool_use" &&
           block.name === "Bash" &&
@@ -94,10 +149,32 @@ export class ClaudeSteerBackgroundController {
           block.type === "tool_result" &&
           typeof block.tool_use_id === "string"
         ) {
+          this.unsettledTools.delete(block.tool_use_id);
           this.foregroundBash.delete(block.tool_use_id);
         }
       }
     }
+  }
+
+  /**
+   * Claude's `now` lane rejects every tool call that has not started, telling
+   * Claude the user declined it. Keep `now` for cutting a reply short; while
+   * tool calls are outstanding, `next` plus backgrounding is as prompt and
+   * cancels nothing.
+   */
+  withoutToolCancellation(steer: UserMessage): UserMessage {
+    if (!steer.metadata?.steerNow || this.unsettledTools.size === 0)
+      return steer;
+    return { ...steer, metadata: { ...steer.metadata, steerNow: undefined } };
+  }
+
+  /** Backgrounds eligible calls once a steer has reached the SDK. */
+  async backgroundAfter(yielded: Promise<boolean>): Promise<void> {
+    if (!(await yielded)) return;
+    // MessageQueue resolves the SDK's pending next() first. One event loop
+    // turn lets the SDK write that steer before the control call.
+    await new Promise((resolve) => setImmediate(resolve));
+    await this.backgroundEligible();
   }
 
   async backgroundEligible(): Promise<void> {
@@ -111,7 +188,7 @@ export class ClaudeSteerBackgroundController {
 
   private background(toolUseId: string): Promise<void> {
     const current = this.backgroundInFlight.get(toolUseId);
-    if (current) return current;
+    if (current !== undefined) return current;
 
     const attempt = this.attemptBackground(toolUseId).finally(() => {
       this.backgroundInFlight.delete(toolUseId);

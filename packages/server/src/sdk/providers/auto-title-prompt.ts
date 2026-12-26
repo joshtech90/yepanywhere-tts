@@ -26,7 +26,7 @@ const LANGUAGE_INSTRUCTION: Record<"auto" | "de" | "en", string> = {
 };
 
 /** Upper bound on excerpt characters handed to the helper model. */
-export const AUTO_TITLE_EXCERPT_MAX_CHARS = 4000;
+const AUTO_TITLE_EXCERPT_MAX_CHARS = 4000;
 
 /**
  * Bound an excerpt to `AUTO_TITLE_EXCERPT_MAX_CHARS`, keeping the head.

@@ -11,13 +11,17 @@ import {
   useState,
 } from "react";
 import type { ProjectPathLinkTarget } from "@yep-anywhere/shared";
-import type { DeliveredBySession } from "@yep-anywhere/shared/transcript/message";
+import type { PromptSender } from "../../lib/deliveredBySession";
 import { useI18n } from "../../i18n";
 import { useQuoteableTextSource } from "../../hooks/useQuoteableTextSource";
 import { formatCommandDuration } from "@yep-anywhere/shared/transcript/shellToolOutput";
 import type { SteerTiming } from "../../lib/steerPlacement";
 import type { UserPromptDeliveryState } from "../../lib/deliveryState";
-import { type UploadedFileInfo, getFilename } from "../../lib/parseUserPrompt";
+import {
+  type UploadedFileInfo,
+  getFilename,
+  bossCompletion,
+} from "../../lib/parseUserPrompt";
 import { parseTranscriptUserPrompt } from "../../lib/transcriptUserPrompt";
 import type { ContentBlock } from "../../types";
 import { AttachmentChip } from "../AttachmentChip";
@@ -59,7 +63,7 @@ interface Props {
   /** Set when the bubble is shown where the agent received it. */
   steerTiming?: SteerTiming;
   /** Session that sent this turn, linked beneath the bubble. */
-  deliveredBy?: DeliveredBySession;
+  deliveredBy?: PromptSender;
 }
 
 interface CorrectionDisplay {
@@ -123,6 +127,32 @@ function OpenedFilesMetadata({ files }: { files: string[] }) {
         </span>
       ))}
     </div>
+  );
+}
+
+/** What Yep Anywhere told a boss session with this turn, folded. */
+function BossNote({ note }: { note?: string }) {
+  const { t } = useI18n();
+  if (!note) return null;
+  const completion = bossCompletion(note);
+  return (
+    <details className={styles.bossNote} data-boss-note>
+      <summary>
+        {completion ? (
+          <span className={styles.bossCompletion}>
+            <span>{completion.title}</span> ·{" "}
+            {t(
+              completion.step
+                ? "projectBossStepComplete"
+                : "projectBossTaskComplete",
+            )}
+          </span>
+        ) : (
+          t("projectBossNote")
+        )}
+      </summary>
+      <div className={styles.bossNoteText}>{note}</div>
+    </details>
   );
 }
 
@@ -243,6 +273,7 @@ function CollapsibleText({
         size="small"
         className={textStyles.showMoreBtn}
         data-show-more-btn
+        data-reveals-text
         onClick={() => setIsExpanded(true)}
       >
         Show more
@@ -584,18 +615,20 @@ export const UserPromptBlock = memo(function UserPromptBlock({
           )
           .join("\0");
   const actionPacking = useUserPromptActionPacking(actionCount, measurementKey);
-  const { text, openedFiles, uploadedFiles } = useMemo(
+  const { text, openedFiles, uploadedFiles, bossNote } = useMemo(
     () => parseTranscriptUserPrompt(content),
     [content],
   );
   if (typeof content === "string") {
     // Don't render if there's no actual text content
     if (!text) {
-      const hasMetadata = openedFiles.length > 0 || uploadedFiles.length > 0;
+      const hasMetadata =
+        openedFiles.length > 0 || uploadedFiles.length > 0 || Boolean(bossNote);
       return hasMetadata ? (
         <>
           <UploadedFilesMetadata files={uploadedFiles} messageId={messageId} />
           <OpenedFilesMetadata files={openedFiles} />
+          <BossNote note={bossNote} />
           {senderLink}
         </>
       ) : null;
@@ -643,6 +676,7 @@ export const UserPromptBlock = memo(function UserPromptBlock({
           extraActions={extraActions}
         />
         <OpenedFilesMetadata files={openedFiles} />
+        <BossNote note={bossNote} />
         {senderLink}
         <SteerTimingMarker timing={steerTiming} />
       </div>
@@ -650,11 +684,13 @@ export const UserPromptBlock = memo(function UserPromptBlock({
   }
 
   if (!text) {
-    const hasMetadata = openedFiles.length > 0 || uploadedFiles.length > 0;
+    const hasMetadata =
+      openedFiles.length > 0 || uploadedFiles.length > 0 || Boolean(bossNote);
     return hasMetadata ? (
       <>
         <UploadedFilesMetadata files={uploadedFiles} messageId={messageId} />
         <OpenedFilesMetadata files={openedFiles} />
+        <BossNote note={bossNote} />
         {senderLink}
       </>
     ) : (
@@ -714,6 +750,7 @@ export const UserPromptBlock = memo(function UserPromptBlock({
         extraActions={extraActions}
       />
       <OpenedFilesMetadata files={openedFiles} />
+      <BossNote note={bossNote} />
       {senderLink}
       <SteerTimingMarker timing={steerTiming} />
     </div>

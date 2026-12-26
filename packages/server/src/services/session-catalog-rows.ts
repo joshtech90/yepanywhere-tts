@@ -1,3 +1,4 @@
+/// <reference lib="es2024.string" />
 import {
   type NativeSessionCatalogAdapter,
   type SessionCatalogRow,
@@ -83,9 +84,7 @@ export function withWellFormedTitle<Row extends Readonly<SessionCatalogRow>>(
   row: Row,
 ): Row {
   if (typeof row.title !== "string") return row;
-  const title = (
-    row.title as unknown as { toWellFormed(): string }
-  ).toWellFormed();
+  const title = row.title.toWellFormed();
   return title === row.title ? row : { ...row, title };
 }
 
@@ -105,7 +104,7 @@ function validateLocation(row: SessionCatalogRow): void {
   }
 }
 
-export function cloneRow(row: SessionCatalogRow): SessionCatalogRow {
+function cloneRow(row: SessionCatalogRow): SessionCatalogRow {
   return {
     catalogFamily: row.catalogFamily,
     storeKey: row.storeKey,

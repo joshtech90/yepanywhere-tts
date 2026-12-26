@@ -231,11 +231,11 @@ window until YA completes a turn that names the effective one.
 yepanywhere never persists a session's real context window. It derives the
 percentage from three layers, in this precedence:
 
-1. **Live process value (most authoritative, transient).** `Process.ts`
+1. **Live process value (most authoritative, transient).** `Process`
    captures `contextWindow` from each SDK `result` message's `modelUsage`,
    taking the max across model entries
-   (`packages/server/src/supervisor/Process.ts:2849`,
-   `:2859`; getter at `:623`).
+   (`observeModelUsage` in
+   `packages/server/src/supervisor/process-model-selection.ts`).
 2. **In-memory model cache.** When a live process reports a window, it is
    cached via `ModelInfoService.recordContextWindow(...)`
    (`packages/server/src/routes/sessions.ts:2266`, `:2403`). The cache is a
@@ -284,7 +284,7 @@ report different windows when the cache is cold.
 `ContextUsageIndicator` clamps the pie/label to 0–100
 (`packages/client/src/components/ContextUsageIndicator.tsx:27`), but other
 surfaces render the raw value:
-`ProcessInfoModal.tsx:409` (`percentage.toFixed(1)%`) and
+`ProcessInfoBody.tsx:465` (`percentage.toFixed(1)%`) and
 `renderers/tools/TaskRenderer.tsx:420` (`percentage.toFixed(0)% context`).
 A raw percentage above 100 therefore displays literally (e.g. "120%").
 
@@ -374,8 +374,7 @@ different things:
 
 A session id does not have one context window for its whole life. YA can
 switch the model of a live owned process via `Process.setModel`
-(`packages/server/src/supervisor/Process.ts:1242`, updating
-`_resolvedModel` at `:1262`), exposed as
+(`packages/server/src/supervisor/process-model-selection.ts`), exposed as
 `POST /api/processes/:processId/model`
 (`packages/server/src/routes/processes.ts:372`). A model can also change on
 resume or via a fork-with-override. So one session can run, e.g., opus-4-8
@@ -472,7 +471,7 @@ it stays keyed by model.
 - **observed (durable).** Only `recordContextWindow(...)` writes it — fed from
   the **observation point itself**: `Process` emits a `context-window-observed`
   event for each `modelUsage` entry the moment a `result` message arrives
-  (`Process.ts`), the `Supervisor` forwards it via the `onContextWindowObserved`
+  (`process-model-selection.ts`), the `Supervisor` forwards it via the `onContextWindowObserved`
   callback (`Supervisor.observeProcessEvents`), and `app.ts` wires that to
   `ModelInfoService.recordContextWindow`. Keyed by `"<provider>:<model>"` with
   the model id **exactly as the SDK reports it** in `modelUsage` — no munging,

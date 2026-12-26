@@ -20,9 +20,8 @@ import {
   isClientStorageDefault,
   resolveDefaultedValue,
 } from "../lib/defaultedStorage";
-import { EFFORT_LEVEL_OPTIONS, isEffortLevel } from "../lib/effortLevels";
+import { isEffortLevel } from "../lib/effortLevels";
 import { createLocalStorageValue } from "../lib/localStorageValue";
-import { DEFAULT_PARAKEET_SPEECH_MODEL } from "../lib/speechProviders/parakeetModels";
 import {
   DEFAULT_SPEECH_METHOD,
   isSpeechMethodId,
@@ -52,8 +51,6 @@ export const MODEL_OPTIONS: { value: ModelOption; label: string }[] = [
   { value: "haiku", label: "Haiku" },
   { value: "opusplan", label: "Opus Plan" },
 ];
-
-export { EFFORT_LEVEL_OPTIONS };
 
 /**
  * Opus and Sonnet are both always 1M now (the picker no longer offers a
@@ -150,13 +147,6 @@ function saveShowThinking(value: ShowThinking) {
   localStorage.setItem(BROWSER_LOCAL_KEYS.showThinking, value);
 }
 
-function loadVoiceInputEnabled(): boolean {
-  return resolveDefaultedValue(
-    loadVoiceInputEnabledSetting(),
-    getBuiltInSpeechClientDefaults().voiceInputEnabled,
-  );
-}
-
 function loadVoiceInputEnabledSetting(): DefaultedValue<boolean> {
   const stored = localStorage.getItem(BROWSER_LOCAL_KEYS.voiceInputEnabled);
   if (stored === "true") return true;
@@ -171,11 +161,6 @@ function saveVoiceInputEnabled(enabled: boolean) {
   );
 }
 
-function loadStoredSpeechMethod(): SpeechMethodId | null {
-  const stored = loadSpeechMethodSetting();
-  return isClientStorageDefault(stored) ? null : stored;
-}
-
 function loadSpeechMethodSetting(): DefaultedValue<SpeechMethodId> {
   const stored = localStorage.getItem(BROWSER_LOCAL_KEYS.speechMethod);
   if (stored && isSpeechMethodId(stored)) {
@@ -184,37 +169,27 @@ function loadSpeechMethodSetting(): DefaultedValue<SpeechMethodId> {
   return CLIENT_STORAGE_DEFAULT;
 }
 
-function loadSpeechMethod(): SpeechMethodId {
-  return resolveDefaultedValue(
-    loadSpeechMethodSetting(),
-    getBuiltInSpeechClientDefaults().speechMethod,
-  );
-}
-
 function saveSpeechMethod(method: SpeechMethodId) {
   localStorage.setItem(BROWSER_LOCAL_KEYS.speechMethod, method);
 }
 
-function loadSpeechSmartTurnSettings(): SpeechSmartTurnSettings {
-  return cleanSpeechSmartTurnSettings(
-    resolveDefaultedValue(
-      loadSpeechSmartTurnSettingsSetting(),
-      getBuiltInSpeechClientDefaults().speechSmartTurnSettings,
-    ),
-  );
+/** Fields of a stored settings object, all unvalidated; null when unusable. */
+function parseStoredFields(stored: string): Record<string, unknown> | null {
+  try {
+    const parsed: unknown = JSON.parse(stored);
+    if (parsed === null) return null;
+    return typeof parsed === "object" ? { ...parsed } : {};
+  } catch {
+    return null;
+  }
 }
 
 function loadSpeechSmartTurnSettingsSetting(): DefaultedValue<SpeechSmartTurnSettings> {
   const stored = localStorage.getItem(BROWSER_LOCAL_KEYS.speechSmartTurn);
   if (!stored || stored === CLIENT_STORAGE_DEFAULT)
     return CLIENT_STORAGE_DEFAULT;
-  try {
-    return cleanSpeechSmartTurnSettings(
-      JSON.parse(stored) as unknown as Partial<SpeechSmartTurnSettings>,
-    );
-  } catch {
-    return CLIENT_STORAGE_DEFAULT;
-  }
+  const fields = parseStoredFields(stored);
+  return fields ? cleanSpeechSmartTurnSettings(fields) : CLIENT_STORAGE_DEFAULT;
 }
 
 function saveSpeechSmartTurnSettings(settings: SpeechSmartTurnSettings) {
@@ -225,7 +200,7 @@ function saveSpeechSmartTurnSettings(settings: SpeechSmartTurnSettings) {
 }
 
 function cleanGrokSpeechAudioSettings(
-  settings: Partial<GrokSpeechAudioSettings>,
+  settings: { [Field in keyof GrokSpeechAudioSettings]?: unknown },
 ): GrokSpeechAudioSettings {
   return {
     uplinkMode:
@@ -235,24 +210,12 @@ function cleanGrokSpeechAudioSettings(
   };
 }
 
-function loadGrokSpeechAudioSettings(): GrokSpeechAudioSettings {
-  return resolveDefaultedValue(
-    loadGrokSpeechAudioSettingsSetting(),
-    getBuiltInSpeechClientDefaults().grokSpeechAudioSettings,
-  );
-}
-
 function loadGrokSpeechAudioSettingsSetting(): DefaultedValue<GrokSpeechAudioSettings> {
   const stored = localStorage.getItem(BROWSER_LOCAL_KEYS.grokSpeechAudio);
   if (!stored || stored === CLIENT_STORAGE_DEFAULT)
     return CLIENT_STORAGE_DEFAULT;
-  try {
-    return cleanGrokSpeechAudioSettings(
-      JSON.parse(stored) as unknown as Partial<GrokSpeechAudioSettings>,
-    );
-  } catch {
-    return CLIENT_STORAGE_DEFAULT;
-  }
+  const fields = parseStoredFields(stored);
+  return fields ? cleanGrokSpeechAudioSettings(fields) : CLIENT_STORAGE_DEFAULT;
 }
 
 function saveGrokSpeechAudioSettings(settings: GrokSpeechAudioSettings) {
@@ -552,34 +515,4 @@ export function getEffortLevel(): EffortLevel {
  */
 export function getShowThinkingSetting(): ShowThinking {
   return loadShowThinking();
-}
-
-/**
- * Get voice input enabled state without React state.
- */
-export function getVoiceInputEnabled(): boolean {
-  return loadVoiceInputEnabled();
-}
-
-/**
- * Get the persisted speech method without React state.
- */
-export function getSpeechMethod(): SpeechMethodId {
-  return loadSpeechMethod();
-}
-
-export function hasStoredSpeechMethodSetting(): boolean {
-  return loadStoredSpeechMethod() !== null;
-}
-
-export function getSpeechSmartTurnSettings(): SpeechSmartTurnSettings {
-  return loadSpeechSmartTurnSettings();
-}
-
-export function getGrokSpeechAudioSettings(): GrokSpeechAudioSettings {
-  return loadGrokSpeechAudioSettings();
-}
-
-export function getParakeetSpeechModel(): string {
-  return parakeetSpeechModelStore.read() || DEFAULT_PARAKEET_SPEECH_MODEL;
 }

@@ -56,7 +56,6 @@ export interface Project {
   sessionDir: string; // path to session directory (e.g., ~/.claude/projects/hostname/-encoded-path/)
   mergedSessionDirs?: string[]; // additional session dirs from cross-machine duplicates
   hasCodexSessions?: boolean; // whether this project also has Codex sessions
-  hasGeminiSessions?: boolean; // whether this project also has Gemini sessions
   activeOwnedCount: number; // sessions owned by this server
   activeExternalCount: number; // sessions controlled by external processes
   lastActivity: string | null; // ISO timestamp of most recent session update
@@ -86,7 +85,7 @@ export type SessionOwnership =
 /**
  * Session sandbox policy from Codex turn_context.
  */
-export interface SessionSandboxPolicy {
+interface SessionSandboxPolicy {
   type: string;
   networkAccess?: boolean;
   excludeTmpdirEnvVar?: boolean;
@@ -138,8 +137,9 @@ export interface SessionSummary {
   provider: ProviderName;
   /** Model used for this session (extracted from JSONL, e.g. "claude-opus-4-5-20251101") */
   model?: string;
-  /** Current activity and executor, supplied with owned-session creation events. */
+  /** Current activity, supplied with owned-session creation events. */
   activity?: AgentActivity;
+  /** SSH host a retired remote session ran on; historical label only. */
   executor?: string;
   /**
    * Excerpt of the most recent visible regular agent turn or provider recap,
@@ -225,7 +225,7 @@ export interface Message {
   };
   toolUseResult?: unknown;
   toolResultMedia?: ToolResultMedia[];
-  // Computed fields (added by SessionReader)
+  // Computed fields (added by ClaudeSessionReader)
   orphanedToolUseIds?: string[];
   /**
    * YA-computed, Claude queue-operation rows only: when the queued message
@@ -240,6 +240,11 @@ export interface Message {
   queueDeliveredOrder?: number;
   /** Codex agent message delivered while its originating turn kept running. */
   codexAgentMessageDelivery?: "async";
+  /**
+   * Directory this Codex message's relative file links start from, when it is
+   * not the project; null when its files are on another computer.
+   */
+  codexFileLinkBase?: string | null;
   /** Structured questions attached to an asynchronous Codex agent message. */
   codexAsyncQuestions?: CodexAsyncUserInputQuestion[];
   // Allow any additional fields from JSONL
@@ -298,8 +303,6 @@ export interface ProcessInfo {
   gatewayServiceId?: string;
   /** Context window usage from the last assistant message */
   contextUsage?: ContextUsage;
-  /** SSH host for remote execution (undefined = local) */
-  executor?: string;
   /** OS PID of the spawned agent child process */
   pid?: number;
   /** Provider/session progress evidence, separate from transport liveness. */
@@ -327,6 +330,16 @@ export interface ProcessAbortResult {
   pid?: number;
   verifiedStopped: true;
   verification: "pid" | "provider" | "iterator";
+}
+
+export interface RecapRequestResult {
+  supported: boolean;
+  emitted: boolean;
+  reason?: string;
+  /** The recap text, when one was emitted or a native recap won. */
+  text?: string;
+  /** YA-owned message row to persist as a viewer-only overlay. */
+  syntheticMessage?: DurableRecapMessage;
 }
 
 // Process events for subscribers
@@ -397,13 +410,7 @@ export type ProcessEvent =
     }
   | {
       type: "recap-result";
-      result: {
-        supported: boolean;
-        emitted: boolean;
-        reason?: string;
-        text?: string;
-        syntheticMessage?: DurableRecapMessage;
-      };
+      result: RecapRequestResult;
     };
 
 // Process options
@@ -443,8 +450,6 @@ export interface ProcessOptions {
   compactAtContextTokenLimit?: number;
   /** Provider auto-compaction-window percentage applied at launch. */
   launchCompactPercentOverride?: number;
-  /** SSH host for remote execution (undefined = local) */
-  executor?: string;
   /** How this process should answer away-recap requests. */
   recapMode?: RecapMode;
   /** Browser-away duration before YA asks this process for a recap. */

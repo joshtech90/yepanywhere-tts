@@ -333,7 +333,7 @@ describe("AutoSessionTitleService", () => {
   });
 
   it("stops listening after stop()", async () => {
-    harness.service.stop();
+    await harness.service.stop();
     emitUpdate(harness.eventBus, "s1");
     await settle();
     expect(harness.generateTitle).not.toHaveBeenCalled();

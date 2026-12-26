@@ -371,8 +371,8 @@ when the obsolete read rejects.
 
 The app profile cache owns either complete decoded entries or an indexed
 selection for a file, with one in-flight source owner. Full and indexed callers
-join acquisition but retry incompatible representations. Summary peeks preserve
-the current representation. There is a 128-file ceiling and 192 MiB budget;
+join acquisition but retry incompatible representations, and a load that no
+longer matches the file. Summary peeks preserve the current representation. There is a 128-file ceiling and 192 MiB budget;
 complete mode charges source bytes, while indexed mode estimates source metadata,
 lightweight projections/task state and provisional payload plus decoded-window
 source bytes. The legacy stats name `retainedSourceBytes` is an estimate in this
@@ -468,11 +468,18 @@ chain of everything after them.
 Rendering contract for both cases: the server selects the active tip
 timestamp-first (`buildDag`) and re-includes dead branches as sibling
 branches in file order (`collectVisibleClaudeEntries`) when they contain
-completed tool work OR are falsely dead per the discriminator — the
+completed tool work, OR are falsely dead per the discriminator — the
 active branch continues from the fork through a `system` (bookkeeping)
 row rather than a user-authored row, so the branch was not abandoned by
-user action. Deliberate rewind branches (active branch continues through
-a `user` row) stay hidden. The client's `orderByParentChain` is
+user action — OR continue the response at the fork. Claude writes each
+part of a response as its own row under one `message.id`, chained in
+order, and hangs each parallel call's result off that call. Until the
+later calls finish, the first result is the newest tip, and they are a
+branch without results; they stay visible in launch order, pending like
+any other running call and orphaned like one once no process runs. This
+rule returns only rows of that response, not a prompt or reply below them.
+Deliberate rewind branches (active branch continues through a prompt,
+directly or behind attachments and other connectors) stay hidden. The client's `orderByParentChain` is
 stable/minimal-motion so missing connector rows can never relocate a
 segment (a row moves only when its parent is present later in the same
 array).

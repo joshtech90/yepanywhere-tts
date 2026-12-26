@@ -9,6 +9,7 @@ import {
   type ProviderSqliteWorkerHost,
 } from "../storage/provider-sqlite-worker-host.js";
 import type { ProviderSessionWatcherSpec } from "../watcher/ProviderSessionWatcherRegistry.js";
+import { WarningThrottle } from "../logging/warning-throttle.js";
 import { catalogFileVersion } from "./catalog-adapters/row.js";
 
 /** `agy` writes `0001-01-01 00:00:00+00:00` while a subagent is still running. */
@@ -57,7 +58,11 @@ export interface AntigravityRelationshipSnapshot {
   rows: AntigravitySummaryRawRow[];
   /** True when seed, depth, or row bounds prevented a complete lineage read. */
   truncated: boolean;
+  /** The first bound that did, and its value. */
+  truncatedBy?: { bound: AntigravitySummaryBound; limit: number };
 }
+
+type AntigravitySummaryBound = "seeds" | "depth" | "rows" | "scan_rows";
 
 export interface AntigravityChildStatus {
   conversationId: string;
@@ -68,7 +73,7 @@ export interface AntigravityChildStatus {
   lastModifiedMs?: number;
 }
 
-export interface AntigravityActiveDirectChild {
+interface AntigravityActiveDirectChild {
   conversationId: string;
   title?: string;
   agentName?: string;
@@ -259,6 +264,26 @@ export function normalizeAntigravitySummaryRow(
     ...(lastUserInputMs !== undefined ? { lastUserInputMs } : {}),
     ...(stepCount !== undefined ? { stepCount } : {}),
   };
+}
+
+const truncationWarnings = new WarningThrottle();
+
+/** A bounded summary read left rows out, so what it feeds is incomplete. */
+function warnTruncated(
+  op: "catalog" | "relationships",
+  rowsRead: number,
+  by: { bound: AntigravitySummaryBound; limit: number },
+): void {
+  truncationWarnings.warn(
+    op,
+    {
+      event: "antigravity_summaries_truncated",
+      op,
+      rowsRead,
+      ...by,
+    },
+    "ANTIGRAVITY_SUMMARIES: bounded read left rows out",
+  );
 }
 
 async function assertInStoreAsync(
@@ -543,6 +568,8 @@ export class AntigravitySummariesReader {
       const normalized = normalizeAntigravitySummaryRow(raw);
       if (normalized) rows.set(normalized.conversationId, normalized);
     }
+    if (!complete)
+      warnTruncated("catalog", rawRows.length, { bound: "rows", limit });
     return { rows, complete };
   }
 
@@ -571,15 +598,23 @@ export class AntigravitySummariesReader {
     }
     // The worker keeps this op's handle unless told otherwise.
     this.workerHandleKept ||= options.keepOpen !== false;
-    return this.workerHost.run<AntigravityRelationshipSnapshot | null>({
-      op: "antigravity.readRelationshipSnapshot",
-      databasePath: this.databasePath,
-      parentIds,
-      relatedIds,
-      limits,
-      expectedScopeDir: options.expectedScopeDir,
-      keepOpen: options.keepOpen,
-    });
+    const snapshot =
+      await this.workerHost.run<AntigravityRelationshipSnapshot | null>({
+        op: "antigravity.readRelationshipSnapshot",
+        databasePath: this.databasePath,
+        parentIds,
+        relatedIds,
+        limits,
+        expectedScopeDir: options.expectedScopeDir,
+        keepOpen: options.keepOpen,
+      });
+    if (snapshot?.truncatedBy)
+      warnTruncated(
+        "relationships",
+        snapshot.rows.length,
+        snapshot.truncatedBy,
+      );
+    return snapshot;
   }
 
   async close(): Promise<void> {

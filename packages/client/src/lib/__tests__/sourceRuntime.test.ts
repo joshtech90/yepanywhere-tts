@@ -26,8 +26,8 @@ import {
   createSourceRuntimeRegistry,
   getOrCreateCurrentSourceRuntime,
   getSourceRuntimeRegistry,
-  type SourceApiClient,
 } from "../sourceRuntime";
+import type { SourceApiClient } from "../sourceRuntimeTypes";
 import {
   FakeSourceTransport,
   LocalhostSourceTransport,
@@ -40,8 +40,8 @@ const apiMocks = vi.hoisted(() => ({
   getSessionMetadata: vi.fn(),
 }));
 
-vi.mock("../../api/client", () => ({
-  api: apiMocks,
+vi.mock("../../api/sessionClient", () => ({
+  createSessionApi: () => apiMocks,
 }));
 
 const RUNTIME_STATUS: Exclude<ProviderRuntimeStatus, null> = {
@@ -70,6 +70,7 @@ function fakeApiClient(): SourceApiClient {
   return {
     getSession: vi.fn(() => Promise.resolve({} as never)),
     getSessionMetadata: vi.fn(() => Promise.resolve({} as never)),
+    hydrateSessionMessages: vi.fn(() => Promise.resolve({} as never)),
   };
 }
 
@@ -94,7 +95,6 @@ function snapshot(sessionId: string, messageId: string): SessionRouteSnapshot {
       messageCount: 1,
       ownership: { owner: "none" },
     },
-    agentContent: {},
     toolUseToAgentEntries: [],
     lastMessageId: messageId,
     maxPersistedTimestampMs: 0,

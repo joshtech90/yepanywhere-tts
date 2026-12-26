@@ -2,7 +2,7 @@ import type { z } from "zod";
 import type { toolDisplayContracts } from "../toolDisplayContracts";
 
 type Contracts = typeof toolDisplayContracts;
-export type Fixture<K extends keyof Contracts> = {
+type Fixture<K extends keyof Contracts> = {
   input: z.input<Contracts[K]["input"]>;
   result:
     | z.input<Contracts[K]["result"]>
@@ -275,12 +275,12 @@ export const displayFixtures = {
       text: "Background agent",
       provenance: claude,
     },
-    "plain-text": {
+    text: {
       input: { prompt: "Inspect contracts", description: "Contract agent" },
       result: "Contract text output",
       text: "Contract text output",
       provenance:
-        "Synthetic plain-text provider output; metadata unavailable, checked input remains usable.",
+        "OpenCode task call, whose result is the child's text and nothing else.",
     },
     standard: {
       input: {
@@ -456,6 +456,77 @@ export const displayFixtures = {
       input: { message: "Inspect contracts", description: "Contract agent" },
       result: { agent_id: "contract-child" },
       text: "Contract agent",
+      provenance: codex,
+    },
+    "task-name": {
+      input: { task_name: "contract_child" },
+      result: '{"task_name":"/root/contract_child"}',
+      text: "contract_child",
+      provenance: codex,
+    },
+  },
+  send_message: {
+    standard: {
+      input: { target: "/root/contract_child" },
+      result: "",
+      text: "contract_child",
+      provenance: codex,
+    },
+  },
+  followup_task: {
+    standard: {
+      input: { target: "contract_child", message: "Check the contract again" },
+      result: "",
+      text: "contract_child",
+      provenance: codex,
+    },
+  },
+  wait_agent: {
+    standard: {
+      input: {},
+      result: '{"message":"Wait timed out.","timed_out":true}',
+      text: "timed out",
+      provenance: codex,
+    },
+  },
+  interrupt_agent: {
+    standard: {
+      input: { target: "contract_child" },
+      result: '{"previous_status":"running"}',
+      text: "contract_child",
+      provenance: codex,
+    },
+  },
+  stop_agent: {
+    standard: {
+      input: { target: "contract_child" },
+      result: "",
+      text: "contract_child",
+      provenance: codex,
+    },
+  },
+  close_agent: {
+    standard: {
+      input: { target: "contract_child" },
+      result: '{"previous_status":{"completed":"Contract checked"}}',
+      text: "contract_child · was completed",
+      provenance: codex,
+    },
+  },
+  resume_agent: {
+    standard: {
+      input: { id: "contract_child" },
+      result: '{"status":"pending_init"}',
+      text: "contract_child · starting",
+      provenance: codex,
+    },
+  },
+  list_agents: {
+    standard: {
+      input: {},
+      result:
+        '{"agents":[{"agent_name":"/root/contract_child","agent_status":"running"}]}',
+      text: "subagents · 1 running",
       provenance: codex,
     },
   },

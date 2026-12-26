@@ -31,12 +31,14 @@ import {
   sessionCatalogRowKey,
 } from "../catalog-types.js";
 import { isIgnoredCodexRolloutPath } from "../codex-discovery.js";
+import { fileQuestionReader } from "../file-questions.js";
 import { toSessionListSummary } from "../types.js";
 import {
   readClaudeCatalogHead,
   readClaudeCatalogTail,
 } from "../claude-summary.js";
 import {
+  NativeCatalogIndexes,
   nativeCatalogAdapters,
   type NativeCatalogOptions,
 } from "./native-catalog-registry.js";
@@ -51,7 +53,7 @@ import {
  * added or changed. Rows without it predate the untruncated title and the
  * summary's creation time; format 1 rows lack the last human turn and, for a
  * Claude session without a cached summary, its creation time. Both are read
- * once more. Format 4 also requires native-root facts for Gemini rows.
+ * once more.
  */
 const FILE_ROW_FORMAT = 4;
 
@@ -169,6 +171,13 @@ async function readFileRow(
           ? getCodexRolloutActivityTimeMs(file.filePath, stats)
           : stats.mtimeMs,
       ).toISOString();
+    // Questions are usually read after the row is published. A row that had
+    // some keeps them current here, so its attention does not flicker.
+    const asyncQuestions =
+      summary?.asyncQuestions ??
+      (old?.asyncQuestions?.questions.length
+        ? await fileQuestionReader(family)?.(file.filePath)
+        : undefined);
     const after = await stat(file.filePath);
     if (catalogFileVersion(after) !== sourceVersion) {
       // Never label facts read across an append/replacement as an exact projection.
@@ -207,9 +216,7 @@ async function readFileRow(
       sourceVersion,
       rowFormat: FILE_ROW_FORMAT,
       location: { kind: "file", path: file.filePath },
-      ...(summary?.asyncQuestions
-        ? { asyncQuestions: summary.asyncQuestions }
-        : {}),
+      ...(asyncQuestions ? { asyncQuestions } : {}),
     };
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
@@ -233,7 +240,7 @@ async function refreshChangedRows(
       .filter(
         (row) =>
           row.location.kind === "file" &&
-          ["claude", "codex", "gemini"].includes(row.catalogFamily),
+          ["claude", "codex"].includes(row.catalogFamily),
       )
       .map((row) => (row.location.kind === "file" ? row.location.path : "")),
   );
@@ -285,16 +292,7 @@ async function refreshChangedRows(
     added.push(file);
   }
   const rows: SessionCatalogRow[] = [];
-  const needsGemini = previousRows.some(
-    (row) =>
-      row.catalogFamily === "gemini" &&
-      row.location.kind === "file" &&
-      changedPaths.has(row.location.path),
-  );
-  const resolution = providerResolutionDeps({
-    ...deps,
-    geminiScanner: needsGemini ? deps.geminiScanner : undefined,
-  });
+  const resolution = providerResolutionDeps(deps);
   const reread = async (
     row: Readonly<SessionCatalogRow>,
     file: { sessionId: string; filePath: string },
@@ -417,15 +415,23 @@ export async function collectionCatalogAdapters(
     "catalogFamily" | "storeKey"
   >[] = [],
   lookup?: CatalogFileLookup,
+  indexes?: NativeCatalogIndexes,
 ): Promise<
   | NativeSessionCatalogAdapter[]
   | import("../../services/SessionCatalogService.js").SessionCatalogReconcilePlan
 > {
   if (changedPaths) {
     // Native stores own their changed paths. File readers reconcile the rest.
-    const native = nativeCatalogAdapters(deps.getCatalogFamilies(), deps);
-    const contains = (store: NativeSessionCatalogAdapter, path: string) => {
-      if (store.ownsPath?.(path)) return true;
+    const native = nativeCatalogAdapters(
+      deps.getCatalogFamilies(),
+      deps,
+      indexes,
+    );
+    const contains = async (
+      store: NativeSessionCatalogAdapter,
+      path: string,
+    ) => {
+      if (await store.ownsPath?.(path)) return true;
       const child = relative(store.storeKey, path);
       return (
         child !== ".." &&
@@ -433,28 +439,31 @@ export async function collectionCatalogAdapters(
         !isAbsolute(child)
       );
     };
-    const filePaths = new Set(
-      [...changedPaths].filter(
-        (path) => !native.some((store) => contains(store, path)),
-      ),
-    );
+    const changedStores = new Set<NativeSessionCatalogAdapter>();
+    const filePaths = new Set(changedPaths);
+    for (const path of changedPaths) {
+      for (const store of native) {
+        if (!(await contains(store, path))) continue;
+        changedStores.add(store);
+        filePaths.delete(path);
+      }
+    }
+    const storeId = (
+      store: Pick<NativeSessionCatalogAdapter, "catalogFamily" | "storeKey">,
+    ) => JSON.stringify([store.catalogFamily, store.storeKey]);
+    // A point update to a store never read whole would accept it as complete.
+    const accepted = new Set(sources.map(storeId));
     const affected = native
-      .filter((store) =>
-        [...changedPaths].some((path) => contains(store, path)),
-      )
+      .filter((store) => changedStores.has(store))
       .map((store) =>
-        lookup
+        lookup && accepted.has(storeId(store))
           ? (store.forChangedPaths?.(changedPaths, previousRows) ?? store)
           : store,
       );
-    const keys = new Set(
-      affected.map((store) =>
-        JSON.stringify([store.catalogFamily, store.storeKey]),
-      ),
-    );
+    const keys = new Set(affected.map(storeId));
     const unaffected = (
       row: Pick<NativeSessionCatalogAdapter, "catalogFamily" | "storeKey">,
-    ) => !keys.has(JSON.stringify([row.catalogFamily, row.storeKey]));
+    ) => !keys.has(storeId(row));
     const targeted = await refreshChangedRows(
       deps,
       previousRows.filter(unaffected),
@@ -471,19 +480,14 @@ export async function collectionCatalogAdapters(
   if (lookup) previousRows = await lookup.readAllRows();
   const families = new Set(deps.getCatalogFamilies());
   const fileFamilies = new Set(
-    [...families].filter((family) =>
-      ["claude", "codex", "gemini"].includes(family),
-    ),
+    [...families].filter((family) => ["claude", "codex"].includes(family)),
   );
   const projects = fileFamilies.size
     ? await deps.scanner.listFileCatalogProjects()
     : [];
   signal.throwIfAborted();
   const providerCatalog = await buildProviderProjectCatalog({ projects });
-  const resolution = providerResolutionDeps({
-    ...deps,
-    geminiScanner: fileFamilies.has("gemini") ? deps.geminiScanner : undefined,
-  });
+  const resolution = providerResolutionDeps(deps);
   const previous = new Map(
     previousRows.map((row) => [sessionCatalogRowKey(row), row]),
   );
@@ -505,10 +509,7 @@ export async function collectionCatalogAdapters(
       fileFamilies,
     )) {
       const family = providerCatalogFamily(source.provider);
-      if (
-        !families.has(family) ||
-        !["claude", "codex", "gemini"].includes(family)
-      )
+      if (!families.has(family) || !["claude", "codex"].includes(family))
         continue;
       const key = JSON.stringify([family, source.sessionDir]);
       let store = stores.get(key);
@@ -568,18 +569,37 @@ export async function collectionCatalogAdapters(
       }),
     });
   }
-  adapters.push(...nativeCatalogAdapters([...families], deps));
+  adapters.push(...nativeCatalogAdapters([...families], deps, indexes));
   return adapters;
 }
 
-/** Explicit scoped-read factory; unmarked legacy factories receive full rows. */
+/**
+ * Explicit scoped-read factory; unmarked legacy factories receive full rows.
+ * It holds the native stores' indexes for the one catalog it serves, which
+ * disposes it.
+ */
 export function createCollectionCatalogAdapters(deps: CollectionCatalogDeps) {
+  const indexes = new NativeCatalogIndexes();
   return Object.assign(
     (
-      ...scan: Parameters<
-        import("../../services/RetainedSessionCollections.js").RetainedSessionCollectionsOptions["adapters"]
-      >
-    ) => collectionCatalogAdapters(deps, ...scan),
-    { scoped: true },
+      rows: readonly Readonly<SessionCatalogRow>[],
+      signal: AbortSignal,
+      changedPaths?: ReadonlySet<string>,
+      sources?: readonly Pick<
+        NativeSessionCatalogAdapter,
+        "catalogFamily" | "storeKey"
+      >[],
+      lookup?: CatalogFileLookup,
+    ) =>
+      collectionCatalogAdapters(
+        deps,
+        rows,
+        signal,
+        changedPaths,
+        sources,
+        lookup,
+        indexes,
+      ),
+    { scoped: true, dispose: () => indexes.clear() },
   );
 }

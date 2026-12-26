@@ -28,6 +28,8 @@ export const EXIT_BLOCKED_ON_REQUEST = 14;
 
 const MAX_WAIT_POLL_MS = 4_000;
 const STARTUP_RETRY_MS = 250;
+/** How long a follow outlasts failing reads after a good one. */
+const UNAVAILABLE_RETRY_MS = 120_000;
 
 export class CliError extends Error {
   constructor(code, message, exitCode = EXIT_NOT_FOUND_OR_DENIED, details) {
@@ -294,6 +296,26 @@ function formatConversationText(conv) {
   return lines.join("\n");
 }
 
+function formatScopeText(scope) {
+  const file = scope.conversationFile;
+  const said = (label, excerpt) =>
+    excerpt
+      ? [
+          `[${label} ${excerpt.createdAt ?? "-"}] ${excerpt.text}${excerpt.truncated ? " […]" : ""}`,
+        ]
+      : [];
+  return [
+    `session=${scope.sessionId} provider=${scope.provider} state=${scope.state}`,
+    `title: ${scope.title ?? "-"}`,
+    file
+      ? `conversation: ${file.path} (${file.bytes} bytes${file.complete ? "" : ", still being written"})`
+      : "conversation: no file; use read",
+    ...(scope.transcript?.path ? [`transcript: ${scope.transcript.path}`] : []),
+    ...said("first user message", scope.firstUserMessage),
+    ...said("latest user message", scope.latestUserMessage),
+  ].join("\n");
+}
+
 function lastAgentMessage(conv) {
   const msgs = conv?.messages ?? [];
   for (let i = msgs.length - 1; i >= 0; i--) {
@@ -327,17 +349,24 @@ function candidatePaths(p) {
   }
 }
 
+async function* projectPages(conn, serverId, limit) {
+  let cursor;
+  do {
+    const page = await apiJson(conn, {
+      pathname: `${serverBase(serverId)}/projects`,
+      query: { limit: limit ?? 100, cursor },
+    });
+    yield page.items ?? [];
+    cursor = page.nextCursor;
+  } while (cursor && limit === undefined);
+}
+
 async function resolveProjectId(conn, serverId, { project, cwd }) {
   if (project) return project;
   const targetCandidates = candidatePaths(cwd || process.cwd());
-  let cursor;
   let best = null;
-  while (true) {
-    const page = await apiJson(conn, {
-      pathname: `${serverBase(serverId)}/projects`,
-      query: { limit: 100, cursor },
-    });
-    for (const item of page.items ?? []) {
+  for await (const items of projectPages(conn, serverId)) {
+    for (const item of items) {
       if (!item.path) continue;
       const itemCandidates = candidatePaths(item.path);
       for (const t of targetCandidates) {
@@ -352,8 +381,6 @@ async function resolveProjectId(conn, serverId, { project, cwd }) {
         }
       }
     }
-    if (!page.nextCursor) break;
-    cursor = page.nextCursor;
   }
   if (best) return best.id;
   throw new CliError(
@@ -487,6 +514,8 @@ async function followSessionTurn(
   const deadline =
     timeoutSec > 0 ? startedAt + timeoutSec * 1000 : Number.POSITIVE_INFINITY;
   const startupRetryDeadline = allowStartupRetry ? startedAt + 15_000 : 0;
+  // A read that missed its deadline on a busy host says nothing of the turn.
+  let unavailableSince = null;
   let cursor = afterCursor || undefined;
   let sawActivityChange = !requireChange;
   let lastConv = null;
@@ -515,11 +544,15 @@ async function followSessionTurn(
     });
 
     const errCode = res.data?.error?.code;
+    if (res.status === 503) unavailableSince ??= Date.now();
     if (
       (res.status === 409 && errCode === "session_not_ready") ||
       (res.status === 503 &&
-        errCode === "conversation_unavailable" &&
-        Date.now() < startupRetryDeadline)
+        // Once read, a session is there: any of these is a server that reloads.
+        (lastConv !== null
+          ? Date.now() - unavailableSince < UNAVAILABLE_RETRY_MS
+          : errCode === "conversation_unavailable" &&
+            Date.now() < startupRetryDeadline))
     ) {
       await sleep(
         Math.min(STARTUP_RETRY_MS, Math.max(50, deadline - Date.now())),
@@ -534,6 +567,7 @@ async function followSessionTurn(
       );
     }
 
+    unavailableSince = null;
     const payload = res.data;
     if (payload.cursor) cursor = payload.cursor;
     const conv = payload.conversation;
@@ -597,9 +631,25 @@ async function followSessionTurn(
     const agentSettled =
       latestAgent &&
       (latestAgent.state === "complete" || latestAgent.state === "interrupted");
+    // An immediate reap can beat the next follow read. A saved conversation
+    // alone cannot distinguish a stopped worker from an unavailable live one.
+    let stopped = false;
+    if (
+      conv.activity === "unknown" &&
+      !hasPending &&
+      agentChanged &&
+      latestAgent.state === "complete" &&
+      conv.messages.at(-1) === latestAgent
+    ) {
+      const detail = await requestJson(conn, {
+        pathname: `${serverBase(serverId)}/sessions/${encode(sessionId)}`,
+        timeoutMs: Math.max(100, Math.min(4000, deadline - Date.now())),
+      });
+      stopped = detail.status === 200 && detail.data?.state === "not-running";
+    }
     if (
       sawActivityChange &&
-      conv.activity === "idle" &&
+      (conv.activity === "idle" || stopped) &&
       (agentSettled || revChanged)
     ) {
       const text = latestAgent ? extractMessageText(latestAgent) : "";
@@ -637,6 +687,63 @@ function parseNumber(
   return n;
 }
 
+function newTaskHeader(flags, positionals) {
+  const action = flags["on-exceed"];
+  const above = flags.above;
+  if (!flags["new-task"] && action === undefined && above === undefined)
+    return "";
+  if (
+    positionals[0] !== "send" ||
+    positionals.length !== 2 ||
+    !flags["new-task"]
+  ) {
+    throw new CliError(
+      "invalid_argument",
+      "Usage: ya-v0 send <sessionId> --new-task [--above <threshold>] [--on-exceed compact|clear]",
+      EXIT_USAGE,
+    );
+  }
+  if (flags.compact || flags.clear || flags.instructions !== undefined) {
+    throw new CliError(
+      "invalid_argument",
+      "Cannot combine --new-task with --compact, --clear, or --instructions",
+      EXIT_USAGE,
+    );
+  }
+  if (action !== undefined && action !== "compact" && action !== "clear") {
+    throw new CliError(
+      "invalid_argument",
+      "--on-exceed must be compact or clear",
+      EXIT_USAGE,
+    );
+  }
+  if (above !== undefined && above !== "always") {
+    const [, digits, unit] = /^(\d+)(k|%)?$/.exec(above.toLowerCase()) ?? [];
+    const count = Number(digits) * (unit === "k" ? 1000 : 1);
+    if (!Number.isSafeInteger(count) || (unit === "%" && count > 100)) {
+      throw new CliError(
+        "invalid_argument",
+        "--above requires a token count (e.g. 150k), 0–100%, or always",
+        EXIT_USAGE,
+      );
+    }
+  }
+  return ["/new-task", action, above].filter(Boolean).join(" ");
+}
+
+async function sendPrompt(flags, header) {
+  const text = flags.prompt ?? (await readStdinText());
+  if (!header) return text;
+  if (!text.trim() || /^\s*\/(?:new-task|clear)(?:\s|$)/.test(text)) {
+    throw new CliError(
+      "invalid_argument",
+      "--new-task requires a prompt without a /new-task or /clear header",
+      EXIT_USAGE,
+    );
+  }
+  return `${header}\n${text}`;
+}
+
 export function parseArgs(argv) {
   const flags = {
     server: "self",
@@ -660,12 +767,14 @@ export function parseArgs(argv) {
     "model",
     "thinking",
     "permission-mode",
+    "title",
     "service-tier",
     "router-pool-id",
     "router-account-id",
     "router-policy",
     "boot-text",
     "boot-file",
+    "idle-timeout",
     "prompt",
     "idempotency-key",
     "wait-timeout",
@@ -673,6 +782,8 @@ export function parseArgs(argv) {
     "after",
     "tail-compactions",
     "instructions",
+    "above",
+    "on-exceed",
   ]);
   const boolFlags = new Set([
     "json",
@@ -681,10 +792,13 @@ export function parseArgs(argv) {
     "acli-quiet",
     "help",
     "boot-none",
+    "stop-on-idle",
     "detach",
     "compact",
+    "new-task",
     "follow",
     "allow",
+    "clear",
     "approve",
     "deny",
     "no-block-exit",
@@ -707,6 +821,18 @@ export function parseArgs(argv) {
     const eq = arg.indexOf("=");
     const key = eq === -1 ? arg.slice(2) : arg.slice(2, eq);
     const inlineVal = eq === -1 ? null : arg.slice(eq + 1);
+    if (
+      [
+        "new-task",
+        "above",
+        "on-exceed",
+        "idle-timeout",
+        "stop-on-idle",
+      ].includes(key) &&
+      key in flags
+    ) {
+      throw new CliError("invalid_argument", `Duplicate --${key}`, EXIT_USAGE);
+    }
 
     if (boolFlags.has(key)) {
       if (inlineVal !== null) {
@@ -778,24 +904,49 @@ Commands:
       List projects, or resolve a path/cwd to its matching projectId.
   models --provider <codex|claude|antigravity> [--routing <direct|aar>]
       List valid model IDs and supported thinking levels from /selection.
+  usage [--provider <id>]
+      Remaining 5-hour, weekly and model limits of direct subscription logins.
+      Claude and Codex are read now; Antigravity shows YA's last reading only.
   sessions [--project <id>] [--cwd <path>] [--api-client <name>] [--limit N]
       List sessions.
-  new --provider <codex|claude|antigravity> [options]
+  new [--provider <id>] [--model <id|short name>] [options]
       Create a native session. Prompt from --prompt <text> or stdin.
-      Options: --project <id> | --cwd <path>, --model <id>, --thinking <lvl>,
+      Without --provider the model picks it (opus, sol, or a saved short name);
+      without either, the server's saved New Session defaults apply.
+      Options: --project <id> | --cwd <path>, --thinking <lvl>,
         --permission-mode <default|acceptEdits|plan|bypassPermissions|auto>,
         --routing <direct>, --service-tier <id>, --api-client <name>,
+        --title <title> (not needed for antigravity, which titles its own),
+        --stop-on-idle | --idle-timeout <seconds> (0 stops when safely idle).
+        Default: server idle limit capped at prompt cache expiry + 60s.
+        Stopping releases the process. Session history remains resumable.
         --boot-none | --boot-text <str> | --boot-file <abs-path>,
         --idempotency-key <key>, --detach, --wait-timeout <s> (default: 1800),
         --no-block-exit.
   send <sessionId> [options]
-      Queue a follow-up prompt (from --prompt or stdin) or --compact.
+      Queue a follow-up prompt (from --prompt or stdin) or --compact. A
+      prompt without --idempotency-key resumes a session that is not running.
+      --new-task [--above 150k|60%|always] [--on-exceed compact|clear]
+        Add a /new-task line before the prompt (default compact at 150k).
+        Keep any sender prefix at the start of the prompt.
       Options: --compact, --instructions <text>, --idempotency-key <key>,
         --detach, --wait-timeout <s> (default: 1800), --no-block-exit.
   follow <sessionId> [--after <cursor>] [--timeout <s>] [--no-block-exit]
       Follow conversation updates until idle, blocked (exit 14), or timeout (exit 13).
   read <sessionId> [--limit N] [--tail-compactions N]
       Read current compact conversation snapshot.
+  scope <sessionId>
+      Bring a session's readable conversation file up to date and print its
+      path, with the user's first and latest messages and the transcript path.
+  roster
+      For a project's boss session: list the sessions under it, from every
+      project, with their state.
+  adopt <sessionId>
+      For a project's boss session: put a session under it.
+  release <sessionId>
+      For a project's boss session: take a session out from under it.
+  title <sessionId> <title> | title <sessionId> --clear
+      Rename a session, or bring back its own title.
   receipt <receiptId> [--follow] [--timeout <s>]
       Read or follow an operation receipt.
   requests <sessionId>
@@ -824,6 +975,25 @@ Exit codes:
 acli: 1
 `;
 
+function launchIdleTimeout(flags, cmd) {
+  const timeout = flags["idle-timeout"];
+  if (timeout === undefined && !flags["stop-on-idle"]) return;
+  if (
+    cmd !== "new" ||
+    (timeout !== undefined &&
+      (flags["stop-on-idle"] ||
+        !/^\d+(?:\.\d+)?$/.test(timeout) ||
+        Number(timeout) > Number.MAX_SAFE_INTEGER / 1000))
+  ) {
+    throw new CliError(
+      "invalid_argument",
+      "Use ya-v0 new with either --stop-on-idle or --idle-timeout <nonnegative seconds>",
+      EXIT_USAGE,
+    );
+  }
+  return flags["stop-on-idle"] ? 0 : Number(timeout);
+}
+
 export async function runCli(argv, env = process.env) {
   const { flags, positionals } = parseArgs(argv);
   const cmd = positionals[0];
@@ -832,6 +1002,8 @@ export async function runCli(argv, env = process.env) {
     return EXIT_SUCCESS;
   }
 
+  const taskHeader = newTaskHeader(flags, positionals);
+  const idleTimeoutSeconds = launchIdleTimeout(flags, cmd);
   const format = flags.format || (process.stdout.isTTY ? "pretty" : "json");
   if (!flags.acliQuiet && !env.ACLI_QUIET) {
     process.stderr.write("# acli: 1\n");
@@ -883,16 +1055,12 @@ export async function runCli(argv, env = process.env) {
         emit({ projectId, matchedPath: path.resolve(flags.match) }, projectId);
         return EXIT_SUCCESS;
       }
-      const data = await apiJson(conn, {
-        pathname: `${base}/projects`,
-        query: {
-          limit: flags.limit
-            ? parseNumber(flags.limit, "--limit", { min: 1, max: 100 })
-            : 100,
-        },
-      });
-      for (const item of data.items ?? []) {
-        emit(item, `${item.id}\t${item.path ?? item.name ?? ""}`);
+      const limit = flags.limit
+        ? parseNumber(flags.limit, "--limit", { min: 1, max: 100 })
+        : undefined;
+      for await (const items of projectPages(conn, serverId, limit)) {
+        for (const item of items)
+          emit(item, `${item.id}\t${item.path ?? item.name ?? ""}`);
       }
       return EXIT_SUCCESS;
     }
@@ -931,6 +1099,29 @@ export async function runCli(argv, env = process.env) {
       return EXIT_SUCCESS;
     }
 
+    case "usage": {
+      const data = await apiJson(conn, {
+        pathname: `${base}/provider-usage`,
+        query: { provider: flags.provider },
+      });
+      for (const item of data.items ?? []) {
+        const lines = (item.windows ?? []).map((w) =>
+          [
+            item.provider,
+            w.label ?? w.category ?? "account",
+            w.windowMinutes ? `${w.windowMinutes / 60}h` : "-",
+            `${Math.round(w.remainingPercent)}% left`,
+            w.resetsAt
+              ? `${Date.parse(w.resetsAt) > Date.now() ? "resets" : "already reset"} ${w.resetsAt}`
+              : "-",
+            `read ${item.observedAt}`,
+          ].join("\t"),
+        );
+        emit(item, lines.join("\n") || `${item.provider}\t${item.status}`);
+      }
+      return EXIT_SUCCESS;
+    }
+
     case "sessions": {
       const projectId =
         flags.project || flags.cwd
@@ -960,13 +1151,6 @@ export async function runCli(argv, env = process.env) {
     }
 
     case "new": {
-      if (!flags.provider) {
-        throw new CliError(
-          "missing_provider",
-          "--provider is required",
-          EXIT_USAGE,
-        );
-      }
       const bootChoices = [
         Boolean(flags["boot-none"]),
         flags["boot-text"] !== undefined,
@@ -988,7 +1172,8 @@ export async function runCli(argv, env = process.env) {
 
       const body = {
         projectId,
-        provider: flags.provider,
+        idleTimeoutSeconds,
+        ...(flags.provider ? { provider: flags.provider } : {}),
         prompt,
         ...(flags.model ? { model: flags.model } : {}),
         ...(flags.thinking ? { thinking: flags.thinking } : {}),
@@ -1009,6 +1194,7 @@ export async function runCli(argv, env = process.env) {
           ? { routerPolicy: flags["router-policy"] }
           : {}),
         ...(flags["api-client"] ? { apiClient: flags["api-client"] } : {}),
+        ...(flags.title !== undefined ? { title: flags.title } : {}),
       };
       if (flags["boot-none"]) {
         body.bootInstructions = { text: "" };
@@ -1042,7 +1228,8 @@ export async function runCli(argv, env = process.env) {
         receiptId: settled.id,
         idempotencyKey,
         projectId: settled.projectId,
-        provider: flags.provider,
+        provider: settled.launch?.provider ?? flags.provider,
+        ...(settled.launch ? { launch: settled.launch } : {}),
       };
       emit(
         acceptedRecord,
@@ -1093,15 +1280,27 @@ export async function runCli(argv, env = process.env) {
           }
         : {
             type: "prompt",
-            text:
-              flags.prompt !== undefined ? flags.prompt : await readStdinText(),
+            text: await sendPrompt(flags, taskHeader),
           };
       const idempotencyKey = flags["idempotency-key"] || randomUUID();
-      const initialReceipt = await apiJson(conn, {
-        method: "POST",
-        pathname: `${base}/sessions/${encode(sessionId)}/inputs`,
-        headers: { "Idempotency-Key": idempotencyKey },
-        body,
+      const post = (operation, content) =>
+        apiJson(conn, {
+          method: "POST",
+          pathname: `${base}/sessions/${encode(sessionId)}/${operation}`,
+          headers: { "Idempotency-Key": idempotencyKey },
+          body: content,
+        });
+      const initialReceipt = await post("inputs", body).catch((error) => {
+        // Nothing was accepted: the session has no process, so its next
+        // prompt goes with starting one. The caller's own key names one
+        // operation, and a retry under two could send the prompt twice.
+        if (
+          error?.code === "session_not_running" &&
+          body.type === "prompt" &&
+          !flags["idempotency-key"]
+        )
+          return post("resume", { prompt: body.text });
+        throw error;
       });
       const waitTimeout =
         flags["wait-timeout"] !== undefined
@@ -1191,6 +1390,108 @@ export async function runCli(argv, env = process.env) {
         },
       });
       emit(conv, formatConversationText(conv));
+      return EXIT_SUCCESS;
+    }
+
+    case "scope": {
+      const sessionId = positionals[1];
+      if (!sessionId) {
+        throw new CliError(
+          "missing_session_id",
+          "Usage: ya-v0 scope <sessionId>",
+          EXIT_USAGE,
+        );
+      }
+      const scope = await apiJson(conn, {
+        pathname: `${base}/sessions/${encode(sessionId)}/scope`,
+      });
+      emit(scope, formatScopeText(scope));
+      return EXIT_SUCCESS;
+    }
+
+    case "roster": {
+      // An older server ignores the filter and would list every session.
+      const capabilities = await apiJson(conn, {
+        pathname: `${base}/capabilities`,
+      });
+      if (!capabilities.sessionBossFilter) {
+        throw new CliError(
+          "unsupported",
+          "This server cannot list the sessions under a boss; it needs an update or a restart",
+          EXIT_NOT_FOUND_OR_DENIED,
+        );
+      }
+      let cursor;
+      do {
+        const data = await apiJson(conn, {
+          pathname: `${base}/sessions`,
+          query: { boss: "caller", limit: 100, cursor },
+        });
+        if (data.catalog?.complete === false) {
+          throw new CliError(
+            "catalog_not_ready",
+            "The server is still reading its sessions, so this list could be incomplete; try again shortly",
+            EXIT_TRANSPORT_FAILURE,
+          );
+        }
+        for (const item of data.items ?? []) {
+          emit(
+            item,
+            `${item.id}\t${item.state ?? ""}\t${item.provider ?? ""}\t${item.title ?? ""}`,
+          );
+        }
+        cursor = data.nextCursor ?? undefined;
+      } while (cursor);
+      return EXIT_SUCCESS;
+    }
+
+    case "adopt":
+    case "release": {
+      const sessionId = positionals[1];
+      if (!sessionId) {
+        throw new CliError(
+          "missing_session_id",
+          `Usage: ya-v0 ${cmd} <sessionId>`,
+          EXIT_USAGE,
+        );
+      }
+      const session = await apiJson(conn, {
+        method: "POST",
+        pathname: `${base}/sessions/${encode(sessionId)}/metadata`,
+        headers: {
+          "Idempotency-Key": flags["idempotency-key"] || randomUUID(),
+        },
+        body: { boss: cmd === "adopt" ? "caller" : null },
+      });
+      emit(
+        session,
+        `${cmd === "adopt" ? "adopted" : "released"} ${session.id}\t${session.title ?? ""}`,
+      );
+      return EXIT_SUCCESS;
+    }
+
+    case "title": {
+      const [, sessionId, title, ...rest] = positionals;
+      // A blank title would clear the current one without saying so.
+      const valid = flags.clear
+        ? title === undefined
+        : title?.trim() && !rest.length;
+      if (!sessionId || !valid) {
+        throw new CliError(
+          "invalid_argument",
+          'Usage: ya-v0 title <sessionId> "<title>" (quoted, not blank) or ya-v0 title <sessionId> --clear',
+          EXIT_USAGE,
+        );
+      }
+      const session = await apiJson(conn, {
+        method: "POST",
+        pathname: `${base}/sessions/${encode(sessionId)}/metadata`,
+        headers: {
+          "Idempotency-Key": flags["idempotency-key"] || randomUUID(),
+        },
+        body: { title: flags.clear ? null : title },
+      });
+      emit(session, `titled ${session.id}\t${session.title ?? ""}`);
       return EXIT_SUCCESS;
     }
 

@@ -23,7 +23,10 @@ import type {
   RemoteSessionService,
 } from "../remote-access/index.js";
 import type { SecurityClientService } from "../services/SecurityClientService.js";
-import type { ConnectionState, WSAdapter } from "./ws-relay-handlers.js";
+import type {
+  ConnectionState,
+  WSAdapter,
+} from "./ws-relay-connection-state.js";
 import {
   hasEstablishedSrpTransport,
   isSrpProofPending,
@@ -363,7 +366,7 @@ function createSrpVerifyServerInfoProof(params: {
 /**
  * Send a plaintext SRP message (always unencrypted during handshake).
  */
-export function sendSrpMessage(
+function sendSrpMessage(
   ws: WSAdapter,
   msg:
     | SrpServerChallenge

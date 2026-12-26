@@ -5,10 +5,8 @@ import type { StartSessionOptions } from "./types.js";
 import { getLogger } from "../../logging/logger.js";
 import { readAntigravityResumePoint } from "../../sessions/antigravity-log-window.js";
 import { EMPTY_ANTIGRAVITY_LOG } from "./antigravity-live-projection.js";
-import type {
-  AntigravityHistoryGap,
-  AntigravityLogBoundary,
-} from "./antigravity-owners.js";
+import type { AntigravityHistoryGap } from "./antigravity-owners.js";
+import type { AntigravityLogBoundary } from "./antigravity-log-boundary.js";
 import type {
   AntigravityRuntime,
   AntigravitySessionSetup,
@@ -83,10 +81,7 @@ export async function resumeAntigravitySession(options: {
       "Antigravity log not readable; resuming without showing earlier history",
     );
   if (!options.authorize()) return null;
-  const setup = await runtime.call<AntigravitySessionSetup>(
-    "session/resume",
-    params,
-  );
+  const setup = await runtime.openSession("session/resume", params);
   if (point.status !== "known")
     return {
       setup: setup ?? {},

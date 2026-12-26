@@ -4,6 +4,7 @@ import { getLogger } from "../logging/logger.js";
 import type { EventBus } from "../watcher/EventBus.js";
 import { describeBackingStore } from "./backing-store.js";
 import { selectionSchema, type SelectionQuery } from "./selection-contracts.js";
+import { readProviderUsage } from "./provider-usage.js";
 import type { Supervisor } from "../supervisor/Supervisor.js";
 import type { AgentAuthRouter } from "../services/AgentAuthRouter.js";
 import { CoreApiError } from "./errors.js";
@@ -67,7 +68,10 @@ export function productionApiSources(deps: {
     "name" | "displayName" | "supportsSteering" | "supportsPermissionMode"
   > &
     Partial<
-      Pick<AgentProvider, "getAvailableModels" | "getModelCatalogStatus">
+      Pick<
+        AgentProvider,
+        "getAvailableModels" | "getModelCatalogStatus" | "getSubscriptionUsage"
+      >
     >)[];
   supervisor?: Pick<Supervisor, "getProcessForSession">;
   eventBus?: Pick<EventBus, "subscribe"> & Partial<Pick<EventBus, "emit">>;
@@ -85,6 +89,11 @@ export function productionApiSources(deps: {
       projectId: metadata?.workingProjectId ?? row.projectId,
       provider: metadata?.provider ?? row.provider ?? row.catalogFamily,
       title: metadata?.customTitle ?? row.title ?? null,
+      // An Antigravity row has a title only once `agy` has generated one.
+      hasCustomTitle: Boolean(
+        metadata?.customTitle ||
+          (row.catalogFamily === "antigravity" && row.title?.trim()),
+      ),
       updatedAt: row.updatedAt,
       createdByUser: metadata?.createdByUser,
       apiClient: metadata?.apiClient,
@@ -207,16 +216,16 @@ export function productionApiSources(deps: {
       }
       if (!session) return undefined;
       const candidate = rows.length === 1 ? rows[0] : undefined;
+      const row =
+        candidate &&
+        (deps.metadata?.getMetadata(id)?.workingProjectId ??
+          candidate.projectId) === session.projectId
+          ? candidate
+          : undefined;
       return {
         session,
-        backingStore: describeBackingStore(
-          session.provider,
-          candidate &&
-            (deps.metadata?.getMetadata(id)?.workingProjectId ??
-              candidate.projectId) === session.projectId
-            ? candidate
-            : undefined,
-        ),
+        backingStore: describeBackingStore(session.provider, row),
+        asyncQuestions: row?.asyncQuestions,
       };
     },
     async backingStore(session, signal) {
@@ -244,6 +253,7 @@ export function productionApiSources(deps: {
     },
     sessionInspection: (id) =>
       inspectApiSession(id, deps.metadata, deps.supervisor),
+    providerUsage: (provider) => readProviderUsage(deps.providers(), provider),
     async selection(query, signal) {
       signal?.throwIfAborted();
       const provider = deps
@@ -455,21 +465,58 @@ function routerSelectionChoices(
     pools: overview.pools.filter((pool) => pool.provider === provider),
     accounts: overview.accounts
       .filter((account) => account.provider === provider)
-      .map(({ quota, creditUse, ...rest }) => {
+      .map(({ quota, windows, creditUse, ...rest }) => {
         // Credit fields come only from the sanitized quota read.
         const { credits: _raw, ...account } = rest as typeof rest & {
           credits?: unknown;
         };
         const credits = routerCredits(quota);
+        const limits = routerQuota(quota, windows);
         return {
           ...account,
           ...(creditUse === "on-request" || creditUse === "blocked"
             ? { creditUse }
             : {}),
           ...(credits ? { credits } : {}),
+          ...(limits ? { quota: limits } : {}),
         };
       }),
   };
+}
+
+/** Limits from the router's own last read, under the same row-by-row rule. */
+function routerQuota(
+  quota: AgentAuthRouterOverview["accounts"][number]["quota"],
+  windows: AgentAuthRouterOverview["accounts"][number]["windows"] | undefined,
+) {
+  if (typeof quota?.observedAt !== "string" || !Array.isArray(windows))
+    return undefined;
+  const rows = windows.flatMap((window) =>
+    typeof window?.bucket === "string" &&
+    /^[\w.:-]{1,100}$/.test(window.bucket) &&
+    typeof window.usedPercent === "number"
+      ? [
+          {
+            bucket: window.bucket,
+            usedPercent: window.usedPercent,
+            remainingPercent:
+              typeof window.remainingPercent === "number"
+                ? window.remainingPercent
+                : Math.max(0, 100 - window.usedPercent),
+            ...(typeof window.windowMinutes === "number"
+              ? { windowMinutes: window.windowMinutes }
+              : {}),
+            ...(typeof window.resetsAt === "string" &&
+            Number.isFinite(Date.parse(window.resetsAt))
+              ? { resetsAt: window.resetsAt }
+              : {}),
+          },
+        ]
+      : [],
+  );
+  return rows.length > 0
+    ? { observedAt: quota.observedAt, windows: rows }
+    : undefined;
 }
 
 function routerCredits(

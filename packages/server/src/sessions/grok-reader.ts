@@ -17,7 +17,7 @@
 
 import { readFile, readdir, stat } from "node:fs/promises";
 import { dirname, join } from "node:path";
-import { parseNativeSessionId } from "@yep-anywhere/shared";
+import { type AgentStatus, parseNativeSessionId } from "@yep-anywhere/shared";
 import type {
   NativeSessionId,
   ProviderChildSessionSummary,
@@ -44,6 +44,14 @@ import type {
 } from "./types.js";
 import { sortProviderChildSessions } from "./types.js";
 import { createGrokChildSource } from "./grok-child-source.js";
+import {
+  type GrokSessionInfo,
+  type GrokSessionScope,
+  findGrokSession,
+  invalidateGrokSessionsDir,
+  listGrokSessions,
+  peekGrokSession,
+} from "./grok-session-scan.js";
 import type { NativeSessionRef } from "@yep-anywhere/shared";
 import {
   GROK_SESSIONS_DIR,
@@ -72,25 +80,6 @@ type GrokTextBuffer = {
   uuid?: string;
 };
 
-interface GrokSessionInfo {
-  /**
-   * The canonical durable ID for this Grok session.
-   *
-   * summary.json:info.id is the ACP handle. The directory basename is the
-   * fallback only for older summaries without that field.
-   */
-  id: string;
-
-  /** The actual directory name on disk (the most direct locatable key). */
-  dirBasename: string;
-
-  dirPath: string;
-  cwd: string;
-  summaryPath: string;
-  mtime: number;
-  size: number;
-}
-
 interface GrokStoredSummary {
   info?: { id?: string; cwd?: string };
   created_at?: string;
@@ -103,16 +92,22 @@ interface GrokStoredSummary {
   current_model_id?: string;
 }
 
+/** The store directories Grok can have named for this cwd. */
+function encodedCwds(cwd: string): string[] {
+  return [
+    encodeURIComponent(cwd),
+    ...(process.platform === "win32"
+      ? [encodeURIComponent(cwd.replace(/\//g, "\\"))]
+      : []),
+  ];
+}
+
 export class GrokSessionReader implements ISessionReader {
   private closed = false;
   private readonly retirementListeners = new Set<() => void>();
   private sessionsDir: string;
   private projectPath?: string;
   private projectIdentityKey?: string;
-
-  private sessionCache: Map<string, GrokSessionInfo> = new Map();
-  private cacheTimestamp = 0;
-  private readonly CACHE_TTL_MS = 5000;
 
   constructor(options: GrokSessionReaderOptions = {}) {
     this.sessionsDir = options.sessionsDir ?? GROK_SESSIONS_DIR;
@@ -124,91 +119,32 @@ export class GrokSessionReader implements ISessionReader {
       : undefined;
   }
 
+  private get scope(): GrokSessionScope {
+    return {
+      sessionsDir: this.sessionsDir,
+      projectIdentityKey: this.projectIdentityKey,
+    };
+  }
+
+  /** This reader's sessions, from the directory scan every reader shares. */
   private async scanSessions(): Promise<GrokSessionInfo[]> {
     if (this.closed) return [];
-    const now = Date.now();
-    if (
-      now - this.cacheTimestamp < this.CACHE_TTL_MS &&
-      this.sessionCache.size > 0
-    ) {
-      return Array.from(this.sessionCache.values());
-    }
+    const sessions = await listGrokSessions(this.scope);
+    return this.closed ? [] : sessions;
+  }
 
-    this.sessionCache.clear();
-
-    let cwdDirs: string[];
-    try {
-      cwdDirs = await readdir(this.sessionsDir);
-    } catch {
-      return [];
-    }
-
-    const targetCwd = this.projectIdentityKey;
-
-    for (const encoded of cwdDirs) {
-      if (this.closed) return [];
-      if (encoded === "session_search.sqlite") continue;
-
-      let decodedCwd: string;
-      try {
-        decodedCwd = decodeURIComponent(encoded);
-      } catch {
-        continue;
-      }
-
-      const normalized = canonicalizeProjectPath(decodedCwd);
-      if (targetCwd && getProjectIdentityKey(normalized) !== targetCwd) {
-        continue;
-      }
-
-      const cwdDir = join(this.sessionsDir, encoded);
-      let uuids: string[];
-      try {
-        uuids = await readdir(cwdDir);
-      } catch {
-        continue;
-      }
-
-      for (const uuid of uuids) {
-        if (this.closed) return [];
-        const sessionDir = join(cwdDir, uuid);
-        const summaryPath = join(sessionDir, "summary.json");
-
-        try {
-          const st = await stat(summaryPath);
-          const raw = await readFile(summaryPath, "utf-8");
-          const summary = JSON.parse(raw);
-
-          // Preserve the ACP identity even when its directory spelling differs.
-          if (this.closed) return [];
-          const nativeId =
-            typeof summary.info?.id === "string" && summary.info.id
-              ? summary.info.id
-              : uuid;
-          const cwd =
-            typeof summary.info?.cwd === "string"
-              ? summary.info.cwd
-              : decodedCwd;
-          if (getProjectIdentityKey(cwd) !== getProjectIdentityKey(normalized))
-            continue;
-          const info: GrokSessionInfo = {
-            id: nativeId,
-            dirBasename: uuid,
-            dirPath: sessionDir,
-            cwd,
-            summaryPath,
-            mtime: st.mtimeMs,
-            size: st.size,
-          };
-          this.sessionCache.set(info.id, info);
-        } catch {
-          // Not a valid Grok session dir (missing or bad summary.json)
-        }
-      }
-    }
-
-    this.cacheTimestamp = now;
-    return Array.from(this.sessionCache.values());
+  private async findSession(
+    sessionId: string,
+  ): Promise<GrokSessionInfo | undefined> {
+    if (this.closed) return undefined;
+    const info = await findGrokSession(this.scope, sessionId, {
+      encodedCwds:
+        this.projectPath === undefined
+          ? undefined
+          : encodedCwds(this.projectPath),
+      isCancelled: () => this.closed,
+    });
+    return this.closed ? undefined : info;
   }
 
   private async readStoredSummary(
@@ -232,8 +168,7 @@ export class GrokSessionReader implements ISessionReader {
         id !== info.id ||
         getProjectIdentityKey(cwd) !== getProjectIdentityKey(info.cwd)
       ) {
-        this.sessionCache.delete(info.id);
-        this.cacheTimestamp = 0;
+        invalidateGrokSessionsDir(this.sessionsDir);
         return null;
       }
       info.mtime = stats.mtimeMs;
@@ -285,7 +220,7 @@ export class GrokSessionReader implements ISessionReader {
     sessionId: string,
     projectId: UrlProjectId,
   ): Promise<SessionSummary | null> {
-    const info = this.findSessionInfo(await this.scanSessions(), sessionId);
+    const info = await this.findSession(sessionId);
     if (this.closed || !info) return null;
     const data = await this.readStoredSummary(info);
     return !this.closed && data
@@ -299,7 +234,7 @@ export class GrokSessionReader implements ISessionReader {
     cachedMtime: number,
     cachedSize: number,
   ): Promise<{ summary: SessionSummary; mtime: number; size: number } | null> {
-    const info = this.findSessionInfo(await this.scanSessions(), sessionId);
+    const info = await this.findSession(sessionId);
     if (this.closed || !info) return null;
     const stats = await stat(info.summaryPath).catch(() => null);
     if (
@@ -324,8 +259,7 @@ export class GrokSessionReader implements ISessionReader {
     afterMessageId?: string,
     _options?: GetSessionOptions,
   ): Promise<LoadedSession | null> {
-    const sessions = await this.scanSessions();
-    const info = this.findSessionInfo(sessions, sessionId);
+    const info = await this.findSession(sessionId);
     if (this.closed || !info) return null;
 
     const summary = await this.getSessionSummary(sessionId, projectId);
@@ -349,13 +283,6 @@ export class GrokSessionReader implements ISessionReader {
         session: { messages: filteredMessages },
       },
     };
-  }
-
-  private findSessionInfo(
-    sessions: GrokSessionInfo[],
-    sessionId: string,
-  ): GrokSessionInfo | undefined {
-    return sessions.find((session) => session.id === sessionId);
   }
 
   private async loadUpdatesSnapshot(
@@ -763,7 +690,7 @@ export class GrokSessionReader implements ISessionReader {
     parentSessionId?: string,
   ): Promise<{
     messages: Message[];
-    status: string;
+    status: AgentStatus;
     agentType?: string;
     description?: string;
   } | null> {
@@ -777,7 +704,7 @@ export class GrokSessionReader implements ISessionReader {
     const sessions = await this.scanSessions();
     if (this.closed) return null;
     const parent = parentSessionId
-      ? this.findSessionInfo(sessions, parentSessionId)
+      ? await this.findSession(parentSessionId)
       : undefined;
     if (parentSessionId && (!parent || !(await this.readStoredSummary(parent))))
       return null;
@@ -793,7 +720,7 @@ export class GrokSessionReader implements ISessionReader {
       meta.parent_session_id !== parent.dirBasename
     )
       return null;
-    let child = this.findSessionInfo(sessions, agentId);
+    let child = peekGrokSession(this.scope, agentId);
     if (!child && parent && meta) {
       // Native metadata proves this exact child. Probe its conventional sibling
       // directly; do not re-enumerate the project on every cache miss.
@@ -809,7 +736,6 @@ export class GrokSessionReader implements ISessionReader {
       };
       if (await this.readStoredSummary(candidate)) {
         if (this.closed) return null;
-        this.sessionCache.set(candidate.id, candidate);
         child = candidate;
       }
     }
@@ -839,8 +765,7 @@ export class GrokSessionReader implements ISessionReader {
   async listProviderChildSessions(
     parentSessionId: string,
   ): Promise<ProviderChildSessionSummary[]> {
-    const sessions = await this.scanSessions();
-    const parent = this.findSessionInfo(sessions, parentSessionId);
+    const parent = await this.findSession(parentSessionId);
     if (this.closed || !parent || !(await this.readStoredSummary(parent)))
       return [];
     const metas = await this.readParentSubagentMetas(parent.dirPath);
@@ -857,7 +782,8 @@ export class GrokSessionReader implements ISessionReader {
       parent,
       root: this.sessionsDir,
       projectPath: this.projectPath,
-      knownParentPath: () => this.sessionCache.get(parent.id)?.summaryPath,
+      knownParentPath: () =>
+        peekGrokSession(this.scope, parent.id)?.summaryPath,
       isRetired: () => this.closed,
       onRetire: (listener) => {
         this.retirementListeners.add(listener);
@@ -869,7 +795,7 @@ export class GrokSessionReader implements ISessionReader {
   }
 
   async getSessionFilePath(sessionId: string): Promise<string | null> {
-    const info = this.findSessionInfo(await this.scanSessions(), sessionId);
+    const info = await this.findSession(sessionId);
     if (this.closed || !info) return null;
     return (await this.readStoredSummary(info)) && !this.closed
       ? info.summaryPath
@@ -877,9 +803,7 @@ export class GrokSessionReader implements ISessionReader {
   }
 
   async getNativeSessionRef(sessionId: NativeSessionId) {
-    const info = (await this.scanSessions()).find(
-      (info) => info.id === sessionId,
-    );
+    const info = await this.findSession(sessionId);
     if (this.closed || !info || !(await this.readStoredSummary(info)))
       return null;
     if (this.closed) return null;
@@ -911,7 +835,7 @@ export class GrokSessionReader implements ISessionReader {
   }
 
   async getSessionProjectPath(sessionId: string): Promise<string | null> {
-    const info = this.findSessionInfo(await this.scanSessions(), sessionId);
+    const info = await this.findSession(sessionId);
     if (this.closed || !info) return null;
     return (await this.readStoredSummary(info)) && !this.closed
       ? canonicalizeProjectPath(info.cwd)
@@ -930,7 +854,6 @@ export class GrokSessionReader implements ISessionReader {
     this.closed = true;
     for (const listener of this.retirementListeners) listener();
     this.retirementListeners.clear();
-    this.sessionCache.clear();
   }
 
   private async collectProviderChildIds(
@@ -1065,7 +988,7 @@ function toGrokProviderChildSummary(
 function mapGrokSubagentStatus(
   status: string | undefined,
   messageCount: number,
-): string {
+): AgentStatus {
   if (status === "completed") return "completed";
   if (status === "failed" || status === "cancelled") return "failed";
   if (status === "running" || status === "pending") return "running";

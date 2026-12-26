@@ -3,9 +3,11 @@ import {
   type SidebarSessionLimits,
 } from "@yep-anywhere/shared/sidebar-snapshot";
 import { retainedSessionQuery } from "../services/retained-session-query.js";
-import { isNamedSidebarSession } from "../services/sidebar-named-section.js";
+import {
+  isNamedSidebarSession,
+  projectBossRowRole,
+} from "../services/sidebar-named-section.js";
 import { mergeCreationGlobalItems } from "./creation-session-collections.js";
-import type { ProviderChildRelationshipService } from "../sessions/ProviderChildRelationshipService.js";
 import { creationCollectionRows } from "../sessions/session-creation-view.js";
 /**
  * Global sessions route - returns all sessions across all projects.
@@ -14,41 +16,27 @@ import { creationCollectionRows } from "../sessions/session-creation-view.js";
  * this returns a flat list suitable for navigation/sidebar use.
  */
 
-import type { SessionClearloopBadge } from "@yep-anywhere/shared";
 import {
   isUrlProjectId,
   isYaSessionId,
   fromUrlProjectId,
   ALL_PROVIDERS,
-  type NativeSessionFamily,
-  type ProviderChildSessionSummary,
-  type ProviderName,
-  type NonHumanUserTurn,
-  type SessionCreationProvenance,
-  type SessionInboxVisibility,
 } from "@yep-anywhere/shared";
 import { Hono } from "hono";
 import { type Principal, PRINCIPAL_VARIABLE } from "../auth/principal.js";
 import { nonHumanUserTurnField } from "../metadata/SessionMetadataService.js";
 import type { RetainedSessionCollectionState } from "@yep-anywhere/shared";
-import type { RetainedSessionCollections } from "../services/RetainedSessionCollections.js";
 import { compareProjectOptions } from "./retained-session-collections.js";
-import { sessionListTiming } from "./session-list-timing.js";
-import { createSessionContentSearchRoutes } from "./session-content-search.js";
-import type { SessionIndexService } from "../indexes/index.js";
-import type { SessionIndexListOptions } from "../indexes/types.js";
-import type { SessionMetadataService } from "../metadata/SessionMetadataService.js";
-import type { NotificationService } from "../notifications/index.js";
-import type { CodexSessionScanner } from "../projects/codex-scanner.js";
-import type { GeminiSessionScanner } from "../projects/gemini-scanner.js";
+import { measureRetainedQuery } from "../services/session-list-phases.js";
 import {
-  isDetachedProjectPath,
-  type ProjectDisplayNameResolver,
-} from "../projects/paths.js";
-import type { ProjectScanner } from "../projects/scanner.js";
-import type { CodexSessionReader } from "../sessions/codex-reader.js";
-import type { GeminiSessionReader } from "../sessions/gemini-reader.js";
+  recordSessionListPhases,
+  sessionListTiming,
+} from "./session-list-timing.js";
+import { createSessionContentSearchRoutes } from "./session-content-search.js";
+import type { SessionIndexListOptions } from "../indexes/types.js";
+import { isDetachedProjectPath } from "../projects/paths.js";
 import { attachProviderChildSessions } from "../sessions/provider-child-sessions.js";
+import { withRowChildStatuses } from "../sessions/provider-child-status.js";
 import { principalFor } from "../auth/limitedLaunchPolicy.js";
 import {
   readsCreatedSessionParents,
@@ -56,25 +44,14 @@ import {
 } from "../sessions/created-session-parent-read.js";
 import { listSessionsAcrossProviders } from "../sessions/provider-resolution.js";
 import { providerResolutionDeps } from "./session-provider-resolution.js";
-import type { GrokSessionReader } from "../sessions/grok-reader.js";
-import type { PiSessionReader } from "../sessions/pi-reader.js";
-import type { ISessionReader } from "../sessions/types.js";
 import {
   applyRecapOverlayToSummary,
   getEffectiveProviderUpdatedAt,
   hasUnreadProviderContent,
 } from "../sessions/recap-overlays.js";
 import { sessionRowRuntimeOverlay } from "../sessions/session-runtime-overlay.js";
-import type { ExternalSessionTracker } from "../supervisor/ExternalSessionTracker.js";
-import type { Supervisor } from "../supervisor/Supervisor.js";
-import type {
-  AgentActivity,
-  PendingInputType,
-  Project,
-  SessionOwnership,
-  SessionSummary,
-} from "../supervisor/types.js";
-import type { BusEvent, EventBus } from "../watcher/index.js";
+import type { Project, SessionSummary } from "../supervisor/types.js";
+import type { BusEvent } from "../watcher/index.js";
 import { SourceVersionedSingleFlight } from "../lib/sourceVersionedSingleFlight.js";
 import { SessionCollectionGeneration } from "../sessions/sessionCollectionGeneration.js";
 import { buildProviderProjectCatalog } from "./provider-catalog.js";
@@ -82,119 +59,17 @@ import {
   getActiveSessionIndexOptions,
   isSessionAutoArchived,
 } from "./session-list-options.js";
-import type { ClearloopBadgeResolver } from "../services/ClearloopService.js";
+import type {
+  GlobalSessionItem,
+  GlobalSessionStats,
+} from "../services/global-session-types.js";
+import type { GlobalSessionsDeps } from "./global-sessions-deps.js";
 
-export interface GlobalSessionsDeps {
-  providerChildRelationships?: ProviderChildRelationshipService;
-  signal?: AbortSignal;
-  retainedCollections?: RetainedSessionCollections;
-  scanner: ProjectScanner;
-  readerFactory: (project: Project) => ISessionReader;
-  supervisor?: Supervisor;
-  externalTracker?: ExternalSessionTracker;
-  notificationService?: NotificationService;
-  sessionIndexService?: SessionIndexService;
-  sessionMetadataService?: SessionMetadataService;
-  getClearloopBadge?: ClearloopBadgeResolver;
-  /** Codex scanner for checking if a project has Codex sessions */
-  codexScanner?: CodexSessionScanner;
-  /** Codex sessions directory (defaults to ~/.codex/sessions) */
-  codexSessionsDir?: string;
-  /** Optional shared Codex reader factory for cross-provider session lookups */
-  codexReaderFactory?: (projectPath: string) => CodexSessionReader;
-  /** Gemini scanner for checking if a project has Gemini sessions */
-  geminiScanner?: GeminiSessionScanner;
-  /** Gemini sessions directory (defaults to ~/.gemini/tmp) */
-  geminiSessionsDir?: string;
-  /** Optional shared Gemini reader factory for cross-provider session lookups */
-  geminiReaderFactory?: (projectPath: string) => GeminiSessionReader;
-  /** Grok sessions directory (defaults to ~/.grok/sessions) */
-  grokSessionsDir?: string;
-  grokReaderFactory?: (projectPath: string) => GrokSessionReader;
-  /** pi sessions directory (defaults to ~/.pi/agent/sessions) */
-  piSessionsDir?: string;
-  piReaderFactory?: (projectPath: string) => PiSessionReader;
-  /** Event bus for cache invalidation */
-  eventBus?: EventBus;
-  /** Sessions older than this many days are hidden from default scans. 0 disables. */
-  sessionAutoArchiveDays?: number;
-  /** Names a retained row's project; defaults to the path's name. */
-  projectDisplayName?: ProjectDisplayNameResolver;
-}
-
-export interface GlobalSessionItem {
-  // From cache (cheap)
-  id: string;
-  nativeSessionId?: string;
-  nativeSessionFamily?: NativeSessionFamily;
-  title?: string | null;
-  fullTitle?: string | null;
-  createdAt?: string;
-  updatedAt: string;
-  messageCount?: number;
-  provider: ProviderName;
-  /** Last active model for this session (from JSONL), for list/badge display. */
-  model?: string;
-  // Project context
-  projectId: string;
-  projectName: string;
-  // Enrichment (all in-memory, cheap)
-  ownership: SessionOwnership;
-  pendingInputType?: PendingInputType;
-  activity?: AgentActivity;
-  hasUnread?: boolean;
-  customTitle?: string;
-  isArchived?: boolean;
-  isStarred?: boolean;
-  /** User-named sidebar category; absent when the session has none. */
-  sidebarCategory?: string;
-  /** Limited user who started the session; absent means the superuser. */
-  createdByUser?: string;
-  /** API program that created the session (topics/session-boot-instructions.md). */
-  apiClient?: string;
-  /** Iterations a running `/clearloop` still has to do; absent when none runs. */
-  clearloop?: SessionClearloopBadge;
-  /** True when an explicit manual termination disabled automatic resume. */
-  autoResumeDisabled?: boolean;
-  /** Interactive Mother session for a YA-owned `/btw` aside. */
-  parentSessionId?: string;
-  parentSessionKind?: "btw-aside";
-  /** Source session whose provider transcript was cloned or forked. */
-  forkedFromSessionId?: string;
-  /** Unique local `created_session` creator; operator-only, see AppSessionSummary. */
-  createdBySessionId?: string;
-  creationProvenance?: SessionCreationProvenance;
-  labels?: string[];
-  inboxVisibility?: SessionInboxVisibility;
-  creation?: SessionSummary["creation"];
-  /** Initial prompt text accepted by YA for new-session recovery/copy. */
-  initialPrompt?: string;
-  /** SSH host alias for remote execution (undefined = local) */
-  executor?: string;
-  /** Capped excerpt of the most recent visible agent turn or provider recap. */
-  lastAgentText?: string;
-  /** When someone last wrote into this session; agent work never advances it. */
-  lastHumanTurnAt?: string;
-  asyncQuestions?: SessionSummary["asyncQuestions"];
-  nonHumanUserTurn?: NonHumanUserTurn | null;
-  /** Provider-launched child work nested under this parent. Absent when none. */
-  providerChildren?: ProviderChildSessionSummary[];
-}
-
-/** Stats about all sessions (computed during full scan) */
-export interface GlobalSessionStats {
-  totalCount: number;
-  unreadCount: number;
-  starredCount: number;
-  archivedCount: number;
-  /** Counts per provider (non-archived only) */
-  providerCounts: Partial<Record<ProviderName, number>>;
-  /** Counts per executor host (non-archived only, "local" key for sessions without executor) */
-  executorCounts: Record<string, number>;
-}
+export type { GlobalSessionItem } from "../services/global-session-types.js";
+export type { GlobalSessionsDeps } from "./global-sessions-deps.js";
 
 /** Minimal project info for filter dropdowns */
-export interface ProjectOption {
+interface ProjectOption {
   id: string;
   name: string;
 }
@@ -219,7 +94,7 @@ export interface GlobalSessionsResponse {
  * The answer to a conditional read whose `knownGeneration` still holds. It
  * carries no rows: the client keeps the ones it has.
  */
-export interface GlobalSessionsUnchangedResponse {
+interface GlobalSessionsUnchangedResponse {
   unchanged: true;
   generation: number;
 }
@@ -269,23 +144,48 @@ export function accessibleProjectIdsForRequest(c: {
   ].sort();
 }
 
+/** Count one session; an archived one counts only as archived and starred. */
+function countSession(
+  stats: GlobalSessionStats,
+  session: Pick<
+    GlobalSessionItem,
+    "isArchived" | "isStarred" | "hasUnread" | "executor"
+  > & { provider?: GlobalSessionItem["provider"] },
+): void {
+  if (session.isStarred) stats.starredCount += 1;
+  if (session.isArchived) {
+    stats.archivedCount += 1;
+    return;
+  }
+  stats.totalCount += 1;
+  if (session.hasUnread) stats.unreadCount += 1;
+  if (session.provider) {
+    stats.providerCounts[session.provider] =
+      (stats.providerCounts[session.provider] ?? 0) + 1;
+  }
+  const executor = session.executor ?? "local";
+  stats.executorCounts[executor] = (stats.executorCounts[executor] ?? 0) + 1;
+}
+
+function addStats(stats: GlobalSessionStats, extra: GlobalSessionStats): void {
+  stats.totalCount += extra.totalCount;
+  stats.archivedCount += extra.archivedCount;
+  stats.unreadCount += extra.unreadCount;
+  stats.starredCount += extra.starredCount;
+  for (const provider of ALL_PROVIDERS)
+    if (extra.providerCounts[provider])
+      stats.providerCounts[provider] =
+        (stats.providerCounts[provider] ?? 0) + extra.providerCounts[provider]!;
+  for (const [executor, count] of Object.entries(extra.executorCounts))
+    stats.executorCounts[executor] =
+      (stats.executorCounts[executor] ?? 0) + count;
+}
+
 function statsForSessionItems(
   sessions: readonly GlobalSessionItem[],
 ): GlobalSessionStats {
   const stats = createEmptyStats();
-  for (const session of sessions) {
-    if (session.isStarred) stats.starredCount += 1;
-    if (session.isArchived) {
-      stats.archivedCount += 1;
-      continue;
-    }
-    stats.totalCount += 1;
-    if (session.hasUnread) stats.unreadCount += 1;
-    stats.providerCounts[session.provider] =
-      (stats.providerCounts[session.provider] ?? 0) + 1;
-    const executor = session.executor ?? "local";
-    stats.executorCounts[executor] = (stats.executorCounts[executor] ?? 0) + 1;
-  }
+  for (const session of sessions) countSession(stats, session);
   return stats;
 }
 
@@ -310,6 +210,7 @@ function matchesGlobalSessionQuery(
     | "isArchived"
     | "isStarred"
     | "sidebarCategory"
+    | "projectBossRole"
   >,
   query: Pick<
     CollectionRequest,
@@ -433,9 +334,6 @@ export function createGlobalSessionsRoutes(deps: GlobalSessionsDeps): Hono {
         sessionIndexService: deps.sessionIndexService,
         codexSessionsDir: deps.codexSessionsDir,
         codexReaderFactory: deps.codexReaderFactory,
-        geminiSessionsDir: deps.geminiSessionsDir,
-        geminiReaderFactory: deps.geminiReaderFactory,
-        geminiHashToCwd: providerCatalog.geminiHashToCwd,
         grokSessionsDir: deps.grokSessionsDir,
         grokReaderFactory: deps.grokReaderFactory,
         piSessionsDir: deps.piSessionsDir,
@@ -454,7 +352,6 @@ export function createGlobalSessionsRoutes(deps: GlobalSessionsDeps): Hono {
     const providerCatalog = await buildProviderProjectCatalog({
       projects,
       codexScanner: deps.codexScanner,
-      geminiScanner: deps.geminiScanner,
     });
 
     const statsListOptions = getDefaultListOptions();
@@ -497,7 +394,6 @@ export function createGlobalSessionsRoutes(deps: GlobalSessionsDeps): Hono {
           overlaidSession.isArchived ??
           isSessionAutoArchived(overlaidSession, statsAutoArchiveAfterMs);
         const isStarred = metadata?.isStarred ?? session.isStarred ?? false;
-        const executor = metadata?.executor;
         const process = deps.supervisor?.getProcessForSession(session.id);
         const effectiveProviderUpdatedAt = getEffectiveProviderUpdatedAt(
           session.updatedAt,
@@ -511,42 +407,26 @@ export function createGlobalSessionsRoutes(deps: GlobalSessionsDeps): Hono {
             effectiveProviderUpdatedAt,
           ) ?? false;
 
-        if (isArchived) {
-          stats.archivedCount++;
-        } else {
-          stats.totalCount++;
-          if (hasUnread) stats.unreadCount++;
-          if (overlaidSession.provider) {
-            stats.providerCounts[overlaidSession.provider] =
-              (stats.providerCounts[overlaidSession.provider] ?? 0) + 1;
-          }
-          const executorKey = executor ?? "local";
-          stats.executorCounts[executorKey] =
-            (stats.executorCounts[executorKey] ?? 0) + 1;
-        }
-        if (isStarred) stats.starredCount++;
+        countSession(stats, {
+          isArchived,
+          isStarred,
+          hasUnread,
+          provider: overlaidSession.provider,
+          executor: metadata?.executor,
+        });
       }
     }
 
-    const extra = statsForSessionItems(
-      mergeCreationGlobalItems([], deps.sessionMetadataService, deps).filter(
-        (item) =>
-          !seen.has(item.id) &&
-          (!accessibleProjectIds || accessibleProjectIds.has(item.projectId)),
+    addStats(
+      stats,
+      statsForSessionItems(
+        mergeCreationGlobalItems([], deps.sessionMetadataService, deps).filter(
+          (item) =>
+            !seen.has(item.id) &&
+            (!accessibleProjectIds || accessibleProjectIds.has(item.projectId)),
+        ),
       ),
     );
-    stats.totalCount += extra.totalCount;
-    stats.archivedCount += extra.archivedCount;
-    stats.unreadCount += extra.unreadCount;
-    stats.starredCount += extra.starredCount;
-    for (const provider of ALL_PROVIDERS)
-      if (extra.providerCounts[provider])
-        stats.providerCounts[provider] =
-          (stats.providerCounts[provider] ?? 0) +
-          extra.providerCounts[provider]!;
-    for (const [executor, count] of Object.entries(extra.executorCounts))
-      stats.executorCounts[executor] =
-        (stats.executorCounts[executor] ?? 0) + count;
     return stats;
   };
 
@@ -598,6 +478,7 @@ export function createGlobalSessionsRoutes(deps: GlobalSessionsDeps): Hono {
       return c.json({ stats: createEmptyStats() });
     }
 
+    recordSessionListPhases(c, { legacyFallback: true });
     const stats = await getCachedGlobalStats(accessibleProjectIdsForRequest(c));
     return c.json({ stats });
   });
@@ -615,6 +496,7 @@ export function createGlobalSessionsRoutes(deps: GlobalSessionsDeps): Hono {
       limits[feed] = limit;
     }
     const start = performance.now();
+    recordSessionListPhases(c, { legacyFallback: false });
     const { snapshot, timings } = await retainedSessionQuery(
       deps.retainedCollections,
       deps,
@@ -624,6 +506,12 @@ export function createGlobalSessionsRoutes(deps: GlobalSessionsDeps): Hono {
       deps.providerChildRelationships,
       readsCreatedSessionParents(principalFor(c)),
     );
+    recordSessionListPhases(c, {
+      legacyFallback: false,
+      syncMs: timings.synchronizeMs,
+      selectMs: timings.selectMs,
+      hydrateMs: timings.hydrateMs,
+    });
     const serialize = performance.now();
     const response = c.body(sharedJsonBody(snapshot), 200, JSON_HEADERS);
     response.headers.set(
@@ -661,27 +549,28 @@ export function createGlobalSessionsRoutes(deps: GlobalSessionsDeps): Hono {
     // conditional read is answered `changed`. Stamping the response with the
     // post-walk value would certify rows the response does not contain.
     const generation = collectionGeneration.current;
+    const clientToken = collectionGeneration.clientToken;
     if (c.req.query("summaryMode") === "retained" && deps.retainedCollections) {
-      return c.body(
-        sharedJsonBody(
-          await retainedSessionQuery(deps.retainedCollections, deps).page(
-            {
-              filterProjectId,
-              searchQuery,
-              afterCursor,
-              includeArchived,
-              starredOnly,
-              categorizedOnly,
-              limit,
-              accessibleProjectIds,
-            },
-            deps.providerChildRelationships,
-            readsCreatedSessionParents(principalFor(c)),
-          ),
+      const query = retainedSessionQuery(deps.retainedCollections, deps);
+      recordSessionListPhases(c, { legacyFallback: false });
+      const { result, phases } = await measureRetainedQuery(() =>
+        query.page(
+          {
+            filterProjectId,
+            searchQuery,
+            afterCursor,
+            includeArchived,
+            starredOnly,
+            categorizedOnly,
+            limit,
+            accessibleProjectIds,
+          },
+          deps.providerChildRelationships,
+          readsCreatedSessionParents(principalFor(c)),
         ),
-        200,
-        JSON_HEADERS,
       );
+      recordSessionListPhases(c, { legacyFallback: false, ...phases });
+      return c.body(sharedJsonBody(result), 200, JSON_HEADERS);
     }
 
     // A cursor page is not a whole-collection read, so it never short-circuits;
@@ -694,15 +583,16 @@ export function createGlobalSessionsRoutes(deps: GlobalSessionsDeps): Hono {
     );
     if (
       !afterCursor &&
-      collectionGeneration.matches(knownGeneration, generation)
+      collectionGeneration.matches(knownGeneration, clientToken)
     ) {
       const unchanged: GlobalSessionsUnchangedResponse = {
         unchanged: true,
-        generation,
+        generation: clientToken,
       };
       return c.json(unchanged);
     }
 
+    recordSessionListPhases(c, { legacyFallback: true });
     const walked = await readCollection({
       filterProjectId,
       searchQuery,
@@ -715,11 +605,21 @@ export function createGlobalSessionsRoutes(deps: GlobalSessionsDeps): Hono {
       accessibleProjectIds,
       generation,
     });
-    // The shared walk is principal-neutral; creators attach per request.
+    // The shared walk is principal-neutral and its generation ignores live
+    // child state; creators and child statuses attach per request.
     return c.json({
       ...walked,
+      generation: clientToken,
       sessions: withCreatedSessionParents(
-        walked.sessions,
+        withRowChildStatuses(
+          readsCreatedSessionParents(principalFor(c))
+            ? walked.sessions
+            : walked.sessions.map((row) => ({
+                ...row,
+                projectBossRole: undefined,
+              })),
+          deps.supervisor,
+        ),
         deps.providerChildRelationships,
         principalFor(c),
       ),
@@ -809,7 +709,6 @@ export function createGlobalSessionsRoutes(deps: GlobalSessionsDeps): Hono {
     const providerCatalog = await buildProviderProjectCatalog({
       projects: allProjects,
       codexScanner: deps.codexScanner,
-      geminiScanner: deps.geminiScanner,
     });
 
     const defaultListOptions = getDefaultListOptions();
@@ -903,6 +802,7 @@ export function createGlobalSessionsRoutes(deps: GlobalSessionsDeps): Hono {
           isArchived,
           isStarred,
           sidebarCategory: metadata?.sidebarCategory,
+          projectBossRole: projectBossRowRole(metadata?.projectBoss),
           createdByUser: metadata?.createdByUser,
           apiClient: metadata?.apiClient,
           autoResumeDisabled: metadata?.autoResumeDisabled === true,
@@ -990,7 +890,6 @@ export function createGlobalSessionsRoutes(deps: GlobalSessionsDeps): Hono {
           sessionProject,
           resolutionDeps,
           "accepted-or-cheap",
-          providerCatalog,
         )),
       );
     }

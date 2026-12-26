@@ -35,8 +35,6 @@ Observed and recurring symptoms:
   shapes for the same provider conversation;
 - server-authoritative parent/tree message following can behave differently
   during streaming than after a reload;
-- subagent transcript rows can have different live, lazy-loaded, and reloaded
-  shapes;
 - markdown/tool/file augments are order-sensitive and sometimes fail to attach
   even when the underlying transcript data is present;
 - inline renderer state, including nested scrollbars, can reset because stable
@@ -56,7 +54,7 @@ without mounting the whole session page.
 The desired pipeline is:
 
 ```text
-provider stream / REST load / replay / catch-up / subagent load
+provider stream / REST load / replay / catch-up
   -> transcript reducer
   -> canonical session detail store
   -> render selector
@@ -66,10 +64,9 @@ provider stream / REST load / replay / catch-up / subagent load
 The data layer should canonicalize provider input before UI rendering. A live
 SDK stream sequence and the equivalent persisted transcript read should produce
 the same canonical session detail shape, modulo explicitly modeled transient
-state such as an in-flight token stream. Subagents are the early exception to
-that parity bar: provider persistence and live activity surfaces differ enough
-that the first goal is explicit provenance and broad shape correctness, not
-claiming exact live/reload equivalence before fixtures prove it.
+state such as an in-flight token stream. A subagent's own transcript is not part
+of its parent's detail: it loads on the
+[child page](provider-child-sessions.md#transcript-launch-row).
 
 This document is intentionally below the source-runtime layer. It describes how
 one source/project/session/window becomes canonical renderable session detail.
@@ -86,7 +83,6 @@ A session detail store should own core session data and lifecycle:
 - durable transcript messages in canonical identity/order form;
 - pending, deferred, recovered, and project-queue transcript-adjacent rows;
 - pagination and loaded-window metadata;
-- subagent/agent transcript content;
 - tool-use-to-agent mappings and provider parent/tree relationships;
 - load state, load progress, replay/catch-up watermarks, and persisted cursors;
 - retained scroll snapshot metadata at the cache-entry boundary, outside the
@@ -121,7 +117,6 @@ loadPersistedTranscript(...)
 applySdkStreamEvent(...)
 applyReplayEvent(...)
 applyCatchupMessages(...)
-loadSubagentContent(...)
 prependOlderMessages(...)
 applyMetadataPatch(...)
 patchScrollSnapshot(...)
@@ -208,6 +203,19 @@ read preserve another trailing pass. This bounds concurrent parsing while
 ensuring that a file event, reconnect, or liveness heartbeat observed during a
 slow transcript read is eventually reconciled.
 
+The server shares session-detail reads between tabs and devices. One user's
+identical requests join a read that has not started. A request that arrives
+while one is running waits for the next, which every other late arrival joins,
+so a client told about an append is never answered from a read that loaded the
+transcript before it. A reconnect herd costs at most the running read and one
+more per wave, and no response is kept after it is delivered.
+
+Requests for different windows run separately but meet at the reader's shared
+load of the transcript, which keeps the same promise. A Claude or Codex caller
+that joined a load takes its result only if the file is still as that load read
+it, and otherwise loads again. Antigravity history has no single file version,
+so its late callers wait for the next read.
+
 The focused session watch requests catch-up on its initial open as well as
 after a reconnect, except while initial snapshot hydration is still pending.
 The pending snapshot already closes the pre-watch interval; another full-tail
@@ -258,8 +266,6 @@ The data layer should make the following substantially easier:
 - snapshot tests for provider stream vs persisted transcript parity;
 - regression tests for duplicate user prompts and duplicate assistant rows;
 - deterministic augment attachment tests;
-- explicit subagent provenance across live, lazy-loaded, and reloaded paths, so
-  later provider-specific parity work starts from inspectable data;
 - side-by-side rendering of two session detail consumers;
 - a cleaner `/btw` model as a related session/detail consumer instead of a
   polling UI side-channel;

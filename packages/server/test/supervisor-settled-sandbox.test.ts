@@ -1,7 +1,20 @@
+import {
+  nativeSessionFamily,
+  nativeSessionRef,
+  parseNativeSessionId,
+  parseYaSessionId,
+  type ProviderName,
+} from "@yep-anywhere/shared";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import type { SessionMetadataService } from "../src/metadata/index.js";
+import type {
+  SessionMetadata,
+  SessionMetadataService,
+} from "../src/metadata/index.js";
+import { encodeProjectId } from "../src/projects/paths.js";
 import type { AgentProvider } from "../src/sdk/providers/types.js";
 import type { PrepareSessionSandboxOptions } from "../src/session-sandbox.js";
+import { ProviderSessionLauncher } from "../src/supervisor/ProviderSessionLauncher.js";
+import { sessionLaunchPlace } from "../src/supervisor/session-launch-folder.js";
 import { Supervisor } from "../src/supervisor/Supervisor.js";
 
 // Every launch reaches prepareSessionSandbox with the level it will run
@@ -191,5 +204,167 @@ describe("Supervisor settled session sandbox", () => {
       startFromDefault: false,
       text: "Instructions for bobby",
     });
+  });
+});
+
+describe("Supervisor settled launch folder", () => {
+  const STARTED_IN = "/srv/started-here";
+  const FILED_UNDER = "/srv/filed-here";
+
+  function movedSession(provider: ProviderName, metadata: object = {}) {
+    const sessionId = parseYaSessionId("moved-session");
+    return new Supervisor({
+      provider: { ...refusingProvider(), name: provider },
+      sessionMetadataService: {
+        ...metadataService(),
+        getMetadata: () => ({
+          workingProjectId: encodeProjectId(FILED_UNDER),
+          ...metadata,
+        }),
+        identities: {
+          resolveYa: () => ({
+            sessionId,
+            provider,
+            projectId: encodeProjectId(STARTED_IN),
+            native: nativeSessionRef(
+              nativeSessionFamily(provider),
+              "/srv/native-store",
+              parseNativeSessionId("moved-session"),
+            ),
+          }),
+        },
+      } as unknown as SessionMetadataService,
+      idleTimeoutMs: 60_000,
+    });
+  }
+
+  it.each([
+    ["antigravity", STARTED_IN],
+    ["grok", STARTED_IN],
+    ["pi", STARTED_IN],
+    ["claude", FILED_UNDER],
+    ["codex", FILED_UNDER],
+  ] as const)("runs a moved %s session in %s", async (provider, folder) => {
+    sandboxRequests.length = 0;
+    const supervisor = movedSession(provider);
+    await expect(
+      supervisor.resumeSession("moved-session", FILED_UNDER, { text: "hi" }),
+    ).rejects.toThrow("unsandboxed-launch");
+    await expect(
+      supervisor.reactivateSession(FILED_UNDER, "moved-session"),
+    ).rejects.toThrow("unsandboxed-launch");
+    expect(sandboxRequests.map((request) => request.projectPath)).toEqual([
+      folder,
+      folder,
+    ]);
+  });
+
+  it("keeps a sandboxed session in the folder its sandbox was built for", async () => {
+    sandboxRequests.length = 0;
+    await expect(
+      movedSession("pi", {
+        sandboxLevel: "project-write",
+        sandboxProjectPath: "/srv/sandboxed-project",
+      }).resumeSession("moved-session", FILED_UNDER, { text: "hi" }),
+    ).rejects.toThrow("sandboxed-launch");
+    expect(sandboxRequests[0]?.projectPath).toBe("/srv/sandboxed-project");
+    const place = (workingProjectId?: string) =>
+      sessionLaunchPlace(
+        {
+          getMetadata: () =>
+            ({
+              sandboxLevel: "project-write",
+              sandboxProjectPath: "/srv/sandboxed-project",
+              workingProjectId,
+            }) as SessionMetadata,
+        },
+        "moved-session",
+        FILED_UNDER,
+      ).projectId;
+    expect(place(encodeProjectId(FILED_UNDER))).toBe(
+      encodeProjectId(FILED_UNDER),
+    );
+    expect(place()).toBe(encodeProjectId("/srv/sandboxed-project"));
+  });
+
+  it.each(["claude", "codex", "antigravity", "grok", "pi"] as const)(
+    "runs a %s worktree session in its worktree, filed under its project",
+    async (provider) => {
+      const worktreePath = "/srv/started-here-feature";
+      const filed = encodeProjectId(FILED_UNDER);
+      const launches: string[] = [];
+      const start = vi
+        .spyOn(ProviderSessionLauncher.prototype, "startProviderSession")
+        .mockImplementation((path, project) => {
+          launches.push(path, project);
+          throw new Error("launched");
+        });
+      const supervisor = movedSession(provider, { worktreePath });
+      await expect(
+        supervisor.reactivateSession(FILED_UNDER, "moved-session"),
+      ).rejects.toThrow("launched");
+      await expect(
+        supervisor.resumeSession("moved-session", FILED_UNDER, { text: "hi" }),
+      ).rejects.toThrow("launched");
+      start.mockRestore();
+      expect(launches).toEqual([worktreePath, filed, worktreePath, filed]);
+
+      const place = (metadata: SessionMetadata) =>
+        sessionLaunchPlace(
+          { getMetadata: () => ({ provider, worktreePath, ...metadata }) },
+          "moved-session",
+          FILED_UNDER,
+        );
+      expect(place({})).toEqual({
+        folder: worktreePath,
+        projectId: encodeProjectId(worktreePath),
+      });
+      expect(
+        place({
+          sandboxLevel: "project-write",
+          sandboxProjectPath: "/srv/sandboxed-project",
+          workingProjectId: filed,
+        }),
+      ).toEqual({ folder: "/srv/sandboxed-project", projectId: filed });
+    },
+  );
+
+  // Its events, access checks and project's idle state go by this project.
+  it("counts a session under the project it is filed in, wherever it runs", async () => {
+    const filed = encodeProjectId(FILED_UNDER);
+    const startedIn = encodeProjectId(STARTED_IN);
+    const place = (metadata: object) =>
+      sessionLaunchPlace(
+        { getMetadata: () => metadata as SessionMetadata },
+        "moved-session",
+        FILED_UNDER,
+      );
+    // Saved before sessions had a stored identity.
+    const moved = { workingProjectId: filed, transcriptProjectId: startedIn };
+    expect(place({ ...moved, provider: "grok" })).toEqual({
+      folder: STARTED_IN,
+      projectId: filed,
+    });
+    expect(place({ ...moved, provider: "claude" })).toEqual({
+      folder: FILED_UNDER,
+      projectId: filed,
+    });
+
+    const launches: string[] = [];
+    const supervisor = movedSession("antigravity");
+    const start = vi
+      .spyOn(ProviderSessionLauncher.prototype, "startProviderSession")
+      .mockImplementation((path, project) => {
+        launches.push(path, project);
+        throw new Error("launched");
+      });
+    await expect(
+      supervisor.reactivateSession(FILED_UNDER, "moved-session"),
+    ).rejects.toThrow("launched");
+    await expect(
+      supervisor.resumeSession("moved-session", FILED_UNDER, { text: "hi" }),
+    ).rejects.toThrow("launched");
+    start.mockRestore();
+    expect(launches).toEqual([STARTED_IN, filed, STARTED_IN, filed]);
   });
 });

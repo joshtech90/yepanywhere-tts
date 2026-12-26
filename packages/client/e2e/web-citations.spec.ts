@@ -6,7 +6,7 @@ import {
   startTypingDiagnostics,
   typingAckLimitMs,
 } from "./support/typing-diagnostics";
-import { presentUiCaptures, recordUiCapture } from "./support/ui-capture";
+import { recordUiCapture } from "./support/ui-capture";
 import { augmentPersistedSessionMessages } from "../../server/src/sessions/persisted-augments";
 import type { Message } from "../../server/src/supervisor/types";
 
@@ -103,7 +103,6 @@ test.beforeAll(async () => {
 });
 test.afterAll(async () => {
   await server?.close();
-  await presentUiCaptures();
 });
 
 test("citation links survive real rendering and concurrent updates without delaying sequential input", async ({
@@ -219,7 +218,7 @@ async function expectResponsiveTyping(
     );
     // Diagnostics above record 100 ms target misses; shared CI gates on the
     // documented ceiling.
-    expect(max).toBeLessThan(typingAckLimitMs);
+    expect(max).toBeLessThan(typingAckLimitMs());
     console.log(
       `Citation typing ${page.viewportSize()?.width}: ${samples.length} keys, max ${max.toFixed(1)} ms`,
     );

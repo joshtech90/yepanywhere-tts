@@ -7,56 +7,41 @@ import {
   isClaudeCopyBoundary,
   type ClaudeCopyBoundary,
 } from "./claude-copy-boundary.js";
-import type {
-  ProviderForkSource,
-  ProviderForkBoundary,
-} from "../sdk/providers/types.js";
 import {
-  snapshotCreationAttachments,
-  type CreationAttachmentSnapshot,
-} from "./creation-attachments.js";
-import {
-  snapshotCreationLaunch,
-  type CreationLaunchSnapshot,
-} from "./session-creation-launch.js";
-import {
-  snapshotCreationInput,
-  type CreationInputSnapshot,
-} from "./session-creation-input.js";
+  boundedCreationText,
+  snapshotCreationRequest,
+  type SavedCreationRequest,
+} from "./session-creation-request.js";
 import { createHash, randomUUID } from "node:crypto";
-import { isAbsolute } from "node:path";
 import {
-  ALL_PERMISSION_MODES,
-  ALL_PROVIDERS,
-  EFFORT_LEVEL_ORDER,
-  assertUrlProjectId,
   parseYaSessionId,
   nativeSessionFamily,
-  nativeSessionRef,
-  parseNativeSessionId,
   sanitizeSessionTitle,
   type NativeSessionRef,
   type SessionCreationStatus,
-  type ProviderName,
   type SessionCreationProvenance,
   type UrlProjectId,
   type YaSessionId,
 } from "@yep-anywhere/shared";
-import type {
-  EffectiveSessionLaunchSettingsValue,
-  SessionMetadataService,
-} from "../metadata/SessionMetadataService.js";
 import {
   validateNativeSessionNamespace,
   type NativeSessionNamespace,
 } from "./SessionIdentityStore.js";
+import {
+  assertProviderSupported,
+  isUnsupportedProvider,
+} from "../sdk/providers/unsupported-provider.js";
+import { encodeProjectId } from "../projects/paths.js";
+import { isSameProjectId } from "../projects/projectEquivalence.js";
 import type { SqliteDatabase, SqliteStatement } from "../storage/sqlite.js";
-import type { CreationLineage } from "./SessionRelationshipWriter.js";
+import type {
+  CreationOwner,
+  SessionCreationMetadataPort,
+  SessionCreationProjection,
+} from "./session-creation-types.js";
 
-/** Trusted ownership, separate from descriptive client hints. Never stores grants. */
-export type CreationOwner =
-  | { kind: "superuser" }
-  | { kind: "limited"; username: string };
+export type { CreationOwner, SessionCreationProjection };
+
 export type CreationContext = {
   owner: CreationOwner;
   source:
@@ -64,44 +49,8 @@ export type CreationContext = {
     | { kind: "unknown"; reason: "legacy-project-queue" }
     | { kind: "internal"; reason: "recap" | "retitle" | "fork-summary" };
 };
-export interface CreationCopySnapshot {
-  kind: "fork" | "clone";
-  sourceSessionId: string;
-  source: ProviderForkSource;
-  upToMessageId?: string;
-  boundary?: ProviderForkBoundary;
-  title?: string;
-}
-export interface SavedCreationRequest {
-  /** Hash of the submitted wire request, before mutable launch defaults. */
-  submissionHash?: string;
-  provider: ProviderName;
-  projectId: UrlProjectId;
-  projectPath: string;
-  message: string;
-  intent?: "prepare" | "copy";
-  copy?: CreationCopySnapshot;
-  /** Trusted server-side operation context; never a submitted provenance hint. */
-  lineage?: CreationLineage;
-  settings: EffectiveSessionLaunchSettingsValue;
-  /** Absent only on storage-foundation/legacy records with no runtime launch. */
-  launch?: CreationLaunchSnapshot;
-  input?: CreationInputSnapshot;
-  attachments?: CreationAttachmentSnapshot;
-}
 export type CreationState = SessionCreationStatus["state"];
 export type CreationDelivery = SessionCreationStatus["delivery"];
-export interface SessionCreationProjection {
-  order: number;
-  sessionId: YaSessionId;
-  projectId: UrlProjectId;
-  provider: ProviderName;
-  createdAt: string;
-  updatedAt: string;
-  nativeBound: boolean;
-  deleted: boolean;
-  creation: SessionCreationStatus;
-}
 export interface CreationAttemptFence {
   readonly creationId: string;
   readonly attemptId: string;
@@ -199,12 +148,6 @@ function ownerKey(owner: CreationOwner): string {
     return `limited:${owner.username}`;
   throw new Error("Creation requires an authenticated owner");
 }
-function bounded(value: unknown, limit: number): string | undefined {
-  if (value === undefined) return;
-  if (typeof value !== "string" || value.length === 0 || value.length > limit)
-    throw new Error("Invalid creation context field");
-  return value;
-}
 /** Rebuild the persisted context, excluding transport credentials and live grants. */
 function contextSnapshot(context: CreationContext): CreationContext {
   ownerKey(context?.owner);
@@ -233,9 +176,9 @@ function contextSnapshot(context: CreationContext): CreationContext {
   const p = context.source.provenance;
   if (!p || !["web", "desktop", "api"].includes(p.surface))
     throw new Error("Invalid creation provenance");
-  const clientOrigin = bounded(p.clientOrigin, 512),
-    clientVersion = bounded(p.clientVersion, 120),
-    clientCommit = bounded(p.clientCommit, 120);
+  const clientOrigin = boundedCreationText(p.clientOrigin, 512),
+    clientVersion = boundedCreationText(p.clientVersion, 120),
+    clientCommit = boundedCreationText(p.clientCommit, 120);
   if (clientOrigin) {
     const url = new URL(clientOrigin);
     if (
@@ -257,171 +200,20 @@ function contextSnapshot(context: CreationContext): CreationContext {
     },
   };
 }
-function requestSnapshot(request: SavedCreationRequest): SavedCreationRequest {
-  if (
-    request?.submissionHash !== undefined &&
-    !/^[a-f0-9]{64}$/.test(request.submissionHash)
-  )
-    throw new Error("Invalid creation submission hash");
-  if (
-    request?.intent !== undefined &&
-    (!["prepare", "copy"].includes(request.intent) ||
-      (request.intent === "prepare" && request.message !== "") ||
-      request.attachments !== undefined ||
-      request.input?.nativeReceiptId ||
-      (request.intent === "copy") !== Boolean(request.copy))
-  )
-    throw new Error("Invalid non-input session intent");
-  if (request?.copy && request.intent !== "copy")
-    throw new Error("Copy intent is required");
-  let copy: CreationCopySnapshot | undefined;
-  if (request?.copy) {
-    const c = request.copy,
-      source = c.source;
-    if (
-      !["fork", "clone"].includes(c.kind) ||
-      !source ||
-      !isAbsolute(source.filePath) ||
-      !source.native ||
-      source.native.family !== nativeSessionFamily(request.provider)
-    )
-      throw new Error("Invalid saved copy source");
-    assertUrlProjectId(source.projectId);
-    const native = nativeSessionRef(
-      source.native.family,
-      source.native.storageScope,
-      parseNativeSessionId(source.native.id),
-    );
-    validateNativeSessionNamespace(native);
-    const sourceSessionId = bounded(c.sourceSessionId, 128);
-    if (!sourceSessionId) throw new Error("Copy requires its logical source");
-    let boundary: ProviderForkBoundary | undefined;
-    if (c.boundary) {
-      const b = c.boundary;
-      if (b.provider !== request.provider)
-        throw new Error("Copy boundary provider mismatch");
-      if (b.kind === "message" && bounded(b.messageId, 256))
-        boundary = {
-          kind: b.kind,
-          provider: b.provider,
-          messageId: b.messageId,
-        };
-      else if (b.kind === "turn" && bounded(b.turnId, 256))
-        boundary = { kind: b.kind, provider: b.provider, turnId: b.turnId };
-      else if (b.kind === "entry" && bounded(b.entryId, 256))
-        boundary = { kind: b.kind, provider: b.provider, entryId: b.entryId };
-      else throw new Error("Invalid copy boundary");
-    }
-    copy = {
-      kind: c.kind,
-      sourceSessionId,
-      source: {
-        native,
-        filePath: source.filePath,
-        projectId: source.projectId,
-      },
-      ...(boundary ? { boundary } : {}),
-      ...(c.upToMessageId
-        ? { upToMessageId: bounded(c.upToMessageId, 256) }
-        : {}),
-      ...(c.title ? { title: bounded(c.title, 4096) } : {}),
-    };
-  }
-  if (
-    !request ||
-    !ALL_PROVIDERS.includes(request.provider) ||
-    typeof request.message !== "string" ||
-    typeof request.projectPath !== "string" ||
-    !isAbsolute(request.projectPath)
-  )
-    throw new Error("Invalid saved creation request");
-  assertUrlProjectId(request.projectId);
-  const s = request.settings;
-  if (
-    !s ||
-    !ALL_PERMISSION_MODES.includes(s.permissionMode) ||
-    !(s.requestedModel === null || typeof s.requestedModel === "string") ||
-    !(s.serviceTier === null || typeof s.serviceTier === "string") ||
-    !(s.effort === null || EFFORT_LEVEL_ORDER.includes(s.effort))
-  )
-    throw new Error("Invalid saved launch settings");
-  const t = s.thinking;
-  if (
-    t !== null &&
-    (!t || !["adaptive", "enabled", "disabled"].includes(t.type))
-  )
-    throw new Error("Invalid saved thinking settings");
-  if (
-    t?.type === "enabled" &&
-    t.budgetTokens !== undefined &&
-    (!Number.isSafeInteger(t.budgetTokens) || t.budgetTokens < 0)
-  )
-    throw new Error("Invalid thinking budget");
-  if (
-    t &&
-    "display" in t &&
-    t.display !== undefined &&
-    t.display !== "summarized" &&
-    t.display !== "omitted"
-  )
-    throw new Error("Invalid thinking display");
-  const thinking =
-    t === null
-      ? null
-      : t.type === "disabled"
-        ? { type: t.type }
-        : {
-            type: t.type,
-            ...(t.type === "enabled" && t.budgetTokens !== undefined
-              ? { budgetTokens: t.budgetTokens }
-              : {}),
-            ...(t.display !== undefined ? { display: t.display } : {}),
-          };
-  return {
-    provider: request.provider,
-    ...(request.lineage
-      ? {
-          lineage: {
-            ...(request.lineage.asideOf
-              ? { asideOf: parseYaSessionId(request.lineage.asideOf) }
-              : {}),
-            ...(request.lineage.continuedFrom
-              ? {
-                  continuedFrom: parseYaSessionId(
-                    request.lineage.continuedFrom,
-                  ),
-                }
-              : {}),
-          },
-        }
-      : {}),
-    ...(request.submissionHash
-      ? { submissionHash: request.submissionHash }
-      : {}),
-    projectId: request.projectId,
-    projectPath: request.projectPath,
-    message: request.message,
-    ...(request.intent ? { intent: request.intent } : {}),
-    ...(copy ? { copy } : {}),
-    ...(request.launch !== undefined
-      ? { launch: snapshotCreationLaunch(request.launch) }
-      : {}),
-    ...(request.input !== undefined
-      ? { input: snapshotCreationInput(request.input) }
-      : {}),
-    ...(request.attachments !== undefined
-      ? { attachments: snapshotCreationAttachments(request.attachments) }
-      : {}),
-    settings: {
-      requestedModel: s.requestedModel,
-      permissionMode: s.permissionMode,
-      thinking,
-      effort: s.effort,
-      serviceTier: s.serviceTier,
-    },
-  };
+/**
+ * The native project of a session created in another folder than its project's,
+ * or undefined when the project's own folder names it. This says where the
+ * transcript lies, not that the session stays there: `/clear` starts a moved
+ * Antigravity, Grok or Pi session's successor in such a folder too. A copy
+ * follows its source's transcript, and a sandbox records its own folder.
+ */
+function overlayTranscriptProject(
+  request: SavedCreationRequest,
+): UrlProjectId | undefined {
+  if (request.copy || request.launch?.sandboxLevel === "project-write") return;
+  const launched = encodeProjectId(request.projectPath);
+  return isSameProjectId(launched, request.projectId) ? undefined : launched;
 }
-
 /** Conservative liveness only; a live/reused PID never authorizes recovery. */
 function controllerAlive(pid: number): boolean {
   if (!Number.isSafeInteger(pid) || pid <= 0) return true;
@@ -504,7 +296,7 @@ export class SessionCreationStore {
   >;
   constructor(
     private readonly database: SqliteDatabase,
-    private readonly metadata: SessionMetadataService,
+    private readonly metadata: SessionCreationMetadataPort,
   ) {
     metadata.assertProfileConnection(database);
     this.statements = {
@@ -632,6 +424,7 @@ export class SessionCreationStore {
   listProjections(): SessionCreationProjection[] {
     return this.statements.projections
       .all<ProjectionRow>()
+      .filter((row) => !isUnsupportedProvider(row.provider))
       .map(creationProjection);
   }
 
@@ -646,7 +439,9 @@ export class SessionCreationStore {
       `${CREATION_PROJECTION_SQL} WHERE i.session_id = ?`,
     );
     const row = this.projectionBySession.get<ProjectionRow>(sessionId);
-    return row && creationProjection(row);
+    return row && !isUnsupportedProvider(row.provider)
+      ? creationProjection(row)
+      : undefined;
   }
 
   /** Point status avoids decoding the immutable request/context payload. */
@@ -699,7 +494,7 @@ export class SessionCreationStore {
       request:
         row.payload_json === null
           ? null
-          : requestSnapshot(JSON.parse(row.payload_json)),
+          : snapshotCreationRequest(JSON.parse(row.payload_json)),
       context: contextSnapshot(JSON.parse(row.context_json)),
       attempt: this.readAttempt(row.current_attempt),
       deleted: row.deleted === 1,
@@ -783,9 +578,10 @@ export class SessionCreationStore {
     context: CreationContext;
     request: SavedCreationRequest;
   }): SavedSessionCreation {
+    assertProviderSupported(input.request?.provider);
     const requestId = key(input.requestId),
       context = contextSnapshot(input.context),
-      request = requestSnapshot(input.request);
+      request = snapshotCreationRequest(input.request);
     const payload = JSON.stringify(request),
       contextText = JSON.stringify(context),
       bytes = Buffer.byteLength(payload) + Buffer.byteLength(contextText);
@@ -810,14 +606,14 @@ export class SessionCreationStore {
       now = new Date().toISOString();
     // Stored the way a title edit stores it: one line, no control
     // characters, and no title when nothing is left.
-    const copyTitle = request.copy?.title
-      ? sanitizeSessionTitle(request.copy.title)
-      : undefined;
+    const givenTitle = request.copy?.title ?? request.launch?.title;
+    const customTitle = givenTitle && sanitizeSessionTitle(givenTitle);
     const detail = JSON.stringify({
       controllerPid: process.pid,
       ...(request.intent === "copy" ? { kind: "copy" } : {}),
     });
     const detailBytes = Buffer.byteLength(detail);
+    const transcriptProjectId = overlayTranscriptProject(request);
     try {
       this.metadata.commitNewSession(
         this.database,
@@ -874,7 +670,11 @@ export class SessionCreationStore {
                   : {}),
               }
             : {}),
-          ...(copyTitle ? { customTitle: copyTitle } : {}),
+          ...(transcriptProjectId ? { transcriptProjectId } : {}),
+          ...(request.worktreePath
+            ? { worktreePath: request.worktreePath }
+            : {}),
+          ...(customTitle ? { customTitle } : {}),
           ...(request.lineage?.asideOf
             ? {
                 parentSessionId: request.lineage.asideOf,
@@ -900,7 +700,10 @@ export class SessionCreationStore {
           this.metadata.identities.allocateWithinTransaction({
             sessionId,
             provider: request.provider,
-            projectId: request.copy?.source.projectId ?? request.projectId,
+            projectId:
+              request.copy?.source.projectId ??
+              transcriptProjectId ??
+              request.projectId,
             createdAt: now,
           });
           this.statements.insert.run(
@@ -991,7 +794,11 @@ export class SessionCreationStore {
       kind?: "copy";
       copyBoundary?: ClaudeCopyBoundary;
     } = JSON.parse(previous.detail_json);
-    const nativeNamespace = namespace ?? retained.nativeNamespace;
+    // Only a new namespace is checked: a saved one may name a removed provider,
+    // and its creation must still recover and delete.
+    const nativeNamespace = namespace
+      ? validateNativeSessionNamespace(namespace)
+      : retained.nativeNamespace;
     const detail = JSON.stringify({
         ...(retained.kind === "copy" ? { kind: "copy" } : {}),
         ...((copyBoundary ?? retained.copyBoundary)
@@ -1000,9 +807,7 @@ export class SessionCreationStore {
         ...(retained.controllerPid !== undefined
           ? { controllerPid: retained.controllerPid }
           : {}),
-        ...(nativeNamespace
-          ? { nativeNamespace: validateNativeSessionNamespace(nativeNamespace) }
-          : {}),
+        ...(nativeNamespace ? { nativeNamespace } : {}),
         ...(failure ? { failure } : {}),
         ...(failureDetail
           ? { failureDetail: failureDetail.slice(0, 512) }

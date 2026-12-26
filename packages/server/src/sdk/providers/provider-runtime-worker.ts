@@ -61,7 +61,7 @@ async function main(): Promise<void> {
   let exitCode = 0;
   const terminalShutdown = (reason: string, requestedExitCode = 0) => {
     exitCode = Math.max(exitCode, requestedExitCode);
-    if (terminalShutdownPromise) return terminalShutdownPromise;
+    if (terminalShutdownPromise !== null) return terminalShutdownPromise;
     terminalShutdownPromise = (async () => {
       await owner.shutdown(reason).catch(() => {
         exitCode = 1;
@@ -238,6 +238,7 @@ async function main(): Promise<void> {
           onAgentApiHttp: hooks.onAgentApiHttp,
           nativeOwnerHost: hooks.nativeOwnerHost,
           markOutputDelivery: hooks.markOutputDelivery,
+          onProviderSpawned: hooks.onProviderSpawned,
           // The backend observes the store's summaries index and tells this
           // worker; on every attach it tells once more, for changes made
           // while no backend was attached.

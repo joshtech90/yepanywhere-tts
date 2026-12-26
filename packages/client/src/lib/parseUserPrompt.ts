@@ -1,9 +1,27 @@
 import {
   parseOpenedFiles,
   getFilename as sharedGetFilename,
+  PROJECT_BOSS_NEWS_TEXT,
+  splitProjectBossNote,
   stripIdeMetadata,
 } from "@yep-anywhere/shared";
 import { stripQueuedTurnMarkers } from "./queuedTurnMarkers";
+
+/** Only summarize an unambiguous, single-worker completion. Keep the full
+ * disclosure for a combined digest, especially when someone needs input. */
+export function bossCompletion(note: string) {
+  const rows = note.split("\n").filter((line) => line.startsWith("- "));
+  if (rows.length !== 1 || /^ {2}(?!conversation: )/m.test(note)) return;
+  const match =
+    /^- (.{1,120}) \(session [^\n]+\): (Task complete|Step complete|done \(all\)|done \(step\)) [^—]*— /.exec(
+      rows[0]!,
+    );
+  if (!match) return;
+  return {
+    title: match[1]!,
+    step: match[2] === "Step complete" || match[2] === "done (step)",
+  };
+}
 
 /**
  * Uploaded file attachment metadata
@@ -51,6 +69,8 @@ export interface ParsedUserPrompt {
   openedFiles: string[];
   /** Uploaded file attachments */
   uploadedFiles: UploadedFileInfo[];
+  /** What YA told a boss session along with this message. */
+  bossNote?: string;
 }
 
 /**
@@ -143,10 +163,14 @@ export function parseUserPrompt(content: string): ParsedUserPrompt {
   const { textWithoutUploads, uploadedFiles } =
     parseUploadedFiles(withoutMarkers);
 
-  // Then process IDE metadata on the remaining text
+  const { note: bossNote } = splitProjectBossNote(textWithoutUploads);
+  const text = stripIdeMetadata(textWithoutUploads);
+
   return {
-    text: stripIdeMetadata(textWithoutUploads),
+    // YA's own news to a boss is shown as the note alone, not as typed text.
+    text: bossNote && text === PROJECT_BOSS_NEWS_TEXT ? "" : text,
     openedFiles: parseOpenedFiles(textWithoutUploads),
     uploadedFiles,
+    bossNote,
   };
 }

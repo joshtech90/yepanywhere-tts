@@ -1,6 +1,6 @@
 - [Core house cleaning](core-house-cleaning.md) (active cleanup proposal:
   numbered feature/contributor ledger; initially remove Kyle-led lanes, SSH
-  executors, Hosts placeholder and Gemini ACP; defer Conversation API/preview
+  executors, Hosts placeholder and the Gemini CLI provider; defer Conversation API/preview
   and graehl-led automation/helpers)
 - [On-device Android host](android-host.md) (experimental Alpine/PRoot host,
   optional ADB direction, distribution research, assistant entry-point research
@@ -150,10 +150,9 @@
 - Portable transcript compiler (stable server ingest, bounded window + prefix
   facts, and shared semantic projection for web and Android native renderers,
   with iOS following later)
-- [Simple Client API](simple-client-api.md) (server-owned typed summaries and
-  Conversation views; multi-server web demo with early Compose consumption and
-  TypeScript/Kotlin schema conformance and a capture-tested server producer;
-  iOS deferred)
+- [Simple Client API](simple-client-api.md) (server-owned Conversation
+  projection, subscriptions and acquisition behind v0 reads; preview clients
+  retired)
 - Agents multi-session activity preview (default-off condensed live activity
   for active processes and last-output previews for recently idle ones)
 - Agents process observability (default-off host metrics plus read-only

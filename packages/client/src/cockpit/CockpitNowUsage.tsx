@@ -13,12 +13,12 @@ import {
 } from "./CockpitProviderLogo";
 
 /** From here on a window reads as nearly used up. */
-export const COCKPIT_USAGE_WARN_PERCENT = 80;
+const COCKPIT_USAGE_WARN_PERCENT = 80;
 
 const PROVIDERS: readonly ProviderName[] = ["claude", "codex"];
 
 /** Coming back after this long asks the provider again. */
-export const COCKPIT_USAGE_REFRESH_MS = 10 * 60 * 1000;
+const COCKPIT_USAGE_REFRESH_MS = 10 * 60 * 1000;
 
 function windowLabel(
   window: ProviderSubscriptionUsageWindow,

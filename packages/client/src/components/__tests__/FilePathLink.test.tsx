@@ -17,11 +17,11 @@ import { LOCAL_CLIENT_SUMMARY_SOURCE_KEY } from "../../lib/clientSummaryStore";
 import { getNewSessionPrefill } from "../../lib/newSessionPrefill";
 import { useFileViewerController } from "../../lib/fileViewerController";
 import { sessionRightPaneSetting } from "../../lib/sessionViewerPlacement";
-import type { YaSourceRuntime } from "../../lib/sourceRuntime";
+import type { YaSourceRuntime } from "../../lib/sourceRuntimeTypes";
 import { SourceRuntimeProvider } from "../../lib/sourceRuntimeReact";
 import { UI_KEYS } from "../../lib/storageKeys";
 import { FakeSourceTransport } from "../../lib/transport";
-import type { FileViewerSource } from "../FileViewer";
+import type { FileViewerSource } from "../../lib/fileViewerTypes";
 import { FilePathLink, FileViewerModal } from "../FilePathLink";
 import { SessionViewerProvider } from "../SessionManagedViewer";
 

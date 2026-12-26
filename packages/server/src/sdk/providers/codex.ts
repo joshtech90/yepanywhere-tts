@@ -18,6 +18,7 @@ import { startAgentSelfSession } from "./agent-self.js";
  */
 
 import { spawnCliProcess } from "../../utils/cliProcessLaunch.js";
+import { processTreeSpawnOptions } from "../../utils/processTree.js";
 import { realpath } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
@@ -76,11 +77,8 @@ import {
   generateSideSessionTitle,
 } from "./codex-helper-threads.js";
 import type { CodexProviderHost } from "./codex-provider-host.js";
-import {
-  CodexSession,
-  type CodexSessionHost,
-  resolveCodexSteering,
-} from "./codex-session.js";
+import { CodexSession, type CodexSessionHost } from "./codex-session.js";
+import { STEER_TIMEOUT_MS } from "./steer-timeout.js";
 import {
   type CodexOverloadRetryWait,
   waitForCodexOverloadRetry,
@@ -107,22 +105,6 @@ import type { JsonRpcResponse } from "./codex-json-rpc.js";
 const MODEL_CACHE_TTL_MS = 60 * 60 * 1000;
 const APP_SERVER_INIT_REQUEST_ID = 1;
 const APP_SERVER_MODEL_LIST_REQUEST_ID = 2;
-
-/**
- * Codex 0.164 enables `instant_interrupt` by default, which makes
- * `turn/steer` cancel the in-flight model response, including a tool call
- * still being generated, instead of landing after the current tool call.
- * YA's steer is the after-tool-call lane, so session launches disable the
- * flag unless the user's own Codex config names it. `-c` rather than
- * `--disable`: a CLI that lacks the feature rejects `--disable` but ignores
- * an unknown `features.*` key.
- */
-export async function codexSteerLaneArguments(
-  env: NodeJS.ProcessEnv,
-  mode?: import("@yep-anywhere/shared").SteeringMode,
-): Promise<string[]> {
-  return (await resolveCodexSteering(env, mode)).args;
-}
 
 /**
  * When enabled, declare Codex session originator as "Codex Desktop" when
@@ -157,6 +139,8 @@ export interface CodexProviderConfig {
   installationCoordinator?: ProviderInstallationCoordinator;
   /** Overload retry timer (injectable for deterministic tests). */
   overloadRetryWait?: CodexOverloadRetryWait;
+  /** Steer reply timeout (injectable for deterministic tests). */
+  steerTimeoutMs?: number;
   /** Optional local Codex state root, including its config and credentials. */
   codexHome?: string;
 }
@@ -231,8 +215,7 @@ export class CodexProvider implements AgentProvider {
   private readonly sessionHost: CodexSessionHost = {
     ...this.host,
     configSource: this.configSource,
-    refreshCodexSkills: (appServer, cwd, inventory, forceReload) =>
-      this.refreshCodexSkills(appServer, cwd, inventory, forceReload),
+    refreshCodexSkills: (...args) => this.refreshCodexSkills(...args),
     cyberAccessProgram: () => this.getConfiguredCyberAccessProgram(),
     cyberAccessDenials: this.cyberAccessDenials,
     overloadRetryWait: (delayMs, signal) =>
@@ -240,6 +223,7 @@ export class CodexProvider implements AgentProvider {
         delayMs,
         signal,
       ),
+    steerTimeoutMs: () => this.config.steerTimeoutMs ?? STEER_TIMEOUT_MS,
   };
 
   constructor(config: CodexProviderConfig = {}) {
@@ -550,7 +534,7 @@ export class CodexProvider implements AgentProvider {
         codexCommand,
         ["app-server", "--listen", "stdio://"],
         {
-          detached: process.platform !== "win32",
+          ...processTreeSpawnOptions,
           stdio: ["pipe", "pipe", "pipe"],
           env: this.getCodexEnv(),
         },

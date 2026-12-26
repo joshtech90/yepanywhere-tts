@@ -1,6 +1,6 @@
 import { RENDEZ_DELIVERIES, type RendezDelivery } from "@yep-anywhere/shared";
 import { useState } from "react";
-import type { ServerSettings } from "../../api/client";
+import type { ServerSettings } from "../../api/serverSettingsClient";
 import { Button } from "../../components/ui/Button";
 import { Radio } from "../../components/ui/Checkbox";
 import { Select } from "../../components/ui/Field";
@@ -16,7 +16,7 @@ type RendezChoice = "on" | "inherit" | "off";
 
 const CHOICES: RendezChoice[] = ["on", "inherit", "off"];
 
-export interface RendezProject {
+interface RendezProject {
   path: string;
   name: string;
 }
@@ -96,6 +96,7 @@ export function RendezSettings({
   return (
     <div className={styles.card}>
       <SettingsItem
+        shared
         as="label"
         label={t("rendezDefaultTitle")}
         description={t("rendezDefaultDescription")}
@@ -119,6 +120,7 @@ export function RendezSettings({
         />
       </SettingsItem>
       <SettingsItem
+        shared
         label={t("rendezDeliveryTitle")}
         description={t("rendezDeliveryDescription")}
         descriptionLayout="full-width-on-narrow"

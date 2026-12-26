@@ -12,16 +12,16 @@ import { Hono } from "hono";
 import { readFile, stat } from "node:fs/promises";
 import { createDirectoryBrowseRoutes } from "./directory-browse.js";
 
-export const COCKPIT_RUN_STATES = [
+const COCKPIT_RUN_STATES = [
   "running",
   "stuck",
   "finished",
   "failed",
   "paused",
 ] as const;
-export type CockpitRunState = (typeof COCKPIT_RUN_STATES)[number];
+type CockpitRunState = (typeof COCKPIT_RUN_STATES)[number];
 
-export interface CockpitRun {
+interface CockpitRun {
   id: string;
   title: string;
   state: CockpitRunState;
@@ -78,7 +78,7 @@ function parseRun(value: unknown): CockpitRun | null {
   };
 }
 
-export function parseCockpitRuns(raw: string): {
+function parseCockpitRuns(raw: string): {
   updatedAt: string | null;
   runs: CockpitRun[];
 } {

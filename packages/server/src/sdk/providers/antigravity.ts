@@ -11,7 +11,7 @@ import {
   type ProviderSubscriptionUsage,
   type SlashCommand,
 } from "@yep-anywhere/shared";
-import { MessageQueue } from "../messageQueue.js";
+import { MessageQueue, type QueuedSDKUserMessage } from "../messageQueue.js";
 import type {
   ProviderCommandResult,
   SDKMessage,
@@ -23,7 +23,6 @@ import type {
   AuthStatus,
   StartSessionOptions,
 } from "./types.js";
-import { agentApiEnvironmentFor } from "./types.js";
 import { startAgentSelfSession } from "./agent-self.js";
 import { nativeStorageScope } from "./native-storage-scope.js";
 import { getLogger } from "../../logging/logger.js";
@@ -34,56 +33,48 @@ import {
 } from "./model-catalog-status.js";
 import { ownAntigravitySession } from "./antigravity-owners.js";
 import {
+  AntigravityOpenStalled,
   AntigravityRuntime,
   antigravityRoutedHomeDir,
   antigravityRoutedSessionsDir,
   antigravityRuntimeStoreDir,
   antigravitySessionsDir,
-  buildAntigravityRoutedLaunch,
   findAntigravityRuntime,
-  pinAntigravityLaunchToScope,
   resolveAntigravityRuntime,
-  type AntigravityConfigOption,
-  type AntigravitySessionSetup,
   type AntigravityUpdate,
 } from "./antigravity-runtime.js";
-import { prepareAntigravityRoutedProfile } from "./antigravity-routed-profile.js";
+import { AntigravityOutput } from "./antigravity-output.js";
+import { AntigravitySessionConfig } from "./antigravity-session-config.js";
 import {
-  startRouterLoopbackProxy,
-  type RouterLoopbackProxy,
-} from "./router-loopback-proxy.js";
+  type AntigravityHeld,
+  openAntigravitySession,
+  prepareAntigravityLaunch,
+} from "./antigravity-session-launch.js";
 import {
   ANTIGRAVITY_DEFAULT_MODEL,
   buildAntigravityModels,
-  isAntigravityEffortLevel,
-  splitAntigravityLegacyModel,
-  findAntigravityConfigOption,
-  resolveAntigravityModelSelection,
-  resolveAntigravityTargetEffort,
 } from "./antigravity-models.js";
 import {
   AntigravitySplitSampler,
   antigravitySplitCheck,
 } from "./antigravity-live-advance.js";
-import {
-  type AntigravityLiveProjection,
-  EMPTY_ANTIGRAVITY_LOG,
-} from "./antigravity-live-projection.js";
+import type { AntigravityLiveProjection } from "./antigravity-live-projection.js";
 import {
   AntigravityTranscript,
   antigravityCommandsChanged,
 } from "./antigravity-transcript.js";
 import { AntigravityVersionError } from "./antigravity-version.js";
-import {
-  resumeAntigravitySession,
-  validateAntigravityResumeSource,
-} from "./antigravity-resume.js";
+import { validateAntigravityResumeSource } from "./antigravity-resume.js";
 import { AntigravityBackground } from "./antigravity-background.js";
 import {
   canProbeAntigravityUsage,
   normalizeAntigravityUsage,
   probeAntigravityUsage,
 } from "./antigravity-usage.js";
+import {
+  AntigravityTokenLedger,
+  AntigravityUsageEstimator,
+} from "./antigravity-usage-estimate.js";
 import * as compaction from "./antigravity-compaction.js";
 import { AntigravityContextMeter } from "./antigravity-context-usage.js";
 import {
@@ -132,15 +123,19 @@ const PASSIVE_STATE_UPDATES = new Set([
   "session_info_update",
 ]);
 
-/**
- * How long a reply may stay open while detached work runs before it is
- * settled. From 1.5.15 `agy` holds the prompt open through its wakes and
- * sends nothing between a reply and the next wake, which can be minutes
- * away. Settling commits the row without closing it, so a slower model
- * pausing mid-reply resumes and updates the same live row in place instead
- * of splitting markdown across multiple rows.
- */
-const HELD_REPLY_QUIET_MS = 2_000;
+function antigravityPromptText(message: QueuedSDKUserMessage): string {
+  const { content } = message.message;
+  if (typeof content === "string") return content;
+  return content
+    .map((block) => {
+      if (block.type !== "text")
+        throw new Error(
+          "The experimental Antigravity provider accepts text and file references only",
+        );
+      return block.text;
+    })
+    .join("\n");
+}
 
 export class AntigravityProvider implements AgentProvider {
   readonly name = "antigravity" as const;
@@ -156,9 +151,15 @@ export class AntigravityProvider implements AgentProvider {
     models: ModelInfo[];
     error?: string;
     unsupportedVersion?: boolean;
+    stalled?: boolean;
   };
   private catalogRead?: Promise<ModelInfo[]>;
   private catalogStatus: ModelCatalogStatus | undefined;
+  private readonly usageEstimator = new AntigravityUsageEstimator(
+    new AntigravityTokenLedger(() =>
+      join(dirname(antigravitySessionsDir()), "brain"),
+    ),
+  );
   private usageRead?: {
     command: string;
     result: ReturnType<typeof probeAntigravityUsage>;
@@ -183,7 +184,9 @@ export class AntigravityProvider implements AgentProvider {
         enabled: false,
         unavailableReason: this.catalog.error,
       };
-    const authenticated = !this.catalog?.error;
+    // A backend that did not answer says nothing about the login, so it must
+    // not refuse a launch, which makes its own attempts.
+    const authenticated = !this.catalog?.error || !!this.catalog.stalled;
     return { installed: true, authenticated, enabled: authenticated };
   }
   getModelCatalogStatus(): ModelCatalogStatus | undefined {
@@ -213,6 +216,7 @@ export class AntigravityProvider implements AgentProvider {
     const runtime = await findAntigravityRuntime();
     if (runtime?.args.length !== 1) return null;
 
+    this.usageEstimator.prepare();
     if (!this.usageRead) {
       this.usageRead = {
         command: runtime.command,
@@ -225,6 +229,13 @@ export class AntigravityProvider implements AgentProvider {
     }
     if (this.usageRead.command !== runtime.command) return null;
     return normalizeAntigravityUsage(await this.usageRead.result, models);
+  }
+
+  async estimateSubscriptionUsage(
+    observed: ProviderSubscriptionUsage,
+  ): Promise<ProviderSubscriptionUsage | null> {
+    if (!canProbeAntigravityUsage()) return null;
+    return this.usageEstimator.estimate(observed);
   }
 
   async getNewSessionNamespace(
@@ -262,7 +273,7 @@ export class AntigravityProvider implements AgentProvider {
   }): Promise<ModelInfo[]> {
     // Join a read in progress first, so status and models read in the same
     // refresh describe the same runtime.
-    if (this.catalogRead) return this.catalogRead;
+    if (this.catalogRead !== undefined) return this.catalogRead;
     if (
       !options?.forceRefresh &&
       this.catalog &&
@@ -288,13 +299,14 @@ export class AntigravityProvider implements AgentProvider {
     let models: ModelInfo[] = [ANTIGRAVITY_DEFAULT_MODEL];
     let error: string | undefined;
     let unsupportedVersion = false;
+    let stalled = false;
     try {
       const command = await findAntigravityRuntime();
       if (!command)
         throw new Error("Install Google's Antigravity CLI (agy) first");
       probeSessionsDir = antigravityRuntimeStoreDir(command);
       await runtime.connect(command.command, cwd, command.args);
-      const setup = await runtime.call<AntigravitySessionSetup>("session/new", {
+      const setup = await runtime.openSession("session/new", {
         cwd,
         mcpServers: [],
       });
@@ -305,6 +317,7 @@ export class AntigravityProvider implements AgentProvider {
       this.catalogStatus = liveModelCatalog();
     } catch (cause) {
       unsupportedVersion = cause instanceof AntigravityVersionError;
+      stalled = cause instanceof AntigravityOpenStalled;
       error = modelCatalogError(cause);
       this.catalogStatus = fallbackModelCatalog(error);
     } finally {
@@ -339,6 +352,7 @@ export class AntigravityProvider implements AgentProvider {
       models,
       error,
       unsupportedVersion,
+      stalled,
     };
     return models;
   }
@@ -354,7 +368,7 @@ export class AntigravityProvider implements AgentProvider {
   private async startSessionInternal(
     options: StartSessionOptions,
   ): Promise<AgentSession> {
-    if (options.executor || options.sessionSandbox)
+    if (options.sessionSandbox)
       throw new Error("Antigravity supports ordinary local sessions only");
     if (options.nativeResumeSource) {
       await validateAntigravityResumeSource(
@@ -363,7 +377,7 @@ export class AntigravityProvider implements AgentProvider {
       );
     }
     const controls: AntigravityControls = { commands: [] };
-    const bridgeRef: { current?: RouterLoopbackProxy } = {};
+    const held: AntigravityHeld = {};
     const queue = Object.assign(new MessageQueue(), {
       setConfigurationInputHeld(held: boolean) {
         controls.inputHeld = held;
@@ -400,7 +414,7 @@ export class AntigravityProvider implements AgentProvider {
         controls,
         resolveReady,
         rejectReady,
-        bridgeRef,
+        held,
       ),
       ...(this.supportsSteering
         ? {
@@ -437,8 +451,9 @@ export class AntigravityProvider implements AgentProvider {
         command === "compact" && controls.compact
           ? controls.compact(argument)
           : { handled: false },
-      getProviderRetention: () => {
-        controls.reconcileSubagents?.({ silent: true });
+      getProviderRetention: (read) => {
+        if (read?.reconcile !== false)
+          controls.reconcileSubagents?.({ silent: true });
         return background.snapshot();
       },
       retentionReadReconciles: true,
@@ -447,7 +462,7 @@ export class AntigravityProvider implements AgentProvider {
         try {
           await runtime.close();
         } finally {
-          await bridgeRef.current?.close();
+          await held.bridge?.close();
         }
       },
       interrupt: async () => {
@@ -476,7 +491,7 @@ export class AntigravityProvider implements AgentProvider {
     controls: AntigravityControls,
     resolveReady: () => void,
     rejectReady: (error: Error) => void,
-    bridgeRef: { current?: RouterLoopbackProxy },
+    held: AntigravityHeld,
   ): AsyncIterableIterator<SDKMessage> {
     let settledReady = false;
     const markReady = () => {
@@ -492,19 +507,11 @@ export class AntigravityProvider implements AgentProvider {
       );
     };
     const input = queue[Symbol.asyncIterator]();
-    let owner: ReturnType<typeof ownAntigravitySession> | undefined;
     let liveWindow: AntigravityLiveProjection | undefined;
     let subagents: AntigravitySubagentTracker | undefined;
     let unobserveSummaries: (() => void) | undefined;
-    let wake: (() => void) | undefined;
-    const changed = () => {
-      wake?.();
-      wake = undefined;
-    };
-    const waitForChange = () =>
-      new Promise<void>((resolve) => {
-        wake = resolve;
-      });
+    const output = new AntigravityOutput();
+    const { changed } = output;
     const stop = () => {
       void input.return?.();
       changed();
@@ -517,76 +524,8 @@ export class AntigravityProvider implements AgentProvider {
         throw new Error(
           "Install Google's Antigravity CLI (agy) and sign in with it first",
         );
-      const launchEnvironment = agentApiEnvironmentFor(options);
-      const routerLaunch = options.routerLaunch;
-      let namespace: { family: "antigravity"; storageScope: string };
-      let pinned: {
-        args: string[];
-        env?: Record<string, string | undefined>;
-      } | null;
-      if (routerLaunch) {
-        const profileDir =
-          routerLaunch.profileDir ?? antigravityRoutedHomeDir();
-        if (!profileDir) {
-          throw new Error(
-            "Antigravity routed profile directory is unavailable",
-          );
-        }
-        const prepared = prepareAntigravityRoutedProfile(profileDir);
-        namespace = {
-          family: "antigravity" as const,
-          storageScope: await nativeStorageScope(
-            resolve(prepared.profileDir, "antigravity-cli", "conversations"),
-          ),
-        };
-        await validateAntigravityResumeSource(options, namespace);
-        if (options.resumeSessionId)
-          owner = ownAntigravitySession(
-            namespace.storageScope,
-            options.resumeSessionId,
-            options.nativeOwnerHost,
-          );
-        // agy sends its profile login to Google as well as to this endpoint,
-        // so it gets the profile's stand-in and the proxy holds the token.
-        const bridge = await startRouterLoopbackProxy({
-          baseUrl: routerLaunch.baseUrl,
-          token: routerLaunch.token,
-          localToken: prepared.marker,
-        });
-        bridgeRef.current = bridge;
-        pinned = buildAntigravityRoutedLaunch(
-          command,
-          namespace.storageScope,
-          bridge.endpoint,
-          launchEnvironment,
-        );
-      } else {
-        // Derive the live storage scope from the exact launch command
-        // used to spawn ACP, and revalidate the resume source against it before
-        // acquiring ownership or launching ACP.
-        namespace = {
-          family: "antigravity" as const,
-          storageScope: await nativeStorageScope(
-            antigravityRuntimeStoreDir(command),
-          ),
-        };
-        await validateAntigravityResumeSource(options, namespace);
-        // Held before `agy` starts, so every write it makes is YA's own.
-        if (options.resumeSessionId)
-          owner = ownAntigravitySession(
-            namespace.storageScope,
-            options.resumeSessionId,
-            options.nativeOwnerHost,
-          );
-        // Pin the concrete profile path passed to ACP to the verified physical
-        // storage scope so a mutable symlink (including below the profile root)
-        // cannot redirect ACP at spawn time. Reject if pinning is impossible.
-        pinned = pinAntigravityLaunchToScope(
-          command,
-          namespace.storageScope,
-          launchEnvironment,
-        );
-      }
+      const launch = await prepareAntigravityLaunch(command, options, held);
+      const { namespace } = launch;
       const askQuestionOutcomes = new Map<
         string,
         AntigravityAskQuestionOutcome
@@ -610,25 +549,15 @@ export class AntigravityProvider implements AgentProvider {
         );
       // agy offers no bypass mode; that session's server skips permissions.
       const skipPermissions = options.permissionMode === "bypassPermissions";
-      if (!pinned) {
-        throw new Error(
-          "Antigravity continuation requires its original native store and project",
-        );
-      }
       await runtime.connect(
         command.command,
         options.cwd,
         [
-          ...pinned.args,
+          ...launch.args,
           ...(skipPermissions ? ["--dangerously-skip-permissions"] : []),
         ],
-        pinned.env,
+        launch.env,
       );
-      void runtime.closed.then(() => {
-        // agy is gone: release its port now, not when the consumer next reads.
-        void bridgeRef.current?.close();
-        stop();
-      });
       if (options.agentApiInstructions && !runtime.canAppendSystemPrompt)
         throw new Error(
           "This agy runtime does not support native Agent API instructions",
@@ -656,218 +585,64 @@ export class AntigravityProvider implements AgentProvider {
         controls.commands = commands;
         return true;
       };
-      const setupParams = {
-        cwd: options.cwd,
-        mcpServers: [] as [],
-        ...(options.agentApiInstructions
-          ? {
-              _meta: {
-                antigravity: {
-                  systemPrompt: { append: options.agentApiInstructions },
-                },
-              },
-            }
-          : {}),
-      };
       runtime.onUpdate = observeCommands;
-      const resumeId = options.resumeSessionId;
-      // A new session's log is empty.
-      const opened = resumeId
-        ? await resumeAntigravitySession({
-            runtime,
-            scope: namespace.storageScope,
-            params: { ...setupParams, sessionId: resumeId },
-            // An unreadable summaries index counts as prompted.
-            neverPrompted: async () =>
-              (
-                await readAntigravityMetadata(
-                  namespace.storageScope,
-                  resumeId,
-                ).catch(() => null)
-              )?.stepCount === 0,
-            authorize: () => !signal.aborted,
-          })
-        : {
-            setup: await runtime.call<AntigravitySessionSetup>(
-              "session/new",
-              setupParams,
-            ),
-            boundary: EMPTY_ANTIGRAVITY_LOG,
-          };
+      const opened = await openAntigravitySession(
+        runtime,
+        namespace.storageScope,
+        options,
+        signal,
+      );
       if (!opened) return;
+      // Watched only now: opening may replace a stalled process.
+      void runtime.closed.then(() => {
+        // agy is gone: release its port now, not when the consumer next reads.
+        void held.bridge?.close();
+        stop();
+      });
       const { setup, boundary } = opened;
       // A failed resume is terminal; never create a fresh native conversation.
       const id = parseNativeSessionId(
         options.resumeSessionId || setup.sessionId,
       );
-      owner ??= ownAntigravitySession(
+      held.owner ??= ownAntigravitySession(
         namespace.storageScope,
         id,
         options.nativeOwnerHost,
       );
       controls.id = id;
       controls.models = buildAntigravityModels(setup);
-      let configOptions: AntigravityConfigOption[] = setup.configOptions ?? [];
-      const initialModel = resolveAntigravityModelSelection(
-        configOptions,
-        setup.models?.currentModelId,
+      const config = new AntigravitySessionConfig(
+        runtime,
+        id,
+        setup,
+        controls.models,
+        options.routerLaunch?.models,
+        changed,
       );
-      let resolvedModel = initialModel;
-      const currentThought = () =>
-        findAntigravityConfigOption(configOptions, "thought_level");
-      let defaultEffort = currentThought()?.currentValue;
-      // One observed Auto level per model in this session's native catalog.
-      const autoEfforts = new Map<string, string>();
-      if (resolvedModel && defaultEffort)
-        autoEfforts.set(resolvedModel, defaultEffort);
-      let hasExplicitEffortOverride = false;
-      let pendingConfigCount = 0;
-      const inputHeld = () => controls.inputHeld || pendingConfigCount > 0;
+      const inputHeld = () => controls.inputHeld || config.pending;
       controls.onInputHoldChanged = changed;
       controls.onInterrupt = changed;
       // After the current call stack, so the approval opens once Process
       // has finished its idle transition.
       controls.onConsumerIdle = () => queueMicrotask(() => runtime.turnEnded());
-      let configTail = Promise.resolve();
-      const serializeConfig = <T>(operation: () => Promise<T>): Promise<T> => {
-        pendingConfigCount++;
-        const runOp = async () => {
-          try {
-            return await operation();
-          } finally {
-            pendingConfigCount--;
-            changed();
-          }
-        };
-        const next = configTail.then(runOp, runOp);
-        configTail = next.then(
-          () => undefined,
-          () => undefined,
-        );
-        return next;
-      };
-      const applyModelSelection = async (
-        requested: string | undefined,
-        keepInitialWhenDefault: boolean,
-      ) => {
-        const explicit =
-          requested && requested !== "default" && requested !== "auto"
-            ? requested
-            : undefined;
-        const target =
-          explicit ?? (keepInitialWhenDefault ? undefined : initialModel);
-        if (!target) return;
-        const modelOption = findAntigravityConfigOption(configOptions, "model");
-        const legacy = splitAntigravityLegacyModel(target, controls.models);
-        const base = legacy?.modelId ?? target;
-        const override = hasExplicitEffortOverride
-          ? currentThought()?.currentValue
-          : undefined;
-        if (base !== resolvedModel) {
-          if (
-            !modelOption?.options?.some((entry) => entry.value === base) ||
-            (options.routerLaunch?.models?.length &&
-              !options.routerLaunch.models.some((entry) => entry.id === base))
-          ) {
-            throw new Error(`Antigravity does not offer model "${target}"`);
-          }
-          // agy carries a compatible effort across base models. Clear an
-          // explicit override first so the target inherits the Auto baseline.
-          if (override)
-            await applyThinkingSelection(undefined, undefined, true);
-          const response = await runtime.call<{
-            configOptions?: AntigravityConfigOption[];
-          }>("session/set_config_option", {
-            sessionId: id,
-            configId: modelOption.id,
-            value: base,
-          });
-          if (Array.isArray(response?.configOptions))
-            configOptions = response.configOptions;
-          resolvedModel = resolveAntigravityModelSelection(configOptions, base);
-          const observed = currentThought()?.currentValue;
-          defaultEffort =
-            (resolvedModel && autoEfforts.get(resolvedModel)) || observed;
-          if (resolvedModel && defaultEffort)
-            autoEfforts.set(resolvedModel, defaultEffort);
-          if (observed !== defaultEffort)
-            await applyThinkingSelection(undefined, undefined, true);
-        }
-        const selectedEffort =
-          legacy?.embeddedEffort ??
-          (isAntigravityEffortLevel(override) ? override : undefined);
-        if (
-          selectedEffort &&
-          currentThought()?.options?.some(
-            (entry) => entry.value === selectedEffort,
-          )
-        ) {
-          await applyThinkingSelection(undefined, selectedEffort, false);
-        }
-      };
-      const applyThinkingSelection = async (
-        thinking: StartSessionOptions["thinking"],
-        effort: StartSessionOptions["effort"],
-        restoreModelDefault: boolean,
-      ) => {
-        const thoughtOption = currentThought();
-        const offered =
-          thoughtOption?.options?.map((entry) => entry.value) ?? [];
-        let target = resolveAntigravityTargetEffort(thinking, effort, offered);
-        if (!thoughtOption) {
-          if (effort !== undefined)
-            throw new Error(
-              `Model "${resolvedModel ?? "current"}" does not support configurable thinking levels`,
-            );
-          hasExplicitEffortOverride = false;
-          return;
-        }
-        if (!target && restoreModelDefault && effort === undefined) {
-          if (!defaultEffort && hasExplicitEffortOverride) {
-            throw new Error(
-              `Cannot restore default thinking level for model "${resolvedModel ?? "current"}"`,
-            );
-          }
-          target = defaultEffort;
-        }
-        if (!target) return;
-        if (thoughtOption.currentValue !== target) {
-          const response = await runtime.call<{
-            configOptions?: AntigravityConfigOption[];
-          }>("session/set_config_option", {
-            sessionId: id,
-            configId: thoughtOption.id,
-            value: target,
-          });
-          if (Array.isArray(response?.configOptions)) {
-            configOptions = response.configOptions;
-            resolvedModel = resolveAntigravityModelSelection(
-              configOptions,
-              resolvedModel,
-            );
-          }
-        }
-        hasExplicitEffortOverride =
-          effort !== undefined || thinking?.type === "disabled";
-      };
-      await applyModelSelection(options.model, true);
-      await applyThinkingSelection(options.thinking, options.effort, false);
+      await config.selectModel(options.model, true);
+      await config.selectThinking(options.thinking, options.effort, false);
       controls.setModel = (model) =>
-        serializeConfig(() => applyModelSelection(model, false));
-      if (findAntigravityConfigOption(configOptions, "model")) {
+        config.serialize(() => config.selectModel(model, false));
+      if (config.offersModels) {
         controls.setEffort = (effort) =>
-          serializeConfig(() =>
-            applyThinkingSelection(undefined, effort, true),
+          config.serialize(() =>
+            config.selectThinking(undefined, effort, true),
           );
       }
       const modes = new AntigravityModeControl(runtime, id, setup);
       await modes.launch(options.permissionMode);
       // Rows leave memory only past the soft budget, at a proven split
       // point; a log YA cannot read proves none, and the cap bounds them.
-      const live = owner.open(
+      const live = held.owner.open(
         boundary,
         antigravitySplitCheck(namespace.storageScope, id),
-        "earlier" in opened ? opened.earlier : undefined,
+        opened.earlier,
         options.markOutputDelivery,
       );
       liveWindow = live;
@@ -881,13 +656,12 @@ export class AntigravityProvider implements AgentProvider {
         subtype: "init",
         session_id: id,
         cwd: options.cwd,
-        model: resolvedModel,
+        model: config.model,
         slash_command_inventory: controls.commands,
       };
-      const updates: SDKMessage[] = [];
       const publish = (
         converted: SDKMessage,
-        attributionModel = resolvedModel,
+        attributionModel = config.model,
       ) => {
         if (
           converted.type === "assistant" &&
@@ -895,15 +669,12 @@ export class AntigravityProvider implements AgentProvider {
           attributionModel
         ) {
           converted.message.model = attributionModel;
-          converted._selectedProviderModel = resolvedModel;
+          converted._selectedProviderModel = config.model;
         }
         // A block still streaming stays marked, so a client that reads it
         // keeps following its stream; its commit replaces it.
         live.record(converted);
-        if (updates.at(-1)?.uuid === converted.uuid)
-          updates[updates.length - 1] = converted;
-        else updates.push(converted);
-        changed();
+        output.push(converted);
       };
       let foregroundUpdate: ((update: AntigravityUpdate) => void) | undefined;
       let passiveTranscript: AntigravityTranscript | undefined;
@@ -990,32 +761,9 @@ export class AntigravityProvider implements AgentProvider {
           update.sessionUpdate === "user_message_chunk"
         )
           return;
-        if (
-          update.sessionUpdate === "config_option_update" &&
-          Array.isArray(update.configOptions)
-        ) {
-          configOptions = update.configOptions;
-          const selected = resolveAntigravityModelSelection(
-            configOptions,
-            resolvedModel,
-          );
-          if (
-            pendingConfigCount === 0 &&
-            selected &&
-            selected !== resolvedModel
-          ) {
-            defaultEffort = autoEfforts.get(selected);
-            const observed = currentThought()?.currentValue;
-            if (!defaultEffort && observed && !hasExplicitEffortOverride) {
-              defaultEffort = observed;
-              autoEfforts.set(selected, observed);
-            }
-          }
-          resolvedModel = selected;
-          return;
-        }
+        if (config.observe(update)) return;
         modes.observe(update);
-        if (contextMeter.observe(update, resolvedModel, updates)) {
+        if (contextMeter.observe(update, config.model, output.queued)) {
           const snapshot = contextMeter.snapshot();
           if (snapshot) live.recordContextUsage(snapshot);
           changed();
@@ -1048,7 +796,7 @@ export class AntigravityProvider implements AgentProvider {
             subagents?.resolveCall(
               passiveTranscript,
               update.toolCallId,
-              resolvedModel,
+              config.model,
               false,
               passiveOut,
               undefined,
@@ -1060,10 +808,12 @@ export class AntigravityProvider implements AgentProvider {
           });
         }
       };
-      let nextInput: Awaited<ReturnType<typeof input.next>> | undefined;
-      let inputError: unknown;
+      const stopped = () => signal.aborted || !runtime.alive;
+      const blocked = () => compacting || inputHeld();
       let firstPrompt = !options.resumeSessionId;
-      while (!signal.aborted && runtime.alive) {
+      while (!stopped()) {
+        let nextInput: Awaited<ReturnType<typeof input.next>> | undefined;
+        let inputError: unknown;
         void input.next().then(
           (result) => {
             nextInput = result;
@@ -1074,51 +824,25 @@ export class AntigravityProvider implements AgentProvider {
             changed();
           },
         );
-        while (!signal.aborted && runtime.alive) {
-          if (updates.length) yield updates.shift()!;
-          else if (inputError) throw inputError;
-          else if (nextInput && !compacting && !inputHeld()) break;
-          else await waitForChange();
-        }
+        yield* output.until(stopped, () => {
+          if (inputError) throw inputError;
+          return !!nextInput && !blocked();
+        });
         if (signal.aborted || nextInput?.done || !nextInput) break;
         const message = nextInput.value;
-        nextInput = undefined;
         passiveTranscript = undefined;
         const uuid = message.uuid || randomUUID();
-        const content = message.message.content;
-        const text =
-          typeof content === "string"
-            ? content
-            : content
-                .map((block) => {
-                  if (block.type !== "text")
-                    throw new Error(
-                      "The experimental Antigravity provider accepts text and file references only",
-                    );
-                  return block.text;
-                })
-                .join("\n");
+        const text = antigravityPromptText(message);
         const interrupts = controls.interrupts;
         const promptStartedAt = new Date();
         let initialStartPosition = await subagents.readStartPosition();
         // A hold or a command that arrived during the read is waited out,
         // under the same Stop, and the position read again.
-        while (
-          (inputHeld() || compacting) &&
-          !signal.aborted &&
-          runtime.alive &&
-          controls.interrupts === interrupts
-        ) {
-          if (updates.length) yield updates.shift()!;
-          else await waitForChange();
+        const cancelled = () => stopped() || controls.interrupts !== interrupts;
+        while (blocked() && !cancelled()) {
+          yield* output.until(() => cancelled() || !blocked());
           // Stopped, aborted or gone: leave without reading again.
-          if (
-            controls.interrupts !== interrupts ||
-            signal.aborted ||
-            !runtime.alive
-          )
-            break;
-          if (!inputHeld() && !compacting)
+          if (!cancelled())
             initialStartPosition = await subagents.readStartPosition();
         }
         if (signal.aborted) break;
@@ -1149,7 +873,7 @@ export class AntigravityProvider implements AgentProvider {
           observedOriginal = true;
           options.onNativeInputConsumed?.(id, uuid);
         };
-        let activeTurnModel = resolvedModel;
+        let activeTurnModel = config.model;
         foregroundUpdate = (update) => {
           // A new session's log exists once its first turn has output.
           sampler.prepare();
@@ -1224,7 +948,7 @@ export class AntigravityProvider implements AgentProvider {
           if (steer) {
             const previous = transcript.close();
             if (previous) publish(previous, activeTurnModel);
-            activeTurnModel = resolvedModel;
+            activeTurnModel = config.model;
             transcript.resetTrailingAssistantText();
           }
           const inputTimestamp = new Date().toISOString();
@@ -1312,26 +1036,14 @@ export class AntigravityProvider implements AgentProvider {
           );
           return true;
         };
-        while (pending || updates.length) {
-          if (updates.length) {
-            yield updates.shift()!;
-            continue;
-          }
-          let quiet = false;
-          const quietTimer =
-            transcript.streaming && background.working
-              ? setTimeout(() => {
-                  quiet = true;
-                  changed();
-                }, HELD_REPLY_QUIET_MS)
-              : undefined;
-          await waitForChange();
-          clearTimeout(quietTimer);
-          if (quiet && !updates.length) {
+        yield* output.turn(
+          () => pending > 0,
+          () => transcript.streaming && background.working,
+          () => {
             const reply = transcript.settle();
             if (reply) publish(reply, activeTurnModel);
-          }
-        }
+          },
+        );
         foregroundUpdate = undefined;
         await subagents.settleTurn(
           transcript,
@@ -1342,13 +1054,13 @@ export class AntigravityProvider implements AgentProvider {
         );
         const endedWithAssistantText = transcript.endedWithAssistantText;
         await checkpoint?.settle(publish);
-        while (updates.length) yield updates.shift()!;
+        yield* output.drain();
         background.foregroundSettled(failure ? undefined : promptStartedAt);
         await subagents.reconcile({ inTurn: false, root: true });
         const last = transcript.close();
         if (last) {
           publish(last, activeTurnModel);
-          yield updates.shift()!;
+          yield output.queued.shift()!;
         }
         if (!failure && !signal.aborted && controls.interrupts === interrupts) {
           await publishUnloggedAntigravityTurnErrors(
@@ -1359,7 +1071,7 @@ export class AntigravityProvider implements AgentProvider {
             publish,
             { requireTerminalStep: endedWithAssistantText },
           );
-          while (updates.length) yield updates.shift()!;
+          yield* output.drain();
         }
         if (failure) throw failure;
         runtime.endingTurn();
@@ -1375,7 +1087,7 @@ export class AntigravityProvider implements AgentProvider {
       failReady(error);
       // The session is over, and its consumer may hold this error without
       // reading on: release the port before handing the error over.
-      await bridgeRef.current?.close().catch(() => {});
+      await held.bridge?.close().catch(() => {});
       if (!signal.aborted)
         yield {
           type: "error",
@@ -1404,10 +1116,10 @@ export class AntigravityProvider implements AgentProvider {
           await runtime.close();
         } finally {
           try {
-            await bridgeRef.current?.close();
+            await held.bridge?.close();
           } finally {
-            bridgeRef.current = undefined;
-            owner?.release();
+            held.bridge = undefined;
+            held.owner?.release();
           }
         }
       }

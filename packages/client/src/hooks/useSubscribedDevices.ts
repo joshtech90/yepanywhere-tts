@@ -15,12 +15,7 @@ export function notifyPushSubscriptionChanged(): void {
 
 export type PushDeliveryUrgency = "very-low" | "low" | "normal" | "high";
 export type TestNotificationUrgency = "normal" | "persistent" | "silent";
-export type PushDeviceType =
-  | "android"
-  | "ios"
-  | "mobile"
-  | "desktop"
-  | "unknown";
+type PushDeviceType = "android" | "ios" | "mobile" | "desktop" | "unknown";
 
 export interface SubscribedDevice {
   browserProfileId: string;
@@ -69,14 +64,14 @@ export function useSubscribedDevices() {
 
   // Fetch on mount
   useEffect(() => {
-    fetchDevices();
+    void fetchDevices();
   }, [fetchDevices]);
 
   // Refresh when this browser subscribes/unsubscribes, so gated UI
   // (e.g. server notification toggles) unlocks without a reload.
   useEffect(() => {
     const handleChange = () => {
-      fetchDevices();
+      void fetchDevices();
     };
     window.addEventListener(PUSH_SUBSCRIPTION_CHANGED_EVENT, handleChange);
     return () =>

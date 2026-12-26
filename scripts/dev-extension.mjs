@@ -21,7 +21,7 @@ export function canonicalJson(value) {
   if (Array.isArray(value)) return `[${value.map(canonicalJson).join(",")}]`;
   if (value && typeof value === "object")
     return `{${Object.keys(value)
-      .sort()
+      .sort((a, b) => (a < b ? -1 : a > b ? 1 : 0))
       .map((key) => `${JSON.stringify(key)}:${canonicalJson(value[key])}`)
       .join(",")}}`;
   return JSON.stringify(value);
@@ -128,10 +128,10 @@ export async function startExtensionDevelopment({
   let timer;
   let child;
   const watchers = [];
-  const require = createRequire(join(clientRoot, "package.json"));
+  const clientRequire = createRequire(join(clientRoot, "package.json"));
   const vite = build
     ? null
-    : join(dirname(require.resolve("vite/package.json")), "bin/vite.js");
+    : join(dirname(clientRequire.resolve("vite/package.json")), "bin/vite.js");
   const command = (script, args, env) =>
     new Promise((done, reject) => {
       child = spawn(process.execPath, [script, ...args], {

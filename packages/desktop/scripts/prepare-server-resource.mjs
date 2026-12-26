@@ -41,6 +41,20 @@ if (
   throw new Error(`Refusing unexpected desktop resource path: ${resourceDir}`);
 }
 
+/**
+ * Type checking the client needs more than 2 GB, where Node's default heap
+ * stops on 7 GB macOS runners. A caller's own limit wins. The npm bundle's
+ * build does the same in `scripts/build-bundle.ts`.
+ */
+function buildEnv() {
+  const inherited = process.env.NODE_OPTIONS ?? "";
+  if (/--max[-_]old[-_]space[-_]size/.test(inherited)) return process.env;
+  return {
+    ...process.env,
+    NODE_OPTIONS: `${inherited} --max-old-space-size=4096`.trim(),
+  };
+}
+
 function runPnpm(args, cwd = rootDir) {
   const pnpmCli = process.env.npm_execpath;
   if (!pnpmCli) {
@@ -48,6 +62,7 @@ function runPnpm(args, cwd = rootDir) {
   }
   const result = spawnSync(process.execPath, [pnpmCli, ...args], {
     cwd,
+    env: buildEnv(),
     stdio: "inherit",
   });
   if (result.status !== 0) {
@@ -168,7 +183,9 @@ function assertPhysicalTree(directory) {
   for (const entry of readdirSync(directory, { withFileTypes: true })) {
     const entryPath = join(directory, entry.name);
     if (lstatSync(entryPath).isSymbolicLink()) {
-      throw new Error(`Desktop resource contains a filesystem link: ${entryPath}`);
+      throw new Error(
+        `Desktop resource contains a filesystem link: ${entryPath}`,
+      );
     }
     if (entry.isDirectory()) {
       assertPhysicalTree(entryPath);
@@ -185,18 +202,21 @@ if (existsSync(resourceDir)) {
 }
 mkdirSync(resourceParent, { recursive: true });
 
-runPnpm([
-  "--prefer-offline",
-  "--frozen-lockfile",
-  "--config.virtual-store-dir-max-length=32",
-  "--config.ignore-scripts=true",
-  "--filter",
-  ".",
-  "deploy",
-  "--legacy",
-  "--prod",
-  deployTarget,
-], serverDir);
+runPnpm(
+  [
+    "--prefer-offline",
+    "--frozen-lockfile",
+    "--config.virtual-store-dir-max-length=32",
+    "--config.ignore-scripts=true",
+    "--filter",
+    ".",
+    "deploy",
+    "--legacy",
+    "--prod",
+    deployTarget,
+  ],
+  serverDir,
+);
 
 // pnpm 10 on Windows currently mirrors attempted .bin links beneath the
 // filtered package when the deploy target is elsewhere in the workspace.
@@ -241,10 +261,7 @@ try {
       recursive: true,
     });
   }
-  cpSync(
-    join(rootDir, "package.json"),
-    join(moduleWorkspace, "package.json"),
-  );
+  cpSync(join(rootDir, "package.json"), join(moduleWorkspace, "package.json"));
   runPnpm(
     [
       "--prefer-offline",
@@ -270,33 +287,38 @@ prunePhysicalModules(modulesDir, deployedPackages);
 
 const sharedTarget = join(modulesDir, "@yep-anywhere", "shared");
 mkdirSync(sharedTarget, { recursive: true });
-cpSync(join(rootDir, "packages", "shared", "dist"), join(sharedTarget, "dist"), {
-  recursive: true,
-});
+cpSync(
+  join(rootDir, "packages", "shared", "dist"),
+  join(sharedTarget, "dist"),
+  {
+    recursive: true,
+  },
+);
 cpSync(
   join(rootDir, "packages", "shared", "package.json"),
   join(sharedTarget, "package.json"),
 );
 assertPhysicalTree(modulesDir);
 
-cpSync(join(rootDir, "packages", "client", "dist"), join(resourceDir, "client-dist"), {
-  recursive: true,
-});
+cpSync(
+  join(rootDir, "packages", "client", "dist"),
+  join(resourceDir, "client-dist"),
+  {
+    recursive: true,
+  },
+);
 
 const targetTriple = detectTargetTriple();
 if (targetTriple === "x86_64-pc-windows-msvc") {
   if (!existsSync(windowsArm64Bun)) {
-    throw new Error(`Windows ARM64 Bun runtime not found at ${windowsArm64Bun}`);
+    throw new Error(
+      `Windows ARM64 Bun runtime not found at ${windowsArm64Bun}`,
+    );
   }
   cpSync(windowsArm64Bun, join(resourceDir, windowsArm64BunName));
 }
 
-for (const name of [
-  "src",
-  "test",
-  "tsconfig.json",
-  "vitest.config.ts",
-]) {
+for (const name of ["src", "test", "tsconfig.json", "vitest.config.ts"]) {
   const candidate = join(resourceDir, name);
   if (existsSync(candidate)) {
     removeTree(candidate);
@@ -316,14 +338,7 @@ const runtimeVersions = JSON.parse(
   readFileSync(join(desktopDir, "runtime-versions.json"), "utf8"),
 );
 const bundledYaVersion = selectBundledYaVersion(
-  runGit([
-    "describe",
-    "--tags",
-    "--always",
-    "--dirty",
-    "--match",
-    "v[0-9]*",
-  ]),
+  runGit(["describe", "--tags", "--always", "--dirty", "--match", "v[0-9]*"]),
   rootPackage.version,
 );
 const manifest = {

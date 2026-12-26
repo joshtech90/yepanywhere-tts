@@ -14,13 +14,17 @@ import { EventBus } from "../../src/watcher/EventBus.js";
 import {
   cleanupConnectionState,
   createConnectionState,
+} from "../../src/routes/ws-relay-connection-lifecycle.js";
+import {
   createSendFn,
   handleRequest,
+} from "../../src/routes/ws-relay-handlers.js";
+import {
   handleResponseStreamAck,
   handleResponseStreamCancel,
-} from "../../src/routes/ws-relay-handlers.js";
+} from "../../src/routes/ws-relay-response-stream.js";
 import { RelayProtocol } from "../../../client/src/lib/connection/RelayProtocol.js";
-import type { YaSourceRuntime } from "../../../client/src/lib/sourceRuntime.js";
+import type { YaSourceRuntime } from "../../../client/src/lib/sourceRuntimeTypes.js";
 import {
   retainCollectionUpdates,
   pauseCollectionUpdates,
@@ -45,7 +49,7 @@ function fixture(
   const bus = new EventBus();
   const owner = new CollectionUpdates(bus);
   const app = new Hono<{ Bindings: HttpBindings }>();
-  if (pendingHeaders)
+  if (pendingHeaders !== undefined)
     app.use("/api/activity/collections", async (_c, next) => {
       await next();
       await pendingHeaders;

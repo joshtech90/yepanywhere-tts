@@ -356,7 +356,7 @@ async function typeMeasured(
     [...text].map((_, index) => text.slice(0, index + 1)),
   );
   expect(samples.every((sample) => sample.retained)).toBe(true);
-  expect(maxMs, JSON.stringify(delays)).toBeLessThan(typingAckLimitMs);
+  expect(maxMs, JSON.stringify(delays)).toBeLessThan(typingAckLimitMs());
   const first = samples[0];
   const last = samples.at(-1);
   if (!first || !last) throw new Error("No typing samples were recorded");
@@ -773,7 +773,16 @@ test("one stopped server goes Offline alone and Retry restores it", async ({
   });
   await startReplyTurns(hosts);
   const circuits = observeMuxCircuits(page);
-  await page.goto(`${remoteClientURL}/-/inbox`);
+  // Enter the merged Inbox from alpha, so the tab borrows alpha's connection.
+  // Opened cold, it borrows whichever host answers first; a tab borrowing
+  // gamma keeps that connection reconnecting after a Retry, by design.
+  await page.goto(`${remoteClientURL}${relayPath(alpha, "/sessions")}`);
+  await expect(page.locator("[data-host-scope-trigger]")).toHaveAttribute(
+    "data-host-scope-trigger",
+    hostId(ids, alpha),
+    { timeout: 30_000 },
+  );
+  await openInboxFromSidebar(page);
   await expectChipsConnected(page, hosts, ids);
   const sections = page.locator("[data-multi-host-section]");
   for (const host of hosts) {

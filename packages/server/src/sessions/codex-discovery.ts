@@ -17,7 +17,13 @@ import {
 import { isZstdJsonlSupported, readFirstLine } from "../utils/jsonl.js";
 import type { CodexSessionFile } from "./codex-shared-scan-cache.js";
 
-export const CODEX_META_READ_MAX_BYTES = 1024 * 1024;
+const CODEX_META_READ_MAX_BYTES = 1024 * 1024;
+
+/**
+ * Raise when `childDisplayMetadata` reads more of a child's header, so
+ * indexed headers are read again once: 3 added the agent path.
+ */
+const CHILD_METADATA_VERSION = 3;
 
 export interface CodexRolloutDiscoveryMetadata {
   id: string;
@@ -28,6 +34,7 @@ export interface CodexRolloutDiscoveryMetadata {
   /** Verified immediate native parent; session_id can instead name the root. */
   parentThreadId?: string | null;
   childMetadataVersion?: number;
+  agentPath?: string;
   agentNickname?: string;
   agentRole?: string;
   spawnDepth?: number;
@@ -44,6 +51,7 @@ export interface CodexDiscoveredSession {
   /** Verified immediate native parent; session_id can instead name the root. */
   parentThreadId?: string | null;
   childMetadataVersion?: number;
+  agentPath?: string;
   agentNickname?: string;
   agentRole?: string;
   spawnDepth?: number;
@@ -151,12 +159,14 @@ export async function readCodexRolloutsInBatches<Session>(
 export async function readCodexRolloutMetadata(
   options: ReadCodexRolloutMetadataOptions,
 ): Promise<CodexDiscoveredSession | null> {
-  const metrics = options.metrics;
-  if (metrics) metrics.statCalls += 1;
+  const count = (key: keyof CodexRolloutDiscoveryStats) => {
+    if (options.metrics) options.metrics[key] += 1;
+  };
+  count("statCalls");
   const stats = await stat(options.filePath);
   const activityTimeMs = getCodexRolloutActivityTimeMs(options.filePath, stats);
   if (options.activeAfterMs && activityTimeMs < options.activeAfterMs) {
-    if (metrics) metrics.activeWindowSkips += 1;
+    count("activeWindowSkips");
     return null;
   }
 
@@ -165,7 +175,7 @@ export async function readCodexRolloutMetadata(
     options.filePath,
   );
   if (identity.representation === "zstd" && !isZstdJsonlSupported()) {
-    if (metrics) metrics.zstdUnsupported += 1;
+    count("zstdUnsupported");
     return null;
   }
 
@@ -176,20 +186,19 @@ export async function readCodexRolloutMetadata(
       identity.key,
     );
   if (!options.discoveryIndex) {
-    if (metrics) metrics.discoveryIndexDisabled += 1;
+    count("discoveryIndexDisabled");
   } else if (!cached) {
-    if (metrics) metrics.discoveryIndexMisses += 1;
+    count("discoveryIndexMisses");
   }
   if (
     cached &&
     isCachedRecordUsable(cached, identity, stats, sourceFingerprint)
   ) {
-    if (metrics) metrics.discoveryIndexHits += 1;
+    count("discoveryIndexHits");
     if (shouldRefreshCachedRecord(cached, identity, stats, sourceFingerprint)) {
-      if (metrics) metrics.discoveryIndexRefreshes += 1;
-      if (cached.representation !== identity.representation) {
-        if (metrics) metrics.representationTransitions += 1;
-      }
+      count("discoveryIndexRefreshes");
+      if (cached.representation !== identity.representation)
+        count("representationTransitions");
       await options.discoveryIndex?.upsertRecord(identity.shardKey, {
         key: identity.key,
         relativePath: identity.relativePath,
@@ -201,24 +210,20 @@ export async function readCodexRolloutMetadata(
         sourceFingerprint,
       });
     }
-    if (identity.representation === "zstd") {
-      if (metrics) metrics.cacheBackedCompressedReads += 1;
-    }
+    if (identity.representation === "zstd") count("cacheBackedCompressedReads");
     if (cached.metadata.isHeadlessExec) {
       rememberIgnoredCodexRollout(options.filePath);
       return null;
     }
     return toDiscoveredSession(cached.metadata, options.filePath, stats);
   }
-  if (cached) {
-    if (metrics) metrics.discoveryIndexSuspect += 1;
-  }
+  if (cached) count("discoveryIndexSuspect");
 
-  if (identity.representation === "zstd") {
-    if (metrics) metrics.firstLineReadsZstd += 1;
-  } else {
-    if (metrics) metrics.firstLineReadsPlain += 1;
-  }
+  count(
+    identity.representation === "zstd"
+      ? "firstLineReadsZstd"
+      : "firstLineReadsPlain",
+  );
   let firstLine: string | null;
   try {
     firstLine = await readFirstLine(
@@ -226,17 +231,17 @@ export async function readCodexRolloutMetadata(
       options.maxBytes ?? CODEX_META_READ_MAX_BYTES,
     );
   } catch (error) {
-    if (metrics) metrics.metadataReadFailures += 1;
+    count("metadataReadFailures");
     throw error;
   }
   if (!firstLine) {
-    if (metrics) metrics.metadataReadFailures += 1;
+    count("metadataReadFailures");
     return null;
   }
 
   const metadata = parseCodexSessionMeta(firstLine, stats);
   if (!metadata) {
-    if (metrics) metrics.metadataReadFailures += 1;
+    count("metadataReadFailures");
     return null;
   }
 
@@ -289,6 +294,7 @@ export async function readCodexSessionFile(
       size: session.size,
       isSubagent: session.isSubagent,
       parentThreadId: session.parentThreadId ?? null,
+      agentPath: session.agentPath,
       agentNickname: session.agentNickname,
       agentRole: session.agentRole,
       spawnDepth: session.spawnDepth,
@@ -401,6 +407,7 @@ function toDiscoveredSession(
     isSubagent: metadata.isSubagent,
     parentThreadId: metadata.parentThreadId ?? null,
     childMetadataVersion: metadata.childMetadataVersion,
+    agentPath: metadata.agentPath,
     agentNickname: metadata.agentNickname,
     agentRole: metadata.agentRole,
     spawnDepth: metadata.spawnDepth,
@@ -437,7 +444,7 @@ function parseCodexSessionMeta(
     isSubagent: isSubagentSessionMeta(meta),
     isHeadlessExec: isHeadlessCodexExecSessionMeta(meta),
     parentThreadId: nativeParentThreadId(meta),
-    childMetadataVersion: 2,
+    childMetadataVersion: CHILD_METADATA_VERSION,
     ...childDisplayMetadata(meta),
   };
 }
@@ -469,6 +476,7 @@ function childDisplayMetadata(meta: Partial<CodexSessionMetaEntry["payload"]>) {
     typeof meta.source === "object"
       ? meta.source?.subagent?.thread_spawn
       : undefined;
+  const path = meta.agent_path ?? spawn?.agent_path;
   const nickname = meta.agent_nickname ?? spawn?.agent_nickname;
   const role =
     meta.agent_role ??
@@ -477,6 +485,7 @@ function childDisplayMetadata(meta: Partial<CodexSessionMetaEntry["payload"]>) {
     spawn?.agent_type;
   const depth = spawn?.depth;
   return {
+    ...(typeof path === "string" ? { agentPath: path.slice(0, 1024) } : {}),
     ...(typeof nickname === "string"
       ? { agentNickname: nickname.slice(0, 256) }
       : {}),
@@ -520,6 +529,7 @@ function nativeParentThreadId(
   return direct && nested && direct !== nested ? null : (direct ?? nested);
 }
 
+/** @public Loaded by `scripts/perf-repro/codex-complete-read-fallbacks.mjs`. */
 export function isSubagentSessionMeta(
   meta: Partial<CodexSessionMetaEntry["payload"]>,
 ): boolean {
@@ -579,7 +589,7 @@ function isCodexRolloutDiscoveryMetadata(
     typeof value.isHeadlessExec === "boolean" &&
     // Older cached child headers lack this proof; refresh those headers once.
     (!value.isSubagent ||
-      (value.childMetadataVersion === 2 &&
+      (value.childMetadataVersion === CHILD_METADATA_VERSION &&
         (value.parentThreadId === null ||
           typeof value.parentThreadId === "string")))
   );

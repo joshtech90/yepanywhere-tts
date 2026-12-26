@@ -2,44 +2,22 @@ import {
   DEFAULT_PROVIDER,
   normalizeAutoSessionTitleSettings,
   type ProviderName,
+  type UrlProjectId,
 } from "@yep-anywhere/shared";
-import type { SessionIndexService } from "../indexes/index.js";
 import type { SessionMetadataService } from "../metadata/index.js";
-import type { CodexSessionScanner } from "../projects/codex-scanner.js";
-import type { GeminiSessionScanner } from "../projects/gemini-scanner.js";
-import type { ProjectScanner } from "../projects/scanner.js";
-import { buildProviderProjectCatalog } from "../routes/provider-catalog.js";
-import type { GrokSessionReader } from "../sessions/grok-reader.js";
-import type { PiSessionReader } from "../sessions/pi-reader.js";
-import type { GeminiSessionReader } from "../sessions/gemini-reader.js";
-import { listSessionsAcrossProviders } from "../sessions/provider-resolution.js";
-import type {
-  ISessionReader,
-  SessionReaderFactory,
-} from "../sessions/types.js";
 import type { Supervisor } from "../supervisor/Supervisor.js";
 import type { EventBus } from "../watcher/EventBus.js";
 import { AutoSessionTitleService } from "./AutoSessionTitleService.js";
+import type { GlobalSessionItem } from "./global-session-types.js";
 import type { ServerSettingsService } from "./ServerSettingsService.js";
 
 export interface AutoSessionTitleRuntimeDeps {
   eventBus?: EventBus;
   sessionMetadataService?: SessionMetadataService;
   serverSettingsService?: ServerSettingsService;
-  sessionIndexService?: SessionIndexService;
   supervisor: Supervisor;
-  scanner: ProjectScanner;
-  codexScanner: CodexSessionScanner;
-  geminiScanner: GeminiSessionScanner;
-  readerFactory: SessionReaderFactory;
-  codexSessionsDir: string;
-  codexReaderFactory: (projectPath: string) => ISessionReader;
-  geminiSessionsDir: string;
-  geminiReaderFactory: (projectPath: string) => GeminiSessionReader;
-  grokSessionsDir: string;
-  grokReaderFactory: (projectPath: string) => GrokSessionReader;
-  piSessionsDir: string;
-  piReaderFactory: (projectPath: string) => PiSessionReader;
+  /** Every saved session, for the one-time pass over old ones. */
+  listSessions: () => Promise<readonly GlobalSessionItem[]>;
   getSessionSummary: (
     sessionId: string,
     projectId: string,
@@ -97,58 +75,25 @@ export function createAutoSessionTitleRuntime(
     deps.serverSettingsService?.getSetting("autoSessionTitle"),
   );
   if (titleSettings.enabled && titleSettings.backfillExisting) {
-    const titles = autoSessionTitleService;
-    // The persisted index does not re-announce old sessions, so hand the
-    // known ones over once; the service still titles them one at a time.
-    void (async () => {
-      const projects = await deps.scanner.listProjects();
-      const catalog = await buildProviderProjectCatalog({
-        projects,
-        codexScanner: deps.codexScanner,
-        geminiScanner: deps.geminiScanner,
+    // The saved catalog does not re-announce old sessions, so hand the known
+    // ones over once; the service still titles them one at a time.
+    void deps
+      .listSessions()
+      .then((sessions) =>
+        autoSessionTitleService.backfill(
+          sessions.map((session) => ({
+            sessionId: session.id,
+            projectId: session.projectId as UrlProjectId,
+            activityAt: session.updatedAt,
+          })),
+        ),
+      )
+      .catch((error: unknown) => {
+        console.warn(
+          "[AutoSessionTitle] Backfill could not list sessions:",
+          error,
+        );
       });
-      for (const project of projects) {
-        // One unreadable project must not cost every later project its turn.
-        try {
-          const sessions = await listSessionsAcrossProviders(
-            project,
-            {
-              // Public YA ids, which getSessionSummary resolves later.
-              identities: metadataService.identities,
-              readerFactory: deps.readerFactory,
-              sessionIndexService: deps.sessionIndexService,
-              codexSessionsDir: deps.codexSessionsDir,
-              codexReaderFactory: deps.codexReaderFactory,
-              geminiSessionsDir: deps.geminiSessionsDir,
-              geminiReaderFactory: deps.geminiReaderFactory,
-              geminiHashToCwd: catalog.geminiHashToCwd,
-              grokSessionsDir: deps.grokSessionsDir,
-              grokReaderFactory: deps.grokReaderFactory,
-              piSessionsDir: deps.piSessionsDir,
-              piReaderFactory: deps.piReaderFactory,
-            },
-            catalog,
-          );
-          titles.backfill(
-            sessions.map((session) => ({
-              sessionId: session.id,
-              projectId: project.id,
-              activityAt: session.updatedAt,
-            })),
-          );
-        } catch (error) {
-          console.warn(
-            `[AutoSessionTitle] Backfill skipped project ${project.id}:`,
-            error,
-          );
-        }
-      }
-    })().catch((error: unknown) => {
-      console.warn(
-        "[AutoSessionTitle] Backfill could not list sessions:",
-        error,
-      );
-    });
   }
   return autoSessionTitleService;
 }

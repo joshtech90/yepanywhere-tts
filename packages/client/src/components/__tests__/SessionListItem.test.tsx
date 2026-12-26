@@ -408,6 +408,38 @@ describe("SessionListItem links", () => {
     ]);
   });
 
+  it("shows a title cleared elsewhere after renaming in the row", async () => {
+    vi.spyOn(api, "updateSessionMetadata").mockResolvedValue({
+      updated: true,
+    });
+    const row = (title: string) => (
+      <I18nProvider>
+        <MemoryRouter>
+          <ul>
+            <SessionListItem
+              sessionId="rename-2"
+              projectId="project-1"
+              title={title}
+              provider="claude"
+              mode="compact"
+            />
+          </ul>
+        </MemoryRouter>
+      </I18nProvider>
+    );
+    const { rerender } = render(row("Native"));
+    fireEvent.click(screen.getByLabelText("Session options"));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Rename..." }));
+    const input = screen.getByRole("textbox", { name: "Session title" });
+    fireEvent.change(input, { target: { value: "Custom" } });
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(await screen.findByText("Custom")).toBeTruthy();
+
+    rerender(row("Custom"));
+    rerender(row("Native"));
+    expect(screen.getByText("Native")).toBeTruthy();
+  });
+
   it("copies the initial prompt from the session menu", async () => {
     const writeText = vi.fn().mockResolvedValue(undefined);
     Object.defineProperty(navigator, "clipboard", {
@@ -1300,6 +1332,66 @@ describe("SessionListItem links", () => {
     expect(screen.getByTestId("location").textContent).toBe(
       "/projects/project-1/sessions/session-parent/agents/child-native-1",
     );
+  });
+
+  it("names each subagent's status and counts only the running ones", () => {
+    const now = new Date().toISOString();
+    const child = (id: string, fields: object) => ({
+      id,
+      parentSessionId: "session-parent",
+      title: `Child ${id}`,
+      agentType: "Explore",
+      updatedAt: now,
+      ...fields,
+    });
+    const list = (mode: "card" | "compact") => (
+      <I18nProvider>
+        <MemoryRouter>
+          <ul>
+            <SessionListItem
+              sessionId="session-parent"
+              projectId="project-1"
+              title="Parent session"
+              provider="claude"
+              mode={mode}
+              // The turn ended; only reported children can still be running.
+              activity="in-turn"
+              childTurn={{ inTurn: false }}
+              providerChildren={[
+                child("a", { status: "running" }),
+                child("b", { status: "failed" }),
+                child("c", { status: "completed" }),
+                child("d", { status: "interrupted" }),
+                child("e", {}),
+              ]}
+            />
+          </ul>
+        </MemoryRouter>
+      </I18nProvider>
+    );
+    const expectNamed = () => {
+      for (const [id, status] of [
+        ["a", "Running"],
+        ["b", "Failed"],
+        ["c", "Completed"],
+        ["d", "Interrupted"],
+        ["e", "Finished"],
+      ])
+        expect(
+          screen.getByRole("link", { name: new RegExp(`Child ${id}\\b`) })
+            .textContent,
+        ).toContain(status);
+    };
+    const view = render(list("compact"));
+    expect(
+      screen.getByRole("img", { name: "1 active subagent (5 total)" }),
+    ).toBeTruthy();
+    fireEvent.click(
+      screen.getByRole("button", { name: "Show subagents for Parent session" }),
+    );
+    expectNamed();
+    view.rerender(list("card"));
+    expectNamed();
   });
 
   it("discloses compact provider children without opening the parent", () => {

@@ -1,58 +1,70 @@
+import { findTextRanges } from "@yep-anywhere/shared/find/documentFind";
 import { useCallback, useEffect, useRef } from "react";
+import { flushSync } from "react-dom";
 import styles from "./useSearchMatchHighlight.module.css";
 
+/**
+ * The first match the reader can see drawn, rather than one in clipped text.
+ * The finder itself passes over text that is not displayed.
+ */
 function findVisibleMatch(
   row: HTMLElement,
   query: string,
   caseSensitive: boolean,
 ): Range | null {
-  const nodes: Text[] = [];
-  const walker = document.createTreeWalker(row, NodeFilter.SHOW_TEXT, {
-    acceptNode(node) {
-      return node.parentElement?.closest(
-        "button, script, style, [aria-hidden=true]",
-      )
-        ? NodeFilter.FILTER_REJECT
-        : NodeFilter.FILTER_ACCEPT;
-    },
-  });
-  for (let node = walker.nextNode(); node; node = walker.nextNode())
-    nodes.push(node as Text);
-  const text = nodes.map((node) => node.data).join("");
-  if (!query) return null;
-  const pattern = query
-    .split(/\s+/)
-    .map((part) => part.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"))
-    .join("\\s+");
-  for (const match of text.matchAll(
-    new RegExp(pattern, caseSensitive ? "gu" : "giu"),
-  )) {
-    const index = match.index;
-    const matchLength = match[0].length;
-    const range = document.createRange();
-    let offset = 0;
-    let started = false;
-    for (const node of nodes) {
-      const end = offset + node.length;
-      if (!started && index < end) {
-        range.setStart(node, index - offset);
-        started = true;
-      }
-      if (started && index + matchLength <= end) {
-        range.setEnd(node, index + matchLength - offset);
-        break;
-      }
-      offset = end;
+  if (typeof Range.prototype.getClientRects !== "function") return null;
+  for (const { range } of findTextRanges(row, query, {
+    caseMode: caseSensitive ? "sensitive" : "insensitive",
+    exclude: "button,[aria-hidden=true]",
+  })) {
+    for (const rect of range.getClientRects()) {
+      if (rect.width > 0 && rect.height > 0) return range;
     }
-    if (
-      typeof range.getClientRects === "function" &&
-      [...range.getClientRects()].some(
-        (rect) => rect.width > 0 && rect.height > 0,
-      )
-    )
-      return range;
   }
   return null;
+}
+
+/**
+ * Open what hides the match when the row shows none: search reads a row's
+ * whole text, so it finds words the reader has folded away. Only this row
+ * changes, and it stays open like one the reader opened. A
+ * `data-reveals-text` control is one that swaps a cut text for the full one.
+ */
+function unfoldMatch(
+  row: HTMLElement,
+  query: string,
+  caseSensitive: boolean,
+): void {
+  if (findVisibleMatch(row, query, caseSensitive)) return;
+  const normalize = (text: string) => {
+    const compact = text.replace(/\s+/g, " ").trim();
+    return caseSensitive ? compact : compact.toLowerCase();
+  };
+  const needle = normalize(query);
+  const hidesNeedle = (details: HTMLDetailsElement) =>
+    [...details.children].some(
+      (child) =>
+        child.tagName !== "SUMMARY" &&
+        normalize(child.textContent ?? "").includes(needle),
+    );
+  const openDetails = () => {
+    let scope: HTMLElement | undefined = row;
+    while (scope) {
+      const folded: HTMLDetailsElement | undefined = [
+        ...scope.querySelectorAll<HTMLDetailsElement>("details:not([open])"),
+      ].find(hidesNeedle);
+      if (folded) folded.open = true;
+      scope = folded;
+    }
+  };
+  openDetails();
+  const cut = row.querySelectorAll<HTMLElement>("[data-reveals-text]");
+  if (cut.length === 0 || findVisibleMatch(row, query, caseSensitive)) return;
+  // Rendered now, so the caller can measure and centre the match.
+  flushSync(() => {
+    for (const control of cut) control.click();
+  });
+  openDetails();
 }
 
 export function useSearchMatchHighlight(inert: boolean) {
@@ -111,6 +123,7 @@ export function useSearchMatchHighlight(inert: boolean) {
             rect.top + rect.height / 2 - port.top - scrollport.clientHeight / 2;
         }
       };
+      unfoldMatch(row, query.trim(), caseSensitive);
       paint(true);
       let idleTimer: ReturnType<typeof setTimeout>;
       let fadeTimer: ReturnType<typeof setTimeout> | undefined;
@@ -168,6 +181,7 @@ export function useSearchMatchHighlight(inert: boolean) {
             row.dataset.searchMatch = "true";
             if (fading) row.classList.add(styles.fading!);
             if (landedRef.current) armLanded();
+            unfoldMatch(row, query.trim(), caseSensitive);
           }
           paint(false);
         });

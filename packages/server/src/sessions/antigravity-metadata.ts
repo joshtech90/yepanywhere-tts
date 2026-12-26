@@ -1,4 +1,4 @@
-import { realpathSync, type Stats } from "node:fs";
+import type { Stats } from "node:fs";
 import { realpath, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
@@ -16,6 +16,8 @@ import { catalogFileVersion } from "./catalog-adapters/row.js";
 
 export { ANTIGRAVITY_SESSION_ID };
 export const ANTIGRAVITY_METADATA_LIMIT = 2_000;
+/** The index rows one whole-index read takes; it also lists every child. */
+export const ANTIGRAVITY_SUMMARY_BULK_LIMIT = ANTIGRAVITY_METADATA_LIMIT * 5;
 export const ANTIGRAVITY_MODEL_PROBE_PREFIX = "ya-antigravity-models-";
 const MAX_SUMMARY_CACHE_PATHS = 16;
 
@@ -34,54 +36,63 @@ function maxDefined(...values: Array<number | undefined>): number | undefined {
  * `tmpdir()` scratch directory because `agy acp` binds auth to `app-data-dir`.
  * Exclude those probes from discovery, external-write tracking, and reading.
  */
-export function isAntigravityModelProbeCwd(cwd: string): boolean {
+export async function isAntigravityModelProbeCwd(
+  cwd: string,
+): Promise<boolean> {
   if (!basename(cwd).startsWith(ANTIGRAVITY_MODEL_PROBE_PREFIX)) return false;
   const parent = resolve(dirname(cwd));
   const tempRoot = resolve(tmpdir());
   if (parent === tempRoot) return true;
   try {
-    return realpathSync(parent) === realpathSync(tempRoot);
+    return (await realpath(parent)) === (await realpath(tempRoot));
   } catch {
     return false;
   }
 }
 
-// Bounded by MAX_SUMMARY_CACHE_PATHS (16); one parsed summary snapshot per
-// summaries database version, shared across catalog scans in the same process.
-const summaryCache = new Map<
-  string,
-  {
-    version: string;
-    rows: Map<string, AntigravitySummaryRow>;
-    complete: boolean;
+interface SummaryCacheEntry {
+  version: string;
+  /** Rows already point-read at this version. */
+  points: Map<string, AntigravitySummaryRow>;
+  /** The whole index (up to a limit), read only for a many-conversation pass. */
+  bulk?: ReturnType<AntigravitySummariesReader["readAllRowsAsync"]>;
+}
+
+// Bounded by MAX_SUMMARY_CACHE_PATHS (16); the summaries read at one database
+// version per path, shared across catalog scans and readers in the process.
+const summaryCache = new Map<string, SummaryCacheEntry>();
+
+async function withSummariesReader<T>(
+  path: string,
+  read: (reader: AntigravitySummariesReader) => Promise<T>,
+): Promise<T> {
+  const reader = new AntigravitySummariesReader(path);
+  try {
+    return await read(reader);
+  } finally {
+    await reader.close();
   }
->();
+}
 
 /** `agy` records each conversation's workspace and lineage in its
  * summaries index. Takes the validated physical
  * conversations scope so symlinked conversation roots cannot pair with a
- * foreign summaries database. On a capped bulk-cache miss, falls back to a
- * targeted point read so children past the cap cannot be promoted to roots. */
+ * foreign summaries database. Every write to the index changes its version, so
+ * one conversation is a point read: only a caller about to look up many passes
+ * `bulkLimit`, and its concurrent lookups share one read of the index. A miss
+ * in a capped bulk read is a point read too, so children past the cap cannot
+ * be promoted to roots. */
 async function cliSummary(
   scope: string,
   id: string,
-  bulkLimit = ANTIGRAVITY_METADATA_LIMIT * 5,
+  bulkLimit?: number,
 ): Promise<AntigravitySummaryRow | undefined> {
   const path = antigravitySummariesPath(scope);
   const version = await antigravitySummariesVersion(path);
   if (!version) return undefined;
   let cached = summaryCache.get(path);
   if (cached?.version !== version) {
-    const reader = new AntigravitySummariesReader(path);
-    let snapshot: Awaited<
-      ReturnType<AntigravitySummariesReader["readAllRowsAsync"]>
-    >;
-    try {
-      snapshot = await reader.readAllRowsAsync(bulkLimit, { keepOpen: false });
-    } finally {
-      reader.close();
-    }
-    cached = { version, rows: snapshot.rows, complete: snapshot.complete };
+    cached = { version, points: new Map() };
     summaryCache.delete(path);
     summaryCache.set(path, cached);
     if (summaryCache.size > MAX_SUMMARY_CACHE_PATHS) {
@@ -89,19 +100,38 @@ async function cliSummary(
       if (oldest !== undefined) summaryCache.delete(oldest);
     }
   }
-  const hit = cached.rows.get(id);
-  if (hit || cached.complete) return hit;
-  // Strict point read: an unreadable/poisoned DB on a cache miss must throw
-  // so callers preserve prior catalog state instead of promoting a child.
-  const reader = new AntigravitySummariesReader(path);
-  try {
-    return await reader.readRowStrictAsync(id, { keepOpen: false });
-  } finally {
-    reader.close();
+  const entry = cached;
+  const point = entry.points.get(id);
+  if (point) return point;
+  if (bulkLimit !== undefined && !entry.bulk) {
+    const bulk = withSummariesReader(path, (reader) =>
+      reader.readAllRowsAsync(bulkLimit, { keepOpen: false }),
+    );
+    entry.bulk = bulk;
+    // A failed read reaches everyone sharing it, and is not kept.
+    bulk.catch(() => {
+      if (entry.bulk === bulk) entry.bulk = undefined;
+    });
   }
+  if (entry.bulk) {
+    const { rows, complete } = await entry.bulk;
+    const hit = rows.get(id);
+    if (hit || complete) return hit;
+  }
+  // Strict point read: an unreadable/poisoned DB must throw so callers
+  // preserve prior catalog state instead of promoting a child.
+  const row = await withSummariesReader(path, (reader) =>
+    reader.readRowStrictAsync(id, { keepOpen: false }),
+  );
+  if (row) entry.points.set(id, row);
+  return row;
 }
 
-/** Native identity only. No conversation decoding, agent process or authentication. */
+/**
+ * Native identity only. No conversation decoding, agent process or
+ * authentication. `summaryBulkLimit` is for a caller about to read many
+ * conversations: it reads the summaries index once for all of them.
+ */
 export async function readAntigravityMetadata(
   directory: string,
   id: string,

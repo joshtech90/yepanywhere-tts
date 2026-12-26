@@ -31,14 +31,14 @@ justify promising warm-cache economics from a timely fork.
 
 `RecapMode` ∈ `off | native | side-session | fork`. The UI labels them
 **Off / Native / Tailed / Forked** (`side-session` == "Tailed"). Dispatch
-is by mode in `Supervisor.requestRecap` (`Supervisor.ts:3059`):
+is by mode in `SessionRecapCoordinator.requestRecap`:
 
-- `fork` → `Supervisor.requestForkedRecap` (this doc).
+- `fork` → its `requestForkedRecap` (this doc).
 - `native` / `side-session` / `off` → `Process.requestRecap`
-  (`Process.ts:1593`): `off` declines; `native` returns
+  (`process-recaps.ts`): `off` declines; `native` returns
   "provider-owned" (the provider emits its own `away_summary`, YA does
   not synthesize); `side-session` runs the cheap recent-text helper,
-  guarded by a `recapInFlight` boolean (`Process.ts:446`).
+  guarded by a `recapInFlight` boolean (`process-recaps.ts`).
 
 ## Lifecycle contract (fork path)
 
@@ -57,7 +57,7 @@ supervisor must uphold:
 
 1. **At most one fork worker per process.** A second concurrent request
    while one is in flight is refused with reason "recap already in
-   flight" (`requestForkedRecap`, `Supervisor.ts:2098`).
+   flight" (`requestForkedRecap`).
    **Accepted limitation:** keyed by **process id**, not session id. A
    replaced/reactivated process for the same session would not see the
    prior in-flight flag. This is acceptable — one live process per
@@ -65,22 +65,20 @@ supervisor must uphold:
 
 2. **Never start a fork while the parent is mid-turn.** If
    `process.state.type === "in-turn"` at request time, the request is
-   *deferred* (`pendingForkedRecapRequests.set`, `Supervisor.ts:2106`)
+   *deferred* (`pendingForkedRecapRequests.set`)
    and flushed when the parent next returns to `idle`
    (`flushPendingForkedRecapRequest`, called from the state-change
-   handler at `Supervisor.ts:3374`).
+   handler in `ProcessEventObserver.ts`).
 
 3. **Cancel an in-flight/deferred fork when the parent turns active.**
    `forkedRecapInFlight: Map<processId, AbortController>`
-   (`Supervisor.ts:510`); the controller's `signal` is passed into
-   `generateSummary` (`Supervisor.ts:2124`+call). On a parent transition
-   to `in-turn` the handler calls `cancelInFlightForkedRecap`
-   (`Supervisor.ts:3379`), which aborts the generator-fork helper turn
-   and drops any not-yet-started deferred request
-   (`Supervisor.ts:2193`). Process teardown also aborts
-   (`unregisterProcess`, `Supervisor.ts:3470`). An aborted generation is
+   (`SessionRecapCoordinator.ts`); the controller's `signal` is passed into
+   `generateSummary`. On a parent transition to `in-turn` the handler calls
+   `cancelInFlightForkedRecap`, which aborts the generator-fork helper turn
+   and drops any not-yet-started deferred request. Process teardown also
+   aborts (`Supervisor.unregisterProcess`). An aborted generation is
    reported as "cancelled by new activity", not logged as a failure
-   (`Supervisor.ts` catch in `requestForkedRecap`).
+   (the catch in `requestForkedRecap`).
 
    Stop/Interrupt and Terminate are stronger cancellation boundaries: both
    abort an in-flight fork, drop a deferred request before the parent reaches
@@ -117,14 +115,14 @@ supervisor must uphold:
    device reopening the session; merge logic dedupes against provider rows
    that later appear in the persisted transcript.
 
-The provider honours the abort: `generateForkBackedSummary`
-(`claude.ts:1106`) wires `request.signal` to an `AbortController` plus a
-60 s `SUMMARY_TIMEOUT_MS` hard cap (`claude.ts:1117-1125`).
+The provider honours the abort: `generateClaudeForkSummary`
+(`claude-helper-sessions.ts`) wires `request.signal` to an `AbortController`
+plus a 60 s `SUMMARY_TIMEOUT_MS` hard cap.
 
 ## Trigger model (where "away" is decided)
 
 There is **no server-managed idle timer.** The trigger is **client view
-presence**, owned by `useSession.ts`: hiding the tab — or navigating away from
+presence**, owned by `useAwayRecap.ts`: hiding the tab — or navigating away from
 / unmounting the session view — arms a `setTimeout`; when it fires after the
 session's `recapAfterSeconds` threshold (default 5 min) it POSTs the recap.
 Returning to the visible/mounted view before the threshold cancels the pending

@@ -18,21 +18,6 @@ export const processTreeSpawnOptions = {
 
 const TASKKILL_TIMEOUT_MS = 1000;
 
-/** A POSIX group can outlive its leader. */
-export function processTreeExists(child: ChildProcess): boolean {
-  const pid = child.pid;
-  if (!pid) return false;
-  if (process.platform === "win32") {
-    return child.exitCode === null && child.signalCode === null;
-  }
-  try {
-    process.kill(-pid, 0);
-    return true;
-  } catch (error) {
-    return (error as NodeJS.ErrnoException).code !== "ESRCH";
-  }
-}
-
 export async function terminateWindowsProcessTree(
   child: ChildProcess,
   timeoutMs = TASKKILL_TIMEOUT_MS,
@@ -88,4 +73,71 @@ export function signalProcessTree(
       child.kill(signal);
     }
   }
+}
+
+/** A signalled leader keeps a null exit code, so both fields decide. */
+export function isChildRunning(child: ChildProcess): boolean {
+  return (
+    typeof child.pid === "number" &&
+    child.exitCode === null &&
+    child.signalCode === null
+  );
+}
+
+const STOP_GRACE_MS = 2000;
+
+const stopping = new WeakSet<ChildProcess>();
+
+/**
+ * Ask a running command's tree to exit, then force what is left of it after
+ * `graceMs`. Repeated calls join the first. A command that already exited is
+ * left alone: its pid, and so its group id, may belong to someone else by now.
+ */
+export function stopProcessTree(
+  child: ChildProcess,
+  graceMs = STOP_GRACE_MS,
+): void {
+  if (!isChildRunning(child) || stopping.has(child)) return;
+  stopping.add(child);
+  signalProcessTree(child, "SIGTERM");
+  const deadline = setTimeout(
+    () => signalProcessTree(child, "SIGKILL"),
+    graceMs,
+  );
+  deadline.unref();
+  child.once("exit", () => {
+    // A helper that ignores SIGTERM can outlive its command.
+    if (!hasProcessGroup(child)) clearTimeout(deadline);
+  });
+}
+
+function hasProcessGroup(child: ChildProcess): boolean {
+  if (!child.pid || process.platform === "win32") return false;
+  try {
+    process.kill(-child.pid, 0);
+    return true;
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code !== "ESRCH";
+  }
+}
+
+const stopAtExit = new Set<ChildProcess>();
+
+function stopTreesAtExit(): void {
+  for (const child of stopAtExit) signalProcessTree(child, "SIGTERM");
+}
+
+/**
+ * Ask a command's tree to exit if this process exits first; leading its own
+ * group, it no longer ends with ours. Best effort: nothing runs here when this
+ * process is killed, and nobody is left to force a tree that ignores SIGTERM.
+ */
+export function stopProcessTreeAtExit(child: ChildProcess): void {
+  if (!child.pid) return;
+  if (stopAtExit.size === 0) process.on("exit", stopTreesAtExit);
+  stopAtExit.add(child);
+  child.once("exit", () => {
+    stopAtExit.delete(child);
+    if (stopAtExit.size === 0) process.off("exit", stopTreesAtExit);
+  });
 }

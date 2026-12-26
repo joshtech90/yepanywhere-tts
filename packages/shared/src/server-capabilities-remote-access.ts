@@ -110,6 +110,50 @@ export const REMOTE_ACCESS_SERVER_CAPABILITIES = {
         "Hosted viewers must never forward arbitrary authenticated file reads to untrusted content.",
     },
   },
+  artifactFiles: {
+    id: CAPABILITY_ID_ALLOCATIONS.artifactFiles.id,
+    name: "artifact-files",
+    kind: "permanent",
+    area: "remoteAccess",
+    introducedIn: "0.15.2",
+    advertisement: { kind: "version-implied" },
+    description:
+      "Name the HTML file behind an artifact link and the source files it was built from, each with the project that owns it.",
+    clientFallback:
+      "Omit the artifact viewer's Files control and make no files request.",
+    serverContract: {
+      routes: ["GET /api/artifacts/files"],
+      routeModules: ["packages/server/src/routes/artifact-files.ts"],
+      requestFields: ["url"],
+      responseFields: ["files[].role", "files[].path", "files[].owner"],
+    },
+    lifecycle: {
+      kind: "permanent",
+      reason:
+        "An artifact link is opaque to the client, which cannot learn the file behind it from an older server.",
+    },
+  },
+  artifactGrantCheck: {
+    id: CAPABILITY_ID_ALLOCATIONS.artifactGrantCheck.id,
+    name: "artifact-grant-check",
+    kind: "permanent",
+    area: "remoteAccess",
+    introducedIn: "0.15.2",
+    advertisement: { kind: "version-implied" },
+    description:
+      "Check whether an artifact grant is live before offering its App link.",
+    clientFallback: "Discover artifact links without checking grants.",
+    serverContract: {
+      routes: ["GET /api/artifacts/grants/:token"],
+      routeModules: ["packages/server/src/routes/artifact-grant-check.ts"],
+      responseFields: ["valid"],
+    },
+    lifecycle: {
+      kind: "permanent",
+      reason:
+        "Only the server can tell whether a grant has expired or been revoked.",
+    },
+  },
   artifactViewer: {
     id: CAPABILITY_ID_ALLOCATIONS.artifactViewer.id,
     name: "artifact-viewer",

@@ -11,6 +11,7 @@ import {
 import type { ProviderRetentionSnapshot } from "../types.js";
 import { AntigravityRootActivity } from "./antigravity-root-activity.js";
 import type { AntigravityUpdate } from "./antigravity-runtime.js";
+import { SubagentStates } from "./subagent-states.js";
 
 const DEFAULT_PROVISIONAL_SUBAGENT_GRACE_MS = 30_000;
 
@@ -29,6 +30,7 @@ export class AntigravityBackground {
   >();
   private lastUpdatedAt?: Date;
   private root?: AntigravityRootActivity;
+  private readonly subagentStates = new SubagentStates();
 
   constructor(private readonly changed?: () => void) {}
 
@@ -148,6 +150,8 @@ export class AntigravityBackground {
       }
       return false;
     }
+    // Running again, so an earlier end no longer holds, even untracked.
+    this.subagentStates.forget(childId);
     if (this.active.size >= PROVIDER_WORK_ITEM_LIMIT) {
       return false;
     }
@@ -262,6 +266,11 @@ export class AntigravityBackground {
             continue;
           this.root.expectReply(new Date(status.lastModifiedMs));
         }
+        // An idle child finished its run, but nothing says how it went.
+        if (status.killed)
+          this.subagentStates.set(work.subagentId, "interrupted");
+        else if (status.status === "CASCADE_RUN_STATUS_IDLE")
+          this.subagentStates.set(work.subagentId, "settled");
         this.active.delete(key);
         changed = true;
       }
@@ -304,6 +313,7 @@ export class AntigravityBackground {
       backgroundTaskCount: backgroundWork.length,
       backgroundWork,
       foregroundWaits,
+      subagents: this.subagentStates.snapshot(),
       lastUpdatedAt: this.lastUpdatedAt,
     };
   }

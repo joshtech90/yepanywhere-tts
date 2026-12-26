@@ -33,7 +33,7 @@ export interface MediaCatalogRow extends GallerySession {
   owner?: string;
 }
 
-export interface MediaCatalogChanges {
+interface MediaCatalogChanges {
   mark: SessionCatalogToken;
   full: boolean;
   rows: readonly (readonly [key: string, row: MediaCatalogRow])[];
@@ -143,7 +143,7 @@ export class MediaIndexService {
   private async performClear(): Promise<number> {
     this.clearing = true;
     try {
-      while (this.pass) {
+      while (this.pass !== undefined) {
         this.backfillAbort?.abort();
         await this.pass.catch(() => undefined);
       }
@@ -156,12 +156,7 @@ export class MediaIndexService {
     }
   }
 
-  observe(
-    process: object,
-    session: GallerySession,
-    message: unknown,
-    localPaths = true,
-  ): void {
+  observe(process: object, session: GallerySession, message: unknown): void {
     if (this.lifetime.signal.aborted || !this.getSettings().enabled) return;
     let tools = this.liveTools.get(process);
     if (!tools) {
@@ -169,13 +164,7 @@ export class MediaIndexService {
       this.liveTools.set(process, tools);
     }
     this.store.writeLive(
-      extractLiveMedia(
-        message,
-        session,
-        tools,
-        localPaths,
-        this.deps.transient,
-      ),
+      extractLiveMedia(message, session, tools, this.deps.transient),
     );
   }
 
@@ -548,4 +537,5 @@ export function decodeMediaCursor(
   } catch {
     return undefined;
   }
+  return undefined;
 }

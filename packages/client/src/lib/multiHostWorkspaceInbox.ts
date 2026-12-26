@@ -15,7 +15,8 @@ import {
   SESSION_LABELS_CAPABILITY,
   serverHasCapability,
 } from "@yep-anywhere/shared";
-import type { InboxResponse, VersionInfo } from "../api/client";
+import type { VersionInfo } from "../api/client";
+import type { InboxResponse } from "../api/inbox";
 import { activityBus } from "./activityBus";
 import { retainQueryRevalidation } from "./clientQueryRevalidation";
 import type {
@@ -38,7 +39,7 @@ import {
   INBOX_QUERY_KEY,
   INBOX_REVALIDATE_EVENTS,
 } from "./inboxQuery";
-import type { YaSourceRuntime } from "./sourceRuntime";
+import type { YaSourceRuntime } from "./sourceRuntimeTypes";
 import { transportConnectionGeneration } from "./transportConnectionGeneration";
 
 const BACKGROUND_INBOX_DEBOUNCE_MS = 500;
@@ -80,7 +81,7 @@ const HIDDEN_INBOX_VIEW: InboxViewQuery = {
   },
 };
 
-export function isInboxResponse(value: unknown): value is InboxResponse {
+function isInboxResponse(value: unknown): value is InboxResponse {
   const inbox = value as Partial<InboxResponse> | null;
   return (
     !!inbox &&

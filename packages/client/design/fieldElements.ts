@@ -51,7 +51,7 @@ async function productionSources(directory: string): Promise<string[]> {
   return files;
 }
 
-export function scanFieldSource(file: string, text: string): FieldElement[] {
+function scanFieldSource(file: string, text: string): FieldElement[] {
   const source = ts.createSourceFile(
     file,
     text,
@@ -109,7 +109,9 @@ export async function scanFieldElements(
   srcDir: string,
 ): Promise<FieldElement[]> {
   const rows: FieldElement[] = [];
-  for (const path of (await productionSources(srcDir)).sort()) {
+  for (const path of (await productionSources(srcDir)).sort((a, b) =>
+    a < b ? -1 : a > b ? 1 : 0,
+  )) {
     const file = relative(srcDir, path).split(sep).join("/");
     rows.push(...scanFieldSource(file, await readFile(path, "utf8")));
   }

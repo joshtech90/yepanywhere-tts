@@ -1,4 +1,6 @@
 import { getLogger } from "../logging/logger.js";
+import { boundedErrorMetadata } from "../logging/stall-recording.js";
+import { markSynchronizeStart } from "./session-list-phases.js";
 import { getProjectIdentityKey } from "../projects/paths.js";
 import { stat } from "node:fs/promises";
 import { join } from "node:path";
@@ -17,8 +19,11 @@ import {
   type CatalogFileLookup,
   type SessionCatalogRow,
 } from "../sessions/catalog-types.js";
-import { readCodexAsyncQuestions } from "../sessions/codex-async-questions.js";
-import type { SqliteDatabase } from "../storage/sqlite.js";
+import { fileQuestionReader } from "../sessions/file-questions.js";
+import {
+  type SqliteDatabase,
+  SqliteStatementCeilingError,
+} from "../storage/sqlite.js";
 import type { EventBus } from "../watcher/EventBus.js";
 import {
   catalogStoreKey,
@@ -28,6 +33,7 @@ import {
 import {
   type SessionCatalogChanges,
   type SessionCatalogReconcilePlan,
+  SESSION_CATALOG_SLOW_MS,
   SessionCatalogService,
   type SessionCatalogToken,
 } from "./SessionCatalogService.js";
@@ -46,6 +52,8 @@ export interface RetainedSessionCollectionsOptions {
   ) => Promise<NativeSessionCatalogAdapter[] | SessionCatalogReconcilePlan>) & {
     /** Explicit opt-in: previous rows contain only the changed files. */
     scoped?: boolean;
+    /** Releases what the adapters keep between scans. */
+    dispose?(): void;
   };
   eventBus?: EventBus;
   projectStores?: () => readonly CatalogProjectStore[];
@@ -55,6 +63,8 @@ export interface RetainedSessionCollectionsOptions {
   /** How long a created session may take to arrive by its own file. */
   createdSessionGraceMs?: number;
 }
+
+const REFRESH_RETRY_MS = 5_000;
 
 /**
  * Families whose provider watcher reports only internally
@@ -93,6 +103,12 @@ export class RetainedSessionCollections {
   private readonly changedPaths = new Set<string>();
   private retryAfter = 0;
   private refreshError?: string;
+  /**
+   * A statement-ceiling breach, kept for the life of this owner. It is a code
+   * defect no retry clears, so every later read throws it: serving the rows
+   * from before the lost write would show a defect as missing sessions.
+   */
+  private breach?: SqliteStatementCeilingError;
   private initialized = false;
   /**
    * A whole discovery finished in this process. An empty profile publishes
@@ -124,6 +140,21 @@ export class RetainedSessionCollections {
       legacyCatalogDir: join(options.dataDir, "session-catalog"),
       maxRowBytes: 256 * 1024,
     });
+  }
+
+  private latchBreach(error: unknown): void {
+    if (this.breach || !(error instanceof SqliteStatementCeilingError)) return;
+    this.breach = error;
+    this.refreshError = error.message;
+    getLogger().error(
+      { event: "session_catalog_statement_ceiling", err: error },
+      "SESSION_CATALOG: SQLite statement ceiling breached; refusing reads",
+    );
+  }
+
+  private assertReadable(): void {
+    this.controller.signal.throwIfAborted();
+    if (this.breach) throw this.breach;
   }
 
   private initialize(): Promise<void> {
@@ -161,6 +192,7 @@ export class RetainedSessionCollections {
       },
       (error: unknown) => {
         this.initialization = undefined;
+        this.latchBreach(error);
         throw error;
       },
     );
@@ -175,6 +207,13 @@ export class RetainedSessionCollections {
       refreshing: Boolean(this.work || this.timer),
       ...(this.refreshError ? { refreshError: this.refreshError } : {}),
     };
+  }
+
+  /** Counters and the row working set, for maintenance diagnostics. */
+  getDiagnostics() {
+    // The reset reason quotes the damaged row or file, so only its count leaves.
+    const { lastResetReason: _reason, ...service } = this.catalog.getMetrics();
+    return { service, workingSet: this.catalog.getWorkingSetMetrics() };
   }
 
   /** The collection query owner shares this profile's portable SQL connection. */
@@ -194,7 +233,7 @@ export class RetainedSessionCollections {
 
   /** Optional projections cannot initialize discovery or schedule a refresh. */
   async readPublishedRows() {
-    this.controller.signal.throwIfAborted();
+    this.assertReadable();
     return this.initialized ? this.catalog.readRows() : { rows: [] };
   }
 
@@ -202,26 +241,26 @@ export class RetainedSessionCollections {
   async readPublishedProjectRows(
     projectId: UrlProjectId,
   ): Promise<readonly Readonly<SessionCatalogRow>[]> {
-    this.controller.signal.throwIfAborted();
+    this.assertReadable();
     await this.initialize();
-    this.controller.signal.throwIfAborted();
+    this.assertReadable();
     const accepted = await this.catalog.readProjectRows(
       getProjectIdentityKey(fromUrlProjectId(projectId)),
     );
-    this.controller.signal.throwIfAborted();
+    this.assertReadable();
     return accepted.rows;
   }
 
   async readState() {
     await this.initialize();
-    this.controller.signal.throwIfAborted();
+    this.assertReadable();
     this.schedule();
     return this.getState();
   }
 
   async read() {
     await this.initialize();
-    this.controller.signal.throwIfAborted();
+    this.assertReadable();
     this.schedule();
     const result = await this.catalog.readRows();
     return {
@@ -245,6 +284,7 @@ export class RetainedSessionCollections {
         complete: false,
         version: "uninitialized",
         refreshing: Boolean(this.work || this.timer),
+        ...(this.refreshError ? { refreshError: this.refreshError } : {}),
       };
     return {
       ...this.projectView,
@@ -268,7 +308,7 @@ export class RetainedSessionCollections {
   async readProjects(refresh = false): Promise<CatalogProjectsView> {
     if (!this.options.projectStores?.().length) return this.peekProjects();
     await this.initialize();
-    this.controller.signal.throwIfAborted();
+    this.assertReadable();
     const storesKey = JSON.stringify(
       this.options.projectStores!().map(catalogStoreKey),
     );
@@ -278,7 +318,7 @@ export class RetainedSessionCollections {
     }
     if (refresh && (this.work || (this.dirty && Date.now() >= this.retryAfter)))
       await this.refresh();
-    this.controller.signal.throwIfAborted();
+    this.assertReadable();
     this.updateProjects();
     this.schedule();
     return this.peekProjects();
@@ -297,13 +337,22 @@ export class RetainedSessionCollections {
     if (sameStores && sameToken(token, this.projectedToken)) return;
     const startedAt = performance.now();
     const next = this.catalog.readProjects(stores);
-    getLogger().debug(
-      {
-        projects: next.projects.length,
-        durationMs: performance.now() - startedAt,
-      },
-      "SESSION_CATALOG: projected projects",
-    );
+    const durationMs = performance.now() - startedAt;
+    if (durationMs >= SESSION_CATALOG_SLOW_MS)
+      getLogger().warn(
+        {
+          event: "session_catalog_projection_slow",
+          projects: next.projects.length,
+          stores: stores.length,
+          durationMs: Math.round(durationMs),
+        },
+        "SESSION_CATALOG: slow project projection",
+      );
+    else
+      getLogger().debug(
+        { projects: next.projects.length, durationMs },
+        "SESSION_CATALOG: projected projects",
+      );
     if (next.version !== this.projectView.version) {
       this.projectView = next;
       this.projectByIdentity = new Map(
@@ -325,8 +374,9 @@ export class RetainedSessionCollections {
     since?: SessionCatalogToken,
     scheduleDiscovery = true,
   ): Promise<SessionCatalogChanges> {
+    markSynchronizeStart();
     await this.initialize();
-    this.controller.signal.throwIfAborted();
+    this.assertReadable();
     if (scheduleDiscovery) this.schedule();
     return this.catalog.readChanges(since);
   }
@@ -334,7 +384,7 @@ export class RetainedSessionCollections {
   /** The published row under a `sessionCatalogRowKey`, without discovery. */
   async readRow(key: string): Promise<Readonly<SessionCatalogRow> | undefined> {
     await this.initialize();
-    this.controller.signal.throwIfAborted();
+    this.assertReadable();
     return this.catalog.readRow(key);
   }
 
@@ -347,7 +397,7 @@ export class RetainedSessionCollections {
     nativeIds: readonly string[],
   ): Promise<readonly Readonly<SessionCatalogRow>[]> {
     await this.initialize();
-    this.controller.signal.throwIfAborted();
+    this.assertReadable();
     this.schedule();
     const rows = new Map<string, Readonly<SessionCatalogRow>>();
     for (const id of new Set(nativeIds))
@@ -393,7 +443,10 @@ export class RetainedSessionCollections {
   /**
    * Session activity reaches most rows through their watched files. Stores
    * observed only internally (Grok, OpenCode) are not, so activity on one of
-   * their sessions rescans that one store rather than every provider.
+   * their sessions refreshes that one store rather than every provider. An
+   * OpenCode database holds every session that can be active, so it is read
+   * without the legacy tree. A Grok store is scanned whole, because nothing
+   * else yet reports a session started outside YA.
    */
   private refreshUnwatchedStore(sessionId: string): void {
     const id = this.nativeId(sessionId);
@@ -401,7 +454,11 @@ export class RetainedSessionCollections {
     if (!this.initialized) return;
     for (const row of this.catalog.readNativeRows(id))
       if (INTERNALLY_OBSERVED_FAMILIES.has(row.catalogFamily))
-        this.invalidate(row.storeKey);
+        this.invalidate(
+          row.catalogFamily === "opencode" && row.location.kind === "database"
+            ? row.location.path
+            : row.storeKey,
+        );
   }
 
   /**
@@ -427,8 +484,17 @@ export class RetainedSessionCollections {
       () => {
         this.createdTimer = undefined;
         void this.confirmCreated()
-          .catch(() => {
+          .catch((error: unknown) => {
+            this.latchBreach(error);
             // Disposed or unreadable: the next publication or reset covers it.
+            if (!this.controller.signal.aborted)
+              getLogger().warn(
+                {
+                  event: "session_catalog_created_check_failed",
+                  ...boundedErrorMetadata(error),
+                },
+                "SESSION_CATALOG: confirming a created session failed",
+              );
           })
           .finally(() => {
             if (!this.controller.signal.aborted) this.armCreatedTimer();
@@ -451,7 +517,7 @@ export class RetainedSessionCollections {
     // already in flight may predate them, so settle until nothing targeted
     // is pending (bounded: a busy catalog falls through to the check).
     for (let pass = 0; pass < 3; pass++) {
-      if (this.work) await this.work;
+      if (this.work !== undefined) await this.work;
       else if (this.dirty && !this.discover && Date.now() >= this.retryAfter)
         await this.refresh();
       else break;
@@ -472,21 +538,28 @@ export class RetainedSessionCollections {
       !this.dirty ||
       this.work ||
       this.timer ||
+      this.breach ||
       this.controller.signal.aborted ||
       Date.now() < this.retryAfter
     )
       return;
     this.timer = setTimeout(() => {
       this.timer = undefined;
-      void this.refresh();
+      // Rejects only for a latched breach, which the next read throws.
+      this.refresh().catch(() => {});
     }, 300);
     this.timer.unref?.();
   }
 
-  /** Explicit refresh is also the finite operation joined by lifecycle tests. */
+  /**
+   * Explicit refresh is also the finite operation joined by lifecycle tests.
+   * A provider or storage failure resolves, reported as `refreshError` beside
+   * the kept rows; a statement-ceiling breach rejects.
+   */
   refresh(): Promise<void> {
     if (this.controller.signal.aborted) return Promise.resolve();
-    if (this.work) return this.work;
+    if (this.breach) return Promise.reject(this.breach);
+    if (this.work !== undefined) return this.work;
     if (this.timer) clearTimeout(this.timer);
     this.timer = undefined;
     const changedPaths = this.discover ? undefined : new Set(this.changedPaths);
@@ -498,9 +571,20 @@ export class RetainedSessionCollections {
       .then(() => this.reconcile(changedPaths))
       .catch((error: unknown) => {
         if (this.controller.signal.aborted) return;
+        this.latchBreach(error);
+        if (this.breach) throw this.breach;
         this.dirty = true;
         this.discover = true;
-        this.retryAfter = Date.now() + 5_000;
+        this.retryAfter = Date.now() + REFRESH_RETRY_MS;
+        getLogger().warn(
+          {
+            event: "session_catalog_refresh_failed",
+            ...boundedErrorMetadata(error),
+            scoped: changedPaths !== undefined,
+            retryAfterMs: REFRESH_RETRY_MS,
+          },
+          "SESSION_CATALOG: refresh failed; keeping the published rows",
+        );
         this.refreshError =
           error instanceof Error ? error.message : String(error);
       })
@@ -571,8 +655,9 @@ export class RetainedSessionCollections {
     this.questionIds.clear();
     for (const row of questions.values()) {
       this.controller.signal.throwIfAborted();
+      const readQuestions = fileQuestionReader(row.catalogFamily);
       if (
-        row.catalogFamily !== "codex" ||
+        !readQuestions ||
         row.location.kind !== "file" ||
         row.asyncQuestions !== undefined ||
         !this.options.shouldReadQuestions?.(row)
@@ -585,7 +670,7 @@ export class RetainedSessionCollections {
           this.invalidate(filePath);
           continue;
         }
-        const asyncQuestions = await readCodexAsyncQuestions(filePath);
+        const asyncQuestions = await readQuestions(filePath);
         if (catalogFileVersion(await stat(filePath)) !== before) {
           this.invalidate(filePath);
           continue;
@@ -611,7 +696,8 @@ export class RetainedSessionCollections {
     if (this.createdTimer) clearTimeout(this.createdTimer);
     this.createdTimer = undefined;
     this.catalog.stop();
-    await this.work;
+    await this.work?.catch(() => {});
+    this.options.adapters.dispose?.();
   }
 }
 

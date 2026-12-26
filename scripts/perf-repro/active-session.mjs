@@ -513,7 +513,6 @@ function serverEnv(w) {
       [codexStore, path.join(world, "codex-sessions")].find((dir) =>
         existsSync(dir),
       ) ?? empty,
-    GEMINI_SESSIONS_DIR: empty,
     GROK_SESSIONS_DIR: empty,
     PI_SESSIONS_DIR: empty,
     CLIENT_DIST_PATH: path.resolve(
@@ -1182,7 +1181,7 @@ async function activePhase(name, options = {}) {
     return {
       writes,
       compactions: (w.liveCompactions ?? 0) - compactionsBefore,
-      ...(typing ? { typing: await typing } : {}),
+      ...(typing !== undefined ? { typing: await typing } : {}),
     };
   });
   const tab = pages.find((p) => p.name === "session");

@@ -9,20 +9,23 @@ import { CodeModeOutput } from "./CodeModeOutput";
 import styles from "./WriteStdinRenderer.module.css";
 import { toolDisplayContracts } from "./toolDisplayContracts";
 import { defineTool } from "./defineTool";
-import { type ReactNode, useState } from "react";
+import { useState } from "react";
+import { countOutputLines } from "@yep-anywhere/shared/transcript/toolOutputCounts";
+import { readShellPoll } from "@yep-anywhere/shared/transcript/shellPollResult";
 import {
   extractDetachedCellId,
   formatCommandDuration,
   getCommandResultMeta,
   parseShellToolOutput,
+  shellResultText,
 } from "@yep-anywhere/shared/transcript/shellToolOutput";
 import { getPathBasename, makeDisplayPath } from "../../../lib/text";
-import { shellPollOutcome, shellResultText } from "./shellPollOutcome";
+import { shellPollOutcome } from "./shellPollOutcome";
 import { ActivityDetailModal } from "../../ActivityDetailModal";
 import { AnsiText } from "../../ui/AnsiText";
 import { Button } from "../../ui/Button";
+import { FixedFontMathPanel } from "../../ui/FixedFontMathPanel";
 import { FixedFontMathToggle } from "../../ui/FixedFontMathToggle";
-import { InnerHtml } from "../../ui/InnerHtml";
 import type { ToolSummaryContext } from "./types";
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -171,12 +174,16 @@ function formatChars(chars: string | undefined): string {
 
 /** Compact runtime ("30s", "2m14s") from structured metadata or the shell
  * envelope's "Wall time N seconds" line. */
-function getCompactDuration(result: unknown, text: string): string | undefined {
+function getCompactDuration(
+  result: unknown,
+  text: string,
+  trimmedWallTime?: string,
+): string | undefined {
   const meta = getCommandResultMeta(result);
   if (meta.durationSeconds !== undefined) {
     return formatCommandDuration(meta.durationSeconds) || undefined;
   }
-  const wallTime = parseShellToolOutput(text).wallTime;
+  const wallTime = trimmedWallTime ?? parseShellToolOutput(text).wallTime;
   if (!wallTime) {
     return undefined;
   }
@@ -210,32 +217,6 @@ function getResultMetaLine(result: unknown, text: string): string | null {
   return parts.length > 0 ? parts.join(" · ") : null;
 }
 
-function countContentLines(content: string): number {
-  if (content.length === 0) {
-    return 0;
-  }
-  return content.split("\n").filter(Boolean).length;
-}
-
-function renderFixedFontMathPanel(
-  html: string,
-  className = codeStyles.codeBlock,
-): ReactNode {
-  return (
-    <div
-      className={`${className} ${codeStyles.fixedFontRenderedPanel}`}
-      data-fixed-font-rendered-panel
-    >
-      {/* KaTeX output is trusted HTML from local rendering. */}
-      <InnerHtml
-        className={codeStyles.fixedFontRenderedContent}
-        data-fixed-font-rendered__content
-        trustedHtml={html}
-      />
-    </div>
-  );
-}
-
 function ReadViaPtyFile({
   filePath,
   output,
@@ -248,7 +229,7 @@ function ReadViaPtyFile({
   const [showModal, setShowModal] = useState(false);
   const fileName = getFileName(filePath);
   const lines = output.split("\n");
-  const lineCount = countContentLines(output);
+  const lineCount = countOutputLines(output);
   const buttonClass = inline
     ? pathStyles.fileLinkInline
     : pathStyles.fileLinkButton;
@@ -424,12 +405,12 @@ export const writeStdinRenderer = defineTool(toolDisplayContracts.WriteStdin, {
               <AnsiText text={parsed.output} />
             </pre>
           }
-          renderRenderedView={(html) =>
-            renderFixedFontMathPanel(
-              html,
-              `${codeStyles.codeBlock} ${isError ? codeStyles.codeBlockError : ""}`.trim(),
-            )
-          }
+          renderRenderedView={(html) => (
+            <FixedFontMathPanel
+              html={html}
+              className={`${codeStyles.codeBlock} ${isError ? codeStyles.codeBlockError : ""}`.trim()}
+            />
+          )}
         />
         {metaRow}
       </div>
@@ -453,25 +434,18 @@ export const writeStdinRenderer = defineTool(toolDisplayContracts.WriteStdin, {
     return `sent input (${sessionId})`;
   },
 
-  getResultSummary(result, isError) {
-    const decoded = decodeCodeModeOutput(result);
-    const failedCommands = decoded?.parts.flatMap((part) =>
-      part.kind === "command-output" && part.exitCode
-        ? [`rc=${part.exitCode}`]
-        : [],
-    );
-    if (failedCommands?.length) return failedCommands.join(" · ");
-    if (decoded?.parts.every((part) => part.kind === "script-status")) {
-      return decoded.parts[0]?.text.startsWith("Script running")
+  getResultSummary(result, isError, _input, context) {
+    const trimmed = context?.trimmedOutput;
+    const { failedExitCodes, scriptStatus, text, parsed, exitCode } =
+      readShellPoll(result, isError);
+    if (failedExitCodes.length > 0)
+      return failedExitCodes.map((code) => `rc=${code}`).join(" · ");
+    if (scriptStatus !== undefined) {
+      return scriptStatus.startsWith("Script running")
         ? "still running"
         : "No output";
     }
-    const text = shellResultText(result);
-    const parsed = parseShellToolOutput(text, {
-      bareExitCodeIsEnvelope: isError,
-    });
     const meta = getCommandResultMeta(result);
-    const exitCode = meta.exitCode ?? parsed.exitCode;
     const duration =
       meta.durationSeconds !== undefined
         ? formatCommandDuration(meta.durationSeconds)
@@ -485,7 +459,7 @@ export const writeStdinRenderer = defineTool(toolDisplayContracts.WriteStdin, {
 
     if (isError) return "Error";
 
-    const compactDuration = getCompactDuration(result, text);
+    const compactDuration = getCompactDuration(result, text, trimmed?.wallTime);
     const withDuration = (summary: string) =>
       compactDuration ? `${summary} · ${compactDuration}` : summary;
 
@@ -495,7 +469,7 @@ export const writeStdinRenderer = defineTool(toolDisplayContracts.WriteStdin, {
       );
     }
 
-    const lineCount = parsed.output.split("\n").filter(Boolean).length;
+    const lineCount = trimmed?.lineCount ?? countOutputLines(parsed.output);
     return withDuration(`${lineCount} lines`);
   },
 

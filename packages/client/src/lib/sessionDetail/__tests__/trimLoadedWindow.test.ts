@@ -5,7 +5,7 @@ import {
   createInitialSessionDetailState,
   reduceSessionDetailState,
 } from "../transcriptReducer";
-import type { AgentContentMap, SessionDetailState } from "../types";
+import type { SessionDetailState } from "../types";
 
 const NOW_MS = Date.parse("2026-07-10T12:00:00.000Z");
 const OLD_TIMESTAMP = "2026-07-01T12:00:00.000Z";
@@ -53,13 +53,6 @@ function taskMessage(uuid: string, toolUseId: string): Message {
   };
 }
 
-function agentContent(
-  status: "pending" | "running" | "completed" | "failed",
-  messages: Message[] = [],
-): AgentContentMap[string] {
-  return { status, messages };
-}
-
 function loadedState(messages: Message[]): SessionDetailState {
   return {
     ...createInitialSessionDetailState(),
@@ -95,7 +88,6 @@ describe("trimLoadedWindow reducer action", () => {
     const state = loadedState(messages);
     const deferredMessages = state.deferredMessages;
     const session = state.session;
-    const agentKeptMessage = taskMessage("agent-kept-task", "nested-tool");
     state.markdownAugments = {
       "old-answer": { html: "<p>old</p>" },
       "keep-task": { html: "<p>kept</p>" },
@@ -104,19 +96,7 @@ describe("trimLoadedWindow reducer action", () => {
     state.toolUseToAgentEntries = [
       ["tool-old", "agent-old"],
       ["tool-kept", "agent-kept"],
-      ["nested-tool", "agent-nested"],
-      ["tool-running", "agent-running"],
-      ["tool-failed", "agent-failed"],
     ];
-    state.agentContent = {
-      "agent-old": agentContent("completed", [message("old-agent-row")]),
-      "agent-kept": agentContent("completed", [agentKeptMessage]),
-      "agent-nested": agentContent("completed", [message("nested-agent-row")]),
-      "agent-direct": agentContent("completed", [message("direct-agent-row")]),
-      "agent-running": agentContent("running", [message("running-agent-row")]),
-      "agent-pending": agentContent("pending"),
-      "agent-failed": agentContent("failed", [message("failed-agent-row")]),
-    };
 
     const trimmed = reduceSessionDetailState(state, {
       type: "trimLoadedWindow",
@@ -146,15 +126,6 @@ describe("trimLoadedWindow reducer action", () => {
     });
     expect(trimmed.toolUseToAgentEntries).toEqual([
       ["tool-kept", "agent-kept"],
-      ["nested-tool", "agent-nested"],
-      ["tool-running", "agent-running"],
-    ]);
-    expect(Object.keys(trimmed.agentContent).sort()).toEqual([
-      "agent-direct",
-      "agent-kept",
-      "agent-nested",
-      "agent-pending",
-      "agent-running",
     ]);
     expect(trimmed.session).toBe(session);
     expect(trimmed.deferredMessages).toBe(deferredMessages);

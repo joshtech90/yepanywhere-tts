@@ -26,7 +26,7 @@ let collections: RetainedSessionCollections | undefined;
 let scanner: ProjectScanner | undefined;
 afterEach(async () => {
   await collections?.dispose();
-  scanner?.dispose();
+  await scanner?.dispose();
   closeTestDiscoveryDatabases();
   if (dataDir) await rm(dataDir, { recursive: true });
   vi.restoreAllMocks();
@@ -72,7 +72,6 @@ it("replaces independent granted windows using bounded SQL reads after edits", a
     scanner = new ProjectScanner({
       projectsDir: join(dataDir, "empty"),
       enableCodex: false,
-      enableGemini: false,
     });
     const discover = vi
       .spyOn(scanner, "listProjects")

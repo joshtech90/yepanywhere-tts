@@ -7,10 +7,18 @@ import { useCurrentSourceRuntime } from "../contexts/SourceRuntimeContext";
 import {
   activityBus,
   type SessionMetadataChangedEvent,
+  type SessionProviderPhaseEvent,
 } from "../lib/activityBus";
 import { createClientQueryKey } from "../lib/clientQueryController";
+import { normalizedJsonEqual } from "../lib/clientSummaryEquality";
 import type { ClientSummarySourceKey } from "../lib/clientSummaryStore";
 import { isRemoteClient } from "../lib/connection";
+import {
+  type ChildReport,
+  childReport,
+  providerChildrenAfterPhase,
+  withChildReport,
+} from "../lib/liveProviderChildren";
 import type {
   AgentActivity,
   ContextUsage,
@@ -45,7 +53,7 @@ export interface ProcessInfo {
   terminatedAt?: string;
   terminationReason?: string;
   permissionMode?: string;
-  /** Provider running this process (claude, codex, gemini, etc.) */
+  /** Provider running this process (claude, codex, antigravity, etc.) */
   provider?: ProviderName;
   model?: string;
   /** Context window usage from the last assistant message */
@@ -60,6 +68,8 @@ export interface ProcessInfo {
   sandboxEnforcement?: SessionSandboxEnforcement;
   /** Provider-native child work attached to this canonical YA session. */
   providerChildren?: ProviderChildSessionSummary[];
+  /** Set here, when an event reported on the children after the list read. */
+  childReport?: ChildReport;
 }
 
 interface ProcessesResponse {
@@ -72,6 +82,7 @@ interface ProcessSnapshot {
   liveBySessionId: ReadonlyMap<string, ProcessInfo>;
   terminatedProcesses: readonly ProcessInfo[];
   requestStartedAt?: number;
+  receivedAt?: number;
 }
 
 const EMPTY_PROCESS_SNAPSHOT: ProcessSnapshot = {
@@ -102,6 +113,11 @@ const processSnapshotsBySource = new Map<
   ProcessSnapshot
 >();
 const processSnapshotListeners = new Set<() => void>();
+/** By session, those that a process list read could still predate. */
+const childReportsBySource = new Map<
+  ClientSummarySourceKey,
+  Map<string, ChildReport>
+>();
 
 function emitProcessSnapshotChange(): void {
   for (const listener of Array.from(processSnapshotListeners)) {
@@ -122,6 +138,25 @@ function getProcessSnapshot(
   return processSnapshotsBySource.get(sourceKey) ?? EMPTY_PROCESS_SNAPSHOT;
 }
 
+function reportedProcess(
+  process: ProcessInfo,
+  readAt: number,
+  reports: ReadonlyMap<string, ChildReport>,
+): ProcessInfo {
+  const report = reports.get(process.sessionId);
+  return report && process.providerChildren
+    ? {
+        ...process,
+        childReport: report,
+        providerChildren: withChildReport(
+          process.providerChildren,
+          readAt,
+          report,
+        ),
+      }
+    : process;
+}
+
 function acceptProcessSnapshot(
   sourceKey: ClientSummarySourceKey,
   response: ProcessesResponse,
@@ -135,40 +170,46 @@ function acceptProcessSnapshot(
     return false;
   }
 
+  const reports = childReportsBySource.get(sourceKey);
+  for (const [sessionId, { at }] of reports ?? [])
+    if (at < requestStartedAt) reports?.delete(sessionId);
+  // An event can overtake the answer to a request that began before it.
+  const processes = reports?.size
+    ? response.processes.map((process) =>
+        reportedProcess(process, requestStartedAt, reports),
+      )
+    : response.processes;
   processSnapshotsBySource.set(sourceKey, {
-    processes: response.processes,
-    liveBySessionId: indexLiveProcesses(response.processes),
+    processes,
+    liveBySessionId: indexLiveProcesses(processes),
     terminatedProcesses: response.terminatedProcesses ?? [],
     requestStartedAt,
+    receivedAt: Date.now(),
   });
   emitProcessSnapshotChange();
   return true;
 }
 
-function patchProcessSnapshotTitle(
+/** `patch` returns its argument when it has nothing to change. */
+function patchProcessSnapshot(
   sourceKey: ClientSummarySourceKey,
   sessionId: string,
-  title: string | null | undefined,
+  patch: (process: ProcessInfo) => ProcessInfo,
 ): boolean {
-  if (title === undefined) {
-    return false;
-  }
-
   const current = processSnapshotsBySource.get(sourceKey);
   if (!current) {
     return false;
   }
 
   let changed = false;
-  const patch = (process: ProcessInfo): ProcessInfo => {
-    if (process.sessionId !== sessionId || process.sessionTitle === title) {
-      return process;
-    }
-    changed = true;
-    return { ...process, sessionTitle: title };
+  const patchSession = (process: ProcessInfo): ProcessInfo => {
+    if (process.sessionId !== sessionId) return process;
+    const patched = patch(process);
+    changed ||= patched !== process;
+    return patched;
   };
-  const processes = current.processes.map(patch);
-  const terminatedProcesses = current.terminatedProcesses.map(patch);
+  const processes = current.processes.map(patchSession);
+  const terminatedProcesses = current.terminatedProcesses.map(patchSession);
 
   if (!changed) {
     return false;
@@ -184,6 +225,22 @@ function patchProcessSnapshotTitle(
   return true;
 }
 
+function acceptChildReport(
+  sourceKey: ClientSummarySourceKey,
+  sessionId: string,
+  report: ChildReport,
+): void {
+  const reports = childReportsBySource.get(sourceKey) ?? new Map();
+  childReportsBySource.set(sourceKey, reports);
+  // Most phase changes move no child, and every mounted reader gets the event.
+  if (normalizedJsonEqual(reports.get(sessionId)?.states, report.states))
+    return;
+  reports.set(sessionId, report);
+  patchProcessSnapshot(sourceKey, sessionId, (process) =>
+    process.terminatedAt ? process : reportedProcess(process, 0, reports),
+  );
+}
+
 function useProcessSnapshot(
   sourceKey: ClientSummarySourceKey,
 ): ProcessSnapshot {
@@ -196,6 +253,7 @@ function useProcessSnapshot(
 
 export function resetProcessesForTests(): void {
   processSnapshotsBySource.clear();
+  childReportsBySource.clear();
   processSnapshotListeners.clear();
 }
 
@@ -256,15 +314,41 @@ function useProcessListQuery(
 
   useEffect(() => {
     const handleMetadataChange = (event: SessionMetadataChangedEvent) => {
-      patchProcessSnapshotTitle(sourceKey, event.sessionId, event.title);
+      const { title } = event;
+      if (title === undefined) return;
+      patchProcessSnapshot(sourceKey, event.sessionId, (process) =>
+        process.sessionTitle === title
+          ? process
+          : { ...process, sessionTitle: title },
+      );
+    };
+    const handleProviderPhase = (event: SessionProviderPhaseEvent) => {
+      const report = childReport(event.subagents, Date.now());
+      if (report) {
+        acceptChildReport(sourceKey, event.sessionId, report);
+        return;
+      }
+      patchProcessSnapshot(sourceKey, event.sessionId, (process) => {
+        const children = process.providerChildren;
+        const next =
+          children && providerChildrenAfterPhase(children, event.providerPhase);
+        return next === children
+          ? process
+          : { ...process, providerChildren: next };
+      });
     };
     const unsubscribeMetadata = activityBus.on(
       "session-metadata-changed",
       handleMetadataChange,
     );
+    const unsubscribePhase = activityBus.on(
+      "session-provider-phase-changed",
+      handleProviderPhase,
+    );
 
     return () => {
       unsubscribeMetadata();
+      unsubscribePhase();
     };
   }, [sourceKey]);
 
@@ -284,6 +368,7 @@ export function useSelectedProcesses<T>(
   select: (
     processes: ReadonlyMap<string, ProcessInfo>,
     requestStartedAt: number | undefined,
+    receivedAt: number | undefined,
   ) => T,
   isEqual: (a: T, b: T) => boolean,
 ): T {
@@ -299,7 +384,11 @@ export function useSelectedProcesses<T>(
     return () => {
       const source = getProcessSnapshot(sourceKey);
       if (previous?.source === source) return previous.value;
-      const selected = select(source.liveBySessionId, source.requestStartedAt);
+      const selected = select(
+        source.liveBySessionId,
+        source.requestStartedAt,
+        source.receivedAt,
+      );
       const value =
         previous && isEqual(previous.value, selected)
           ? previous.value
@@ -332,6 +421,8 @@ export function useProcesses() {
   return {
     processes,
     terminatedProcesses,
+    /** When the current list was requested; undefined before the first. */
+    observedAt: snapshot.requestStartedAt,
     loading,
     error,
     activeCount,

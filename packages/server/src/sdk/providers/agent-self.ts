@@ -243,8 +243,8 @@ export async function startAgentSelfSession(
               .filter(Boolean)
               .join("\n\n")
           : options.globalInstructions,
-      getSessionChildEnv: (sessionId, executor) => ({
-        ...options.getSessionChildEnv?.(sessionId, executor),
+      getSessionChildEnv: (sessionId) => ({
+        ...options.getSessionChildEnv?.(sessionId),
         ...environment,
       }),
     });
@@ -270,10 +270,13 @@ export async function startAgentSelfSession(
       if (property === "iterator") return iterator;
       if (property === "revokeAgentApiAccess" && apiLease)
         return apiLease.dispose;
+      if (property === "agentApiManagement")
+        return apiLease && options.agentApi!.management === true;
       if (property === "revokePeerAgentApiAccess" && apiLease && peerEnabled)
         return (grantId?: string) => {
           if (!grantId || grantId === options.agentApi?.peerGrantId)
             return apiLease!.dispose();
+          return undefined;
         };
       if (property === "setAgentApiControllerAttached" && apiLease)
         return apiLease.setAttached;

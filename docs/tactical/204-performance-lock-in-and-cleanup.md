@@ -150,6 +150,8 @@ privacy-safe live-host tripwires plus missing maintenance `/status` metrics.
        armed or explicitly enabled.
 2. **Add remaining always-on Layer-3 tripwires (privacy-safe per
    [server-performance-observability.md](../../topics/server-performance-observability.md#performance-events)):**
+   - **Status:** implemented. The events and `/status` fields are listed in
+     [Slow-work and fallback warnings](../../topics/server-performance-observability.md#slow-work-and-fallback-warnings).
    - Include `readMode` (`indexed` / `compact-tail` / `log-window` /
      `full-fallback`) and `augmentDiagnostics` (hits/joins/misses plus
      unretained count and reason breakdown) in the `session_detail_slow` warn
@@ -193,12 +195,12 @@ payloads, and maintenance `/status` output. Close
 `gaps/stall-recorder-idle-cost-and-rotation-stall.md`
 in the commit that lands the fix and test.
 
-### 4 — Close Tier-1 hot-path defects with paired Layer-1 work-budget tests
+### 4 — Close Tier-1 hot-path defects with paired Layer-1 work-budget tests (implemented)
 
 Land each Tier-1 fix as a focused slice paired with its deterministic Layer-1
 regression test under `packages/server/test/perf-budgets/`.
 
-1. **Claude augment cache retention + `augment-cache-retention-budget.test.ts`:**
+1. **Claude augment cache retention + `augment-cache-retention-budget.test.ts` (implemented):**
    - Fix `renderMarkdownToHtmlUncached` in
      [markdown-augments.ts](../../packages/server/src/augments/markdown-augments.ts)
      clearing `retainable = false` whenever
@@ -213,7 +215,7 @@ regression test under `packages/server/test/perf-budgets/`.
      [session-read-augment-takes-seconds-per-catch-up.md](../../gaps/session-read-augment-takes-seconds-per-catch-up.md)
      (retaining any unresolved slow **cache-hit** augment attribution until
      verified on live catch-up).
-2. **Retained Inbox coalescing + `reconnect-herd-coalescing.test.ts`:**
+2. **Retained Inbox coalescing + `reconnect-herd-coalescing.test.ts` (implemented):**
    - Add `runShared` coalescing to `RetainedSessionQuery.inbox()` in
      [retained-session-query.ts](../../packages/server/src/services/retained-session-query.ts)
      (matching `sidebar()`) while preserving per-principal grants
@@ -227,7 +229,7 @@ regression test under `packages/server/test/perf-budgets/`.
      alone can hide duplicate in-flight work); assert 1× SQL and fs work per
      coalesced wave, plus a negative test proving distinct principal grants or
      `queueIds` never coalesce together.
-3. **Antigravity scoped catalog reconciliation and live-window coverage:**
+3. **Antigravity scoped catalog reconciliation and live-window coverage (implemented):**
    - Implement `forChangedPaths` in
      [antigravity-catalog-adapter.ts](../../packages/server/src/sessions/catalog-adapters/antigravity-catalog-adapter.ts)
      wired through
@@ -240,15 +242,15 @@ regression test under `packages/server/test/perf-budgets/`.
      bounded metadata visits on one changed conversation.
    - Add Layer-1 tests covering Antigravity live-owner window advancement, the
      8 MiB / 10,000-row cap, and replacement catch-up after retirement.
-4. **Bounded `/btw` aside polling (preserving earlier turns):**
+4. **Bounded `/btw` aside polling (preserving earlier turns) (implemented):**
    - Switch [useBtwAsides.ts](../../packages/client/src/hooks/useBtwAsides.ts)
      from `fullHistory: true` to `tailTurns` / `afterMessageId` while
      **preserving earlier displayed turns across incremental responses**
      (fixing the current full-transcript offset replacement logic) with a client
      unit test verifying multi-turn preservation and bounded fetch params,
-     closing [btw-aside-poll-reads-full-history.md](../../gaps/btw-aside-poll-reads-full-history.md).
+     closing `gaps/btw-aside-poll-reads-full-history.md`.
 5. **`ProjectScanner` scoped handover invalidation and unserialized background
-   validation:**
+   validation (implemented):**
    - Stop [projects/scanner.ts](../../packages/server/src/projects/scanner.ts)
      from unconditionally calling `geminiScanner.invalidateCache()` and
      `resetClaudeDiscovery()` on discarded handovers during active writes.
@@ -256,8 +258,7 @@ regression test under `packages/server/test/perf-budgets/`.
      `SessionIndexService.scheduleBackgroundValidation`
      ([SessionIndexService.ts](../../packages/server/src/indexes/SessionIndexService.ts))
      to run without serializing all scopes behind one slow scope.
-6. **SQL hot-path & Codex/Antigravity history-budget lock-in (independent of
-   Claude parity work):**
+6. **SQL hot-path & Codex/Antigravity history-budget lock-in (implemented):**
    - Land `sqlite-hot-path-budget.test.ts` (N=20 vs. N=500 sessions + 20 live:
      0 write txs / 0 write calls / 0 row changes on unchanged polls, identical
      `O(1)` reads/rows, bounded append statements, and `EXPLAIN QUERY PLAN`
@@ -270,7 +271,7 @@ regression test under `packages/server/test/perf-budgets/`.
      for every permitted exceptional read (including Codex `<= 4 MiB` small
      rollouts, missing/stale summary hints, and oversized final-turn
      launch-settings recovery).
-7. **Claude forward-parent index tip and safe bounded resume guard:**
+7. **Claude forward-parent index tip and safe bounded resume guard (implemented):**
    - Track durable unresolved forward-referenced parent UUIDs in
      [claude-source-index.ts](../../packages/server/src/sessions/claude-source-index.ts)
      and [claude-linear-writer.ts](../../packages/server/src/sessions/claude-linear-writer.ts),
@@ -281,77 +282,89 @@ regression test under `packages/server/test/perf-budgets/`.
      via bounded branch traversal that locates both the latest assistant **and**
      the preceding successful assistant across an API-error tail
      (`resumeAtMessageId`), taking an explicit deliberate complete-read fallback
-     whenever bounded traversal cannot establish safety. Extend
-     `tier1-bounded-history-budget.test.ts` with Claude resume-guard byte-budget
-     and fallback tests, and close
-     [claude-index-tip-diverges-from-dag-on-forward-parent.md](../../gaps/claude-index-tip-diverges-from-dag-on-forward-parent.md).
+     with structured reason logging (`claude_full_read_fallback`,
+     `consumer: resume_guard`) whenever bounded traversal cannot establish
+     safety. Extended `tier1-bounded-history-budget.test.ts` with Claude
+     resume-guard byte-budget and fallback tests, and closed
+     `gaps/claude-index-tip-diverges-from-dag-on-forward-parent.md`.
 8. **Statement-ceiling loud failure and cached-statement retention +
-   `statement-ceiling-loud-failure.test.ts`:**
-   - Stop [RetainedSessionCollections.ts](../../packages/server/src/services/RetainedSessionCollections.ts)
+   `statement-ceiling-loud-failure.test.ts` (implemented):**
+   - Stopped [RetainedSessionCollections.ts](../../packages/server/src/services/RetainedSessionCollections.ts)
      from silently swallowing reconcile or `YEP_SQLITE_STATEMENT_CEILING`
      errors.
-   - Migrate repeat hot-path `prepare()` callers in `SessionCatalogSqliteStore`,
+   - Migrated repeat hot-path `prepare()` callers in `SessionCatalogSqliteStore`,
      `SqliteSessionSummaryIndex`, and `IssueStore` to `db.cached()`, while
      **preserving** the unique-live statement ceiling for detecting non-cached
      leaks and adding separate retention-bound tests for `db.cached()` (since
      `packages/shared/src/sqlite.ts` bypasses the live-statement counter for
      cached statements).
-   - Land `statement-ceiling-loud-failure.test.ts` asserting a ceiling breach
-     surfaces loudly rather than silently returning empty lists.
-9. **Watcher freshness and large-first-record Claude discovery:**
-   - Fix continuous-write trailing-debounce starvation and cold first-event
-     delay ([transcript-watcher-delayed-publication.md](../../gaps/transcript-watcher-delayed-publication.md))
-     and `readCwdFromSessionFile`'s 256 KiB prefix cap
-     ([claude-discovery-large-first-record.md](../../gaps/claude-discovery-large-first-record.md)),
-     each with a deterministic Layer-1 regression test, closing both gaps.
+   - Landed `statement-ceiling-loud-failure.test.ts` asserting a ceiling breach
+     surfaces loudly rather than silently returning empty lists, and narrowed
+     [server-sqlite-statement-ceiling-has-no-headroom.md](../../gaps/server-sqlite-statement-ceiling-has-no-headroom.md).
+9. **Watcher freshness and large-first-record Claude discovery (implemented):**
+   - Fixed continuous-write trailing-debounce starvation and macOS sibling-watch
+     dropped writes (narrowing
+     [transcript-watcher-delayed-publication.md](../../gaps/transcript-watcher-delayed-publication.md)
+     to the unreproduced native delay), fixed `readCwdFromSessionFile`'s 256 KiB
+     prefix cap (closing `gaps/claude-discovery-large-first-record.md`), and
+     closed `gaps/session-detail-joins-read-older-than-append.md` across
+     `sharedConcurrentGet`, Claude, Codex, and Antigravity single-flight reads,
+     each with deterministic Layer-1 regression tests.
 
 **Verification:** `pnpm test`, `pnpm lint`, `pnpm typecheck`, and parity checks
 on real local transcripts for Claude forward-parent and resume-guard slices.
 
-### 5 — Close Tier-2 non-toxicity defects with paired Layer-1 tests
+### 5 — Close Tier-2 non-toxicity defects with paired Layer-1 tests (implemented)
 
-Ensure Pi, Copilot, OpenCode, Grok, and read-only Gemini uphold the Tier-2
-non-toxicity contract across both populated and empty projects, and lock it in
-on every PR.
+Copilot, OpenCode and Grok uphold the Tier-2 non-toxicity contract across
+populated and empty projects, enforced on every PR. Two providers this stage
+first covered no longer need it: Pi was promoted to Tier 1 with its shared
+directory scan and `forChangedPaths`, and legacy Gemini was removed in
+[Plan 210](210-end-of-year-housecleaning-burndown.md) Slice 9 with its per-project scan
+multiplier, unbounded parses and `gemini-project-map.json`.
 
-1. **Fix Grok empty-cache N×M scan:** update
-   `GrokSessionReader.scanSessions`
-   ([grok-reader.ts](../../packages/server/src/sessions/grok-reader.ts)) to
-   share one store-wide scan across projects and cache settled empty results
-   (matching [pi-reader.ts](../../packages/server/src/sessions/pi-reader.ts)).
-2. **Add scoped `forChangedPaths` to Pi, Grok, and OpenCode catalog adapters:**
-   implement `forChangedPaths` in
-   [pi-catalog-adapter.ts](../../packages/server/src/sessions/catalog-adapters/pi-catalog-adapter.ts),
-   [grok-catalog-adapter.ts](../../packages/server/src/sessions/catalog-adapters/grok-catalog-adapter.ts),
-   and [opencode-catalog-adapter.ts](../../packages/server/src/sessions/catalog-adapters/opencode-catalog-adapter.ts)
-   (avoiding full legacy JSON tree walks on single-file edits), wired in
-   [collection-catalog-adapters.ts](../../packages/server/src/sessions/catalog-adapters/collection-catalog-adapters.ts).
-3. **Eliminate Gemini's per-project scan multiplier, unbounded parses, and map
-   bloat:**
-   - Share store-wide enumeration across project-scoped `GeminiSessionReader`
-     instances (`scanSessions` in
-     [gemini-reader.ts](../../packages/server/src/sessions/gemini-reader.ts)
-     and project-scoped reader instantiation in `packages/server/src/app.ts`) so
-     multiple populated or empty projects do not each force a full shared-store
-     scan.
-   - Scope Gemini invalidation in
-     [SessionIndexService.ts](../../packages/server/src/indexes/SessionIndexService.ts)
-     instead of calling `markMatchingScopesDirty("gemini::")` on every Gemini
-     file change.
-   - Replace unbounded `Promise.allSettled` full-JSON parses in
-     `GeminiSessionScanner.scanFilesystem`
-     ([gemini-scanner.ts](../../packages/server/src/projects/gemini-scanner.ts))
-     with bounded concurrency, and stop rewriting `gemini-project-map.json` for
-     non-Gemini project paths.
-4. **Batch Copilot initial scans:** add bounded batch concurrency to the
-   sequential `for` loop in
-   [copilot-catalog-adapter.ts](../../packages/server/src/sessions/catalog-adapters/copilot-catalog-adapter.ts).
-5. **Land `packages/server/test/perf-budgets/tier2-non-toxicity-budget.test.ts`:**
-   seed 20 unrelated/empty projects, **multiple populated Gemini projects**, and
-   50 sessions per Tier-2 provider; assert zero Tier-2 fs calls on retained
-   sidebar/Inbox reads, `O(sessions)` (never `O(projects × sessions)`) scans
-   across both populated and empty projects, bounded work on a single-file
-   change, and zero Gemini full re-read on Claude handover.
+1. **Grok N×M scan:** every project's `GrokSessionReader` shares one bounded
+   walk per sessions directory
+   ([grok-session-scan.ts](../../packages/server/src/sessions/grok-session-scan.ts)).
+   It is reused for five seconds whatever it found, and a later walk reads
+   only summaries whose file changed. A session newer than the walk is found
+   by its own directory. One whose id is not its directory's name takes
+   another walk, shared by every lookup waiting for it. Absent ids look the
+   same, so lookups that miss cost a store at most one such walk in five
+   seconds; after it, a session of that kind can go unseen until the five
+   seconds pass. Readers keep no copy of a walk; the process keeps those of
+   eight directories at most, and releases one unused for five minutes.
+2. **Scoped `forChangedPaths` and `ownsPath` for Grok and OpenCode:** one
+   changed Grok session reads its summary and its `subagents` list, and a
+   change to its transcript reads nothing. An OpenCode database, WAL or
+   shared-memory change queries the database only and publishes the rows that
+   differ; a changed legacy file reads itself and queries nothing. Each
+   catalog owner holds one index per store of what its published rows were
+   made from
+   ([accepted-store-index.ts](../../packages/server/src/sessions/catalog-adapters/accepted-store-index.ts)),
+   which settles removals, hidden children, contested ids and a legacy file
+   whose database row is gone. It advances only when the catalog accepts the
+   publication. Changes that can affect sessions they do not name still scan
+   the store.
+   Paths are placed whether they name a store by its configured or physical
+   path, for Copilot too.
+3. **Copilot initial scan:** sixteen sessions at once, in directory order,
+   stopping on abort.
+4. **`packages/server/test/perf-budgets/tier2-non-toxicity-budget.test.ts`**
+   holds these work counts, checks each scoped update against a rebuild, and
+   requires the same work for one change in a store of 5 sessions as of 50.
+   `test/sessions/native-store-index.test.ts` covers the index's ownership and
+   OpenCode's database outcomes, a restart onto an unreadable database, and
+   paths reported in another case.
+5. **YA activity on an OpenCode session** reports its database, so production
+   refreshes take the scoped path without the legacy tree.
+
+Remaining: the scoped path serves Grok only for changes reported by path, and
+nothing in production reports them yet. YA activity on a Grok session still
+scans its whole store, which is also what reveals sessions started outside YA
+until Grok's watcher events reach the catalog. Activity on a session kept only
+in OpenCode's legacy tree scans that store too. The [catalog gap](../../gaps/session-catalog-rewrites-whole-generation-per-change.md)
+holds that decision.
 
 **Verification:** `pnpm test`, `pnpm lint`, and `pnpm typecheck`.
 
@@ -427,8 +440,8 @@ Clean up the 91 ad-hoc perf/benchmark/repro scripts **only after** Stages 1–6
 have landed and verified equivalent automated assertions. Preserve all
 `docs/research/190-*.evidence.json` files untouched as historical evidence.
 
-1. **Delete hardcoded personal probe:** remove
-   [packages/client/scripts/long-session-perf-probe.ts](../../packages/client/scripts/long-session-perf-probe.ts)
+1. **Delete hardcoded personal probe (done 2026-12-24):** removed
+   `packages/client/scripts/long-session-perf-probe.ts`
    (1,490 lines with a hardcoded personal session URL).
 2. **Consolidate shared helpers under `scripts/perf-suite/` and drop legacy CPU
    and RSS pass/fail gates:**
@@ -448,7 +461,7 @@ have landed and verified equivalent automated assertions. Preserve all
      `antigravity-log-census.mjs` (which dynamically imports it) unless/until
      the census dependency is migrated.
    - **Do not delete `conversation-acquisition.ts` in isolation:**
-     `packages/server/src/experimental/conversation-reader.ts`,
+     `packages/server/src/conversation/conversation-reader.ts`,
      `conversation-source.ts`, and two test files depend on it. Retiring that
      legacy fallback remains outside the done bar (if done later, retire the
      complete legacy path and migrate unique test assertions together).
@@ -480,20 +493,20 @@ residuals are explicitly **narrowed** rather than prematurely closed:
 | Gap | Classification | Owner stage & action |
 | --- | --- | --- |
 | [sqlite-backed-cold-storage-startup.md](../../gaps/sqlite-backed-cold-storage-startup.md) | Narrow (residual open) | Stage 7: narrow to remaining `SessionDiscoveryIndex` day shards and startup reconciliation residuals (do not close while those remain open). |
-| [session-catalog-rewrites-whole-generation-per-change.md](../../gaps/session-catalog-rewrites-whole-generation-per-change.md) | Narrow (residual open) | Stages 4, 5 & 7: after Tier-1 Antigravity + Tier-2 `forChangedPaths` land, narrow to remaining cold full-rebuild and checkpoint-reconstruction residuals. |
+| [session-catalog-rewrites-whole-generation-per-change.md](../../gaps/session-catalog-rewrites-whole-generation-per-change.md) | Narrow (residual open) | Stages 4 & 5 (done): Tier-1 Antigravity and Tier-2 `forChangedPaths` landed. Stage 7: narrow to remaining cold full-rebuild and checkpoint-reconstruction residuals and whole-store scans from Grok activity. |
 | [active-session-tab-background-cost.md](../../gaps/active-session-tab-background-cost.md) | Superseded CPU framing; narrow residuals | Stage 7: mark Plan 190 CPU-ms targets superseded by [performance-contract.md](../../topics/performance-contract.md); narrow rather than close until whole-browser retention and any remaining concrete residuals are verified or split out. |
 | [blocking-work-off-the-event-loop.md](../../gaps/sketches/blocking-work-off-the-event-loop.md) | 3 direct SQLite opens; Shapes 2–4 deferred | Stage 2: close all three remaining main-thread provider-SQLite opens (`antigravity-summaries.ts`, `antigravity-db-errors.ts`, `codex-thread-index.ts` / `codex-spawn-index.ts`); keep Shapes 2–4 and per-provider worker pools explicitly deferred. |
-| [sidebar-slow-after-server-restart.md](../../gaps/sidebar-slow-after-server-restart.md) | Hot-path blocker | Stages 4, 5 & 6: fix `ProjectScanner` handover invalidation, unserialize `scheduleBackgroundValidation`, fix Tier-2 sequential rescans and Gemini per-project scans, add retained Inbox coalescing, and close once both nightly restart-herd gating and controlled-host restart verification pass. |
+| [sidebar-slow-after-server-restart.md](../../gaps/sidebar-slow-after-server-restart.md) | Hot-path blocker | Stages 4 & 5 (done): fixed `ProjectScanner` handover invalidation, unserialized `scheduleBackgroundValidation`, added retained Inbox coalescing, and ended Tier-2 sequential and per-project scans (Gemini's went with its removal in Plan 210); Stage 6: close once both nightly restart-herd gating and controlled-host restart verification pass. |
 | [session-read-augment-takes-seconds-per-catch-up.md](../../gaps/session-read-augment-takes-seconds-per-catch-up.md) | Hot-path blocker (narrow after fix) | Stages 3 & 4: fix Claude augment cache misses on absolute/`~/` paths, emit unretained-miss diagnostics, and lock in `augment-cache-retention-budget.test.ts`; narrow to track slow **cache-hit** augment reads until verified clean. |
 | `gaps/stall-recorder-idle-cost-and-rotation-stall.md` (closed) | Hot-path blocker (closed) | Stage 3: decoupled env switch (`YEP_STALL_PROFILE_MODE`), replaced always-on 30 s V8 rotation with lightweight watcher + lazy/opt-in profiling, and closed with deterministic + real-inspector tests. |
-| [server-sqlite-statement-ceiling-has-no-headroom.md](../../gaps/server-sqlite-statement-ceiling-has-no-headroom.md) | Guardrail fix | Stage 4: migrate repeat callers to `db.cached()`, preserve unique-live statement leak detection, add separate `db.cached()` retention tests, surface `RetainedSessionCollections` errors loudly, and narrow/close once verified. |
-| [claude-index-tip-diverges-from-dag-on-forward-parent.md](../../gaps/claude-index-tip-diverges-from-dag-on-forward-parent.md) | Hot-path blocker | Stage 4: track durable unresolved forward parent UUIDs with progress-row parity, bound `session-claude-resume-guard.ts` safely with fallback, and close with tests. |
-| [btw-aside-poll-reads-full-history.md](../../gaps/btw-aside-poll-reads-full-history.md) | Hot-path blocker | Stage 4: switch `useBtwAsides.ts` to `tailTurns` / `afterMessageId` preserving earlier turns, and close with test. |
-| [transcript-watcher-delayed-publication.md](../../gaps/transcript-watcher-delayed-publication.md) | Hot-path blocker | Stage 4: fix continuous-write trailing-debounce starvation and cold first-event delay, and close with test. |
-| [claude-discovery-large-first-record.md](../../gaps/claude-discovery-large-first-record.md) | Hot-path blocker | Stage 4: remove 256 KiB prefix cap failure in `readCwdFromSessionFile` on inline-image first records, and close with test. |
+| [server-sqlite-statement-ceiling-has-no-headroom.md](../../gaps/server-sqlite-statement-ceiling-has-no-headroom.md) | Guardrail fix (narrowed) | Stage 4 (done): migrated catalog, summary, and issue stores to bounded `db.cached()`, preserved unique-live statement leak detection, added `db.cached()` retention tests and `statement-ceiling-loud-failure.test.ts`, and narrowed the gap to remaining fixed-set ceiling policy and `retained-session-query.ts` degrade paths. |
+| `gaps/claude-index-tip-diverges-from-dag-on-forward-parent.md` (closed) | Hot-path blocker (closed) | Stage 4 (done): tracked durable unresolved forward parent UUIDs with progress-row parity, bounded `session-claude-resume-guard.ts` with structured fallback logging, and closed with tests. |
+| `gaps/btw-aside-poll-reads-full-history.md` (closed) | Hot-path blocker (closed) | Stage 4 (done): switched `useBtwAsides.ts` to bounded `tailTurns` / `afterMessageId` preserving earlier turns, and closed with unit tests. |
+| [transcript-watcher-delayed-publication.md](../../gaps/transcript-watcher-delayed-publication.md) | Hot-path blocker (narrowed) | Stage 4 (done): fixed continuous-write trailing-debounce starvation and macOS sibling-watch dropped writes, and narrowed the gap to the unreproduced native first-event delay. |
+| `gaps/claude-discovery-large-first-record.md` (closed) | Hot-path blocker (closed) | Stage 4 (done): replaced the 256 KiB prefix cap in `readCwdFromSessionFile` with bounded streaming extraction up to 32 MiB and closed with tests. |
 | [speech-vocabulary-scan-per-catalog-publication.md](../../gaps/speech-vocabulary-scan-per-catalog-publication.md) / [vocabulary-learning-has-no-live-tail.md](../../gaps/vocabulary-learning-has-no-live-tail.md) | Outside done bar (opt-in) | Stage 7: close `speech-vocabulary-scan-per-catalog-publication.md` (catalog walk already incremental via `readChanges`); keep live-tail deferred. |
 | [conversation-window-acquisition-cost.md](../../gaps/conversation-window-acquisition-cost.md) | Narrowed (deferred except Antigravity v0 check) | Stage 4 verifies Antigravity v0 bounded window coverage; post-normalization slicing, `AbortSignal` plumbing, Tier-2 v0 acquisition, and coordinated retirement of `conversation-acquisition.ts` / `conversation-reader.ts` stay deferred outside the done bar. |
-| [sqlite-cleanup-and-wins.md](../../gaps/sqlite-cleanup-and-wins.md), [all-sessions-search-index.md](../../gaps/all-sessions-search-index.md), [global-activity-stream-file-fanout.md](../../gaps/global-activity-stream-file-fanout.md), client typing polish gaps, research sketches | Outside done bar | Explicitly excluded in [performance-contract.md](../../topics/performance-contract.md#explicitly-outside-the-done-bar) (except `gemini-project-map.json` bloat fixed in Stage 5). |
+| [sqlite-cleanup-and-wins.md](../../gaps/sqlite-cleanup-and-wins.md), [all-sessions-search-index.md](../../gaps/all-sessions-search-index.md), [global-activity-stream-file-fanout.md](../../gaps/global-activity-stream-file-fanout.md), client typing polish gaps, research sketches | Outside done bar | Explicitly excluded in [performance-contract.md](../../topics/performance-contract.md#explicitly-outside-the-done-bar) (`gemini-project-map.json` bloat went with legacy Gemini in Plan 210). |
 
 ## Script consolidation summary
 
@@ -509,7 +522,7 @@ plus `README.md`, `packages/server/scripts/benchmark-*`: 14,
 | `scripts/perf-repro/` reusable fixtures, build identity, browser samplers, and controlled-host profiles (`scenario-transcripts.mjs`, `active-session*.mjs`, `mixed-navigation*.mjs`, `v0-scale.mjs`, `transcript-browser*.mjs`, `focused-watch-runtime.mjs`) | 20 | **Consolidate** shared helpers/metrics (dropping legacy 5 ms / 15 ms / 1 ms CPU gates and hard `idle.rssMiB` gate from `active-session-metrics.mjs`) under `scripts/perf-suite/`; keep `scenario-transcripts.mjs`, `focused-watch-runtime.mjs` (macOS), and controlled-host profiles. | Stages 6 & 7 |
 | `scripts/perf-repro/` canonical opt-in compatibility & census tools (`antigravity-log-census.mjs`, `antigravity-probe-support.mjs`, `antigravity-store-staging.{mjs,d.mts}`, `codex-complete-read-fallbacks.mjs`) | 5 | **Keep** as opt-in local compatibility/census tools (`antigravity-probe-support.mjs` stays with `antigravity-log-census.mjs` until migrated); consolidate fallback matrix fixtures into Layer-1 tests. | Stage 7 |
 | `scripts/perf-repro/` Plan 190 & Plan 195 one-off subsystem/discovery probes (`sidebar-refresh.mjs`, `session-collection-query.mjs`, `session-cold-state.mjs`, `project-card-counts.mjs`, `claude-durable-index.mjs`, `session-catalog-ownership.mjs`, `transcript-ingestion.mjs`, `transcript-replay-parity.mjs`, `issue-navigation*.mjs`, `codex-project-detail.mjs`, `antigravity-{native,writer,turn-end,long-input,scale-log}*.mjs`) | 16 | **Consolidate durable assertions, then retire** once Layer-1 Vitest / native-provider tests cover each invariant (retain generator imports used by server tests). | Stages 4 & 7 |
-| `packages/client/scripts/long-session-perf-probe.ts` | 1 | **Delete:** hardcoded personal local session probe (1,490 lines). | Stage 7 (or earlier) |
+| `packages/client/scripts/long-session-perf-probe.ts` | 1 | **Deleted 2026-12-24:** hardcoded personal local session probe (1,490 lines). | Done |
 | `packages/client/scripts/*benchmark*.ts` Plan 031 A/B models (9 files) | 9 | **Consolidate** any missing race/reconnect assertions into client unit tests and Stage 6 reload-herd, then **retire**. | Stages 4, 6 & 7 |
 | `packages/client/scripts/` active utilities (`transcript-projection-benchmark.ts`, `request-census.mjs`) | 2 | **Keep** (and carry projection work-count checks into transcript tests). | Stage 7 |
 | `packages/server/scripts/benchmark-*` completed-plan A/B models (`benchmark-inbox-collection-walk.ts`, `benchmark-session-collection-generation.ts`, `benchmark-provider-catalog-adapters.ts`, `benchmark-version-route.ts`) | 4 | **Retire** after Stages 4 & 5 lock in equivalent SQL/adapter work budgets. | Stages 4, 5 & 7 |

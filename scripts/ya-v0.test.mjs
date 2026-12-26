@@ -12,7 +12,9 @@ import {
   EXIT_OBSERVER_TIMEOUT,
   EXIT_SUCCESS,
   EXIT_TRANSPORT_FAILURE,
+  EXIT_USAGE,
   resolveConnection,
+  runCli,
 } from "./ya-v0.mjs";
 
 const scriptPath = fileURLToPath(new URL("./ya-v0.mjs", import.meta.url));
@@ -64,6 +66,37 @@ function createMockServer(handler) {
   return server;
 }
 
+test("projects lists later pages unless explicitly limited", async () => {
+  const server = createMockServer(({ res, url }) => {
+    const last = url.searchParams.get("cursor") === "more";
+    res.setHeader("Content-Type", "application/json");
+    res.end(
+      JSON.stringify({
+        items: [{ id: last ? "worker" : "boss" }],
+        nextCursor: last ? null : "more",
+      }),
+    );
+  });
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  try {
+    const args = [
+      "--url",
+      `http://127.0.0.1:${server.address().port}`,
+      "projects",
+    ];
+    const all = await runCliProc(args);
+    assert.equal(all.status, EXIT_SUCCESS, all.stderr);
+    assert.deepEqual(parseJsonl(all.stdout), [
+      { id: "boss" },
+      { id: "worker" },
+    ]);
+    const limited = await runCliProc([...args, "--limit", "1"]);
+    assert.deepEqual(parseJsonl(limited.stdout), [{ id: "boss" }]);
+  } finally {
+    server.close();
+  }
+});
+
 test("resolveConnection enforces strict env precedence and fails closed", () => {
   assert.throws(
     () => resolveConnection({}, {}),
@@ -113,6 +146,7 @@ test("new -> receipt -> session_not_ready -> follow -> terminal over Unix socket
   const sockPath = path.join(tmpDir, "v0.sock");
   let receiptPolls = 0;
   let followPolls = 0;
+  let detailPolls = 0;
   let capturedCreate = null;
 
   const server = createMockServer(({ req, res, url, body }) => {
@@ -173,6 +207,15 @@ test("new -> receipt -> session_not_ready -> follow -> terminal over Unix socket
       );
       return;
     }
+    if (url.pathname === "/v0/servers/self/sessions/sess-42") {
+      detailPolls++;
+      res.end(
+        JSON.stringify({
+          state: detailPolls === 1 ? "in-turn" : "not-running",
+        }),
+      );
+      return;
+    }
     if (
       req.method === "GET" &&
       url.pathname === "/v0/servers/self/sessions/sess-42/conversation/follow"
@@ -212,7 +255,7 @@ test("new -> receipt -> session_not_ready -> follow -> terminal over Unix socket
           conversation: {
             sessionId: "sess-42",
             revision: "b".repeat(64),
-            activity: "idle",
+            activity: "unknown",
             messages: [
               {
                 id: "m-2",
@@ -258,6 +301,7 @@ test("new -> receipt -> session_not_ready -> follow -> terminal over Unix socket
         "--api-client",
         "neon-subagent",
         "--boot-none",
+        "--stop-on-idle",
         "--wait-timeout",
         "10",
       ],
@@ -271,6 +315,7 @@ test("new -> receipt -> session_not_ready -> follow -> terminal over Unix socket
     );
     assert.equal(res.status, EXIT_SUCCESS, res.stderr);
     assert.equal(capturedCreate.body.projectId, "proj-1");
+    assert.equal(capturedCreate.body.idleTimeoutSeconds, 0);
     assert.equal(capturedCreate.body.model, "gpt-6.2-astra");
     assert.equal(capturedCreate.body.apiClient, "neon-subagent");
     assert.deepEqual(capturedCreate.body.bootInstructions, { text: "" });
@@ -282,6 +327,7 @@ test("new -> receipt -> session_not_ready -> follow -> terminal over Unix socket
     assert.equal(accepted.sessionId, "sess-42");
     assert.equal(terminal.outcome, "completed");
     assert.equal(terminal.text, "Done implementing.");
+    assert.equal(detailPolls, 2);
   } finally {
     await new Promise((resolve) => server.close(resolve));
     rmSync(tmpDir, { recursive: true, force: true });
@@ -386,3 +432,356 @@ test("follow exits 14 on pending request and 13 on observer timeout", async () =
     await new Promise((resolve) => server.close(resolve));
   }
 });
+
+test("roster does not pass an unfinished list off as the whole one", async () => {
+  const server = createMockServer(({ res, url }) => {
+    res.setHeader("Content-Type", "application/json");
+    res.end(
+      JSON.stringify(
+        url.pathname.endsWith("/capabilities")
+          ? { sessionBossFilter: true }
+          : { items: [], nextCursor: null, catalog: { complete: false } },
+      ),
+    );
+  });
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  try {
+    const roster = await runCliProc(["roster"], {
+      env: { AGENT_SERVER_URL: `http://127.0.0.1:${server.address().port}` },
+    });
+    assert.equal(roster.status, EXIT_TRANSPORT_FAILURE);
+    assert.match(roster.stdout + roster.stderr, /still reading its sessions/);
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+  }
+});
+
+test("send resumes a session that is not running, unless the caller's key names the input", async () => {
+  const posts = [];
+  const server = createMockServer(({ req, res, url, body }) => {
+    res.setHeader("Content-Type", "application/json");
+    posts.push([url.pathname.split("/").at(-1), body]);
+    if (url.pathname.endsWith("/inputs")) {
+      res.statusCode = 409;
+      res.end(JSON.stringify({ error: { code: "session_not_running" } }));
+      return;
+    }
+    assert.match(req.headers["idempotency-key"], /.{8}/);
+    res.end(
+      JSON.stringify({
+        id: "receipt-1",
+        kind: "resumeSession",
+        state: "accepted",
+        sessionId: "s1",
+      }),
+    );
+  });
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const env = { AGENT_SERVER_URL: `http://127.0.0.1:${server.address().port}` };
+  try {
+    const sent = await runCliProc(["send", "s1", "--detach"], {
+      env,
+      input: "go on",
+    });
+    assert.equal(sent.status, EXIT_SUCCESS, sent.stderr);
+    assert.deepEqual(posts, [
+      ["inputs", { type: "prompt", text: "go on" }],
+      ["resume", { prompt: "go on" }],
+    ]);
+    posts.length = 0;
+    const input = "User representative: Review this.\r\n  Keep indentation.\n";
+    for (const [options, header] of [
+      [["--prompt", input], "/new-task"],
+      [["--above=60%", "--on-exceed", "clear"], "/new-task clear 60%"],
+    ]) {
+      const task = await runCliProc(
+        ["send", "s1", "--detach", "--new-task", ...options],
+        { env, input: options.includes("--prompt") ? undefined : input },
+      );
+      assert.equal(task.status, EXIT_SUCCESS, task.stderr);
+      const text = `${header}\n${input}`;
+      assert.deepEqual(posts, [
+        ["inputs", { type: "prompt", text }],
+        ["resume", { prompt: text }],
+      ]);
+      posts.length = 0;
+    }
+    for (const prompt of ["  ", "/new-task always\nreview"]) {
+      const invalid = await runCliProc(
+        ["send", "s1", "--detach", "--new-task", "--prompt", prompt],
+        { env },
+      );
+      assert.equal(invalid.status, EXIT_USAGE);
+      assert.deepEqual(posts, []);
+    }
+    const keyed = await runCliProc(
+      ["send", "s1", "--detach", "--idempotency-key", "mine-1234"],
+      { env, input: "go on" },
+    );
+    assert.equal(keyed.status, EXIT_TRANSPORT_FAILURE);
+    assert.deepEqual(
+      posts.map(([operation]) => operation),
+      ["inputs"],
+    );
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+  }
+});
+
+test("invalid idle and new-task options fail before connecting", async () => {
+  for (const args of [
+    ["new", "--idle-timeout=-1"],
+    ["new", "--idle-timeout=NaN"],
+    ["new", "--idle-timeout=30", "--stop-on-idle"],
+    ["send", "s1", "--stop-on-idle"],
+    ["new", "--new-task"],
+    ["send", "s1", "--above", "150k"],
+    ["send", "s1", "--on-exceed=compact"],
+    ["send", "s1", "--new-task", "--compact"],
+    ["send", "s1", "--new-task", "--instructions=x"],
+    ["send", "s1", "--new-task", "--clear"],
+    ["send", "s1", "--new-task", "--on-exceed=delete"],
+    ["send", "s1", "--new-task", "--above=101%"],
+    ["send", "s1", "--new-task", "--above=0\nclear"],
+    ["send", "s1", "--new-task", "--above=0", "--above=60%"],
+  ]) {
+    await assert.rejects(
+      runCli(args, {}),
+      { code: "invalid_argument", exitCode: EXIT_USAGE },
+      args.join(" "),
+    );
+  }
+});
+
+test("follow outlasts a read that failed after a good one", async () => {
+  let reads = 0;
+  const server = createMockServer(({ res }) => {
+    res.setHeader("Content-Type", "application/json");
+    reads++;
+    if (reads === 2) {
+      res.statusCode = 503;
+      res.end(JSON.stringify({ error: { code: "controller_unavailable" } }));
+      return;
+    }
+    res.end(
+      JSON.stringify({
+        cursor: `c1.${String(reads).repeat(64)}`,
+        changed: true,
+        reset: false,
+        conversation: {
+          sessionId: "s1",
+          revision: String(reads).repeat(64),
+          activity: reads === 1 ? "working" : "idle",
+          messages: [
+            {
+              id: "a1",
+              role: "agent",
+              state: reads === 1 ? "growing" : "complete",
+              parts: [{ type: "text", text: "done" }],
+            },
+          ],
+          pendingRequests: [],
+        },
+      }),
+    );
+  });
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  try {
+    const followed = await runCliProc(["follow", "s1", "--timeout", "20"], {
+      env: { AGENT_SERVER_URL: `http://127.0.0.1:${server.address().port}` },
+    });
+    assert.equal(followed.status, EXIT_SUCCESS, followed.stderr);
+    assert.equal(reads, 3);
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+  }
+});
+
+test("usage reports every provider's limits and flags windows that already reset", async () => {
+  const { server, requests } = createUsageServer();
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  try {
+    const url = `http://127.0.0.1:${server.address().port}`;
+    const text = await runCliProc(["--url", url, "--text", "usage"]);
+    assert.equal(text.status, EXIT_SUCCESS, text.stderr);
+    const lines = text.stdout.trim().split("\n");
+    assert.match(lines[0], /^claude\taccount\t5h\t87% left\tresets 2999-/);
+    assert.match(
+      lines[1],
+      /^claude\tFable\t168h\t0% left\talready reset 2020-/,
+    );
+    assert.equal(lines[2], "antigravity\tnot-observed");
+    const json = await runCliProc(["--url", url, "usage", "--provider", "x"]);
+    assert.equal(parseJsonl(json.stdout)[0].windows.length, 2);
+    assert.deepEqual(requests, [
+      "/v0/servers/self/provider-usage",
+      "/v0/servers/self/provider-usage?provider=x",
+    ]);
+  } finally {
+    server.close();
+  }
+});
+
+test("scope names a session's conversation file, and new can leave the provider to the model name", async () => {
+  const requests = [];
+  const server = createMockServer(({ req, res, url, body }) => {
+    requests.push([`${req.method} ${url.pathname}${url.search}`, body]);
+    res.setHeader("Content-Type", "application/json");
+    res.end(
+      JSON.stringify(
+        req.method === "POST"
+          ? {
+              id: "r",
+              state: "accepted",
+              projectId: "p",
+              sessionId: "s2",
+              launch: {
+                provider: "claude",
+                model: "opus",
+                permissionMode: "auto",
+              },
+            }
+          : {
+              sessionId: "s",
+              title: "Fix it",
+              provider: "codex",
+              state: "idle",
+              conversationFile: {
+                path: "/data/conversations/s.md",
+                bytes: 1200,
+                updatedAt: "2026-12-25T00:00:00Z",
+                complete: true,
+                skippedRecords: false,
+              },
+              firstUserMessage: {
+                createdAt: "2026-12-25T00:00:00Z",
+                text: "Fix the login",
+                truncated: true,
+              },
+              latestUserMessage: null,
+            },
+      ),
+    );
+  });
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  try {
+    const url = `http://127.0.0.1:${server.address().port}`;
+    const scope = await runCliProc(["--url", url, "--text", "scope", "s"], {});
+    assert.equal(scope.status, EXIT_SUCCESS, scope.stderr);
+    assert.match(
+      scope.stdout,
+      /\nconversation: \/data\/conversations\/s\.md \(1200 bytes\)\n\[first user message \S+\] Fix the login \[…\]\n/,
+    );
+    const created = await runCliProc(
+      [
+        "--url",
+        url,
+        "new",
+        "--project",
+        "p",
+        "--model",
+        "opus",
+        "--idle-timeout",
+        "12.5",
+        "--detach",
+      ],
+      { input: "Look at X" },
+    );
+    assert.equal(created.status, EXIT_SUCCESS, created.stderr);
+    assert.equal(parseJsonl(created.stdout).at(-1).provider, "claude");
+    assert.deepEqual(requests, [
+      ["GET /v0/servers/self/sessions/s/scope", null],
+      [
+        "POST /v0/servers/self/sessions",
+        {
+          projectId: "p",
+          prompt: "Look at X",
+          model: "opus",
+          idleTimeoutSeconds: 12.5,
+        },
+      ],
+    ]);
+  } finally {
+    server.close();
+  }
+});
+
+test("roster lists the sessions under a boss, and never an older server's unfiltered list", async () => {
+  for (const supported of [true, false]) {
+    const requests = [];
+    const server = http.createServer((req, res) => {
+      requests.push(req.url);
+      res.setHeader("Content-Type", "application/json");
+      const second = req.url.includes("cursor=100");
+      res.end(
+        JSON.stringify(
+          req.url.endsWith("/capabilities")
+            ? { sessionBossFilter: supported || undefined }
+            : {
+                items: [
+                  {
+                    id: second ? "s2" : "s1",
+                    state: "waiting-input",
+                    provider: "codex",
+                    title: "Fix it",
+                  },
+                ],
+                nextCursor: second ? null : "100",
+              },
+        ),
+      );
+    });
+    await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+    try {
+      const url = `http://127.0.0.1:${server.address().port}`;
+      const roster = await runCliProc(["--url", url, "--text", "roster"], {});
+      if (supported) {
+        assert.equal(roster.status, EXIT_SUCCESS, roster.stderr);
+        assert.equal(
+          roster.stdout,
+          "s1\twaiting-input\tcodex\tFix it\ns2\twaiting-input\tcodex\tFix it\n",
+        );
+        assert.match(requests[1], /sessions\?boss=caller&limit=100$/);
+      } else {
+        assert.notEqual(roster.status, EXIT_SUCCESS);
+        assert.equal(requests.length, 1);
+      }
+    } finally {
+      server.close();
+    }
+  }
+});
+
+function createUsageServer() {
+  const requests = [];
+  const server = http.createServer((req, res) => {
+    requests.push(req.url);
+    res.setHeader("Content-Type", "application/json");
+    res.end(
+      JSON.stringify({
+        items: [
+          {
+            provider: "claude",
+            status: "observed",
+            observedAt: "2026-12-23T00:00:00Z",
+            windows: [
+              {
+                windowMinutes: 300,
+                remainingPercent: 87,
+                resetsAt: "2999-01-01T00:00:00Z",
+              },
+              {
+                label: "Fable",
+                windowMinutes: 10080,
+                remainingPercent: 0,
+                resetsAt: "2020-01-01T00:00:00Z",
+              },
+            ],
+          },
+          { provider: "antigravity", status: "not-observed" },
+        ],
+      }),
+    );
+  });
+  return { server, requests };
+}

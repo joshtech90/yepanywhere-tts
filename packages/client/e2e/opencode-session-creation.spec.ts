@@ -1,43 +1,32 @@
-import { resolve } from "node:path";
 import { test, expect } from "@playwright/test";
 import { createOpenCodeCreationFixture } from "./support/opencode-creation-fixture.js";
-import { createTestViteServer } from "./support/vite-server.js";
-import { recordUiCapture, presentUiCaptures } from "./support/ui-capture.js";
+import { recordUiCapture } from "./support/ui-capture.js";
 
 test.setTimeout(90000);
 test.skip(
   process.platform === "win32",
   "Owned native fixture is a POSIX executable",
 );
-test.afterAll(() => presentUiCaptures());
-// Disabled while it fails nondeterministically on CI; the evidence and
-// candidate causes are in gaps/opencode-session-creation-e2e-flake.md.
 for (const hosted of [false, true])
-  test.fixme(`OpenCode ${hosted ? "hosted" : "local"} keeps public identity through streaming, native confirmation, reload and cold continuation`, async ({
+  test(`OpenCode ${hosted ? "hosted" : "local"} keeps public identity through streaming, native confirmation, reload and cold continuation`, async ({
     browser,
   }) => {
-    const owned = await createOpenCodeCreationFixture(hosted);
-    let vite: Awaited<ReturnType<typeof createTestViteServer>> | undefined;
+    const owned = await createOpenCodeCreationFixture(
+      hosted,
+      {},
+      { serveBuiltClient: true },
+    );
     const context = await browser.newContext({
       serviceWorkers: "block",
       viewport: { width: 1000, height: 600 },
     });
+    // Partial replies are withheld from viewers with Response Streaming off.
+    await context.addInitScript(() =>
+      localStorage.setItem("yep-anywhere-streaming-enabled", "true"),
+    );
     const page = await context.newPage();
     try {
-      vite = await createTestViteServer({
-        configFile: resolve("vite.config.ts"),
-        root: process.cwd(),
-        server: {
-          host: "127.0.0.1",
-          hmr: false,
-          proxy: { "/api": { target: owned.server.baseUrl, ws: true } },
-        },
-      });
-      await vite.listen();
-      const address = vite.httpServer!.address();
-      if (!address || typeof address === "string")
-        throw new Error("Missing fixture listener");
-      const origin = `http://127.0.0.1:${address.port}`;
+      const origin = owned.server.baseUrl;
       await page.goto(
         `${origin}/new-session?projectId=${owned.projectId}&provider=opencode&model=opencode%2Ffixture`,
       );
@@ -111,7 +100,9 @@ for (const hosted of [false, true])
           .getByText("OWNED_OPENCODE_CONTINUED_REPLY", { exact: true })
           .first(),
       ).toBeVisible();
-      await expect(page).toHaveURL(origin + path);
+      await expect(page).toHaveURL(
+        `${origin}/projects/${owned.projectId}/sessions/opencode/${native}`,
+      );
       await page.reload();
       await expect(
         page
@@ -152,12 +143,11 @@ for (const hosted of [false, true])
       }
     } finally {
       await context.close();
-      await vite?.close();
       await owned.close();
     }
   });
 
-test("OpenCode owner loss before native HTTP confirmation retains saved input without replay", async () => {
+test("OpenCode owner loss before native HTTP confirmation settles from the stored prompt without replay", async () => {
   const owned = await createOpenCodeCreationFixture(false);
   try {
     const body = {
@@ -186,11 +176,9 @@ test("OpenCode owner loss before native HTTP confirmation retains saved input wi
     const d = await (await owned.request(path)).json();
     expect(d.session.id).toBe(receipt.sessionId);
     expect(d.session.initialPrompt).toBe(body.message);
-    expect(d.session.creation.delivery).toBe("uncertain");
-    expect(
-      (await owned.request(path + "/resume", { message: "must refuse" }))
-        .status,
-    ).toBe(409);
+    // The native store kept the prompt, which proves delivery. The Pi case
+    // covers an owner lost before the prompt was stored.
+    expect(d.session.creation.delivery).toBe("consumed");
     expect(
       (
         await owned.request(

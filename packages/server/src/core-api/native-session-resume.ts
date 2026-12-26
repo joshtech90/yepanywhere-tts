@@ -1,19 +1,25 @@
-import { ALL_PROVIDERS, type UrlProjectId } from "@yep-anywhere/shared";
+import {
+  ALL_PROVIDERS,
+  parseTaskBoundary,
+  type UrlProjectId,
+} from "@yep-anywhere/shared";
+import {
+  type TaskDelivery,
+  TaskLaunchUncertain,
+} from "../routes/task-boundary.js";
 import type { SessionMetadataService } from "../metadata/SessionMetadataService.js";
 import type { ProjectStoragePolicy } from "../projects/projectStoragePolicy.js";
 import { ProviderMemoryCapacityError } from "../sdk/providers/provider-memory-budget.mjs";
 import { hasHostedProviderRuntime } from "../sdk/providers/provider-runtime-host.js";
 import {
-  assertProviderExecutable,
-  RetiredProviderError,
-} from "../sdk/providers/retired-provider.js";
+  assertProviderSupported,
+  UnsupportedProviderError,
+} from "../sdk/providers/unsupported-provider.js";
 import type { UserMessage } from "../sdk/types.js";
 import { RouterRefusedBeforeProvider } from "../services/agent-auth-router-control.js";
 import type { Process } from "../supervisor/Process.js";
-import {
-  SessionMessageRejectedError,
-  type Supervisor,
-} from "../supervisor/Supervisor.js";
+import type { Supervisor } from "../supervisor/Supervisor.js";
+import { SessionMessageRejectedError } from "../supervisor/session-launch-contract.js";
 import {
   assertStoppedResume,
   ResumeWorkerCapacityError,
@@ -24,6 +30,10 @@ import {
   ClaudeExecutableUnavailable,
   ProviderStartupUnavailable,
 } from "../supervisor/provider-launch-admission.js";
+import {
+  sessionLaunchPlace,
+  type SessionLaunchFolderSource,
+} from "../supervisor/session-launch-folder.js";
 import { CoreApiError } from "./errors.js";
 import { prepareInputAttachments } from "./input-attachments.js";
 import type {
@@ -69,7 +79,7 @@ function resumeFailure(
       message:
         "The saved provider is unavailable. Check its installation and sign-in.",
     };
-  if (error instanceof RetiredProviderError)
+  if (error instanceof UnsupportedProviderError)
     return {
       code: "retired_provider",
       message: "This session's provider has been retired.",
@@ -105,17 +115,19 @@ function resumeFailure(
       code: "admission_rejected",
       message: "The session could not accept the resume prompt.",
     };
+  return undefined;
 }
 
 export function nativeSessionResume(
   deps: {
     supervisor: Pick<Supervisor, "getProcessForSession"> &
       Partial<Pick<Supervisor, "getQueueInfo" | "resumeSession">>;
-    sessionMetadataService?: Pick<SessionMetadataService, "getMetadata"> &
+    sessionMetadataService?: SessionLaunchFolderSource &
       Partial<Pick<SessionMetadataService, "getProvider">>;
     attachmentStoragePolicy?: ProjectStoragePolicy;
     projectDirectoryExists?: (path: string) => Promise<boolean>;
     globalInstructions: () => string | undefined;
+    taskDelivery?: TaskDelivery;
   },
   watch: (
     process: Process,
@@ -180,28 +192,26 @@ export function nativeSessionResume(
       try {
         authorize();
         checkStopped(session.id);
-        const metadata = deps.sessionMetadataService?.getMetadata(session.id);
         const savedProvider =
           deps.sessionMetadataService?.getProvider?.(session.id) ??
           session.provider;
-        assertProviderExecutable(savedProvider);
+        assertProviderSupported(savedProvider);
         const provider = ALL_PROVIDERS.find((id) => id === savedProvider);
         if (!provider || !configuredProviders.includes(provider))
           throw new ResumeAdmissionError(
             "The session's saved provider is not configured on this server.",
           );
-        const workingPath = metadata?.sandboxProjectPath ?? project.path;
+        const { folder: launchFolder } = sessionLaunchPlace(
+          deps.sessionMetadataService,
+          session.id,
+          project.path,
+        );
         const directoryExists = deps.projectDirectoryExists;
         const authorizeResume = async () => {
           authorize();
-          if (
-            directoryExists &&
-            (!(await directoryExists(project.path)) ||
-              (workingPath !== project.path &&
-                !(await directoryExists(workingPath))))
-          )
+          if (directoryExists && !(await directoryExists(launchFolder)))
             throw new ResumeAdmissionError(
-              "The session's project directory no longer exists on this server.",
+              `The session's directory no longer exists on this server (project-folder-missing): ${launchFolder}. Its history is still available. Restore the directory to continue here.`,
             );
           authorize();
           checkStopped(session.id);
@@ -229,7 +239,7 @@ export function nativeSessionResume(
           try {
             prepared = await prepareInputAttachments(
               attachments,
-              workingPath,
+              launchFolder,
               session.id,
               policy,
               () => {
@@ -266,6 +276,46 @@ export function nativeSessionResume(
             serverReceivedAt: receipt.createdAt,
           },
         };
+        const task = parseTaskBoundary(request.prompt);
+        if (task) {
+          if ("error" in task) throw new ResumeAdmissionError(task.error);
+          if (!deps.taskDelivery)
+            throw new ResumeAdmissionError("Task boundary unavailable");
+          await authorizeResume();
+          try {
+            const result = await deps.taskDelivery({
+              sessionId: session.id,
+              projectPath: project.path,
+              projectId: project.id as UrlProjectId,
+              settings: {
+                providerName: provider,
+                globalInstructions: deps.globalInstructions(),
+              },
+              task,
+              message,
+              authorize,
+              allowClear: receipt.creator.principal.kind === "superuser",
+              onStarted: (process) => {
+                started(process.sessionId);
+                try {
+                  watch(process, receipt.id, consumed, ended);
+                } catch {
+                  ended();
+                }
+              },
+            });
+            if (!result.process) started(result.sessionId);
+          } catch (error) {
+            if (error instanceof TaskLaunchUncertain) {
+              handedToSupervisor = true;
+              throw error;
+            }
+            throw new ResumeAdmissionError(
+              error instanceof Error ? error.message : "Task boundary failed",
+            );
+          }
+          return;
+        }
         handedToSupervisor = true;
         const result = await resumeSession(
           session.id,
@@ -304,6 +354,7 @@ export function nativeSessionResume(
       } catch (error) {
         await fail(error);
       }
+      return undefined;
     },
   };
 }

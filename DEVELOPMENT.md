@@ -36,7 +36,7 @@ Use Node.js `^22.16 || ^23.11 || >=24.10` (a maintained LTS is recommended).
 From the repository root:
 
 ```bash
-pnpm install          # Or pnpm setup:core to skip the relay workspace
+pnpm install          # Also turns on the Git hooks; pnpm setup:core skips the relay workspace
 pnpm dev              # Open http://localhost:3400
 pnpm lint             # Lint diagnostics
 pnpm format:check     # Non-writing formatter verification
@@ -101,25 +101,29 @@ an owner that stops it rather than adding an entry; see
 
 ## Oversized Source Files
 
-Production source files over 1,500 lines are frozen at a recorded budget, and
-`pnpm lint` fails when one grows or a new file crosses the threshold. When a
-change needs code in such a hub (`app.ts`, `routes/sessions.ts`,
-`SessionPage.tsx`, `Supervisor.ts`, `Process.ts`, `codex.ts`, and the rest of
-`scripts/source-file-budgets.json`):
+Production source files should stay under 1,500 lines. `pnpm lint` allows a
+change to add up to 100 lines past that to a file, or more when the total over
+all files does not rise. `pnpm source:budgets --list` names the files that are
+over. When a change needs code in one of them, or would push a file over:
 
 - Put the new logic in a domain-named module beside the hub, and keep only the
   wiring (import, call, mount, prop) in the hub. `helpers.ts`/`utils.ts`
   buckets are not domain names.
-- If even the wiring exceeds the budget, first land a separate move-only
+- If even the wiring exceeds the allowance, first land a separate move-only
   extraction from that file, preferably a seam already named in the
   [refactor ledger](docs/tactical/058-typescript-module-boundary-refactor.md).
-- After any extraction, run `pnpm source:budgets --record` in the same commit
-  so the freed lines stay freed.
-- Never raise a budget to get lint green. A raise needs maintainer approval
-  and a `raise` record; see the
+- When a check says a file or function is too large, plan one large
+  improvement along a real boundary. Do not take small steps that just clear
+  the limit, and do not lower a ceiling to the score just reached; see the
   [growth guard](topics/typescript-module-boundary-refactor.md#growth-guard).
 - Do not shorten a barrel with `export *`; lint rejects it. Name re-exports
   explicitly ([code quality](docs/development/code-quality.md#name-re-exports-explicitly)).
+
+The same guard covers functions over a cognitive complexity of 50
+(`pnpm complexity:check --list`) and production `as unknown as` casts
+(`pnpm casts:check --list`). An urgent bug or security fix may be
+[exempted](topics/typescript-module-boundary-refactor.md#exempting-an-urgent-fix);
+whoever changes that file next pays it back.
 
 ## Project Directory Storage
 
@@ -213,7 +217,7 @@ are not a requirement to read every neighboring document.
 | SQLite adapter changes, SQL callers, statement lifetimes, or test ceilings | [Runtime-portable SQLite](topics/required-sqlite.md#runtime-portable-sqlite): use the shared runtime intersection, reuse prepared statements, and obtain maintainer consensus before widening the boundary. |
 | Dependencies, install scripts, lockfile updates, or audit findings | [Dependency maintenance](docs/development/dependencies.md): install-script allowlist and advisory justifications/revisit triggers. |
 | Creating/editing tactical plans or retiring completed plans/gaps | [Documentation and plans](docs/development/documentation.md): descriptive step names and durable-content migration before retirement. |
-| Moving code between modules, splitting a large file, or a `source-file-budgets` lint failure | [Module boundary refactor discipline](topics/typescript-module-boundary-refactor.md): move-only slices, naming, tripwires, and the growth guard. |
+| Moving code between modules, splitting a large file, or a `source-file-budgets`, `function-complexity` or `double-casts` lint failure | [Module boundary refactor discipline](topics/typescript-module-boundary-refactor.md): move-only slices, naming, tripwires, and the growth guard. |
 | Creating a commit | [Commit conventions](docs/development/commits.md): motivation, wrapping, provenance, and series trailers. |
 | Local instances, ports, profiles, or provider/feature environment configuration | [Local development](docs/development/local-development.md). |
 | Server/client logs or maintenance diagnostics | [Debugging](docs/development/debugging.md). |

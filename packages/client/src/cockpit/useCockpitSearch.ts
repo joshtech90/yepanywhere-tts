@@ -5,7 +5,7 @@ import {
   serverHasCapability,
 } from "@yep-anywhere/shared";
 import { useEffect, useMemo, useRef } from "react";
-import type { GlobalSessionItem } from "../api/client";
+import type { GlobalSessionItem } from "../api/globalSessionItem";
 import { useContentSearch } from "../components/session-search/useContentSearch";
 import type { SearchField } from "../components/session-search/model";
 import { useCurrentSourceRuntime } from "../contexts/SourceRuntimeContext";
@@ -19,7 +19,7 @@ import {
   type CockpitSearchResult,
 } from "./core/search";
 
-export type CockpitSearchSupport = "checking" | "supported" | "title-only";
+type CockpitSearchSupport = "checking" | "supported" | "title-only";
 
 export interface CockpitSearchData {
   results: CockpitSearchResult[];

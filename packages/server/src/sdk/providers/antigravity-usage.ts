@@ -10,7 +10,7 @@ import type {
 } from "@yep-anywhere/shared";
 import { stripYaControlPlaneCredentials } from "./env-filter.js";
 
-const QUOTA_FAMILIES = [
+export const ANTIGRAVITY_QUOTA_FAMILIES = [
   {
     bucket: "gemini",
     label: "Gemini",
@@ -35,7 +35,7 @@ const QUOTA_FAMILIES = [
 ] as const;
 
 const WINDOWS = { "5h": 300, weekly: 10_080 } as const;
-const BUCKETS = QUOTA_FAMILIES.flatMap((family) =>
+const BUCKETS = ANTIGRAVITY_QUOTA_FAMILIES.flatMap((family) =>
   Object.entries(WINDOWS).map(([window, minutes]) => ({
     ...family,
     id: `${family.bucket}-${window}`,
@@ -49,6 +49,12 @@ interface QuotaReading {
 }
 
 const execFileAsync = promisify(execFile);
+
+/**
+ * `agy` waits up to 10 s on a stalled backend call before it prints limits it
+ * already has, so a shorter deadline loses every reading while that lasts.
+ */
+const READ_TIMEOUT_MS = 30_000;
 
 const asRecord = (value: unknown): Record<string, unknown> | undefined =>
   value !== null && typeof value === "object" && !Array.isArray(value)
@@ -125,7 +131,7 @@ export async function probeAntigravityUsage(
         AGY_CLI_DISABLE_AUTO_UPDATE: "1",
         BROWSER: "/usr/bin/false",
       },
-      timeout: 8_000,
+      timeout: READ_TIMEOUT_MS,
       killSignal: "SIGKILL",
       maxBuffer: 256 * 1024,
     });

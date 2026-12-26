@@ -2227,34 +2227,6 @@ describe("Codex Normalization", () => {
     expect(serialized.match(/Bearer \[REDACTED\]/gu)).toHaveLength(2);
   });
 
-  it("emits persisted subagent activity as a visible system entry", () => {
-    const entries: CodexSessionEntry[] = [
-      {
-        type: "event_msg",
-        timestamp: "2026-07-27T00:00:00Z",
-        payload: {
-          type: "sub_agent_activity",
-          event_id: "activity-1",
-          occurred_at_ms: 1_785_000_000_000,
-          agent_thread_id: "thread-subagent-1",
-          agent_path: "Explore",
-          kind: "started",
-        },
-      },
-    ];
-
-    const result = normalizeSession(buildLoadedSession(entries));
-    expect(result.messages).toHaveLength(1);
-    expect(result.messages[0]).toMatchObject({
-      type: "system",
-      subtype: "subagent_activity",
-      content: "Subagent started: Explore",
-      codexSubagentKind: "started",
-      codexSubagentThreadId: "thread-subagent-1",
-      codexSubagentPath: "Explore",
-    });
-  });
-
   it("emits compacted entries as compact boundary system messages", () => {
     const entries: CodexSessionEntry[] = [
       {
@@ -2273,6 +2245,72 @@ describe("Codex Normalization", () => {
       subtype: "compact_boundary",
       content: "Context compacted",
       compactSummaryText: "Compacted 12 messages",
+    });
+  });
+
+  describe("file link base", () => {
+    const timestamp = "2026-12-23T00:00:00.000Z";
+    const parse = (type: string, payload: unknown): CodexSessionEntry => {
+      const entry = parseCodexSessionEntry(
+        JSON.stringify({ type, timestamp, payload }),
+      );
+      if (!entry) throw new Error("Expected valid Codex entry");
+      return entry;
+    };
+    const meta = (cwd: string) =>
+      parse("session_meta", { id: "s", timestamp, cwd });
+    const turn = (cwd: string) =>
+      parse("turn_context", { cwd, approval_policy: "never" });
+    const reply = (id: string) =>
+      parse("response_item", {
+        type: "message",
+        id,
+        role: "assistant",
+        content: [{ type: "output_text", text: "[a](a.md)" }],
+      });
+    const remote = (id: string) =>
+      parse("event_msg", {
+        type: "item_completed",
+        item: {
+          type: "AgentMessage",
+          id,
+          content: [{ type: "Text", text: "[a](a.md)" }],
+          file_environment: {
+            environmentId: "r",
+            cwd: "/remote",
+            workspaceRoots: [],
+          },
+        },
+      });
+    const bases = (entries: CodexSessionEntry[]) =>
+      normalizeSession(buildLoadedSession(entries)).messages.map(
+        (message) => message.codexFileLinkBase,
+      );
+
+    it("follows each turn's directory, across appends", () => {
+      const entries = [meta("/work"), turn("/work"), reply("m1")];
+      expect(bases(entries)).toEqual([undefined]);
+      entries.push(turn("/work/sub"), reply("m2"));
+      expect(bases(entries)).toEqual([undefined, "/work/sub"]);
+      entries.push(reply("m3"), turn("/work"), reply("m4"));
+      expect(bases(entries)).toEqual([
+        undefined,
+        "/work/sub",
+        "/work/sub",
+        undefined,
+      ]);
+    });
+
+    it("keeps the turn's directory when a partial read lacks the session's", () => {
+      expect(bases([turn("/work/sub"), reply("m1")])).toEqual(["/work/sub"]);
+      expect(bases([reply("m1")])).toEqual([undefined]);
+    });
+
+    it("marks a message written on another computer", () => {
+      const entries = [meta("/work"), turn("/work"), remote("m1")];
+      expect(bases(entries)).toEqual([]);
+      entries.push(reply("m1"), reply("m2"));
+      expect(bases(entries)).toEqual([null, undefined]);
     });
   });
 

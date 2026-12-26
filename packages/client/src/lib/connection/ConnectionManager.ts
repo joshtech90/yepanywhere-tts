@@ -1,3 +1,4 @@
+import { debugLog } from "../diagnostics/debugLog";
 import { RECOVERY_POLICY, RecoveryScheduler } from "./RecoveryScheduler";
 import { observeRecoverySignals } from "./recoverySignals";
 import { isNonRetryableError } from "./types";
@@ -403,7 +404,7 @@ export class ConnectionManager {
     const prefix = this._label
       ? `[ConnectionManager:${this._label}]`
       : "[ConnectionManager]";
-    console.log(`${prefix} ${msg}`);
+    debugLog(`${prefix} ${msg}`);
   }
 
   private _setState(newState: ConnectionState, reason?: string): void {
@@ -475,7 +476,7 @@ export class ConnectionManager {
     if (!this._started || !this._reconnectFn) return;
 
     // Dedup: if a reconnect is already in-flight, don't start another
-    if (this._reconnectPromise) return;
+    if (this._reconnectPromise !== null) return;
 
     const fn = this._reconnectFn;
     const reconnectPromise = fn();
@@ -681,7 +682,7 @@ export class ConnectionManager {
     if (this._backoffTimerId !== null) {
       parts.push("backoff=pending");
     }
-    if (this._reconnectPromise) {
+    if (this._reconnectPromise !== null) {
       parts.push("reconnect=in-flight");
     }
     if (this._pendingPingId) {

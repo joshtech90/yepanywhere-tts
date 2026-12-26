@@ -1,13 +1,13 @@
 import type { ProjectCardGroup } from "../services/project-card-counts.js";
+import { LateProjectFacts } from "../services/LateProjectFacts.js";
 import { projectQueueCounts } from "./project-queue-counts.js";
 import type { ProviderChildRelationshipService } from "../sessions/ProviderChildRelationshipService.js";
 import { mergeCreationProjectCards } from "./creation-session-collections.js";
 import { mergeCreationSessionSummaries } from "../sessions/session-creation-view.js";
-import { homedir } from "node:os";
+import { join } from "node:path";
 import {
   isUrlProjectId,
   normalizeProjectCaption,
-  normalizeProjectCodeName,
   normalizeProjectName,
   toUrlProjectId,
   type ProjectCaption,
@@ -23,6 +23,11 @@ import type { NotificationService } from "../notifications/index.js";
 import { nonHumanUserTurnField } from "../metadata/SessionMetadataService.js";
 import { warmGitAuthorPalette } from "../git/authorPalette.js";
 import {
+  type AddProjectRequest,
+  normalizeAddedProjectPath,
+  parseAddProjectRequest,
+} from "./project-add-request.js";
+import {
   decideProjectCreation,
   ensureProjectDirectory,
   isContainedOnDisk,
@@ -33,22 +38,23 @@ import { principalFor } from "../auth/limitedLaunchPolicy.js";
 import { limitedProjectPolicy } from "../auth/limitedProjectPolicy.js";
 import { launchProject } from "../projects/launch-project.js";
 import type { CodexSessionScanner } from "../projects/codex-scanner.js";
-import type { GeminiSessionScanner } from "../projects/gemini-scanner.js";
+import { claudeCwdProjectDirectory } from "../projects/claude-project-directory.js";
 import {
-  canonicalizeProjectPath,
+  CLAUDE_PROJECTS_DIR,
   decodeProjectId,
   getProjectIdentityKey,
   getProjectName,
   isAbsolutePath,
   isDetachedProjectPath,
+  isPathGone,
 } from "../projects/paths.js";
 import { getDerivedProjectCaption } from "../projects/projectCaption.js";
 import type { ProjectScanner } from "../projects/scanner.js";
 import type { ProjectAppStore } from "../projects/ProjectAppStore.js";
 import type { ProjectStoragePolicy } from "../projects/projectStoragePolicy.js";
 import type { CodexSessionReader } from "../sessions/codex-reader.js";
-import type { GeminiSessionReader } from "../sessions/gemini-reader.js";
 import { attachProviderChildSessions } from "../sessions/provider-child-sessions.js";
+import { withRowChildStatuses } from "../sessions/provider-child-status.js";
 import { listSessionsAcrossProviders } from "../sessions/provider-resolution.js";
 import { providerResolutionDeps } from "./session-provider-resolution.js";
 import type { GrokSessionReader } from "../sessions/grok-reader.js";
@@ -70,18 +76,7 @@ import type { Supervisor } from "../supervisor/Supervisor.js";
 import type { Project, SessionSummary } from "../supervisor/types.js";
 import { buildProviderProjectCatalog } from "./provider-catalog.js";
 import { getActiveSessionIndexOptions } from "./session-list-options.js";
-
-/** A typed project path as the server will store it: `~` expanded, no trailing separator. */
-function normalizeAddedProjectPath(typed: string): string {
-  let normalizedPath = typed.trim();
-  if (normalizedPath.startsWith("~")) {
-    normalizedPath = normalizedPath.replace("~", homedir());
-  }
-  if (normalizedPath.length > 1 && /[/\\]$/.test(normalizedPath)) {
-    normalizedPath = normalizedPath.slice(0, -1);
-  }
-  return canonicalizeProjectPath(normalizedPath);
-}
+import { sessionListTiming } from "./session-list-timing.js";
 
 export interface ProjectsDeps {
   providerChildRelationships?: ProviderChildRelationshipService;
@@ -112,12 +107,6 @@ export interface ProjectsDeps {
   codexSessionsDir?: string;
   /** Optional shared Codex reader factory for cross-provider session lookups */
   codexReaderFactory?: (projectPath: string) => CodexSessionReader;
-  /** Gemini scanner for checking if a project has Gemini sessions */
-  geminiScanner?: GeminiSessionScanner;
-  /** Gemini sessions directory (defaults to ~/.gemini/tmp) */
-  geminiSessionsDir?: string;
-  /** Optional shared Gemini reader factory for cross-provider session lookups */
-  geminiReaderFactory?: (projectPath: string) => GeminiSessionReader;
   /** Grok sessions directory (defaults to ~/.grok/sessions) */
   grokSessionsDir?: string;
   grokReaderFactory?: (projectPath: string) => GrokSessionReader;
@@ -148,6 +137,9 @@ function mayEditSharedProjectMetadata(c: Context, project: Project): boolean {
     principal.kind !== "limited" || project.ownerUsername === principal.username
   );
 }
+
+const CLAIMED_PROJECT_ERROR =
+  "This directory is already a project; ask the superuser for access";
 
 const NOT_PROJECT_OWNER_ERROR =
   "Only the project's owner or the superuser may change this project";
@@ -275,6 +267,9 @@ async function getProjectActivityCounts(
   return counts;
 }
 
+/** How long the retained list waits for a fact before showing the last one. */
+const RETAINED_FACT_GRACE_MS = 100;
+
 export function createProjectsRoutes(deps: ProjectsDeps): Hono {
   const routes = new Hono();
 
@@ -327,6 +322,65 @@ export function createProjectsRoutes(deps: ProjectsDeps): Hono {
     return visibleProjects;
   }
 
+  /** Whether the path is someone else's or nobody's project, or a hidden one. */
+  function claimedByOther(
+    path: string,
+    record: { ownerUsername?: string } | null | undefined,
+    owner: { username: string },
+  ): boolean {
+    return (
+      deps.projectMetadataService?.isHiddenProjectPath(path) === true ||
+      (record != null && record.ownerUsername !== owner.username)
+    );
+  }
+
+  /** Persist an added project, with its chosen names, for future listings. */
+  async function registerAddedProject(
+    metadata: ProjectMetadataService,
+    {
+      project,
+      projectId,
+      projectPath,
+      enteredPath,
+      ownerUsername,
+      request,
+    }: {
+      project: Project;
+      projectId: UrlProjectId;
+      projectPath: string;
+      enteredPath: string;
+      ownerUsername: string | undefined;
+      request: AddProjectRequest;
+    },
+  ): Promise<Project> {
+    const enteredOtherSpelling =
+      getProjectIdentityKey(enteredPath) !== getProjectIdentityKey(projectPath);
+    await metadata.addProject(
+      projectId,
+      projectPath,
+      ownerUsername,
+      enteredOtherSpelling ? { displayPath: enteredPath } : undefined,
+    );
+    // A name equal to the path's own is no override at all.
+    if (request.name !== null && request.name !== getProjectName(projectPath)) {
+      await metadata.setProjectNameOverride(project.id, request.name);
+    }
+    deps.scanner.invalidateCache();
+    // Re-read so the response, and the code-name allocation below, see
+    // the chosen name.
+    const registered =
+      (await deps.scanner.getOrCreateProject(projectId)) ?? project;
+    if (request.codeName !== null) {
+      const update = await metadata.setProjectCodeName(
+        registered.id,
+        request.codeName,
+        await codeNameScope(registered),
+      );
+      publishCodeNameChanges(update.changedProjectIds);
+    }
+    return registered;
+  }
+
   /** User override first, else the cached README/manifest derivation. */
   async function captionForProject(
     project: Project,
@@ -340,14 +394,52 @@ export function createProjectsRoutes(deps: ProjectsDeps): Hono {
 
   async function captionsForProjects(
     projects: readonly Project[],
+    derive: (project: Project) => Promise<ProjectCaption | undefined> = (
+      project,
+    ) => captionForProject(project),
   ): Promise<Map<string, ProjectCaption>> {
     const captions = new Map<string, ProjectCaption>();
     await Promise.all(
       projects.map(async (project) => {
-        const caption = await captionForProject(project);
+        const caption = await derive(project);
         if (caption) captions.set(project.id, caption);
       }),
     );
+    return captions;
+  }
+
+  // The retained list is the page's first paint. Captions read files in every
+  // project, some on slow mounts, and card groups wait their turn behind the
+  // session lists, so it shows what is known and announces the rest.
+  const publishLateFacts = (projectIds: string[]) =>
+    deps.eventBus?.emit({
+      type: "projects-changed",
+      collectionRefresh: true,
+      projectIds,
+      timestamp: new Date().toISOString(),
+    });
+  const lateCaptions = new LateProjectFacts<ProjectCaption>(publishLateFacts);
+  const lateCardGroups = new LateProjectFacts<ProjectCardGroup>(
+    publishLateFacts,
+  );
+  const readCardGroups = async () =>
+    (await deps.readProjectCardGroups?.()) ??
+    new Map<string, ProjectCardGroup>();
+
+  async function retainedCaptions(
+    projects: readonly Project[],
+  ): Promise<Map<string, ProjectCaption>> {
+    const captions = await lateCaptions.read(
+      () =>
+        captionsForProjects(projects, (project) =>
+          getDerivedProjectCaption(project.path),
+        ),
+      RETAINED_FACT_GRACE_MS,
+    );
+    for (const { id } of projects) {
+      const text = deps.projectMetadataService?.getProjectCaptionOverride(id);
+      if (text) captions.set(id, { text, source: "override" });
+    }
     return captions;
   }
 
@@ -477,13 +569,74 @@ export function createProjectsRoutes(deps: ProjectsDeps): Hono {
     });
   }
 
+  /**
+   * Leave out projects whose temporary folder was deleted, unless a session
+   * is still running there, and drop records that no longer name anything.
+   */
+  async function withoutVanishedTemporaryProjects(
+    projects: Project[],
+    activityCounts: Awaited<ReturnType<typeof getProjectActivityCounts>>,
+  ): Promise<Project[]> {
+    const metadata = deps.projectMetadataService;
+    if (!metadata) return projects;
+    const changed = await metadata.refreshVanishedTemporaryProjects(
+      projects.flatMap((project) => {
+        const counts = getActivityCountsForProject(activityCounts, project.id);
+        return counts.activeOwnedCount + counts.activeExternalCount
+          ? []
+          : [project.path];
+      }),
+    );
+    if (changed.length > 0) {
+      deps.scanner.invalidateCache();
+      publishProjectsChanged(changed);
+    }
+    pruneVanishedRecords(metadata, projects);
+    return projects.filter(
+      (project) => !metadata.isHiddenProjectPath(project.path),
+    );
+  }
+
+  /** One at a time and at most once a minute, after the list has its answer. */
+  let nextRecordPrune = 0;
+  function pruneVanishedRecords(
+    metadata: ProjectMetadataService,
+    listed: readonly Project[],
+  ): void {
+    const catalog = deps.scanner.catalogProjects?.peek();
+    if (!catalog?.complete || Date.now() < nextRecordPrune) return;
+    nextRecordPrune = Number.POSITIVE_INFINITY;
+    const withSessions = new Set(
+      [...listed, ...catalog.projects].map(({ path }) =>
+        getProjectIdentityKey(path),
+      ),
+    );
+    void metadata
+      .pruneVanishedProjects(
+        async (path) =>
+          withSessions.has(getProjectIdentityKey(path)) ||
+          !(await isPathGone(
+            join(CLAUDE_PROJECTS_DIR, claudeCwdProjectDirectory(path)),
+          )),
+      )
+      .catch((error: unknown) => {
+        console.warn("[Projects] Could not drop vanished records:", error);
+      })
+      .finally(() => {
+        nextRecordPrune = Date.now() + 60_000;
+      });
+  }
+
   // GET /api/projects - List all projects
-  routes.get("/", async (c) => {
+  // Per route: `use("*")` here would also time every other router the app
+  // mounts under `/api/projects`, session detail and streams among them.
+  const listTiming = sessionListTiming("projects");
+  routes.get("/", listTiming, async (c) => {
     const retained =
       c.req.query("summaryMode") === "retained"
         ? await deps.scanner.readRetainedProjects()
         : undefined;
-    const rawProjects = (
+    const listedProjects = (
       retained?.projects ?? (await deps.scanner.listProjects())
     ).filter((project) => !isDetachedProjectPath(project.path));
     const activityCounts = await getProjectActivityCounts(
@@ -491,8 +644,19 @@ export function createProjectsRoutes(deps: ProjectsDeps): Hono {
       deps.externalTracker,
       retained !== undefined,
     );
+    const rawProjects = await withoutVanishedTemporaryProjects(
+      listedProjects,
+      activityCounts,
+    );
     const codeNameByProjectId = await codeNamesForProjects(rawProjects);
-    const captionByProjectId = await captionsForProjects(rawProjects);
+    const [captionByProjectId, cardGroups] = await Promise.all(
+      retained
+        ? [
+            retainedCaptions(rawProjects),
+            lateCardGroups.read(readCardGroups, RETAINED_FACT_GRACE_MS),
+          ]
+        : [captionsForProjects(rawProjects), readCardGroups()],
+    );
 
     const queueCount = projectQueueCounts(
       deps.projectQueueService?.listAll() ?? [],
@@ -511,15 +675,11 @@ export function createProjectsRoutes(deps: ProjectsDeps): Hono {
       };
     });
 
-    const projects = mergeCreationProjectCards(
-      nativeProjects,
-      (await deps.readProjectCardGroups?.()) ?? new Map(),
-      {
-        projectMetadata: deps.projectMetadataService,
-        runtimeCounts: (projectId) =>
-          getActivityCountsForProject(activityCounts, projectId),
-      },
-    );
+    const projects = mergeCreationProjectCards(nativeProjects, cardGroups, {
+      projectMetadata: deps.projectMetadataService,
+      runtimeCounts: (projectId) =>
+        getActivityCountsForProject(activityCounts, projectId),
+    });
 
     // Sort by lastActivity descending (most recent first), nulls last
     projects.sort((a, b) => {
@@ -565,7 +725,7 @@ export function createProjectsRoutes(deps: ProjectsDeps): Hono {
   });
 
   // GET /api/projects/:projectId - Get project info
-  routes.get("/:projectId", async (c) => {
+  routes.get("/:projectId", listTiming, async (c) => {
     const projectId = c.req.param("projectId");
 
     // Validate projectId format at API boundary
@@ -614,56 +774,16 @@ export function createProjectsRoutes(deps: ProjectsDeps): Hono {
   // POST /api/projects - Add a project by path
   // Validates the path exists on disk and returns project info
   routes.post("/", async (c) => {
-    let body: {
-      path: string;
-      create?: boolean;
-      /** False creates a missing folder without a repository. */
-      gitInit?: unknown;
-      name?: unknown;
-      codeName?: unknown;
-    };
+    let body: Parameters<typeof parseAddProjectRequest>[0];
     try {
       body = await c.req.json();
     } catch {
       return c.json({ error: "Invalid JSON body" }, 400);
     }
+    const request = parseAddProjectRequest(body);
+    if ("error" in request) return c.json({ error: request.error }, 400);
 
-    if (!body.path || typeof body.path !== "string") {
-      return c.json({ error: "path is required" }, 400);
-    }
-    if (body.gitInit !== undefined && typeof body.gitInit !== "boolean") {
-      return c.json({ error: "gitInit must be a boolean" }, 400);
-    }
-
-    // The chosen name and code name are validated before anything is
-    // persisted, so a rejected request adds nothing. An omitted or blank
-    // name keeps the path's last component; an omitted code name is
-    // allocated by the server as before.
-    let chosenName: string | null = null;
-    let chosenCodeName: string | null = null;
-    try {
-      if (body.name !== undefined) {
-        if (typeof body.name !== "string") {
-          return c.json({ error: "name must be a string" }, 400);
-        }
-        chosenName = normalizeProjectName(body.name) || null;
-      }
-      if (body.codeName !== undefined) {
-        if (typeof body.codeName !== "string") {
-          return c.json({ error: "codeName must be a string" }, 400);
-        }
-        chosenCodeName = body.codeName.trim()
-          ? normalizeProjectCodeName(body.codeName)
-          : null;
-      }
-    } catch (error) {
-      if (error instanceof RangeError) {
-        return c.json({ error: error.message }, 400);
-      }
-      throw error;
-    }
-
-    const normalizedPath = normalizeAddedProjectPath(body.path);
+    const normalizedPath = normalizeAddedProjectPath(request.path);
 
     // Validate path is absolute
     if (!isAbsolutePath(normalizedPath)) {
@@ -691,18 +811,8 @@ export function createProjectsRoutes(deps: ProjectsDeps): Hono {
       // Registered ownership is authoritative even before discovery catches up.
       const existing = await deps.scanner.getProject(projectId);
       const registered = deps.projectMetadataService?.getMetadata(projectId);
-      if (
-        deps.projectMetadataService?.isHiddenProjectPath(normalizedPath) ||
-        ((registered ?? existing) &&
-          (registered ?? existing)?.ownerUsername !== owner.username)
-      ) {
-        return c.json(
-          {
-            error:
-              "This directory is already a project; ask the superuser for access",
-          },
-          403,
-        );
+      if (claimedByOther(normalizedPath, registered ?? existing, owner)) {
+        return c.json({ error: CLAIMED_PROJECT_ERROR }, 403);
       }
     }
 
@@ -710,9 +820,9 @@ export function createProjectsRoutes(deps: ProjectsDeps): Hono {
     // Without it a missing directory is refused exactly as it always was, so
     // no caller creates a directory by accident.
     const directory = await ensureProjectDirectory(normalizedPath, {
-      create: body.create === true,
+      create: request.create,
       projectRoot: owner?.projectRoot,
-      initializeGit: body.gitInit !== false,
+      initializeGit: request.initializeGit,
     });
     if (directory.kind === "error") {
       return c.json({ error: directory.error }, directory.status);
@@ -762,49 +872,17 @@ export function createProjectsRoutes(deps: ProjectsDeps): Hono {
       // Another request may have registered or hidden it during directory
       // preparation. Recheck immediately before addProject mutates metadata.
       const registered = deps.projectMetadataService.getMetadata(projectId);
-      if (
-        owner &&
-        (deps.projectMetadataService.isHiddenProjectPath(projectPath) ||
-          (registered && registered.ownerUsername !== owner.username))
-      ) {
-        return c.json(
-          {
-            error:
-              "This directory is already a project; ask the superuser for access",
-          },
-          403,
-        );
+      if (owner && claimedByOther(projectPath, registered, owner)) {
+        return c.json({ error: CLAIMED_PROJECT_ERROR }, 403);
       }
-      const enteredDisplayPath =
-        getProjectIdentityKey(normalizedPath) !==
-        getProjectIdentityKey(projectPath)
-          ? normalizedPath
-          : undefined;
-      await deps.projectMetadataService.addProject(
+      project = await registerAddedProject(deps.projectMetadataService, {
+        project,
         projectId,
         projectPath,
-        owner?.username,
-        enteredDisplayPath ? { displayPath: enteredDisplayPath } : undefined,
-      );
-      // A name equal to the path's own is no override at all.
-      if (chosenName !== null && chosenName !== getProjectName(projectPath)) {
-        await deps.projectMetadataService.setProjectNameOverride(
-          project.id,
-          chosenName,
-        );
-      }
-      deps.scanner.invalidateCache();
-      // Re-read so the response, and the code-name allocation below, see
-      // the chosen name.
-      project = (await deps.scanner.getOrCreateProject(projectId)) ?? project;
-      if (chosenCodeName !== null) {
-        const update = await deps.projectMetadataService.setProjectCodeName(
-          project.id,
-          chosenCodeName,
-          await codeNameScope(project),
-        );
-        publishCodeNameChanges(update.changedProjectIds);
-      }
+        enteredPath: normalizedPath,
+        ownerUsername: owner?.username,
+        request,
+      });
     }
     // Owning a project is what makes it theirs to use; without the grant it
     // would vanish from their own project list the moment it was made.
@@ -1028,7 +1106,7 @@ export function createProjectsRoutes(deps: ProjectsDeps): Hono {
   });
 
   // GET /api/projects/:projectId/sessions - List sessions
-  routes.get("/:projectId/sessions", async (c) => {
+  routes.get("/:projectId/sessions", listTiming, async (c) => {
     const projectId = c.req.param("projectId");
 
     // Validate projectId format at API boundary
@@ -1047,7 +1125,6 @@ export function createProjectsRoutes(deps: ProjectsDeps): Hono {
     const providerCatalog = await buildProviderProjectCatalog({
       projects: [project],
       codexScanner: deps.codexScanner,
-      geminiScanner: deps.geminiScanner,
     });
     let sessions = await listSessionsAcrossProviders(
       project,
@@ -1059,9 +1136,6 @@ export function createProjectsRoutes(deps: ProjectsDeps): Hono {
         sessionIndexService: deps.sessionIndexService,
         codexSessionsDir: deps.codexSessionsDir,
         codexReaderFactory: deps.codexReaderFactory,
-        geminiSessionsDir: deps.geminiSessionsDir,
-        geminiReaderFactory: deps.geminiReaderFactory,
-        geminiHashToCwd: providerCatalog.geminiHashToCwd,
         grokSessionsDir: deps.grokSessionsDir,
         grokReaderFactory: deps.grokReaderFactory,
         piSessionsDir: deps.piSessionsDir,
@@ -1094,10 +1168,11 @@ export function createProjectsRoutes(deps: ProjectsDeps): Hono {
       project,
       providerResolutionDeps(deps),
       "accepted-or-cheap",
-      providerCatalog,
     );
 
-    return c.json({ sessions: withChildren });
+    return c.json({
+      sessions: withRowChildStatuses(withChildren, deps.supervisor),
+    });
   });
 
   return routes;

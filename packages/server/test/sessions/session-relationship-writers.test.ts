@@ -14,7 +14,7 @@ import type {
 } from "../../src/core-api/command-contracts.js";
 import { SessionMetadataService } from "../../src/metadata/SessionMetadataService.js";
 import { PeerOutboundStore } from "../../src/peer-api/outbound-store.js";
-import type { SavedCreationRequest } from "../../src/sessions/SessionCreationStore.js";
+import type { SavedCreationRequest } from "../../src/sessions/session-creation-request.js";
 import { reconcileSessionRelationships } from "../../src/sessions/session-relationship-reconciliation.js";
 import {
   discoveryMigrationPrefix,
@@ -148,7 +148,7 @@ it("commits exact copy/aside/successor intent with YA admission, rolls back toge
       f
         .edges(saved.sessionId)
         .map((edge) => edge.type)
-        .sort(),
+        .sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)),
     ).toEqual(
       [
         "aside_of",
@@ -231,7 +231,7 @@ it("keeps descriptive provenance and ambiguous legacy lineage separate from trus
     f
       .edges("legacy-copy")
       .map((edge) => edge.type)
-      .sort(),
+      .sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)),
   ).toEqual(["aside_of", "derived_from"]);
   await f.metadata.updateMetadata("legacy-copy", { title: "renamed" });
   expect(
@@ -247,7 +247,7 @@ it("keeps descriptive provenance and ambiguous legacy lineage separate from trus
     f
       .edges("legacy-copy")
       .map((edge) => edge.target.kind === "session" && edge.target.sessionId)
-      .sort(),
+      .sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)),
   ).toEqual(["different-mother", "old-source"]);
   await f.metadata.updateMetadata("legacy-copy", {
     parentSessionId: null,
@@ -290,7 +290,7 @@ it("retracts only metadata evidence on an explicit clear while retaining indepen
     f
       .edges(saved.sessionId)
       .map((edge) => edge.type)
-      .sort(),
+      .sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)),
   ).toEqual(["aside_of", "cloned_from"]);
   expect(
     f.writer.index.evidence(aside.id).map((evidence) => evidence.producer),
@@ -346,6 +346,31 @@ it("records trusted v0 creation in admission before its later receipt callback, 
   // Projection never substitutes for the receipt owner's uncertain outcome.
   expect(f.metadata.creations.admit(input).sessionId).toBe(saved.sessionId);
 });
+
+it.each(["input", "resumeSession"] as const)(
+  "records the fresh worker created by a clear on a %s receipt",
+  async (kind) => {
+    const f = await fixture();
+    const { receipt } = f.reserve({ kind, sessionId: "old" });
+    expect(f.edges("old")).toEqual([]);
+    const saved = f.metadata.creations.admit({
+      requestId: receipt.id,
+      context,
+      request: {
+        ...request,
+        input: { schemaVersion: 1, nativeReceiptId: receipt.id },
+      },
+    });
+    expect(f.edges(saved.sessionId)).toMatchObject([
+      {
+        type: "created_session",
+        source: f.resource("initiator"),
+        target: f.resource(saved.sessionId),
+      },
+    ]);
+    expect(f.edges("old")).toEqual([]);
+  },
+);
 
 it("publishes creator edges atomically with receipts, only after a destination is known, without rewriting uncertainty or replaying effects", async () => {
   const f = await fixture();
@@ -555,7 +580,7 @@ it("resumes bounded SQL-only reconciliation after interruption and imports old r
     f
       .edges(saved.sessionId)
       .map((edge) => edge.type)
-      .sort(),
+      .sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)),
   ).toEqual(["cloned_from", "continued_from"]);
   f.database.close();
   const reopened = await fixture(join(f.root, "profile.sqlite"));
@@ -580,7 +605,7 @@ it("resumes bounded SQL-only reconciliation after interruption and imports old r
     reopened
       .edges(saved.sessionId)
       .map((edge) => edge.type)
-      .sort(),
+      .sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)),
   ).toEqual(["cloned_from", "continued_from"]);
   const before = query(
     reopened.database,

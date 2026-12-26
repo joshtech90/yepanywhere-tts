@@ -13,7 +13,7 @@ import { homedir } from "node:os";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 import { expandHomePath } from "../utils/expandHomePath.js";
 
-export interface DirectoryBrowseEntry {
+interface DirectoryBrowseEntry {
   name: string;
   path: string;
 }

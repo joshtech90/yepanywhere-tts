@@ -1,3 +1,4 @@
+/// <reference lib="es2024.string" />
 import { CollectionMetadataChanges } from "./collection-metadata-changes.js";
 /**
  * Session metadata rows (plan 189 step 6, migration 031). Queried fields are
@@ -8,7 +9,7 @@ import { CollectionMetadataChanges } from "./collection-metadata-changes.js";
  * encodes back to the stored row and is never rewritten for nothing.
  */
 import type { SqliteDatabase, SqliteStatement } from "../storage/sqlite.js";
-import type { SessionMetadata } from "./SessionMetadataService.js";
+import type { SessionMetadata } from "./session-metadata-types.js";
 
 /** `[key, column, kind]` in table order; `initial_prompt` is stored last. */
 const COLUMNS = [
@@ -35,9 +36,7 @@ type Value = string | number | null;
 export type EncodedMetadata = Value[];
 
 const NAMES = [...COLUMNS.map(([, column]) => column), "extra"].join(", ");
-const exact = (value: string) =>
-  !value.includes("\0") &&
-  (value as unknown as { isWellFormed(): boolean }).isWellFormed();
+const exact = (value: string) => !value.includes("\0") && value.isWellFormed();
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   value !== null && typeof value === "object" && !Array.isArray(value);
 
@@ -109,6 +108,9 @@ export const METADATA_QUERIES = {
   hasProvider: `SELECT 1 AS found FROM session_metadata WHERE provider = ?
    AND session_id NOT IN (SELECT value FROM json_each(?)) LIMIT 1`,
   filedUnder: `SELECT session_id FROM session_metadata WHERE working_project_id = ? AND is_archived IS NOT 1
+   AND session_id NOT IN (SELECT value FROM json_each(?))`,
+  projectBosses: `SELECT session_id FROM session_metadata
+   WHERE CASE WHEN json_valid(extra) THEN json_type(extra, '$.projectBoss') END = 'object'
    AND session_id NOT IN (SELECT value FROM json_each(?))`,
 } as const;
 
@@ -186,17 +188,10 @@ export class SessionMetadataRows {
     );
   }
 
-  /** Feature views only decode matching owners; never populate the clean cache. */
-  featureRows(
-    feature: "display" | "billing",
-    pending: PendingMetadata,
-  ): Array<[string, SessionMetadata]> {
-    const path =
-      feature === "display"
-        ? "transcriptDisplayObjects"
-        : "cacheMissBillingEvents";
+  /** Sessions with display objects; only decode matching owners; never populate the clean cache. */
+  displayRows(pending: PendingMetadata): Array<[string, SessionMetadata]> {
     const stored = this.#prepare(
-      `SELECT session_id, extra, working_project_id FROM session_metadata WHERE CASE WHEN json_valid(extra) THEN json_array_length(extra, '$.${path}') ELSE 0 END > 0
+      `SELECT session_id, extra, working_project_id FROM session_metadata WHERE CASE WHEN json_valid(extra) THEN json_array_length(extra, '$.transcriptDisplayObjects') ELSE 0 END > 0
        AND session_id NOT IN (SELECT value FROM json_each(?))`,
     )
       .all<Record<string, unknown>>(idsOf(pending))
@@ -280,6 +275,18 @@ export class SessionMetadataRows {
         .filter(([, metadata]) => metadata?.sandboxLevel === "project-write")
         .map(([id]) => id),
     ].sort();
+  }
+
+  /** Sessions that are a boss, are under one, or were taken off a roster. */
+  projectBossSessionIds(pending: PendingMetadata): string[] {
+    return [
+      ...this.#prepare(METADATA_QUERIES.projectBosses)
+        .all<{ session_id: string }>(idsOf(pending))
+        .map((row) => row.session_id),
+      ...[...pending]
+        .filter(([, metadata]) => metadata?.projectBoss)
+        .map(([id]) => id),
+    ];
   }
 
   /** Sessions with this working project that are not explicitly archived. */

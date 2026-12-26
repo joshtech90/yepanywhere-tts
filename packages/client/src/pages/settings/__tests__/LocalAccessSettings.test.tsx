@@ -18,7 +18,7 @@ import {
 import type { ReactElement } from "react";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { ServerSettings } from "../../../api/client";
+import type { ServerSettings } from "../../../api/serverSettingsClient";
 import type {
   FileAccessInfo,
   FileAccessSettings,
@@ -604,13 +604,13 @@ describe("LocalAccessSettings", () => {
       // Each connection's own logout is a session action, not a setting.
       const settingIds = () =>
         [...document.querySelectorAll("[data-settings-item]")]
-          .map((item) => item.getAttribute("data-settings-item"))
+          .map((item) => item.getAttribute("data-settings-item") ?? "")
           .filter(
             (id) =>
               id !== "local-access-logout" &&
               id !== "local-access-remote-logout",
           )
-          .sort();
+          .sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
 
       useDirectAccess(true);
       const direct = render(<LocalAccessSettings />);

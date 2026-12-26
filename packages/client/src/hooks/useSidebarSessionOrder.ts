@@ -3,6 +3,8 @@ import { useClientSummarySourceKey } from "../lib/clientSummaryStore";
 import type { SessionCollectionRecord } from "../lib/clientSummaryCollections";
 import { getSessionInteractionStore } from "../lib/sessionInteractionOrder";
 
+const NO_BOSSES: ReadonlyMap<string, string> = new Map();
+
 /** One named sidebar section: a user-made category, an API client or a limited user. */
 export interface SidebarSessionGroup<T> {
   name: string;
@@ -18,8 +20,8 @@ function compareGroupNames(a: string, b: string): number {
 /**
  * Sidebar chronology belongs to the user, independently of agent liveness.
  *
- * Sessions file under exactly one section, first match wins: Starred, then
- * their sidebar category, then the API client that created them, then (when
+ * Sessions file under exactly one section, first match wins: Bosses, then
+ * Starred, then the listed boss they are under, then their sidebar category, then the API client that created them, then (when
  * `groupByCreator`) the limited user who started them, then Last 24 Hours or
  * Older.
  */
@@ -28,6 +30,10 @@ export function useSidebarSessionOrder(
   starred: readonly SessionCollectionRecord[],
   categorized: readonly SessionCollectionRecord[] = [],
   groupByCreator = false,
+  /** Each boss, and each session under one, to that boss. */
+  bossOf: ReadonlyMap<string, string> = NO_BOSSES,
+  /** The rows of the sessions in `bossOf`, whichever list they came from. */
+  bossRecords: readonly SessionCollectionRecord[] = [],
 ) {
   const sourceKey = useClientSummarySourceKey();
   const store = getSessionInteractionStore(sourceKey);
@@ -75,8 +81,26 @@ export function useSidebarSessionOrder(
     const apiClients = new Map<string, SessionCollectionRecord[]>();
     const creators = new Map<string, SessionCollectionRecord[]>();
     const ordinary: SessionCollectionRecord[] = [];
-    for (const record of merged.values()) {
+    const isBoss = ({ id }: SessionCollectionRecord) => bossOf.get(id) === id;
+    const members = new Map<string, SessionCollectionRecord[]>();
+    const bosses = new Map(
+      bossRecords
+        .filter((record) => isBoss(record) && !record.isArchived)
+        .map((record) => [record.id, record]),
+    );
+    // The roster says who is under a boss, not the lists that happen to load.
+    for (const record of bossRecords) {
+      const boss = bossOf.get(record.id);
+      if (isBoss(record) || !boss || !bosses.has(boss)) continue;
       if (record.isStarred || record.isArchived) continue;
+      const held = members.get(boss);
+      if (held) held.push(record);
+      else members.set(boss, [record]);
+    }
+    for (const record of merged.values()) {
+      if (isBoss(record)) continue;
+      if (record.isStarred || record.isArchived) continue;
+      if (bosses.has(bossOf.get(record.id) ?? "")) continue;
       const group = record.sidebarCategory
         ? categories
         : record.apiClient
@@ -87,7 +111,9 @@ export function useSidebarSessionOrder(
       const key =
         record.sidebarCategory || record.apiClient || record.createdByUser;
       if (group && key) {
-        group.set(key, [...(group.get(key) ?? []), record]);
+        const filed = group.get(key);
+        if (filed) filed.push(record);
+        else group.set(key, [record]);
       } else if (paged.has(record.id)) {
         ordinary.push(record);
       }
@@ -97,12 +123,14 @@ export function useSidebarSessionOrder(
         .sort(compareGroupNames)
         .map((name) => ({ name, rows: order(byName.get(name) ?? []) }));
     return {
-      starred: order(starred),
+      bosses: order([...bosses.values()]),
+      bossMembers: groups(members),
+      starred: order(starred.filter((record) => !isBoss(record))),
       categories: groups(categories),
       recent: order(ordinary.filter((record) => time(record) >= cutoff)),
       apiClients: groups(apiClients),
       creators: groups(creators),
       older: order(ordinary.filter((record) => time(record) < cutoff)),
     };
-  }, [raw, records, starred, categorized, groupByCreator]);
+  }, [raw, records, starred, categorized, groupByCreator, bossOf, bossRecords]);
 }

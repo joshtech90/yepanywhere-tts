@@ -1,11 +1,11 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import type { SendFn } from "../../src/routes/ws-relay-connection-state.js";
+import { createConnectionState } from "../../src/routes/ws-relay-connection-lifecycle.js";
 import {
   cleanupSubscriptions,
-  createConnectionState,
   handleActivitySubscribe,
   handleSubscribe,
-  type SendFn,
-} from "../../src/routes/ws-relay-handlers.js";
+} from "../../src/routes/ws-relay-subscriptions.js";
 import { ConnectedBrowsersService } from "../../src/services/ConnectedBrowsersService.js";
 import type { Supervisor } from "../../src/supervisor/Supervisor.js";
 import { EventBus } from "../../src/watcher/EventBus.js";

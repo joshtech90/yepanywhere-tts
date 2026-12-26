@@ -28,7 +28,7 @@ import {
   SERVER_SETTINGS_QUERY_KEY,
 } from "./serverSettingsQuery";
 
-export interface QueryRevalidationEvent {
+interface QueryRevalidationEvent {
   eventType: ActivityEventType;
   data: unknown;
 }

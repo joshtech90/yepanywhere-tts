@@ -1,4 +1,5 @@
 import { createContext, type ReactNode, useContext } from "react";
+import { setShareMemberParam } from "../lib/publicShareDelegation";
 import { normalizePublicShareFilePath } from "../lib/publicShareFiles";
 
 export interface PublicShareContextValue {
@@ -8,6 +9,8 @@ export interface PublicShareContextValue {
   secret: string;
   standaloneFile?: boolean;
   viewerId?: string;
+  /** The included session this content came from; absent for the root. */
+  memberKey?: string;
 }
 
 export type PublicShareFileViewMode = "full" | "range";
@@ -79,6 +82,7 @@ export function buildPublicShareFileHref(
   if (context.viewerId) {
     url.searchParams.set("viewerId", context.viewerId);
   }
+  setShareMemberParam(url.searchParams, context.memberKey);
   if (context.standaloneFile) {
     url.searchParams.set("standalone", "1");
   }
@@ -98,7 +102,7 @@ export function buildPublicShareFileHref(
   return `${url.pathname}${url.search}`;
 }
 
-export interface PublicShareFileReference {
+interface PublicShareFileReference {
   columnNumber?: number;
   lineEnd?: number;
   lineNumber?: number;
@@ -106,7 +110,7 @@ export interface PublicShareFileReference {
   viewMode?: PublicShareFileViewMode;
 }
 
-export function getPublicShareFileReferenceFromLocalAppHref(
+function getPublicShareFileReferenceFromLocalAppHref(
   href: string,
   context: PublicShareContextValue,
   currentHref = window.location.href,
@@ -199,6 +203,30 @@ export function getPublicShareFileReferenceFromLocalAppHref(
   }
 
   return null;
+}
+
+/** A link into the owner's own app, which a share viewer cannot open. */
+export function isPublicShareLocalAppHref(
+  href: string,
+  currentHref = window.location.href,
+): boolean {
+  let url: URL;
+  try {
+    url = new URL(href, currentHref);
+  } catch {
+    return false;
+  }
+
+  const currentUrl = new URL(currentHref);
+  if (url.origin !== currentUrl.origin) {
+    return false;
+  }
+
+  return (
+    url.pathname.startsWith("/projects/") ||
+    url.pathname === "/api/local-file" ||
+    url.pathname === "/api/local-image"
+  );
 }
 
 export function rewritePublicShareLocalAppHref(

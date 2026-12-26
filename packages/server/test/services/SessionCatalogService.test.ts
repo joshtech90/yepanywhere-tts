@@ -199,6 +199,32 @@ describe("SessionCatalogService", () => {
     ]);
   });
 
+  it("drops the stored rows of a provider family it no longer reads", async () => {
+    const first = createService();
+    await first.initialize();
+    const removedRow = {
+      ...row({ sessionId: "removed", project: "alpha" }),
+      // Written by a version that still read this store.
+      catalogFamily: "gemini" as SessionCatalogRow["catalogFamily"],
+    };
+    await first.reconcile([
+      adapter([row({ sessionId: "kept", project: "alpha" })]),
+      { ...adapter([removedRow]), catalogFamily: removedRow.catalogFamily },
+    ]);
+    expect(ids((await first.readRows()).rows)).toEqual(["kept", "removed"]);
+
+    for (let reopened = 0; reopened < 2; reopened += 1) {
+      const service = createService();
+      await service.initialize();
+      expect(ids((await service.readRows()).rows)).toEqual(["kept"]);
+      expect(
+        service
+          .getSnapshot()
+          .providerSources.map((source) => source.catalogFamily),
+      ).toEqual(["codex"]);
+    }
+  });
+
   it("retains bounded rows and publishes exact file deltas without a full read", async () => {
     const service = createService();
     await service.initialize();
@@ -210,10 +236,10 @@ describe("SessionCatalogService", () => {
     const restarted = new SessionCatalogService({
       database: {
         ...database,
-        prepare(sql) {
+        cached(sql) {
           if (sql.includes("WHERE c.deleted = 0 ORDER BY c.id"))
             throw new Error("full catalog read");
-          return database.prepare(sql);
+          return database.cached(sql);
         },
       },
     });
@@ -254,6 +280,59 @@ describe("SessionCatalogService", () => {
         .map((r) => r.sessionId),
     ).toEqual(["row-2"]);
     restarted.stop();
+  });
+
+  it("refuses a delta when another writer publishes between its diff and its write", async () => {
+    const database = openTestDiscoveryDatabase(dataDir);
+    let publishFirst: (() => void) | undefined;
+    const service = createService({
+      database: {
+        ...database,
+        transaction(operation) {
+          const publish = publishFirst;
+          publishFirst = undefined;
+          publish?.();
+          return database.transaction(operation);
+        },
+      },
+    });
+    await service.initialize();
+    const saved = row({ sessionId: "a", project: "a" });
+    await service.reconcile([adapter([saved])]);
+    const { catalogEpoch: epoch, catalogGeneration } = service.getToken();
+    const other = new SessionCatalogSqliteStore(
+      openTestDiscoveryDatabase(dataDir),
+    );
+    const sources = other.readSources();
+    publishFirst = () =>
+      other.applyChanges(
+        {
+          epoch,
+          generation: catalogGeneration + 1,
+          completedAt: "2026-12-24T00:00:00.000Z",
+        },
+        catalogGeneration,
+        [{ type: "upsert", row: { ...saved, title: "theirs" } }],
+        sources,
+      );
+    await expect(
+      service.reconcile({
+        replaceAll: false,
+        adapters: [
+          {
+            ...adapter([]),
+            scan: async () => ({
+              sourceVersion: "delta",
+              partial: true,
+              rows: [{ ...saved, title: "ours" }],
+            }),
+          },
+        ],
+      }),
+    ).rejects.toThrow(/do not follow the stored generation/);
+    expect(publishFirst).toBeUndefined();
+    expect(other.readRows().map(({ title }) => title)).toEqual(["theirs"]);
+    expect(other.readState()?.generation).toBe(catalogGeneration + 1);
   });
 
   it("queues concurrent partial publications from the same store", async () => {
@@ -389,10 +468,10 @@ describe("SessionCatalogService", () => {
     const service = createService({
       database: {
         ...database,
-        prepare(sql: string) {
+        cached(sql: string) {
           if (busy && sql.includes("changed_gen >"))
             throw new Error("database is locked");
-          return database.prepare(sql);
+          return database.cached(sql);
         },
       },
     });

@@ -1,13 +1,8 @@
 import type { ClientSummarySourceKey } from "./clientSummaryStore";
 
-export type RouteRetentionParamValue =
-  | string
-  | number
-  | boolean
-  | null
-  | undefined;
+type RouteRetentionParamValue = string | number | boolean | null | undefined;
 
-export type RouteRetentionParamMap = Record<
+type RouteRetentionParamMap = Record<
   string,
   RouteRetentionParamValue | RouteRetentionParamValue[]
 >;
@@ -35,13 +30,13 @@ export interface RouteRetentionReadResult<T> {
   missReason?: RouteRetentionMissReason;
 }
 
-export type RouteRetentionMissReason =
+type RouteRetentionMissReason =
   | "missing"
   | "expired"
   | "source-mismatch"
   | "route-mismatch";
 
-export interface RouteRetentionDiagnosticEntry {
+interface RouteRetentionDiagnosticEntry {
   key: string;
   sourceKey: string;
   routeId: string;
@@ -53,7 +48,7 @@ export interface RouteRetentionDiagnosticEntry {
   approxBytes: number;
 }
 
-export interface RouteRetentionDiagnosticEvent {
+interface RouteRetentionDiagnosticEvent {
   type: "hit" | "miss" | "write" | "patch" | "invalidate" | "evict";
   key: string;
   sourceKey: string;
@@ -130,7 +125,9 @@ function normalizeParams(
   }
   if (params instanceof URLSearchParams) {
     const normalized: Record<string, string | string[]> = {};
-    for (const key of Array.from(new Set(params.keys())).sort()) {
+    for (const key of Array.from(new Set(params.keys())).sort((a, b) =>
+      a < b ? -1 : a > b ? 1 : 0,
+    )) {
       const values = params.getAll(key);
       normalized[key] = values.length > 1 ? values : (values[0] ?? "");
     }
@@ -138,7 +135,9 @@ function normalizeParams(
   }
 
   const normalized: Record<string, unknown> = {};
-  for (const key of Object.keys(params).sort()) {
+  for (const key of Object.keys(params).sort((a, b) =>
+    a < b ? -1 : a > b ? 1 : 0,
+  )) {
     normalized[key] = normalizeParamValue(params[key]);
   }
   return normalized;
@@ -157,12 +156,12 @@ function stableSerialize(value: unknown): string {
 
   const record = value as Record<string, unknown>;
   return `{${Object.keys(record)
-    .sort()
+    .sort((a, b) => (a < b ? -1 : a > b ? 1 : 0))
     .map((key) => `${JSON.stringify(key)}:${stableSerialize(record[key])}`)
     .join(",")}}`;
 }
 
-export function createRouteRetentionKey(
+function createRouteRetentionKey(
   input: RouteRetentionKeyInput,
 ): NormalizedRouteRetentionKey {
   const projectId = input.projectId ?? null;
@@ -446,7 +445,7 @@ export function invalidateRouteRetention(input: RouteRetentionKeyInput): void {
   deleteEntry(createRouteRetentionKey(input).key, "invalidate", at);
 }
 
-export function invalidateRouteRetentionWhere(
+function invalidateRouteRetentionWhere(
   predicate: (entry: RouteRetentionDiagnosticEntry) => boolean,
 ): void {
   const at = Date.now();

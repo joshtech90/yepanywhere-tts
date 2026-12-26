@@ -23,11 +23,9 @@ import type { SessionMetadataService } from "../../src/metadata/SessionMetadataS
 import { getLogger } from "../../src/logging/logger.js";
 import { MessageQueue } from "../../src/sdk/messageQueue.js";
 import type { AgentProvider } from "../../src/sdk/providers/types.js";
-import {
-  ForkSettingsPersistenceError,
-  Supervisor,
-  type SupervisorOptions,
-} from "../../src/supervisor/Supervisor.js";
+import { Supervisor } from "../../src/supervisor/Supervisor.js";
+import { ForkSettingsPersistenceError } from "../../src/supervisor/session-copy-types.js";
+import type { SupervisorOptions } from "../../src/supervisor/supervisor-options.js";
 import {
   createSessionsRoutes,
   type SessionsDeps,
@@ -36,6 +34,7 @@ import { encodeProjectId } from "../../src/projects/paths.js";
 import {
   closeTestDiscoveryDatabases,
   createTestSessionMetadataService,
+  seedLegacyExecutor,
 } from "../utils/session-metadata-database.js";
 
 const source: EffectiveSessionLaunchSettings = {
@@ -196,7 +195,7 @@ describe("fork launch settings", () => {
   it.each([false, true])(
     "refuses a retired remote source before forking (frozen settings: %s)",
     async (frozenSettings) => {
-      await metadata.setExecutor("source", "retired-host");
+      await seedLegacyExecutor(metadata, "source", "retired-host");
       const { supervisor, startSession, forkSession } = owner("claude");
       await expect(
         supervisor.forkSession({
@@ -209,6 +208,43 @@ describe("fork launch settings", () => {
       expect(forkSession).not.toHaveBeenCalled();
       expect(startSession).not.toHaveBeenCalled();
       expect(metadata.getEffectiveLaunchSettings("child")).toBeUndefined();
+    },
+  );
+
+  // Provider adapters trust their caller, so these refusals are the only thing
+  // between a retired remote session and a local writer.
+  it.each(["saved label", "launch request"])(
+    "refuses to launch a retired remote session named by its %s",
+    async (origin) => {
+      const { supervisor, startSession } = owner("claude");
+      const message = { text: "Continue" };
+      const named = { providerName: "claude" as const, executor: "old-host" };
+      const settings = origin === "launch request" ? named : undefined;
+      if (!settings)
+        await seedLegacyExecutor(metadata, "source", "retired-host");
+      const refusal = "SSH executors have been removed";
+      await expect(
+        supervisor.resumeSession(
+          "source",
+          dataDir,
+          message,
+          undefined,
+          settings,
+        ),
+      ).rejects.toThrow(refusal);
+      await expect(
+        supervisor.reactivateSession(dataDir, "source", undefined, settings),
+      ).rejects.toThrow(refusal);
+      await expect(
+        supervisor.reactivateSession(dataDir, "source", undefined, undefined, {
+          requestedOverrides: { modelSettings: settings ?? {} },
+        }),
+      ).rejects.toThrow(refusal);
+      if (settings)
+        await expect(
+          supervisor.startSession(dataDir, message, undefined, settings),
+        ).rejects.toThrow(refusal);
+      expect(startSession).not.toHaveBeenCalled();
     },
   );
 

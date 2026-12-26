@@ -6,8 +6,10 @@ import type {
   ProviderRuntimeStatus,
   UrlProjectId,
 } from "@yep-anywhere/shared";
+import { getSessionDisplayTitle } from "@yep-anywhere/shared";
 import { describe, expect, it } from "vitest";
-import type { GlobalSessionItem, InboxItem } from "../../api/client";
+import type { GlobalSessionItem } from "../../api/globalSessionItem";
+import type { InboxItem } from "../../api/inbox";
 import type { Project as GlobalProject } from "../../types";
 import type {
   SessionCreatedEvent,
@@ -696,6 +698,33 @@ describe("clientSummaryState", () => {
 
     expect(record?.projectName).toBe("Readable Project");
     expect(item?.projectName).toBe("Readable Project");
+  });
+
+  it("forgets a session's boss role when an event clears it", () => {
+    let state = applyGlobalSessionsCollectionSnapshot(
+      createEmptyClientSummaryState(),
+      {
+        query: { scope: "global-sessions", limit: 50 },
+        sessions: [{ ...globalSession("worker"), projectBossRole: "member" }],
+        hasMore: false,
+      },
+      100,
+    );
+    const roleAfter = (event: object, at: number) => {
+      state = applySessionCollectionMetadataChanged(
+        state,
+        {
+          type: "session-metadata-changed",
+          sessionId: "worker",
+          timestamp: "2026-06-27T11:01:00.000Z",
+          ...event,
+        },
+        at,
+      );
+      return selectSessionCollectionRecord(state, "worker")?.projectBossRole;
+    };
+    expect(roleAfter({ starred: true }, 200)).toBe("member");
+    expect(roleAfter({ projectBoss: null }, 300)).toBeUndefined();
   });
 
   it("keeps relocated membership across later launch-project events", () => {
@@ -2893,6 +2922,139 @@ it("does not let an older Inbox read settling after a clear restore labels or vi
   expect(state.sessions.entities.get("worker")).toMatchObject({
     labels: [],
     inboxVisibility: "default",
+  });
+});
+
+it("keeps labels and Inbox visibility when a creation event omits them", () => {
+  const query = { scope: "global-sessions" as const, limit: 50 };
+  const labeled = globalSession("worker", {
+    labels: ["implementor"],
+    inboxVisibility: "attention-only",
+  });
+  const report = (
+    state: ReturnType<typeof createEmptyClientSummaryState>,
+    session: GlobalSessionItem,
+    observedAt: number,
+    mode?: "prepend",
+  ) =>
+    applyGlobalSessionsCollectionSnapshot(
+      state,
+      { query, sessions: [session], hasMore: false, mode },
+      observedAt,
+    );
+  const row = (state: ReturnType<typeof createEmptyClientSummaryState>) =>
+    sessionCollectionRecordToGlobalSessionItem(
+      selectSessionCollectionRecord(state, "worker")!,
+    );
+  const kept = {
+    labels: ["implementor"],
+    inboxVisibility: "attention-only",
+  };
+  let state = report(createEmptyClientSummaryState(), labeled, NOW);
+
+  state = applySessionCollectionCreated(state, createdEvent("worker"), NOW + 1);
+  expect(row(state)).toMatchObject(kept);
+  // The mounted list also prepends a row that it builds from the event.
+  state = report(state, globalSession("worker"), NOW + 2, "prepend");
+  expect(row(state)).toMatchObject(kept);
+
+  // A list read carries both, so its omission still clears them.
+  state = report(state, globalSession("worker"), NOW + 3);
+  expect(row(state)?.labels).toBeUndefined();
+  expect(row(state)?.inboxVisibility).toBeUndefined();
+});
+
+describe("cleared custom titles", () => {
+  type State = ReturnType<typeof createEmptyClientSummaryState>;
+  const rename = (state: State, title: string, observedAt: number) =>
+    applySessionCollectionMetadataChanged(
+      state,
+      {
+        type: "session-metadata-changed",
+        sessionId: "s",
+        title,
+        timestamp: RECENT,
+      },
+      observedAt,
+    );
+  const listRow = (state: State, customTitle: string | undefined, at: number) =>
+    applyGlobalSessionsCollectionSnapshot(
+      state,
+      {
+        query: { scope: "global-sessions", limit: 50 },
+        sessions: [globalSession("s", { title: "Native", customTitle })],
+        hasMore: false,
+      },
+      at,
+    );
+  // The server sends the display title as `sessionTitle`.
+  const inboxRow = (
+    state: State,
+    customTitle: string | undefined,
+    at: number,
+  ) =>
+    applyInboxCollectionSnapshot(
+      state,
+      {
+        needsAttention: [],
+        active: [
+          inboxItem("s", {
+            sessionTitle: customTitle ?? "Native",
+            customTitle,
+          }),
+        ],
+        recentActivity: [],
+        unread8h: [],
+        unread24h: [],
+      },
+      at,
+    );
+  /** The title as shown from the record and from each row projection. */
+  const shownTitles = (state: State) => {
+    const record = selectSessionCollectionRecord(state, "s")!;
+    const inbox = selectInboxResponse(state).active[0];
+    return [
+      ...new Set([
+        getSessionDisplayTitle(record),
+        getSessionDisplayTitle(
+          sessionCollectionRecordToGlobalSessionItem(record),
+        ),
+        ...(inbox
+          ? [
+              getSessionDisplayTitle({
+                customTitle: inbox.customTitle,
+                title: inbox.sessionTitle,
+              }),
+            ]
+          : []),
+      ]),
+    ];
+  };
+  const native = listRow(createEmptyClientSummaryState(), undefined, 100);
+
+  it.each([
+    ["session list", listRow],
+    ["Inbox", inboxRow],
+  ])("heals a missed clear from a newer %s row", (_source, row) => {
+    const renamed = rename(native, "Custom", 200);
+    expect(shownTitles(renamed)).toEqual(["Custom"]);
+    expect(shownTitles(row(renamed, undefined, 300))).toEqual(["Native"]);
+  });
+
+  it("shows the native title on a live clear, even after an Inbox read", () => {
+    const state = inboxRow(rename(native, "Custom", 200), "Custom", 300);
+    expect(shownTitles(state)).toEqual(["Custom"]);
+    expect(shownTitles(rename(state, "", 400))).toEqual(["Native"]);
+  });
+
+  it("keeps the newer of a clear and a rename when reads settle late", () => {
+    const cleared = rename(rename(native, "Custom", 200), "", 400);
+    expect(shownTitles(listRow(cleared, "Custom", 300))).toEqual(["Native"]);
+    expect(shownTitles(inboxRow(cleared, "Custom", 300))).toEqual(["Native"]);
+
+    const renamed = rename(native, "Custom", 400);
+    expect(shownTitles(listRow(renamed, undefined, 300))).toEqual(["Custom"]);
+    expect(shownTitles(rename(renamed, "", 300))).toEqual(["Custom"]);
   });
 });
 

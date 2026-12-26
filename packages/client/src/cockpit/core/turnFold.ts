@@ -1,6 +1,6 @@
 import { normalizedJsonEqual } from "../../lib/clientSummaryEquality";
 import type { InputRequest } from "../../types";
-import { canonicalizeToolName } from "../../lib/toolNames";
+import { canonicalizeToolName } from "@yep-anywhere/shared/transcript/toolNames";
 import type {
   CockpitAssistantEntry,
   CockpitToolEntry,
@@ -8,7 +8,7 @@ import type {
   CockpitUserEntry,
 } from "./sessionDetail";
 
-export type CockpitFoldWarning = "aborted" | "unfinished";
+type CockpitFoldWarning = "aborted" | "unfinished";
 
 export interface CockpitFoldEntry {
   kind: "fold";

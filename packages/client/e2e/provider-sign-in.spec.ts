@@ -1,18 +1,12 @@
 import { join } from "node:path";
-import type { Page } from "@playwright/test";
 import { e2ePaths, expect, test } from "./fixtures.js";
-import { typingAckLimitMs } from "./support/typing-diagnostics.js";
+import {
+  startTypingDiagnostics,
+  typingAckLimitMs,
+} from "./support/typing-diagnostics.js";
 import { recordUiCapture } from "./support/ui-capture.js";
 
 test.use({ serviceWorkers: "block" });
-
-async function dismissOnboardingIfVisible(page: Page) {
-  const dialog = page.getByText("Welcome to yepanywhere");
-  await page.waitForTimeout(250);
-  if (!(await dialog.isVisible().catch(() => false))) return;
-  await page.getByRole("button", { name: "Skip all" }).click({ force: true });
-  await expect(dialog).not.toBeVisible();
-}
 
 const CLAUDE_URL = "https://claude.com/cai/oauth/authorize?code=true&state=e2e";
 
@@ -110,7 +104,6 @@ test("signs Claude and Codex in through server-run login flows", async ({
 
   await page.setViewportSize({ width: 1000, height: 600 });
   await page.goto(`${baseURL}/settings/providers`);
-  await dismissOnboardingIfVisible(page);
 
   const codex = page.locator('[data-settings-item="provider-codex"]');
   await codex.getByRole("button", { name: "Sign in to Codex" }).click();
@@ -203,7 +196,6 @@ test("focused sign-in keeps startup failures visible and preserves typing during
   );
   await page.setViewportSize({ width: 1000, height: 600 });
   await page.goto(`${baseURL}/provider-sign-in/claude`);
-  await dismissOnboardingIfVisible(page);
   const signIn = page.getByRole("button", {
     name: "Sign in to Claude",
     exact: true,
@@ -337,7 +329,6 @@ test("Codex hardware-key notice preserves the draft and opens a fresh sign-in", 
 
   await page.setViewportSize(phoneViewport);
   await page.goto(`${baseURL}/projects/${projectId}/sessions/${sessionId}`);
-  await dismissOnboardingIfVisible(page);
   const composer = page.locator("[data-composer-input]");
   await expect(composer).toBeVisible();
   // Progressive hydration can keep mounted transcript rows hidden. Typing
@@ -350,13 +341,33 @@ test("Codex hardware-key notice preserves the draft and opens a fresh sign-in", 
   await expect.poll(() => reportFailure !== undefined).toBe(true);
   await composer.focus();
   await composer.pressSequentially("re");
+  const recordTyping = await startTypingDiagnostics(composer);
   reportFailure?.();
   let draft = "re";
   for (const character of "try") {
     await page.keyboard.press(character);
     draft += character;
-    await expect(composer).toHaveValue(draft, { timeout: typingAckLimitMs });
+    await expect(composer).toHaveValue(draft, { timeout: typingAckLimitMs() });
   }
+  const readKeys = () =>
+    composer.evaluate(
+      (element) =>
+        (
+          element as HTMLElement & {
+            typingDiagnostics: { keys: { secondFrameMs?: number }[] };
+          }
+        ).typingDiagnostics.keys,
+    );
+  await expect
+    .poll(async () => (await readKeys()).filter((key) => key.secondFrameMs))
+    .toHaveLength("try".length);
+  const keys = await readKeys();
+  await recordTyping(
+    test.info(),
+    "sign-in-failure-draft",
+    keys,
+    Math.max(...keys.map((key) => key.secondFrameMs ?? 0)),
+  );
   await expect(composer).toBeFocused();
   await expect(composer).toHaveValue("retry");
 

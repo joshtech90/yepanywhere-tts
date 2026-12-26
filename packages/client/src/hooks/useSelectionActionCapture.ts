@@ -14,8 +14,8 @@ import {
   extractMarkdownSnippetsFromSelection,
   getQuoteSelectionRoot,
   getQuoteSelectionRootForTarget,
-  type MarkdownSelectionSnippet,
 } from "../lib/markdownSelectionCopy";
+import type { MarkdownSelectionSnippet } from "../lib/markdownSelectionSnippet";
 import { createCommentAnchor, type CommentAnchor } from "../lib/commentAnchors";
 import { getSelectionPlainText } from "../lib/selectionClipboard";
 import { getSemanticHtmlClipboardPayload } from "../lib/semanticHtmlClipboard";
@@ -24,7 +24,7 @@ const TRANSCRIPT_SELECTION_ACTIVE_ATTRIBUTE =
   "data-session-transcript-selection-active";
 const SELECTION_ACTION_UPDATE_INTERVAL_MS = 50;
 
-export type FloatingActionPlacement = "above" | "after" | "before" | "below";
+type FloatingActionPlacement = "above" | "after" | "before" | "below";
 
 export interface SelectionActionSnapshot {
   anchors: readonly CommentAnchor[];

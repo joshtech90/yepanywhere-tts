@@ -6,8 +6,6 @@ const providerGlyphMap: Record<string, string> = {
   "claude-ollama": "Cl↓",
   codex: "Cd",
   "codex-oss": "Cd↓",
-  gemini: "✦",
-  "gemini-acp": "✦",
   antigravity: "Agy",
   grok: "Gk",
   opencode: "OC",
@@ -114,7 +112,7 @@ export function normalizeProviderKey(provider?: string): string {
   return provider?.trim().toLowerCase() ?? "unknown";
 }
 
-export function normalizeForModelGlyphMatching(value: string): string {
+function normalizeForModelGlyphMatching(value: string): string {
   let normalized = value.trim().toLowerCase();
   normalized = normalized.replace(/^openai\//u, "");
   normalized = normalized.replace(/^opencode\//u, "");
@@ -326,19 +324,25 @@ export function getModelIndicatorModelParts(
   const normalizedModel = normalizeForModelGlyphMatching(trimmedModel);
 
   // Antigravity is the agent runtime; its header identifies the model family.
-  // Keep legacy Gemini providers' frozen presentation unchanged.
   if (providerKey === "antigravity" && !trimmedModel.includes("/")) {
     const familyKey = inferModelFamilyProviderKey(trimmedModel) ?? providerKey;
     const gemini = trimmedModel.match(
       /^gemini-(\d+(?:\.\d+)*)-(flash-lite|flash|pro)(?:-(?:low|medium|high|extra|max))?$/iu,
     );
     const model = formatModelGlyphOnly(familyKey, trimmedModel);
+    const modelLabel = gemini
+      ? `${gemini[1]}${gemini[2]?.toLowerCase() === "pro" ? "P" : gemini[2]?.toLowerCase() === "flash-lite" ? "FL" : "F"}`
+      : model.label;
     return {
+      // Blue Gemini dot already identifies Gemini; omit redundant "Gem" prefix
+      // whenever a model label is present, falling back to "Gem" if empty.
       providerGlyph:
-        familyKey === "gemini" ? "Gem" : (providerGlyphMap[familyKey] ?? "Agy"),
-      modelLabel: gemini
-        ? `${gemini[1]}${gemini[2]?.toLowerCase() === "pro" ? "P" : gemini[2]?.toLowerCase() === "flash-lite" ? "FL" : "F"}`
-        : model.label,
+        familyKey === "gemini"
+          ? modelLabel
+            ? ""
+            : "Gem"
+          : (providerGlyphMap[familyKey] ?? "Agy"),
+      modelLabel,
       modelAccent: model.accent,
       modelFamilyKey: familyKey,
     };

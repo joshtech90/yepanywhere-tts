@@ -1,8 +1,25 @@
 // @vitest-environment node
 import { OWN_MODEL_ONLY_NOTE } from "@yep-anywhere/shared/own-model-only";
+import {
+  PROJECT_BOSS_NEWS_TEXT,
+  wrapProjectBossNote,
+} from "@yep-anywhere/shared";
 import { describe, expect, it } from "vitest";
-import { parseUserPrompt } from "../parseUserPrompt";
+import { bossCompletion, parseUserPrompt } from "../parseUserPrompt";
 import { stripQueuedTurnMarkers } from "../queuedTurnMarkers";
+
+it("summarizes one worker completion without hiding other news", () => {
+  const task =
+    "- Parser (v2) (session a, claude, idle): Task complete just now — Passed";
+  expect(bossCompletion(task)).toEqual({ title: "Parser (v2)", step: false });
+  expect(
+    bossCompletion(task.replace("Task complete", "done (step)"))?.step,
+  ).toBe(true);
+  expect(
+    bossCompletion(task + "\n- UI (session b): needs approval"),
+  ).toBeUndefined();
+  expect(bossCompletion(task + "\n  async ask: Proceed?")).toBeUndefined();
+});
 
 describe("stripQueuedTurnMarkers", () => {
   it("hides the own-model-only note ahead of an uploaded-files list", () => {
@@ -78,4 +95,24 @@ describe("parseUserPrompt marker hiding", () => {
       parseUserPrompt("hello\n\n[sent 2026-08-06T06:40:12.123Z]").text,
     ).toBe("hello");
   });
+});
+
+it("shows Yep Anywhere's own news to a boss as the note alone", () => {
+  const shown = (text: string) => {
+    const { text: typed, bossNote } = parseUserPrompt(
+      wrapProjectBossNote("Fix login: its turn ended", text),
+    );
+    return [typed, bossNote];
+  };
+  expect(shown(PROJECT_BOSS_NEWS_TEXT)).toEqual([
+    "",
+    "Fix login: its turn ended",
+  ]);
+  expect(shown("What is new?")).toEqual([
+    "What is new?",
+    "Fix login: its turn ended",
+  ]);
+  expect(parseUserPrompt(PROJECT_BOSS_NEWS_TEXT).text).toBe(
+    PROJECT_BOSS_NEWS_TEXT,
+  );
 });

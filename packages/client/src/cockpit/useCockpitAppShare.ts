@@ -5,7 +5,7 @@ import { useEffect, useRef } from "react";
  * Its files are served by the app itself on this origin under `/__yep_app/`,
  * so they never leave the phone before the session starts.
  */
-export interface CockpitAppShare {
+interface CockpitAppShare {
   text?: string;
   files?: Array<{ url: string; name?: string; type?: string }>;
   /** Files the app could not take over (unreadable or too large). */

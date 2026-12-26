@@ -19,7 +19,7 @@ import {
   saveCockpitSidebarWidth,
 } from "./core/sidebarWidth";
 
-export interface CockpitSidebarResizeHandleProps {
+interface CockpitSidebarResizeHandleProps {
   role: "separator";
   tabIndex: 0;
   "aria-orientation": "vertical";

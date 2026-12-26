@@ -1,6 +1,8 @@
 # Sessions Route Refactor Ledger
 
-Status: Dormant again, 2026-11-06: the maintainer revived the session-detail
+Status: Dormant again, 2026-12-26, after the rewind command extraction.
+
+On 2026-11-06 the maintainer revived the session-detail
 read routes (doc 058 row 1.2) and they landed as SRR-014, which moved the
 helpers those routes share with the rest of the file, and SRR-015, which moved
 the routes. SRR-016 then moved the session project-routing closures those
@@ -20,9 +22,16 @@ landed the
 metadata/seen-state registrar (row 1.6) earlier the same day. SRR-012 landed
 2026-10-27 as `06cff21d6` under
 [plan 163](163-http-independent-restart-compaction.md); its separate
-observer cleanup does not extend the move slice. The other route-registrar
-extractions (doc 058 rows 1.4-1.5) remain deferred; revive each as its own
-SRR item.
+observer cleanup does not extend the move slice.
+
+The last two route-registrar rows were revived on 2026-12-24 under
+[plan 210](210-end-of-year-housecleaning-burndown.md). Row 1.4 (restart,
+fork, clone, fork-summary, recap and retitle): SRR-027 moved the helpers
+those routes share with the rest of the file, SRR-028 moved the recap,
+restart and handoff routes, and SRR-029 the fork, retitle, fork-summary and
+clone routes. Row 1.5: SRR-030 moved the message and queued-message routes,
+and SRR-031 the mode, process and input routes. No doc 058 Phase 1 row for
+`sessions.ts` remains.
 
 See also: `topics/core-service-api.md` — the sessions REST surface this
 ledger refactors is the surface that topic proposes exposing as an
@@ -31,7 +40,7 @@ extraction.
 
 See also: `topics/typescript-module-boundary-refactor.md` and
 `docs/tactical/058-typescript-module-boundary-refactor.md` — the repo-wide
-module-boundary campaign. This ledger owns the limited SRR-012 to SRR-026
+module-boundary campaign. This ledger owns the limited SRR-012 to SRR-031
 revivals and future
 `packages/server/src/routes/sessions.ts` refactors. Campaign slices touching
 that file should reopen or supersede this ledger deliberately, be tracked here
@@ -56,7 +65,8 @@ slices; Phases 2-6 do not involve this document.
 Pivot note, 2026-07-06: SRR-003 remains deferred, all other SRR items are
 done, and doc 058 rows 1.2-1.6 are deferred for now (row 1.6 later landed
 as SRR-013 on 2026-11-06, and rows 1.2 and 1.3 were revived the same day
-as SRR-014/SRR-015 and SRR-017/SRR-018). Future `sessions.ts`
+as SRR-014/SRR-015 and SRR-017/SRR-018; rows 1.4 and 1.5 followed on
+2026-12-24 as SRR-027 to SRR-031). Future `sessions.ts`
 route-registrar extraction should reopen or supersede this ledger deliberately
 rather than assuming the old narrow lane is still active.
 
@@ -101,6 +111,249 @@ boundaries, not necessarily fewer total repository lines.
 - `dropped`: no longer worth tracking.
 
 ## Refactor Items
+
+### SRR-032: Share the rewind command across session entry points
+
+Done 2026-12-26. Moved provider resolution, the transcript bound, turn
+and cut resolution, `rewindSessionToCut` and `runRewindCommand` into
+`packages/server/src/routes/session-rewind-command.ts`. The factory
+receives the route dependencies and the existing restart-source loader.
+HTTP parsing, route registration and runner installation stay in place.
+
+Tier 1 covers the move with the shared build, server type check, formatting,
+lint and the rewind orchestration suite. The suite exercises the real reader
+and metadata store through both routes and registered runners. No route
+mounts or provider calls changed, so these checks replace the broader
+workspace and browser suites for this extraction.
+
+### SRR-031: Register Mode, Process And Input Routes From Their Own Module
+
+Status: done, 2026-12-24. Accepted with SRR-030; landed as campaign slice
+1.5b in doc 058, completing row 1.5. Move-only.
+
+Destination: `PUT /sessions/:sessionId/mode`, `GET .../pending-input`,
+`GET .../process` and `POST .../input`, with the module-level
+`InputResponseBody` and `isApprovalAuditLogEnabled` that only the input
+`POST` uses -> new `packages/server/src/routes/session-input-routes.ts`, as
+`registerSessionInputRoutes(routes, deps)`.
+
+Line delta: `-195` lines from `sessions.ts` (1,445 -> 1,250); a new module
+of 220 lines.
+
+Implemented:
+
+- moved the contiguous route block byte-identically, called at its old
+  position between the queue and metadata registrars. The read-only process
+  `GET` sits between the pending-input and input routes, so it moved too;
+- `isApprovalAuditLogEnabled` takes `SessionInputRouteDeps` instead of
+  `SessionsDeps`. That interface names the supervisor, the settings service
+  and the audit log's data directory;
+- the routes use no factory closure.
+
+Follow-up: the rewind and `/clearloop` commands (about 750 lines, with the
+runners they install on `ClearloopService` and the project-queue scheduler)
+are now most of what `sessions.ts` implements itself. No doc 058 row covers
+them.
+
+Risk:
+
+- low. An approval still resolves the provider's request before the
+  permission mode changes and the audit entry is written.
+
+Verification: see doc 058's slice 1.5b landing note.
+
+### SRR-030: Register Message And Queued-Message Routes From Their Own Modules
+
+Status: done, 2026-12-24. Accepted under [plan 210](210-end-of-year-housecleaning-burndown.md)
+(slice 11A); landed as campaign slice 1.5a in doc 058. Move-only.
+
+Destinations:
+
+- `POST /sessions/:sessionId/messages` -> new
+  `packages/server/src/routes/session-message-routes.ts`, as
+  `registerSessionMessageRoute(routes, deps, closures)`;
+- the recovered-queue routes (`DELETE .../recovered-queue/:queueId`,
+  `POST .../resume`, `POST .../steer`) with `recoveredQueueDeps`, the
+  deferred-queue routes (`DELETE .../deferred/:tempId`, `POST .../steer`,
+  `POST .../deliver-without-compaction`) and
+  `DELETE .../steering/:tempId` -> new
+  `packages/server/src/routes/session-queue-routes.ts`, as
+  `registerSessionQueueRoutes(routes, deps, closures)`.
+
+Line delta: `-498` lines from `sessions.ts` (1,943 -> 1,445), which takes it
+under the 1,500-line threshold and retires its budget entry; new modules of
+295 and 284 lines.
+
+Implemented:
+
+- moved the route blocks and `recoveredQueueDeps` byte-identically. The two
+  registrars are called back to back at the old position;
+- no preflight was needed: every helper these routes share with other code
+  already had its own module (SRR-004, SRR-005, SRR-010, SRR-017), and
+  `getGlobalInstructions` is their only factory closure;
+- no timer, queue or idle state lives in these routes. `Process` and
+  `Supervisor` own the queues, their timers and their persistence, and the
+  routes call the same methods in the same order;
+- the message `POST` was already over the function-complexity threshold
+  (52). Its ledger entry moved with it as a move-only carry.
+
+Risk:
+
+- medium. `noteInputIntent()` must run before the first await that prepares
+  a delivery, and queue changes await
+  `waitForPatientQueuePersistenceIdle()` before answering; both orders are
+  unchanged.
+
+Verification: see doc 058's slice 1.5a landing note.
+
+### SRR-029: Register Fork, Retitle, Fork-Summary And Clone Routes From Their Own Modules
+
+Status: done, 2026-12-24. Accepted with SRR-027; landed as campaign slice
+1.4c in doc 058, completing row 1.4. Move-only.
+
+Destinations:
+
+- `POST /projects/:projectId/sessions/:sessionId/fork` with
+  `SessionForkKind` -> new
+  `packages/server/src/routes/session-fork-routes.ts`, as
+  `registerSessionForkRoute(routes, deps, closures)`;
+- `POST .../retitle` -> new
+  `packages/server/src/routes/session-retitle-routes.ts`, as
+  `registerSessionRetitleRoute(routes, deps, closures)`;
+- `POST .../fork-summary`, `POST .../fork-summary/:objectId/cancel` and
+  `PATCH .../fork-summary/:objectId`, with `activeForkSummaryJobs` and
+  `emitTranscriptDisplayObjects`, which only they use -> new
+  `packages/server/src/routes/session-fork-summary-routes.ts`, as
+  `registerSessionForkSummaryRoutes(routes, deps, closures)`;
+- `POST .../clone` with the closure `getCodexReader`, which only it uses ->
+  new `packages/server/src/routes/session-clone-routes.ts`, as
+  `registerSessionCloneRoute(routes, deps, closures)`.
+
+Line delta: `-1,320` lines from `sessions.ts` (3,263 -> 1,943); new modules
+of 359, 269, 680 and 294 lines.
+
+Implemented:
+
+- moved the route blocks and closures byte-identically. The first three
+  registrars are called back to back where the fork route began, after the
+  rewind and `/clearloop` routes; clone's is called after the metadata
+  registrar, where its route was. The comment describing the fork route had
+  been left above the rewind section and went with its route;
+- `activeForkSummaryJobs` is still one map per route factory: the registrar
+  runs once, and both routes that read the map are inside it;
+- the shared closures are the registrars' `closures` parameter under the
+  same names, and `deps` is typed as one narrow interface per registrar;
+- the fork, fork-summary and clone `POST`s were already over the
+  function-complexity threshold (108, 82 and 74). Their ledger entries moved
+  with them as move-only carries.
+
+Risk:
+
+- medium. Fork-after-summary runs detached from its request and cancels
+  through the shared map; both are unchanged.
+
+Verification: see doc 058's slice 1.4c landing note.
+
+### SRR-028: Register Recap, Restart And Handoff Routes From Their Own Modules
+
+Status: done, 2026-12-24. Accepted with SRR-027; landed as campaign slice
+1.4b in doc 058. Move-only.
+
+Destinations:
+
+- `POST /projects/:projectId/sessions/:sessionId/recap` -> new
+  `packages/server/src/routes/session-recap-routes.ts`, as
+  `registerSessionRecapRoute(routes, deps, closures)`;
+- `GET .../restart/handoff`, `POST .../restart` and `POST .../stale-handoff`,
+  with the closures only they use (`buildHandoffText`,
+  `interruptOldProcessForHandoff`,
+  `abortOldProcessAfterReplacementActivity`) and the module-level
+  `isRestartReplacementActivity` -> new
+  `packages/server/src/routes/session-restart-routes.ts`, as
+  `registerSessionRestartRoutes(routes, deps, closures)`.
+
+Line delta: `-952` lines from `sessions.ts` (4,215 -> 3,263); new modules of
+161 and 930 lines.
+
+Implemented:
+
+- moved the route blocks and closures byte-identically. The two registrars
+  are called back to back where the recap route began, so registration
+  order is unchanged;
+- the closures `sessions.ts` still builds once (`buildSuccessorLaunch`,
+  `creationForRequest`, `getGlobalInstructions`, `isRoutedSession`,
+  `loadRestartSourceSession`, `recordNewSession`, `successorTarget`) are the
+  registrars' `closures` parameter, destructured under the same names;
+- `deps` is typed as `SessionRecapRouteDeps` and `SessionRestartRouteDeps`,
+  not `SessionsDeps`;
+- the restart `POST` was already over the function-complexity threshold
+  (102). Its ledger entry moved with it as a move-only carry.
+
+Risk:
+
+- medium. A replacement's first activity ends the source process, so the
+  subscription in `abortOldProcessAfterReplacementActivity` and its cleanup
+  are the tripwire; its body is unchanged and it is created once per route
+  factory, as before.
+
+Verification: see doc 058's slice 1.4b landing note.
+
+### SRR-027: Move The Restart And Fork Helpers The Rest Of The File Shares
+
+Status: done, 2026-12-24. Accepted under [plan 210](210-end-of-year-housecleaning-burndown.md)
+(slice 11A); landed as campaign slice 1.4a in doc 058. It prepares SRR-028
+and SRR-029, which move the routes. Move-only.
+
+Destinations:
+
+- the restart transcript rendering (`truncateForRestart` through
+  `buildRestartTranscript` and `isHumanUserMessage`) and the titles read
+  from a transcript (`messageTitleCandidate`, `latestUserTitleCandidate`,
+  `truncateRestartTitle`, `deriveRestartTitle`, `deriveForkTitle`), which
+  SRR-026 kept beside it -> new
+  `packages/server/src/routes/session-restart-transcript.ts`;
+- the handoff message built around that transcript (`buildRestartHandoff`,
+  its source URL, transcript path, session-turn and queued-turn lines) and
+  `parseRestartHandoffText` -> new
+  `packages/server/src/routes/session-restart-handoff-text.ts`;
+- the turn boundaries of a fork or rewind (`providerForkBoundaryForMessage`,
+  `resolveForkAfterBoundary`, `sourceChainMessages`, `precedingChainTurn`,
+  `resolveForkBeforeBoundary`) -> new
+  `packages/server/src/routes/session-fork-boundary.ts`;
+- the factory closure `loadRestartSourceSession` -> new
+  `packages/server/src/routes/session-restart-source.ts`, inside
+  `createRestartSourceSessionLoader(deps)`;
+- the factory closure `recordNewSession` -> existing
+  `packages/server/src/sessions/session-launch-metadata.ts`, inside
+  `createNewSessionRecorder(deps)`, beside the `recordNewSessionMetadata`
+  it calls. That function has no other caller, so it lost its `export`.
+
+Line delta: `-912` lines from `sessions.ts` (5,127 -> 4,215); new modules of
+436, 212, 230 and 90 lines, and `+24` in `session-launch-metadata.ts`.
+
+Problem:
+
+The rewind and `/clearloop` commands, which stay in `sessions.ts`, use the
+fork boundaries and the source loader, and the hover-card preview refresh
+uses the loader too. The boundaries in turn use the restart transcript
+rendering. Moving the row 1.4 routes first would make their modules import
+`sessions.ts`.
+
+Implemented:
+
+- moved every function byte-identically apart from `export` on the ones
+  another module calls. The `RESTART_HANDOFF_*` limits went to the module
+  that reads each; `RESTART_HANDOFF_MAX_CHARS` bounds both the rendered
+  transcript and a supplied draft, so the handoff text module imports it;
+- `createSessionsRoutes` calls the two factories once each at the closures'
+  old positions under the same names, so call sites are unchanged. Both
+  closures are stateless and read `deps` at call time.
+
+Risk:
+
+- low. Pure functions and two stateless closures; no route moved.
+
+Verification: see doc 058's slice 1.4a landing note.
 
 ### SRR-026: The Successor Title Rules Move Below The Routes
 

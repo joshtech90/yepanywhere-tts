@@ -50,9 +50,9 @@ import {
   unknownProviderSessionOptionsResult,
 } from "./types.js";
 
-export const PROVIDER_SESSION_PROTOCOL_VERSION = 1;
-export const MAX_UNACKNOWLEDGED_PROVIDER_EVENTS = 10_000;
-export const MAX_UNACKNOWLEDGED_PROVIDER_BYTES = 64 * 1024 * 1024;
+const PROVIDER_SESSION_PROTOCOL_VERSION = 1;
+const MAX_UNACKNOWLEDGED_PROVIDER_EVENTS = 10_000;
+const MAX_UNACKNOWLEDGED_PROVIDER_BYTES = 64 * 1024 * 1024;
 
 function snapshotKey(message: SDKMessage): string | null {
   return typeof message.uuid === "string" && message.uuid
@@ -64,8 +64,6 @@ interface BufferedEvent {
   sequence: number;
   message: SDKMessage;
   bytes: number;
-  providerActivity: ProviderActivitySnapshot;
-  providerRetention: ProviderRetentionSnapshot;
 }
 
 interface PendingApproval {
@@ -144,6 +142,7 @@ export class ProviderSessionOwner {
   private activeProviderTurn = false;
   private auxiliarySubmission: AuxiliarySubmission | null = null;
   private deferredSubmissions: DeferredSubmission[] = [];
+  private deferredControllerPushes: UserMessage[] = [];
   private browserDebugEnvironment: Record<string, string> = {};
   /** The wake pair last published, valid only for the session it names. */
   private sessionWake: {
@@ -279,6 +278,7 @@ export class ProviderSessionOwner {
       nativeOwnerHost: this.nativeOwner.host(),
       observeNativeStore: (listener) => this.nativeOwner.observeStore(listener),
       markOutputDelivery: () => this.nativeOwner.markDelivery(),
+      onProviderSpawned: (pid) => this.reportProviderPid(pid),
       onAgentApiRead: (operation, _caller, input = {}) =>
         this.agentApi.read(operation, input),
       onAgentApiHttp: () => this.agentApi.http(),
@@ -358,11 +358,17 @@ export class ProviderSessionOwner {
       ...(this.boundIdentity ? { binding: this.boundIdentity } : {}),
       ...(this.creationIdentity ? { creation: this.creationEvidence() } : {}),
       sessionId: session.sessionId,
-      queueDepth: this.queueDepth,
+      queueDepth: this.reportedQueueDepth(),
       providerActivity: this.providerActivity,
       providerRetention: this.providerRetention,
       capabilities: {
-        agentApi: Boolean(session.revokeAgentApiAccess),
+        // A lease already given up is not one this session can still use.
+        agentApi: Boolean(
+          session.revokeAgentApiAccess &&
+            !this.agentApiRevoked &&
+            !(this.peerAgentApiRevoked && session.revokePeerAgentApiAccess),
+        ),
+        agentApiManagement: session.agentApiManagement === true,
         peerAgentApi: Boolean(session.revokePeerAgentApiAccess),
         publishAgentSelfSelection: Boolean(session.publishAgentSelfSelection),
         publishAgentSessionViews: Boolean(session.publishAgentSessionViews),
@@ -472,8 +478,14 @@ export class ProviderSessionOwner {
         type: "event",
         sequence: event.sequence,
         message: event.message,
-        providerActivity: event.providerActivity,
-        providerRetention: event.providerRetention,
+        // `attached` carried the current snapshots. A backend that predates
+        // events without them resets on each, so the last repeats them.
+        ...(event === this.events.at(-1)
+          ? {
+              providerActivity: this.providerActivity,
+              providerRetention: this.providerRetention,
+            }
+          : {}),
       });
     }
     for (const approval of this.pendingApprovals.values()) {
@@ -536,15 +548,48 @@ export class ProviderSessionOwner {
       return;
     }
     if (request.type === "queuePush") {
-      if (this.auxiliarySubmission) {
-        throw new Error("A provider-host session turn is already active");
+      const session = this.requireSession();
+      const message = request.message as UserMessage;
+      if (
+        this.auxiliarySubmission ||
+        this.deferredControllerPushes.length > 0
+      ) {
+        this.deferredControllerPushes.push(message);
+        this.emitController({
+          type: "queueDepth",
+          depth: this.reportedQueueDepth(),
+        });
+        return;
       }
-      this.requireSession().queue.push(request.message as UserMessage);
+      session.queue.push(message);
       return;
     }
     if (request.type === "removeQueued") {
+      const tempId = String(request.tempId);
       const queue = this.requireSession().queue as MessageQueue;
-      queue.removeByTempId(String(request.tempId));
+      queue.removeByTempId(tempId);
+      const removedBuffered: UserMessage[] = [];
+      this.deferredControllerPushes = this.deferredControllerPushes.filter(
+        (message) => {
+          const matches =
+            message.tempId === tempId ||
+            message.tempIds?.includes(tempId) === true;
+          if (matches) removedBuffered.push(message);
+          return !matches;
+        },
+      );
+      if (removedBuffered.length > 0) {
+        this.emitController({
+          type: "queueRemoved",
+          uuids: removedBuffered.flatMap((message) =>
+            message.uuid ? [message.uuid] : [],
+          ),
+        });
+        this.emitController({
+          type: "queueDepth",
+          depth: this.reportedQueueDepth(),
+        });
+      }
       return;
     }
     // Process's configuration hold and idle report, for providers that wait
@@ -578,13 +623,31 @@ export class ProviderSessionOwner {
   }
 
   emitControllerError(request: Record<string, unknown>, error: unknown): void {
+    const message = providerSessionErrorMessage(error);
+    if (request.type === "queuePush") {
+      const pushed =
+        request.message && typeof request.message === "object"
+          ? (request.message as { uuid?: unknown; tempId?: unknown })
+          : undefined;
+      this.emitController({
+        type: "queuePushRejected",
+        uuid: typeof pushed?.uuid === "string" ? pushed.uuid : undefined,
+        tempId: typeof pushed?.tempId === "string" ? pushed.tempId : undefined,
+        error: message,
+      });
+      return;
+    }
     const id = typeof request.id === "number" ? request.id : undefined;
     this.emitController({
       type: "rpcResult",
       id,
       ok: false,
-      error: providerSessionErrorMessage(error),
+      error: message,
     });
+  }
+
+  private reportedQueueDepth(): number {
+    return this.queueDepth + this.deferredControllerPushes.length;
   }
 
   private attachedState(): ProviderSessionAttachedState {
@@ -594,7 +657,7 @@ export class ProviderSessionOwner {
       runtimeId: this.options.runtimeId,
       acknowledgedSequence: this.acknowledgedSequence,
       activeProviderTurn: this.activeProviderTurn,
-      queueDepth: this.queueDepth,
+      queueDepth: this.reportedQueueDepth(),
       reportsTakenInputs: this.reportsTakenInputs,
       providerAlive: this.providerAlive,
       providerActivity: this.providerActivity,
@@ -613,7 +676,7 @@ export class ProviderSessionOwner {
       for await (const message of coalesceStreamingSnapshots(
         session.iterator,
       )) {
-        if (this.shuttingDown) return;
+        if (this.shuttingDown !== null) return;
         this.providerActivity = session.getProviderActivity?.() ?? {};
         this.providerRetention = session.getProviderRetention?.() ?? {
           retained: false,
@@ -626,12 +689,12 @@ export class ProviderSessionOwner {
           this.drainDeferredSubmissions();
         }
       }
-      if (this.shuttingDown) return;
+      if (this.shuttingDown !== null) return;
       this.providerAlive = false;
       this.emitController({ type: "complete" });
       this.signalTerminal("provider iterator completed", 0);
     } catch (error) {
-      if (this.shuttingDown) return;
+      if (this.shuttingDown !== null) return;
       this.providerAlive = false;
       try {
         this.emitController({
@@ -699,8 +762,6 @@ export class ProviderSessionOwner {
       sequence,
       message,
       bytes,
-      providerActivity: this.providerActivity,
-      providerRetention: this.providerRetention,
     };
     this.pruneSupersededSnapshot(message, event);
     this.events.push(event);
@@ -751,7 +812,10 @@ export class ProviderSessionOwner {
     if (typeof concrete.subscribeDepth !== "function") return;
     this.unsubscribeQueueDepth = concrete.subscribeDepth((depth) => {
       this.queueDepth = depth;
-      this.emitController({ type: "queueDepth", depth });
+      this.emitController({
+        type: "queueDepth",
+        depth: this.reportedQueueDepth(),
+      });
       queueMicrotask(() => this.drainDeferredSubmissions());
     });
     if (typeof concrete.subscribeRemoved === "function") {
@@ -890,6 +954,7 @@ export class ProviderSessionOwner {
     if (
       this.auxiliarySubmission ||
       this.deferredSubmissions.length > 0 ||
+      this.deferredControllerPushes.length > 0 ||
       this.activeProviderTurn ||
       this.queueDepth > 0
     ) {
@@ -922,6 +987,23 @@ export class ProviderSessionOwner {
       this.pendingApprovals.size > 0
     )
       return;
+    if (this.deferredControllerPushes.length > 0) {
+      const session = this.session;
+      if (!session) return;
+      while (this.deferredControllerPushes.length > 0) {
+        const message = this.deferredControllerPushes.shift()!;
+        try {
+          session.queue.push(message);
+        } catch (error) {
+          this.emitControllerError({ type: "queuePush", message }, error);
+        }
+      }
+      this.emitController({
+        type: "queueDepth",
+        depth: this.reportedQueueDepth(),
+      });
+      return;
+    }
     const next = this.deferredSubmissions.shift();
     if (next)
       void this.startAuxiliarySubmission(
@@ -1111,8 +1193,23 @@ export class ProviderSessionOwner {
         return await session.publishAgentSessionViews?.(
           args[0] as import("@yep-anywhere/shared").SessionClientView[],
         );
-      case "drainQueue":
-        return session.queue.drain();
+      case "drainQueue": {
+        const direct = session.queue.drain();
+        const buffered = this.deferredControllerPushes.splice(0);
+        if (buffered.length > 0) {
+          this.emitController({
+            type: "queueRemoved",
+            uuids: buffered.flatMap((message) =>
+              message.uuid ? [message.uuid] : [],
+            ),
+          });
+          this.emitController({
+            type: "queueDepth",
+            depth: this.reportedQueueDepth(),
+          });
+        }
+        return [...direct, ...buffered];
+      }
       case "readProviderRetention":
         // The read itself may settle native evidence; a change is published.
         session.getProviderRetention?.();
@@ -1243,7 +1340,9 @@ export class ProviderSessionOwner {
     if (!this.session) throw new Error("Provider session is not ready");
     if (
       this.creationIdentity &&
-      (!this.providerAlive || this.terminalSignalled || this.shuttingDown)
+      (!this.providerAlive ||
+        this.terminalSignalled ||
+        this.shuttingDown !== null)
     )
       throw new Error("Provider creation owner has ended");
     return this.session;
@@ -1325,10 +1424,9 @@ export class ProviderSessionOwner {
     });
   }
 
-  private reportProviderPid(): void {
-    const session = this.session;
-    if (!session) return;
-    const pid = resolvedPid(session);
+  private reportProviderPid(
+    pid = this.session ? resolvedPid(this.session) : undefined,
+  ): void {
     if (!pid || pid === this.lastProviderPid) return;
     this.lastProviderPid = pid;
     this.emitSupervisor({ type: "providerPid", pid });
@@ -1351,7 +1449,7 @@ export class ProviderSessionOwner {
   }
 
   async shutdown(reason: string): Promise<void> {
-    if (this.shuttingDown) return await this.shuttingDown;
+    if (this.shuttingDown !== null) return await this.shuttingDown;
     this.providerAlive = false;
     this.shuttingDown = (async () => {
       this.session?.setAgentApiControllerAttached?.(false);
@@ -1372,6 +1470,7 @@ export class ProviderSessionOwner {
       this.unsubscribeQueueYielded?.();
       this.unsubscribeQueueYielded = null;
       this.finishAuxiliarySubmission("interrupted");
+      this.deferredControllerPushes = [];
       for (const deferred of this.deferredSubmissions.splice(0)) {
         this.emitSupervisor({
           type: "sessionTurnTerminal",

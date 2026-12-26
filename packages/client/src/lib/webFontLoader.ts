@@ -1,4 +1,4 @@
-export interface WebFontAxisRange {
+interface WebFontAxisRange {
   min: number;
   max: number;
 }
@@ -46,7 +46,7 @@ export const WEBFONT_WDTH_DEFAULT_MIN = 25;
 export const WEBFONT_WDTH_DEFAULT_MAX = 150;
 export const WEBFONT_WDTH_STEP = 1;
 
-export const DEFAULT_WEBFONT_SOURCE = "Roboto Condensed";
+const DEFAULT_WEBFONT_SOURCE = "Roboto Condensed";
 
 export const DEFAULT_WEBFONT_CONFIG: WebFontConfig = {
   source: DEFAULT_WEBFONT_SOURCE,
@@ -55,7 +55,7 @@ export const DEFAULT_WEBFONT_CONFIG: WebFontConfig = {
   wdth: null,
 };
 
-export const DEFAULT_FIXED_WEBFONT_SOURCE = "Roboto Mono";
+const DEFAULT_FIXED_WEBFONT_SOURCE = "Roboto Mono";
 
 export const DEFAULT_FIXED_WEBFONT_CONFIG: WebFontConfig = {
   source: DEFAULT_FIXED_WEBFONT_SOURCE,
@@ -504,7 +504,7 @@ export async function ensureWebFontLoaded(
   const parsed = parseWebFontSource(source);
   const family = registeredFamily(source, italicUrl);
   const cached = loadCache.get(family);
-  if (cached) return cached;
+  if (cached !== undefined) return cached;
 
   const task = (async (): Promise<WebFontLoadResult> => {
     if (

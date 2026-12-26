@@ -1,7 +1,7 @@
 import type { ToolCallItem } from "@yep-anywhere/shared/transcript/items";
-import { getDisplayBashCommandFromInput } from "../../lib/bashCommand";
-import { normalizeBashResult } from "../../lib/bashResult";
-import { canonicalizeToolName } from "../../lib/toolNames";
+import { getDisplayBashCommandFromInput } from "@yep-anywhere/shared/transcript/bashCommand";
+import { normalizeBashResult } from "@yep-anywhere/shared/transcript/bashResult";
+import { canonicalizeToolName } from "@yep-anywhere/shared/transcript/toolNames";
 
 const MAX_RAW_CHARS = 12_000;
 const MAX_DIFF_LINES = 600;
@@ -52,8 +52,8 @@ export function cockpitToolStatus(
   return status === "pending" && !working ? "incomplete" : status;
 }
 
-export type CockpitToolKind = "shell" | "files" | "generic";
-export type CockpitDiffLineKind = "context" | "addition" | "deletion" | "hunk";
+type CockpitToolKind = "shell" | "files" | "generic";
+type CockpitDiffLineKind = "context" | "addition" | "deletion" | "hunk";
 
 export interface CockpitDiffLine {
   kind: CockpitDiffLineKind;
@@ -62,7 +62,7 @@ export interface CockpitDiffLine {
   newLine?: number;
 }
 
-export interface CockpitFileChange {
+interface CockpitFileChange {
   path: string;
   additions: number;
   deletions: number;
@@ -70,7 +70,7 @@ export interface CockpitFileChange {
   truncated: boolean;
 }
 
-export interface CockpitShellDisplay {
+interface CockpitShellDisplay {
   command: string;
   stdout: string;
   stderr: string;

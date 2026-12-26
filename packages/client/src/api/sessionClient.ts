@@ -1,5 +1,6 @@
 import type {
   AppSessionSummary,
+  ProviderChildSessionSummary,
   ProviderName,
   ProviderRuntimeStatus,
   PromptSuggestionMode,
@@ -25,10 +26,21 @@ import type {
   DeferredQueueMessage,
   PaginationInfo,
   SessionOptions,
-} from "./client";
-import type { fetchJSON as FetchJson } from "./sourceApiFetch";
+} from "./sessionApiTypes";
+import { noteReceived } from "../lib/receivedAt";
+import type { SourceTransport } from "../lib/transport/types";
 
-export function createSessionApi(fetchJSON: typeof FetchJson) {
+/** Dates the child list of a session read, to compare with the process list. */
+async function datingChildren<
+  T extends { session: { providerChildren?: ProviderChildSessionSummary[] } },
+>(response: Promise<T>): Promise<T> {
+  const data = await response;
+  const children = data?.session?.providerChildren;
+  if (children) noteReceived(children);
+  return data;
+}
+
+export function createSessionApi(fetchJSON: SourceTransport["fetch"]) {
   return {
     markSessionSeen: (
       sessionId: string,
@@ -73,6 +85,7 @@ export function createSessionApi(fetchJSON: typeof FetchJson) {
         tailFrom?: string;
         fullHistory?: boolean;
         fullHistoryReason?: string;
+        view?: "conversation";
       },
     ) => {
       const params = new URLSearchParams();
@@ -87,8 +100,9 @@ export function createSessionApi(fetchJSON: typeof FetchJson) {
       if (options?.fullHistory) params.set("fullHistory", "1");
       if (options?.fullHistoryReason)
         params.set("fullHistoryReason", options.fullHistoryReason);
+      if (options?.view) params.set("view", options.view);
       const qs = params.toString();
-      return fetchJSON<{
+      const response = fetchJSON<{
         session: SessionMetadata;
         messages: Message[];
         transcriptSnapshotUpdatedAt?: string;
@@ -98,12 +112,29 @@ export function createSessionApi(fetchJSON: typeof FetchJson) {
         slashCommands?: SlashCommand[] | null;
         deferredMessages?: DeferredQueueMessage[];
         pagination?: PaginationInfo;
+        /** Present when bodies Conversation View hides were left out. */
+        view?: "conversation";
       }>(`/projects/${projectId}/sessions/${sessionId}${qs ? `?${qs}` : ""}`);
+      return datingChildren(response);
     },
 
+    /** Complete copies of messages a trimmed window carried without bodies. */
+    hydrateSessionMessages: (
+      projectId: string,
+      sessionId: string,
+      messageIds: readonly string[],
+      signal?: AbortSignal,
+    ) =>
+      fetchJSON<{ messages: Message[]; missingIds: string[] }>(
+        `/projects/${projectId}/sessions/${sessionId}/messages/hydrate`,
+        { method: "POST", body: JSON.stringify({ messageIds }), signal },
+      ),
+
     getSessionMetadata: (projectId: string, sessionId: string) =>
-      fetchJSON<SessionMetadataResponse>(
-        `/projects/${projectId}/sessions/${sessionId}/metadata`,
+      datingChildren(
+        fetchJSON<SessionMetadataResponse>(
+          `/projects/${projectId}/sessions/${sessionId}/metadata`,
+        ),
       ),
 
     /** The YA session a `/sessions/<family>/<native id>` viewer path names. */
@@ -143,21 +174,30 @@ export function createSessionApi(fetchJSON: typeof FetchJson) {
       clientTimestamp?: number,
       messageMetadata?: UserMessageMetadata,
     ) =>
-      fetchJSON<{
-        processId: string;
-        permissionMode: PermissionMode;
-        appliedPermissionMode?: PermissionMode;
-        modeVersion: number;
-        recapAfterSeconds?: number;
-        sandboxEnforcement?: SessionSandboxEnforcement;
-        serverTimestamp: number;
-        resume?: {
-          requestedMode: "full" | "compact-first";
-          provider?: ProviderName;
-          outcome?: "queued" | "started";
-          compaction?: { status: string; [key: string]: unknown };
-        };
-      }>(`/projects/${projectId}/sessions/${sessionId}/resume`, {
+      fetchJSON<
+        | {
+            processId: string;
+            sessionId?: never;
+            permissionMode: PermissionMode;
+            appliedPermissionMode?: PermissionMode;
+            modeVersion: number;
+            recapAfterSeconds?: number;
+            sandboxEnforcement?: SessionSandboxEnforcement;
+            serverTimestamp: number;
+            resume?: {
+              requestedMode: "full" | "compact-first";
+              provider?: ProviderName;
+              outcome?: "queued" | "started";
+              compaction?: { status: string; [key: string]: unknown };
+            };
+          }
+        | {
+            queued: true;
+            sessionId: string;
+            processId?: string;
+            serverTimestamp: number;
+          }
+      >(`/projects/${projectId}/sessions/${sessionId}/resume`, {
         method: "POST",
         body: JSON.stringify({
           message,

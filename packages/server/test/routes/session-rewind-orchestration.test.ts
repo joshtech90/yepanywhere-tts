@@ -1,8 +1,13 @@
 import { randomUUID } from "node:crypto";
+import { Hono } from "hono";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { SessionRewindRecord } from "@yep-anywhere/shared";
+import {
+  EMPTY_LIMITED_USER_GRANTS,
+  type SessionRewindRecord,
+} from "@yep-anywhere/shared";
+import type { Principal } from "../../src/auth/principal.js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { SessionMetadataService } from "../../src/metadata/SessionMetadataService.js";
 import { encodeProjectId } from "../../src/projects/paths.js";
@@ -10,6 +15,7 @@ import {
   createSessionsRoutes,
   type SessionsDeps,
 } from "../../src/routes/sessions.js";
+import { createTaskRewind } from "../../src/routes/task-rewind.js";
 import type { AgentProvider } from "../../src/sdk/providers/types.js";
 import type {
   ClearloopRunner,
@@ -17,7 +23,12 @@ import type {
 } from "../../src/services/ClearloopService.js";
 import type { ProjectQueueScheduler } from "../../src/services/ProjectQueueScheduler.js";
 import { ClaudeSessionReader } from "../../src/sessions/reader.js";
-import type { Process } from "../../src/supervisor/Process.js";
+import {
+  Process,
+  MessageQueue,
+  createControllableIterator,
+  waitFor,
+} from "../process.test-support.js";
 import { Supervisor } from "../../src/supervisor/Supervisor.js";
 import type { Project } from "../../src/supervisor/types.js";
 import {
@@ -135,7 +146,7 @@ async function createRewindFixture(
     },
   } as unknown as ProjectQueueScheduler;
 
-  const routes = createSessionsRoutes({
+  const deps: SessionsDeps = {
     supervisor,
     scanner: {
       getOrCreateProject: async () => project,
@@ -144,12 +155,15 @@ async function createRewindFixture(
     sessionMetadataService: metadata,
     clearloopService,
     projectQueueScheduler,
-  });
+  };
+  const routes = createSessionsRoutes(deps);
   if (!clearloopRunner || !yaCommandRunner) {
     throw new Error("routes did not install their runners");
   }
   return {
     routes,
+    supervisor,
+    taskRewind: createTaskRewind(deps),
     project,
     sessionId,
     metadata,
@@ -200,6 +214,241 @@ async function createClearedTurnFixture() {
 }
 
 describe("rewind orchestration", () => {
+  it("does not let limited senders bypass the rewind policy with a body", async () => {
+    const { routes, metadata, project, sessionId, supervisor } =
+      await createRewindFixture();
+    const controller = createControllableIterator();
+    const worker = new Process(controller.iterator, {
+      projectId: project.id,
+      projectPath: project.path,
+      sessionId,
+      provider: "claude",
+      queue: new MessageQueue(),
+      initialState: "idle",
+    });
+    vi.spyOn(supervisor, "getProcessForSession").mockReturnValue(worker);
+    const app = new Hono<{ Variables: { yaPrincipal: Principal } }>();
+    app.use("*", async (c, next) => {
+      c.set("yaPrincipal", {
+        kind: "limited",
+        username: "guest",
+        grants: EMPTY_LIMITED_USER_GRANTS,
+        switched: false,
+        locked: true,
+        via: "direct",
+      });
+      await next();
+    });
+    app.route("/", routes);
+    const result = await app.request(`/sessions/${sessionId}/messages`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ message: "/clear 1\nNext" }),
+    });
+    controller.finish();
+    expect(result.status).toBe(403);
+    expect(metadata.getPendingRewind(sessionId)).toBeUndefined();
+  });
+
+  it("applies the same live composer settings to the body as a normal send", async () => {
+    const { routes, supervisor, project, sessionId } =
+      await createRewindFixture();
+    const controller = createControllableIterator();
+    const worker = new Process(controller.iterator, {
+      projectId: project.id,
+      projectPath: project.path,
+      sessionId,
+      provider: "claude",
+      queue: new MessageQueue(),
+      initialState: "idle",
+    });
+    vi.spyOn(supervisor, "getProcessForSession").mockReturnValue(worker);
+    const send = vi
+      .spyOn(supervisor, "queueMessageToSession")
+      .mockResolvedValue({ success: true, process: worker, restarted: false });
+    try {
+      const result = await routes.request(`/sessions/${sessionId}/messages`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          message: "/new-task\nNext",
+          model: "opus",
+          thinking: "high",
+        }),
+      });
+      expect(result.status).toBe(200);
+      expect(send.mock.calls[0]?.[2]?.text).toBe("Next");
+      expect(send.mock.calls[0]?.[4]).toMatchObject({
+        model: "opus",
+        effort: "high",
+      });
+    } finally {
+      controller.finish();
+    }
+  });
+  it("refuses active sends and releases the task as its own turn only after native compaction", async () => {
+    const { routes, supervisor, project, sessionId } =
+      await createRewindFixture();
+    const controller = createControllableIterator();
+    const queue = new MessageQueue();
+    const worker = new Process(controller.iterator, {
+      projectId: project.id,
+      projectPath: project.path,
+      sessionId,
+      provider: "claude",
+      queue,
+      supportedCommandsFn: async () => [
+        { name: "compact", description: "Compact" },
+      ],
+      runProviderCommandFn: async () => ({ handled: false }),
+    });
+    vi.spyOn(supervisor, "getProcessForSession").mockReturnValue(worker);
+    const post = () =>
+      routes.request(`/sessions/${sessionId}/messages`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          deferred: true,
+          message: "/new-task always\nUser representative: Next",
+        }),
+      });
+    try {
+      expect((await post()).status).toBe(409);
+      controller.push({ type: "result", session_id: sessionId });
+      await waitFor(() => expect(worker.state.type).toBe("idle"));
+      const response = post();
+      await waitFor(() => expect(queue.depth).toBe(1));
+      expect(
+        (await queue[Symbol.asyncIterator]().next()).value?.message.content,
+      ).toBe("/compact");
+      controller.push({
+        type: "system",
+        subtype: "compact_boundary",
+        session_id: sessionId,
+      });
+      controller.push({ type: "result", session_id: sessionId });
+      expect((await response).status).toBe(200);
+      expect(queue.drain()).toMatchObject([
+        { text: "User representative: Next" },
+      ]);
+    } finally {
+      controller.finish();
+    }
+  });
+
+  it("arms /clear N from the stopped-session route before activating with saved settings", async () => {
+    const { routes, supervisor, project, sessionId, metadata } =
+      await createRewindFixture();
+    await saveLaunch(metadata, sessionId);
+    const controller = createControllableIterator();
+    const queue = new MessageQueue();
+    const worker = new Process(controller.iterator, {
+      projectId: project.id,
+      projectPath: project.path,
+      sessionId,
+      provider: "claude",
+      queue,
+      initialState: "idle",
+    });
+    const activate = vi
+      .spyOn(supervisor, "reactivateSession")
+      .mockImplementation(async () => {
+        expect(metadata.getPendingRewind(sessionId)?.cutMessageId).toBe("a1");
+        vi.spyOn(supervisor, "getProcessForSession").mockReturnValue(worker);
+        return worker;
+      });
+    try {
+      const response = await routes.request(
+        `/projects/${project.id}/sessions/${sessionId}/resume`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            message: "/clear 1\nTry a different approach",
+          }),
+        },
+      );
+      expect(await response.json()).toMatchObject({
+        sessionId,
+        processId: worker.id,
+      });
+      expect(activate.mock.calls[0]?.[3]).toMatchObject({ model: "opus" });
+      expect(queue.drain()).toMatchObject([
+        { text: "Try a different approach" },
+      ]);
+    } finally {
+      controller.finish();
+    }
+  });
+
+  it("arms the same one-turn drop guard for a stopped worker and refuses a cleared turn", async () => {
+    const { taskRewind, sessionId, project, metadata } =
+      await createClearedTurnFixture();
+    await expect(
+      taskRewind(sessionId, project.id, 4, vi.fn()),
+    ).rejects.toMatchObject({ status: 409 });
+    expect(metadata.getRewindRecords(sessionId)).toHaveLength(1);
+    await taskRewind(sessionId, project.id, 3, vi.fn());
+    expect(metadata.getPendingRewind(sessionId)).toMatchObject({
+      cutMessageId: "a3",
+      dropsTurnPromptId: "u6",
+    });
+  });
+
+  it("rechecks authorization after transcript lookup and after stopping an idle worker", async () => {
+    const { taskRewind, sessionId, project, metadata, supervisor, getSession } =
+      await createRewindFixture();
+    const controller = createControllableIterator();
+    const worker = new Process(controller.iterator, {
+      projectId: project.id,
+      projectPath: project.path,
+      sessionId,
+      provider: "claude",
+      queue: new MessageQueue(),
+    });
+    const current = vi
+      .spyOn(supervisor, "getProcessForSession")
+      .mockReturnValue(worker);
+    const stop = vi
+      .spyOn(supervisor, "abortSessionWithVerification")
+      .mockImplementation(async () => {
+        current.mockReturnValue(undefined);
+        return {
+          processId: worker.id,
+          sessionId,
+          verifiedStopped: true,
+          verification: "iterator",
+        };
+      });
+    try {
+      controller.push({ type: "result", session_id: sessionId });
+      await waitFor(() => expect(worker.state.type).toBe("idle"));
+      current.mockReturnValue(undefined);
+      const starting = taskRewind(sessionId, project.id, 1, vi.fn());
+      current.mockReturnValue(worker);
+      await expect(starting).rejects.toMatchObject({ status: 409 });
+      expect(stop).not.toHaveBeenCalled();
+      getSession.mockClear();
+      await expect(
+        taskRewind(sessionId, project.id, 1, () => {
+          if (getSession.mock.calls.length)
+            throw new Error("revoked before stop");
+        }),
+      ).rejects.toThrow("revoked before stop");
+      expect(stop).not.toHaveBeenCalled();
+      await expect(
+        taskRewind(sessionId, project.id, 1, () => {
+          if (stop.mock.calls.length) throw new Error("revoked before record");
+        }),
+      ).rejects.toThrow("revoked before record");
+      expect(stop).toHaveBeenCalledOnce();
+      expect(metadata.getRewindRecords(sessionId)).toEqual([]);
+    } finally {
+      controller.finish();
+      await worker.abort();
+    }
+  });
+
   it("a queued /clear N resolves through one transcript read and bounds the drop after stopping", async () => {
     const fixture = await createRewindFixture();
     fixture.getSession.mockClear();
@@ -407,25 +656,25 @@ describe("rewind orchestration", () => {
   });
 });
 
-describe("resume launch settings", () => {
-  const saveLaunch = async (
-    metadata: SessionMetadataService,
-    sessionId: string,
-  ) => {
-    await metadata.recordEffectiveLaunchSettings(sessionId, {
-      permissionMode: "acceptEdits",
-      requestedModel: "opus",
-      serviceTier: null,
-      thinking: { type: "adaptive" },
-      effort: "high",
-    });
-    await metadata.updateMetadata(sessionId, {
-      recapMode: "side-session",
-      recapAfterSeconds: 90,
-      promptSuggestionMode: "off",
-    });
-  };
+const saveLaunch = async (
+  metadata: SessionMetadataService,
+  sessionId: string,
+) => {
+  await metadata.recordEffectiveLaunchSettings(sessionId, {
+    permissionMode: "acceptEdits",
+    requestedModel: "opus",
+    serviceTier: null,
+    thinking: { type: "adaptive" },
+    effort: "high",
+  });
+  await metadata.updateMetadata(sessionId, {
+    recapMode: "side-session",
+    recapAfterSeconds: 90,
+    promptSuggestionMode: "off",
+  });
+};
 
+describe("resume launch settings", () => {
   it("a clearloop iteration resumes with the session's saved settings", async () => {
     const fixture = await createRewindFixture();
     await saveLaunch(fixture.metadata, fixture.sessionId);

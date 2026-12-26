@@ -100,7 +100,9 @@ for (const build of ["before", "after"]) {
       normalizeSession,
       owner: () => new CodexSessionReader({ sessionsDir: out }),
       read: async (owner) => {
-        const snapshot = await owner.readEntries(id, file, {
+        // Builds from before the reader was split keep readEntries on itself.
+        const entryReader = owner.entryReader ?? owner;
+        const snapshot = await entryReader.readEntries(id, file, {
           cache: build === "after",
         });
         const summary = await owner.buildSessionSummaryFromEntries(
@@ -129,7 +131,7 @@ const digest = (session) => {
       : value && typeof value === "object"
         ? Object.fromEntries(
             Object.keys(value)
-              .sort()
+              .sort((a, b) => (a < b ? -1 : a > b ? 1 : 0))
               .map((k) => [k, canonical(value[k])]),
           )
         : value;

@@ -8,6 +8,7 @@ import {
   antigravityLiveHistory,
   antigravityOwnerView,
 } from "../../src/sdk/providers/antigravity-owners.js";
+import type { ReplayBuffer } from "../../src/supervisor/replay-buffer.js";
 import { nativeFixture } from "./fixture.js";
 import { providers } from "./selection.js";
 
@@ -71,12 +72,10 @@ describe
     const projection = () =>
       scope ? antigravityOwnerView(scope, f.nativeId()) : undefined;
     const heap = () => {
-      const proc = f.proc as unknown as {
-        currentBucket: unknown[];
-        previousBucket: unknown[];
-      };
-      proc.currentBucket = [];
-      proc.previousBucket = [];
+      const { replay } = (
+        f.proc as unknown as { transcript: { replay: ReplayBuffer } }
+      ).transcript;
+      replay.remove(replay.messages());
       f.events.length = 0;
       // The scripted model keeps every request body, each the whole history.
       f.model.requests.length = 0;

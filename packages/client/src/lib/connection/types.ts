@@ -12,7 +12,7 @@ import type {
  * WebSocket close codes that indicate non-retryable errors.
  * The client should not attempt to reconnect for these codes.
  */
-export const NON_RETRYABLE_CLOSE_CODES = [
+const NON_RETRYABLE_CLOSE_CODES = [
   4001, // Authentication required
   4003, // Forbidden (invalid origin)
 ] as const;
@@ -47,7 +47,7 @@ export class WebSocketCloseError extends Error {
  */
 export class RelayReconnectRequiredError extends Error {
   /** The underlying error that caused the reconnection to fail */
-  readonly cause?: Error;
+  override readonly cause?: Error;
 
   constructor(cause?: Error) {
     // Use a user-friendly message based on the underlying cause
@@ -233,6 +233,30 @@ export interface UploadOptions {
     width: number;
     height: number;
   };
+}
+
+/**
+ * Transport callbacks injected by the owning connection class.
+ * These abstract the difference between plain WS and encrypted WS.
+ */
+export interface RelayTransport {
+  sendMessage(msg: RemoteClientMessage): void;
+  sendUploadChunk(
+    uploadId: string,
+    offset: number,
+    chunk: Uint8Array,
+  ): void | Promise<void>;
+  ensureConnected(): Promise<void>;
+  isConnected(): boolean;
+  /** Release an abandoned request through the native bridge. */
+  cancelRequest?(id: string): void;
+  /** A local native bridge can retire intent even while its server socket is down. */
+  cancelSubscription?(id: string): void;
+  /**
+   * Whether this transport delivers streamed response chunks to
+   * `handleResponseChunk`. Only then does a request ask to be streamed.
+   */
+  readonly supportsStreamedResponses?: boolean;
 }
 
 /**

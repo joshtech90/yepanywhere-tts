@@ -1,16 +1,28 @@
+import {
+  type ConversationRowQuery,
+  readConversationRows,
+} from "./conversation-rows.js";
 import { ClaudeGatewayProvider } from "../sdk/providers/claude-gateway.js";
 import { ClaudeOllamaProvider } from "../sdk/providers/claude-ollama.js";
 import { DurableClaudeSourceIndex } from "./claude-durable-index.js";
 import { ClaudeProjectionChangedError } from "./claude-source-index.js";
-import { TranscriptAppendMismatchError } from "./transcript-ingestion.js";
+import {
+  readTranscriptFile,
+  TranscriptAppendMismatchError,
+} from "./transcript-ingestion.js";
+import { withAskQuestions } from "./claude-ask-questions.js";
 import { projectClaudeSummary } from "./claude-summary-projection.js";
+import {
+  type ClaudeFullReadReason,
+  warnClaudeFullReadFallback,
+} from "./full-read-fallback.js";
 import {
   readIssueTextBatch,
   type IssueReadOptions,
 } from "./issue-text-reader.js";
 import { randomUUID } from "node:crypto";
-import { constants } from "node:fs";
-import { readFile, readdir, stat, lstat, open } from "node:fs/promises";
+import { constants, type Stats } from "node:fs";
+import { lstat, open, readdir, realpath, stat } from "node:fs/promises";
 import { iterateJsonlLines } from "../utils/jsonl.js";
 import { dirname, join } from "node:path";
 import { resolveNativeSessionRef } from "./SessionIdentityStore.js";
@@ -30,6 +42,7 @@ import type {
   SessionSummary,
 } from "../supervisor/types.js";
 import type {
+  CurrentBranchWalk,
   GetSessionOptions,
   GetSessionSummaryOptions,
   ISessionReader,
@@ -39,15 +52,21 @@ import type {
 import { sortProviderChildSessions } from "./types.js";
 
 // Re-export interface types
-export type { GetSessionOptions, ISessionReader } from "./types.js";
+export type { GetSessionOptions } from "./types.js";
 
 import {
   type ClaudeSessionEntry,
   getMessageContent,
   isConversationEntry,
 } from "@yep-anywhere/shared";
+import { withoutTrimFacts } from "@yep-anywhere/shared/transcript/trimFacts";
 import { readClaudeLatestAgentExcerpt } from "./latest-agent-excerpt.js";
+import { walkClaudeBranchTail } from "./claude-branch-tail.js";
 import { readClaudeTailRewindBound } from "./claude-rewind-bound.js";
+import { claudeChildTranscriptStatus } from "./claude-child-status.js";
+import { isAgentId } from "./agent-id.js";
+import { readClaudeAgentHeader } from "./claude-agent-header.js";
+import { readRegularFile } from "../utils/regularFile.js";
 import { collectVisibleClaudeEntries } from "./claude-messages.js";
 import {
   lastAgentExcerptFromState,
@@ -80,12 +99,6 @@ export interface ClaudeSessionReaderOptions {
   summaryParserClient?: SummaryParserClient;
 }
 
-/** @deprecated Use ClaudeSessionReaderOptions */
-export type SessionReaderOptions = ClaudeSessionReaderOptions;
-
-// Re-export AgentStatus for backwards compatibility
-export type { AgentStatus } from "@yep-anywhere/shared";
-
 /**
  * Agent session content returned by getAgentSession.
  * Uses the server's Message type (loosely-typed JSONL pass-through).
@@ -93,6 +106,7 @@ export type { AgentStatus } from "@yep-anywhere/shared";
 export interface AgentSession {
   messages: Message[];
   status: AgentStatus;
+  statusFromTranscript?: true;
   /** Agent type from meta.json (SDK 0.2.76+), e.g. "Explore", "Plan" */
   agentType?: string;
   /** Provider description of the delegated task. */
@@ -255,7 +269,18 @@ export class ClaudeSessionReader implements ISessionReader {
     options?: GetSessionSummaryOptions,
   ): Promise<SessionSummary | null> {
     const filePath = join(dir, `${sessionId}.jsonl`);
+    return withAskQuestions(
+      filePath,
+      await this.parseSummaryAt(filePath, sessionId, projectId, options),
+    );
+  }
 
+  private async parseSummaryAt(
+    filePath: string,
+    sessionId: string,
+    projectId: UrlProjectId,
+    options?: GetSessionSummaryOptions,
+  ): Promise<SessionSummary | null> {
     try {
       // A warm transcript cache entry (detail-loaded session) revalidates
       // incrementally; summary-only callers never populate the cache.
@@ -304,7 +329,10 @@ export class ClaudeSessionReader implements ISessionReader {
           mtimeIso: stats.mtime.toISOString(),
         },
         sourceHints: {
-          claude: { sessionDir: dir, localModelProvider: localProvider },
+          claude: {
+            sessionDir: dirname(filePath),
+            localModelProvider: localProvider,
+          },
         },
       };
       const result = await this.getSummaryParserClient().parse(
@@ -335,6 +363,12 @@ export class ClaudeSessionReader implements ISessionReader {
     return readIssueTextBatch("claude", [{ path }], options);
   }
 
+  async readConversationRows(sessionId: string, options: ConversationRowQuery) {
+    const path = await this.getSessionFilePath(sessionId);
+    if (!path) throw new Error("Session source unavailable");
+    return readConversationRows("claude", [{ path }], options);
+  }
+
   async getSessionFilePath(sessionId: string): Promise<string | null> {
     for (const dir of this.allSessionDirs) {
       const filePath = join(dir, `${sessionId}.jsonl`);
@@ -361,16 +395,29 @@ export class ClaudeSessionReader implements ISessionReader {
     sessionId: string,
     projectId: UrlProjectId,
     afterMessageId?: string,
+    options?: GetSessionOptions,
+  ): Promise<LoadedSession | null> {
+    return this.readSession(sessionId, projectId, afterMessageId, options);
+  }
+
+  /** `changedFrom` is set when retrying a window whose source changed. */
+  private async readSession(
+    sessionId: string,
+    projectId: UrlProjectId,
+    afterMessageId?: string,
     _options?: GetSessionOptions,
+    changedFrom?: Stats,
   ): Promise<LoadedSession | null> {
     // Find the session file across all dirs
     const filePath = await this.findSessionFile(sessionId);
     if (!filePath) return null;
 
+    let fallbackReason: ClaudeFullReadReason | undefined;
     if (_options?.tailCompactions && _options.tailCompactions > 0) {
       const indexed = await this.transcriptCache.loadIndexed(
         filePath,
         _options.rewindRecords ?? [],
+        changedFrom,
       );
       if (indexed?.sourceIndex) {
         let projected: Awaited<
@@ -394,20 +441,22 @@ export class ClaudeSessionReader implements ISessionReader {
                 filePath,
                 indexed.sourceIndex,
               );
-            return this.getSession(
+            return this.readSession(
               sessionId,
               projectId,
               afterMessageId,
               _options,
+              changedFrom,
             );
           }
           if (!(error instanceof TranscriptAppendMismatchError)) throw error;
           this.transcriptCache.invalidateIndexed(filePath, indexed.sourceIndex);
-          return this.getSession(
+          return this.readSession(
             sessionId,
             projectId,
             afterMessageId,
             _options,
+            indexed.stats,
           );
         }
         await this.transcriptCache.accountIndexedWindow(
@@ -415,11 +464,9 @@ export class ClaudeSessionReader implements ISessionReader {
           indexed.sourceIndex,
         );
         if (projected) {
-          const summary = this.summaryFromSnapshot(
-            indexed,
+          const summary = await withAskQuestions(
             filePath,
-            sessionId,
-            projectId,
+            this.summaryFromSnapshot(indexed, filePath, sessionId, projectId),
           );
           if (!summary) return null;
           return {
@@ -452,19 +499,28 @@ export class ClaudeSessionReader implements ISessionReader {
             },
           };
         }
+        fallbackReason = "window_unavailable";
+      } else if (this.transcriptCache.budgetBytes() <= 0) {
+        fallbackReason = "index_disabled";
       }
     }
 
     // One cached parse serves both the summary and the message list; the
     // previous shape read and parsed the full file twice per request.
+    const loadStartedAt = performance.now();
     const snapshot = await this.transcriptCache.load(filePath);
     if (!snapshot) return null;
+    if (fallbackReason)
+      warnClaudeFullReadFallback({
+        sessionId,
+        reason: fallbackReason,
+        fileSize: snapshot.stats.size,
+        durationMs: performance.now() - loadStartedAt,
+      });
 
-    const summary = this.summaryFromSnapshot(
-      snapshot,
+    const summary = await withAskQuestions(
       filePath,
-      sessionId,
-      projectId,
+      this.summaryFromSnapshot(snapshot, filePath, sessionId, projectId),
     );
     if (!summary) return null;
 
@@ -519,26 +575,10 @@ export class ClaudeSessionReader implements ISessionReader {
     agentId: string,
     parentSessionId?: string,
   ): Promise<AgentSession> {
-    // Find the agent file across all dirs, checking subagents/ subdir first (new SDK),
-    // then root (legacy)
-    let filePath: string | null = null;
-    for (const dir of this.getAgentDirectories(parentSessionId)) {
-      const candidate = join(dir, `agent-${agentId}.jsonl`);
-      try {
-        await stat(candidate);
-        filePath = candidate;
-        break;
-      } catch {
-        // Not here
-      }
-    }
-    if (!filePath) return { messages: [], status: "pending" };
-
     try {
-      const content = await readFile(filePath, "utf-8");
-      const trimmed = content.trim();
-
-      if (!trimmed) {
+      const file = await this.readAgentFile(agentId, parentSessionId);
+      const trimmed = file?.content.trim();
+      if (!file || !trimmed) {
         return { messages: [], status: "pending" };
       }
 
@@ -562,13 +602,12 @@ export class ClaudeSessionReader implements ISessionReader {
         this.convertMessage(raw, index, orphanedToolUses),
       );
 
-      // Infer status from messages
-      const status = this.inferAgentStatus(messages);
+      const status = claudeChildTranscriptStatus(entries);
 
       // Read agent metadata (agentType from meta.json, SDK 0.2.76+)
-      const meta = await this.readAgentMeta(filePath);
+      const meta = await this.readAgentMeta(file.path);
 
-      return { messages, status, ...meta };
+      return { messages, status, statusFromTranscript: true, ...meta };
     } catch {
       // File doesn't exist or not readable - agent is pending
       return { messages: [], status: "pending" };
@@ -595,9 +634,11 @@ export class ClaudeSessionReader implements ISessionReader {
     const mappings: AgentMapping[] = [];
     const seenAgentIds = new Set<string>();
 
-    for (const scanDir of this.getAgentDirectories(parentSessionId)) {
+    for (const { dir, needsParent } of await this.getAgentDirectories(
+      parentSessionId,
+    )) {
       try {
-        const files = await readdir(scanDir);
+        const files = await readdir(dir);
         const agentFiles = files.filter(
           (f) => f.startsWith("agent-") && f.endsWith(".jsonl"),
         );
@@ -607,8 +648,7 @@ export class ClaudeSessionReader implements ISessionReader {
           // Extract agentId from filename: agent-{agentId}.jsonl
           const agentId = file.slice(6, -6); // Remove "agent-" prefix and ".jsonl" suffix
           if (seenAgentIds.has(agentId)) continue;
-          seenAgentIds.add(agentId);
-          const filePath = join(scanDir, file);
+          const filePath = join(dir, file);
 
           try {
             if (!(await lstat(filePath)).isFile()) continue;
@@ -616,53 +656,26 @@ export class ClaudeSessionReader implements ISessionReader {
             if (this.retired) return [];
             // Current SDK launch anchors are durable sidecar metadata. The
             // transcript can still be empty, huge or temporarily unreadable.
-            if (meta.toolUseId) {
+            if (meta.toolUseId && needsParent === undefined) {
+              seenAgentIds.add(agentId);
               mappings.push({ ...meta, toolUseId: meta.toolUseId, agentId });
               continue;
             }
-            // Preserve older SDK header semantics without reading a long
-            // child's entire body. Initial blank lines did not count after
-            // the former whole-file trim; later blank lines still do.
-            let hasContent = false,
-              headerLines = 0;
-            let foundToolUseId = false;
-            for await (const line of iterateJsonlLines(filePath)) {
-              if (this.retired) return [];
-              if (!hasContent && !line.trim()) continue;
-              hasContent = true;
-              headerLines++;
-              try {
-                const msg = JSON.parse(line.trim()) as ClaudeSessionEntry & {
-                  parent_tool_use_id?: string;
-                };
-                if (
-                  typeof msg.parent_tool_use_id === "string" &&
-                  msg.parent_tool_use_id
-                ) {
-                  mappings.push({
-                    ...meta,
-                    toolUseId: msg.parent_tool_use_id,
-                    agentId,
-                  });
-                  foundToolUseId = true;
-                  break;
-                }
-              } catch {
-                // Skip malformed lines
-              }
-              if (headerLines >= 5) break;
-            }
-            if (!hasContent) continue;
-
+            const header = await readClaudeAgentHeader(
+              iterateJsonlLines(filePath),
+            );
+            if (this.retired) return [];
+            if (needsParent !== undefined && header.sessionId !== needsParent)
+              continue;
+            seenAgentIds.add(agentId);
+            if (!header.hasContent) continue;
             // Current SDK metadata carries the launch tool call ID. Older
             // sidecars did not, so keep the agent-ID fallback for those files.
-            if (!foundToolUseId) {
-              mappings.push({
-                ...meta,
-                toolUseId: meta.toolUseId ?? agentId,
-                agentId,
-              });
-            }
+            mappings.push({
+              ...meta,
+              toolUseId: meta.toolUseId ?? header.parentToolUseId ?? agentId,
+              agentId,
+            });
           } catch {
             // Skip unreadable files
           }
@@ -681,8 +694,10 @@ export class ClaudeSessionReader implements ISessionReader {
     const children: ProviderChildSessionSummary[] = [];
     const seenAgentIds = new Set<string>();
 
-    for (const dir of this.allSessionDirs) {
-      const childDir = join(dir, parentSessionId, "subagents");
+    for (const { dir: childDir, needsParent } of await this.getAgentDirectories(
+      parentSessionId,
+    )) {
+      if (needsParent !== undefined) continue;
       let files: string[];
       try {
         files = await readdir(childDir);
@@ -700,9 +715,10 @@ export class ClaudeSessionReader implements ISessionReader {
         const filePath = join(childDir, file);
         try {
           const [fileStat, meta] = await Promise.all([
-            stat(filePath),
+            lstat(filePath),
             this.readAgentMeta(filePath),
           ]);
+          if (!fileStat.isFile()) continue;
           seenAgentIds.add(agentId);
           children.push({
             id: agentId,
@@ -736,39 +752,6 @@ export class ClaudeSessionReader implements ISessionReader {
         return () => this.retirementListeners.delete(listener);
       },
     });
-  }
-
-  /**
-   * Infer agent status from its messages.
-   *
-   * Status inference:
-   * - pending: no messages
-   * - failed: last message has is_error or error type
-   * - completed: has a 'result' type message
-   * - running: has messages but no result (still in progress or interrupted)
-   */
-  private inferAgentStatus(messages: Message[]): AgentStatus {
-    if (messages.length === 0) {
-      return "pending";
-    }
-
-    // Look for result message
-    for (let i = messages.length - 1; i >= 0; i--) {
-      const msg = messages[i];
-      if (!msg) continue;
-
-      // Check for result type message (SDK's final message)
-      if (msg.type === "result") {
-        // Check for error in result
-        if ("is_error" in msg && msg.is_error === true) {
-          return "failed";
-        }
-        return "completed";
-      }
-    }
-
-    // No result message - still running or interrupted
-    return "running";
   }
 
   /**
@@ -833,19 +816,64 @@ export class ClaudeSessionReader implements ISessionReader {
   }
 
   /**
-   * Candidate directories for provider child transcripts, newest layout first.
-   * Parent scoping excludes other current-layout session directories while the
-   * project-level candidates preserve compatibility with older SDK layouts.
+   * Resolved directories for provider child transcripts, newest layout first.
+   * A parent's own directory proves whose children it holds, so a directory
+   * that is itself a link, perhaps to another parent's, is left out. The
+   * project-level directories of older SDK layouts mix every session's, so
+   * with a parent given, a file there counts only when its records name that
+   * parent.
    */
-  private getAgentDirectories(parentSessionId?: string): string[] {
-    const directories: string[] = [];
-    for (const dir of this.allSessionDirs) {
-      if (parentSessionId) {
-        directories.push(join(dir, parentSessionId, "subagents"));
-      }
-      directories.push(join(dir, "subagents"), dir);
+  private async getAgentDirectories(
+    parentSessionId?: string,
+  ): Promise<{ dir: string; needsParent?: string }[]> {
+    if (parentSessionId !== undefined && !isAgentId(parentSessionId)) return [];
+    const resolve = (path: string) => realpath(path).catch(() => null);
+    const roots = await Promise.all(this.allSessionDirs.map(resolve));
+    const candidates = [...new Set(roots)].flatMap((root) =>
+      root === null
+        ? []
+        : [
+            ...(parentSessionId
+              ? [{ dir: join(root, parentSessionId, "subagents") }]
+              : []),
+            { dir: join(root, "subagents"), needsParent: parentSessionId },
+            { dir: root, needsParent: parentSessionId },
+          ],
+    );
+    const resolved = await Promise.all(
+      candidates.map(({ dir }) => resolve(dir)),
+    );
+    return candidates.filter(({ dir }, index) => resolved[index] === dir);
+  }
+
+  /**
+   * A child's transcript, newest layout first. Both ids must be single path
+   * segments and the file a regular one, not a link, so neither reaches
+   * another parent's child or another project. The content returned is what
+   * was checked.
+   */
+  private async readAgentFile(
+    agentId: string,
+    parentSessionId?: string,
+  ): Promise<{ path: string; content: string } | null> {
+    if (!isAgentId(agentId)) return null;
+    for (const { dir, needsParent } of await this.getAgentDirectories(
+      parentSessionId,
+    )) {
+      const path = join(dir, `agent-${agentId}.jsonl`);
+      const file = await lstat(path).catch(() => null);
+      if (!file?.isFile()) continue;
+      const content = (await readRegularFile(path))?.toString("utf8");
+      if (content === undefined) continue;
+      if (
+        needsParent !== undefined &&
+        (await readClaudeAgentHeader(content.split("\n"))).sessionId !==
+          needsParent
+      )
+        continue;
+      return { path, content };
     }
-    return [...new Set(directories)];
+    return null;
   }
 
   /** Find the session file across all session dirs, returning the first match. */
@@ -890,6 +918,46 @@ export class ClaudeSessionReader implements ISessionReader {
     return filePath ? readClaudeTailRewindBound(filePath) : "absent";
   }
 
+  /** Bounded current-branch walk; see `sessions/claude-branch-tail.ts`. */
+  async walkCurrentBranch(
+    sessionId: string,
+    visit: (row: ClaudeSessionEntry) => boolean,
+    options?: Pick<GetSessionOptions, "rewindRecords">,
+  ): Promise<CurrentBranchWalk> {
+    const filePath = await this.findSessionFile(sessionId);
+    if (!filePath) return "absent";
+    try {
+      // An unseen transcript is read whole here, to build the index that the
+      // next detail read uses too.
+      const indexed = await this.transcriptCache.loadIndexed(
+        filePath,
+        options?.rewindRecords ?? [],
+      );
+      const index = indexed?.sourceIndex;
+      const fence = indexed?.appendFence;
+      if (!index || !fence) return { unknown: "index_unavailable" };
+      const { size } = indexed.stats;
+      const indexMoved = () => index.generation !== indexed.sourceGeneration;
+      if (indexMoved()) return { unknown: "source_changed" };
+      const tip = index.certifiedTip();
+      if (tip === undefined) return { unknown: "tip_uncertified" };
+      const walk = await walkClaudeBranchTail(filePath, {
+        endByte: size,
+        tip,
+        isOnCurrentBranch: (uuid) => index.isOnCurrentBranch(uuid),
+        visit,
+      }).catch((error: unknown) => ({ unknown: "error" as const, error }));
+      // Whatever the walk made of them, its rows must still be the indexed
+      // version's: this rejects with a mismatch when they are not.
+      await readTranscriptFile(filePath, size, 0, () => null, fence);
+      return indexMoved() ? { unknown: "source_changed" } : walk;
+    } catch (error) {
+      return error instanceof TranscriptAppendMismatchError
+        ? { unknown: "source_changed" }
+        : { unknown: "error", error };
+    }
+  }
+
   /**
    * Get session summary only if the file has changed since the cached values.
    * Used by SessionIndexService for cache invalidation.
@@ -932,7 +1000,7 @@ export class ClaudeSessionReader implements ISessionReader {
   /**
    * Convert a raw JSONL message to our Message format.
    *
-   * We pass through all fields from JSONL without stripping.
+   * We pass through all JSONL fields except the ones YA's own trimming owns.
    * This preserves debugging info, DAG structure, and metadata.
    * The only transformation is:
    * - Normalize content blocks (pass through all fields)
@@ -988,11 +1056,6 @@ export class ClaudeSessionReader implements ISessionReader {
       }
     }
 
-    return message;
+    return withoutTrimFacts(message);
   }
 }
-
-/** @deprecated Use ClaudeSessionReader */
-export const SessionReader = ClaudeSessionReader;
-/** @deprecated Use ClaudeSessionReader */
-export type SessionReader = ClaudeSessionReader;

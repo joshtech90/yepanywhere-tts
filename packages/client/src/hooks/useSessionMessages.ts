@@ -6,7 +6,7 @@ import {
   useState,
   useSyncExternalStore,
 } from "react";
-import type { PaginationInfo } from "../api/client";
+import type { PaginationInfo } from "../api/sessionApiTypes";
 import { mergeSessionMetadataRefresh } from "../lib/sessionDetail/sessionMetadataRefresh";
 import { useCurrentSourceRuntime } from "../contexts/SourceRuntimeContext";
 import { getMessageId } from "@yep-anywhere/shared/transcript/message";
@@ -16,23 +16,27 @@ import {
   buildReturnedToolUseToAgent,
   canRevealReturnedSessionDetail,
   createStoreBackedSessionDetailSelector,
-  getReturnedAgentContent,
   getReturnedMarkdownAugments,
   getReturnedSessionMessages,
 } from "../lib/sessionDetail/returnedDetail";
-import type {
-  SessionLoadProgress,
-  SessionLoadProgressStage,
-} from "../lib/sessionDetail/loadProgress";
+import type { SessionLoadProgress } from "../lib/sessionDetail/loadProgress";
+import { createConversationDetailView } from "../lib/sessionDetail/conversationDetailView";
 import {
   createSessionDetailCoordinator,
   type SessionDetailCoordinator,
   type SessionDetailLoadCompleteResult,
   type SessionDetailRevealSnapshotInput,
 } from "../lib/sessionDetail/sessionDetailCoordinator";
-import { isActiveWindowRealUserTurn } from "../lib/sessionDetail/activeWindowTrimPolicy";
-import { getSessionDetailRetentionDefaults } from "../lib/sessionDetail/sessionDetailRetention";
-import { isClientLogCollectionActive } from "../lib/diagnostics";
+import { loadOlderHistory } from "../lib/sessionDetail/olderHistoryLoad";
+import { buildInitialHistoryRequest } from "../lib/sessionDetail/initialHistoryRequest";
+import {
+  type MessageHydration,
+  OVERTAKEN_LIMIT,
+} from "../lib/sessionDetail/messageHydration";
+import {
+  debugLogIncrementalRefreshDiagnostic,
+  type IncrementalRefreshDiagnosticState,
+} from "../lib/sessionDetail/incrementalRefreshDiagnostic";
 import { markReloadPerfPhase } from "../lib/diagnostics/reloadPerfProbe";
 import {
   DEFAULT_SESSION_INITIAL_HISTORY_COMPACTIONS,
@@ -42,6 +46,7 @@ import {
   getSessionTranscriptCacheEnabled,
   recordLastSessionTranscriptBytes,
 } from "./useSessionPerformanceSettings";
+import { useSameIdStreamReplacement } from "./useSameIdStreamReplacement";
 import { getStreamingEnabled } from "./useStreamingEnabled";
 import { shouldRetainSessionScrollMemory } from "../lib/sessionScrollBehavior";
 import type { Message, SessionMetadata } from "../types";
@@ -60,16 +65,14 @@ import {
   clearDefaultSessionDetailMemoryCache,
   type SessionDetailEntryKeyInput,
 } from "../lib/sessionDetail/sessionDetailStore";
-import { buildInitialHistoryRequest } from "../lib/sessionDetail/initialHistoryRequest";
-import type { GetSessionResult } from "../lib/sourceRuntime";
+import type { OnSessionRead } from "../lib/sessionDetail/reportedReads";
 import type {
-  AgentContent,
-  AgentContentMap,
-  AgentContextUsage,
+  GetSessionInput,
+  GetSessionResult,
+} from "../lib/sourceRuntimeTypes";
+import type { SessionDetailAction } from "../lib/sessionDetail/types";
+import type {
   MarkdownAugmentMap,
-  SessionDetailAction,
-} from "../lib/sessionDetail/types";
-import type {
   SessionRouteScrollSnapshot,
   SessionRouteSnapshot,
 } from "../lib/sessionRouteSnapshots";
@@ -83,24 +86,21 @@ import {
 
 /** Result from initial session load */
 export type SessionLoadResult = SessionDetailLoadCompleteResult;
-export type { AgentContent, AgentContentMap } from "../lib/sessionDetail/types";
 
 const DEFAULT_INITIAL_TAIL_TURNS = 20;
-const INCREMENTAL_REFRESH_DIAGNOSTIC_INTERVAL_MS = 30_000;
-const OLDER_USER_TURN_LOAD_PAGE_LIMIT = 8;
-const SAME_ID_STREAM_REPLACEMENT_DELAY_MS = 100;
+
 function isDocumentVisibleForScrollMemory(): boolean {
   return (
     typeof document !== "undefined" && document.visibilityState === "visible"
   );
 }
 
-export type SessionMetadataUpdate =
+type SessionMetadataUpdate =
   | SessionMetadata
   | null
   | ((previous: SessionMetadata | null) => SessionMetadata | null);
 
-export type { SessionLoadProgress, SessionLoadProgressStage };
+export type { SessionLoadProgress };
 
 export type IncrementalFetchTrigger = Record<string, unknown>;
 
@@ -112,12 +112,12 @@ export interface UseSessionMessagesOptions {
   tailFrom?: string;
   /** Enable opt-in progress paint yields for large initial transcript loads */
   detailedLoadingProgress?: boolean;
-  /** Whether this server aligns Codex stream and durable transcript ids. */
+  /** Called with what each read says about the process; must be stable. */
+  onSessionRead?: OnSessionRead;
   /** Called when initial load completes with session data */
   onLoadComplete?: (result: SessionLoadResult) => void;
   /** Called after versioned REST transcript rows have been applied. */
   onTranscriptReconciled?: (transcriptSnapshotUpdatedAt: string) => void;
-  /** Called on load error */
   onLoadError?: (error: Error) => void;
 }
 
@@ -125,9 +125,7 @@ export interface UseSessionMessagesOptions {
 export interface UseSessionMessagesResult {
   /** Messages in the session */
   messages: Message[];
-  /** Subagent content keyed by agentId */
-  agentContent: AgentContentMap;
-  /** Mapping from Task tool_use_id → agentId */
+  /** Launch call to child id, for children whose summary names no call. */
   toolUseToAgent: Map<string, string>;
   /** Final server-rendered Markdown keyed by stable message ID. */
   markdownAugments: MarkdownAugmentMap;
@@ -142,24 +140,13 @@ export interface UseSessionMessagesResult {
   /** Apply session metadata updates through the session detail action layer */
   updateSession: (update: SessionMetadataUpdate) => void;
   /** Handle streaming content updates (for useStreamingContent) */
-  handleStreamingUpdate: (message: Message, agentId?: string) => void;
+  handleStreamingUpdate: (message: Message) => void;
   /** Handle stream message event (buffered until initial load completes) */
   handleStreamMessageEvent: (incoming: Message) => void;
   /** Publish the latest queued same-id stream replacement immediately. */
   flushPendingStreamMessage: () => void;
-  /** Handle stream subagent message event */
-  handleStreamSubagentMessage: (incoming: Message, agentId: string) => void;
-  /** Register toolUse → agent mapping */
+  /** Record which child a launch call started. */
   registerToolUseAgent: (toolUseId: string, agentId: string) => void;
-  /** Merge loaded subagent content with any live content already seen */
-  mergeLoadedAgentContent: (agentId: string, content: AgentContent) => void;
-  /** Update agent context usage metadata */
-  updateAgentContextUsage: (
-    agentId: string,
-    contextUsage: AgentContextUsage,
-  ) => void;
-  /** Remove transient streaming placeholder rows from a subagent */
-  clearAgentStreamingPlaceholders: (agentId: string) => void;
   /** Remove transient streaming placeholder rows from the main transcript */
   clearStreamingPlaceholders: () => void;
   /** Remove a local optimistic self-send that the server accepted cancelling */
@@ -178,7 +165,10 @@ export interface UseSessionMessagesResult {
   olderLoadContinuationRequired: boolean;
   /** Load through older chunks until reaching a real user turn or safety boundary */
   loadOlderMessages: () => Promise<void>;
-  /** Read one bounded older page without adding it to the active transcript. */
+  /**
+   * Read one bounded older page without adding it to the active transcript.
+   * Always complete: hydration only fills rows the transcript holds.
+   */
   readOlderSearchPage: (beforeMessageId: string) => Promise<GetSessionResult>;
   /** Retained scroll anchor from the last same-tab route visit */
   initialScrollSnapshot: SessionRouteScrollSnapshot | null;
@@ -194,8 +184,10 @@ export interface UseSessionMessagesResult {
    * view already holds, which an incremental fetch cannot express.
    */
   refreshTranscriptTail: () => Promise<void>;
-  /** Fork (Cockpit): drop the loaded window and load the session again. */
+  /** Cockpit: drop the loaded window and load the session again. */
   reloadSession: () => void;
+  /** Fetch bodies that trimmed loading left out, and read each group's progress. */
+  messageHydration: MessageHydration;
 }
 
 function readSessionLoadCache(
@@ -215,51 +207,6 @@ function toError(value: unknown): Error {
   return value instanceof Error ? value : new Error(String(value));
 }
 
-interface IncrementalRefreshDiagnosticState {
-  routeKey: string;
-  lastReportedAtMs: number;
-  suppressedCount: number;
-}
-
-function debugLogIncrementalRefreshDiagnostic(
-  state: IncrementalRefreshDiagnosticState,
-  input: {
-    projectId: string;
-    sessionId: string;
-    afterMessageId?: string;
-    incrementalError: Error;
-    reconciliationError?: Error;
-    outcome: "failed" | "recovered";
-  },
-): void {
-  if (!import.meta.env.DEV && !isClientLogCollectionActive()) {
-    return;
-  }
-
-  const nowMs = Date.now();
-  if (
-    nowMs - state.lastReportedAtMs <
-    INCREMENTAL_REFRESH_DIAGNOSTIC_INTERVAL_MS
-  ) {
-    state.suppressedCount += 1;
-    return;
-  }
-
-  const suppressedCount = state.suppressedCount;
-  state.lastReportedAtMs = nowMs;
-  state.suppressedCount = 0;
-  console.info("[SessionIncrementalRefresh]", {
-    event: "incremental-refresh-reconciliation",
-    outcome: input.outcome,
-    projectId: input.projectId,
-    sessionId: input.sessionId,
-    afterMessageId: input.afterMessageId,
-    incrementalError: input.incrementalError.message,
-    reconciliationError: input.reconciliationError?.message,
-    ...(suppressedCount > 0 && { suppressedCount }),
-  });
-}
-
 function yieldForSessionLoadingProgressPaint(
   enabled: boolean | undefined,
 ): Promise<void> {
@@ -277,7 +224,6 @@ function yieldForSessionLoadingProgressPaint(
  * - Initial REST load of messages
  * - Buffering stream messages until initial load completes
  * - Merging stream and JSONL messages
- * - Routing subagent messages to agentContent
  */
 export function useSessionMessages(
   options: UseSessionMessagesOptions,
@@ -300,14 +246,12 @@ export function useSessionMessages(
       ? undefined
       : DEFAULT_INITIAL_TAIL_TURNS);
   const runtime = useCurrentSourceRuntime();
-  const sourceKey = runtime.sourceKey;
-  const sourceSummary = runtime.summary;
-  const snapshotKey: SessionDetailEntryKeyInput = useMemo(
+  const { sourceKey, summary: sourceSummary } = runtime;
+  const historyWindow = useMemo(
     () => ({
-      sourceKey,
       projectId,
       sessionId,
-      initialHistoryCompactions,
+      compactBoundaries: initialHistoryCompactions,
       tailTurns: effectiveTailTurns,
       tailFrom,
     }),
@@ -316,20 +260,26 @@ export function useSessionMessages(
       initialHistoryCompactions,
       projectId,
       sessionId,
-      sourceKey,
       tailFrom,
     ],
   );
+  const snapshotKey: SessionDetailEntryKeyInput = useMemo(() => {
+    const { compactBoundaries: initialHistoryCompactions, ...window } =
+      historyWindow;
+    return { sourceKey, initialHistoryCompactions, ...window };
+  }, [historyWindow, sourceKey]);
   const coordinator = useMemo(
     () =>
       createSessionDetailCoordinator({
         entryKey: snapshotKey,
         runtime,
+        onSessionRead: options.onSessionRead,
         activeWindowTrim: { enabled: getSessionActiveWindowTrimEnabled },
+        detailView: createConversationDetailView(sourceKey),
       }),
-    [runtime, snapshotKey],
+    [options.onSessionRead, runtime, snapshotKey, sourceKey],
   );
-  const sourceApi = coordinator.api;
+  const { entryKeyString: snapshotKeyString } = coordinator;
   const metadataRefresh = useMemo(
     () => ({
       coordinator,
@@ -347,7 +297,6 @@ export function useSessionMessages(
       metadataRefresh.active = false;
     };
   }, [metadataRefresh]);
-  const snapshotKeyString = coordinator.entryKeyString;
   const scrollMemoryReference = useMemo(
     () => ({ sourceKey, projectId, sessionId }),
     [projectId, sessionId, sourceKey],
@@ -532,7 +481,6 @@ export function useSessionMessages(
         messages: livePatch.messages ?? store.messages,
         session: liveSession,
         pagination: livePatch.pagination ?? store.pagination,
-        agentContent: livePatch.agentContent ?? store.agentContent,
         toolUseToAgentEntries:
           livePatch.toolUseToAgentEntries ?? store.toolUseToAgentEntries,
       };
@@ -586,7 +534,7 @@ export function useSessionMessages(
       metadataRefresh.pendingRequested = true;
       return;
     }
-    if (metadataRefresh.request) {
+    if (metadataRefresh.request !== null) {
       metadataRefresh.pendingRequested = true;
       return metadataRefresh.request;
     }
@@ -594,10 +542,7 @@ export function useSessionMessages(
     const generation = metadataRefresh.loadGeneration;
     const request = (async () => {
       try {
-        const data = await sourceApi.getSessionMetadata({
-          projectId,
-          sessionId,
-        });
+        const data = await coordinator.readMetadata();
         if (!metadataRefresh.active) return;
         if (
           generation !== metadataRefresh.loadGeneration ||
@@ -627,14 +572,7 @@ export function useSessionMessages(
           await fetchSessionMetadata();
       }
     }
-  }, [
-    projectId,
-    sessionId,
-    sourceApi,
-    updateSession,
-    metadataRefresh,
-    readStoreSession,
-  ]);
+  }, [coordinator, updateSession, metadataRefresh, readStoreSession]);
 
   const warnSessionDetailStore = useCallback(
     (payload: Record<string, unknown>) => {
@@ -678,7 +616,6 @@ export function useSessionMessages(
     () => undefined,
   );
   const returnedMessages = getReturnedSessionMessages(storeBackedDetail);
-  const returnedAgentContent = getReturnedAgentContent(storeBackedDetail);
   const returnedMarkdownAugments =
     getReturnedMarkdownAugments(storeBackedDetail);
   const returnedToolUseToAgentEntries =
@@ -716,31 +653,6 @@ export function useSessionMessages(
       });
     },
     [coordinator],
-  );
-  const pendingStreamReplacementRef = useRef<{
-    message: Message;
-    timer: ReturnType<typeof setTimeout>;
-  } | null>(null);
-  const flushPendingStreamMessage = useCallback(() => {
-    const pending = pendingStreamReplacementRef.current;
-    if (!pending) return;
-    pendingStreamReplacementRef.current = null;
-    clearTimeout(pending.timer);
-    processStreamMessage(pending.message);
-  }, [processStreamMessage]);
-
-  // Process a buffered stream subagent message
-  const processStreamSubagentMessage = useCallback(
-    (incoming: Message, agentId: string) => {
-      const streamingEnabled = getStreamingEnabled();
-      dispatchSessionDetailAction({
-        type: "applyStreamSubagentMessage",
-        agentId,
-        message: incoming,
-        streamingEnabled,
-      });
-    },
-    [dispatchSessionDetailAction],
   );
 
   // Initial load. When a warm in-tab cache exists, the REST request is an
@@ -861,7 +773,6 @@ export function useSessionMessages(
       // has been queued so buffered events merge on top of loaded transcript.
       initialLoad.completeReveal({
         processMessage: processStreamMessage,
-        processSubagentMessage: processStreamSubagentMessage,
       });
 
       setLoading(false);
@@ -996,6 +907,15 @@ export function useSessionMessages(
         )
       : undefined;
     setRevealedSnapshotKey(null);
+    let overtaken = 0;
+    /** Another window replaced the one that this reply was requested for. */
+    const askAgain = async () => {
+      overtaken += 1;
+      if (overtaken > OVERTAKEN_LIMIT)
+        throw new Error("The session kept changing while it loaded");
+      await coordinator.recovery;
+      if (!cancelled) await loadHistory();
+    };
     if (warmLoad) {
       resetSessionDetailState(warmLoad);
       markReloadPerfPhase("session_snapshot_hydration_installed", {
@@ -1017,7 +937,7 @@ export function useSessionMessages(
         await yieldForSessionLoadingProgressPaint(true);
         if (cancelled) return;
         warmHydrated = true;
-        if (pendingWarmData) {
+        if (pendingWarmData && coordinator.isCurrent(pendingWarmData)) {
           applyWarmDataBeforeHydration(pendingWarmData);
           return;
         }
@@ -1028,6 +948,7 @@ export function useSessionMessages(
           provider: warmLoad.session.provider,
           diagnosticBoundary: "warm-route-snapshot",
         });
+        if (pendingWarmData) void askAgain();
         if (pendingWarmError) {
           onLoadError?.(pendingWarmError);
         }
@@ -1038,86 +959,88 @@ export function useSessionMessages(
       setLoading(true);
     }
 
-    const initialHistoryRequest = buildInitialHistoryRequest({
-      projectId,
-      sessionId,
-      compactBoundaries: initialHistoryCompactions,
-      afterMessageId: readStoreLastMessageId(),
-      tailTurns: effectiveTailTurns,
-      tailFrom,
-    });
-    initialAfterMessageId = initialHistoryRequest.afterMessageId;
-    sourceApi
-      .getSession(initialHistoryRequest)
-      .then(async (data) => {
-        if (cancelled) return;
-        if (warmLoad) {
-          if (!warmHydrated) {
-            pendingWarmData = data;
+    const loadHistory = (): Promise<void> => {
+      const initialHistoryRequest = buildInitialHistoryRequest({
+        ...historyWindow,
+        // Only a cached window can be continued.
+        afterMessageId: warmLoad && readStoreLastMessageId(),
+      });
+      initialAfterMessageId = initialHistoryRequest.afterMessageId;
+      return coordinator
+        .loadDetail(initialHistoryRequest)
+        .then(async (data) => {
+          if (cancelled) return;
+          if (warmLoad) {
+            if (!warmHydrated) {
+              pendingWarmData = data;
+              return;
+            }
+            if (!coordinator.isCurrent(data)) return askAgain();
+            applyWarmDeltaAfterHydration(data);
             return;
           }
-          applyWarmDeltaAfterHydration(data);
-          return;
-        }
-        markReloadPerfPhase(
-          "session_initial_load_data_ready",
-          coordinator.buildInitialLoadDataReadyPerfDetail(data),
-        );
-        setSessionLoadProgress(
-          coordinator.buildDataLoadProgress("rendering", data),
-        );
-        await yieldForSessionLoadingProgressPaint(detailedLoadingProgress);
-        if (cancelled) return;
+          markReloadPerfPhase(
+            "session_initial_load_data_ready",
+            coordinator.buildInitialLoadDataReadyPerfDetail(data),
+          );
+          setSessionLoadProgress(
+            coordinator.buildDataLoadProgress("rendering", data),
+          );
+          await yieldForSessionLoadingProgressPaint(detailedLoadingProgress);
+          if (cancelled) return;
+          if (!coordinator.isCurrent(data)) return askAgain();
 
-        const applied = coordinator.applyInitialLoad(data);
-        const reveal = readRevealSnapshotAfterStoreUpdate("initial-load", {
-          session: data.session,
-          pagination: applied.pagination,
-          lastMessageId: readStoreLastMessageId(),
-          scrollSnapshot: scrollSnapshotRef.current,
-        });
-        const { snapshot } = reveal;
-        completeInitialReveal({
-          snapshot,
-          sourceMessageCount: applied.sourceMessageCount,
-          provider: data.session.provider,
-        });
+          const applied = coordinator.applyInitialLoad(data);
+          const reveal = readRevealSnapshotAfterStoreUpdate("initial-load", {
+            session: data.session,
+            pagination: applied.pagination,
+            lastMessageId: readStoreLastMessageId(),
+            scrollSnapshot: scrollSnapshotRef.current,
+          });
+          const { snapshot } = reveal;
+          completeInitialReveal({
+            snapshot,
+            sourceMessageCount: applied.sourceMessageCount,
+            provider: data.session.provider,
+          });
 
-        writeRevealSnapshotToLoadCache(reveal);
+          writeRevealSnapshotToLoadCache(reveal);
 
-        notifyLoadComplete(data, applied.sourceMessageCount);
-      })
-      .catch((err) => {
-        if (cancelled) return;
-        if (warmLoad) {
-          const error = toError(err);
+          notifyLoadComplete(data, applied.sourceMessageCount);
+        })
+        .catch((err) => {
+          if (cancelled) return;
+          if (warmLoad) {
+            const error = toError(err);
+            markReloadPerfPhase(
+              "session_initial_load_error",
+              coordinator.buildInitialLoadErrorPerfDetail(error, {
+                restoredFromSnapshot: true,
+              }),
+            );
+            if (!warmHydrated) {
+              pendingWarmError = error;
+              return;
+            }
+            onLoadError?.(error);
+            return;
+          }
           markReloadPerfPhase(
             "session_initial_load_error",
-            coordinator.buildInitialLoadErrorPerfDetail(error, {
-              restoredFromSnapshot: true,
-            }),
+            coordinator.buildInitialLoadErrorPerfDetail(err),
           );
-          if (!warmHydrated) {
-            pendingWarmError = error;
-            return;
-          }
-          onLoadError?.(error);
-          return;
-        }
-        markReloadPerfPhase(
-          "session_initial_load_error",
-          coordinator.buildInitialLoadErrorPerfDetail(err),
-        );
-        setSessionLoadProgress(coordinator.buildLoadProgress("error"));
-        initialLoadFailedRef.current = true;
-        setLoading(false);
-        onLoadError?.(err);
-      })
-      .finally(() => {
-        if (cancelled || !metadataRefresh.active) return;
-        historyRequestSettled = true;
-        flushPendingMetadata();
-      });
+          setSessionLoadProgress(coordinator.buildLoadProgress("error"));
+          initialLoadFailedRef.current = true;
+          setLoading(false);
+          onLoadError?.(err);
+        })
+        .finally(() => {
+          if (cancelled || !metadataRefresh.active) return;
+          historyRequestSettled = true;
+          flushPendingMetadata();
+        });
+    };
+    void loadHistory();
     return () => {
       cancelled = true;
     };
@@ -1125,6 +1048,7 @@ export function useSessionMessages(
     projectId,
     sessionId,
     reloadGeneration,
+    historyWindow,
     effectiveTailTurns,
     initialHistoryCompactions,
     tailFrom,
@@ -1135,11 +1059,9 @@ export function useSessionMessages(
     coordinator,
     resetSessionDetailState,
     processStreamMessage,
-    processStreamSubagentMessage,
     readStoreLastMessageId,
     reloadSession,
     snapshotKeyString,
-    sourceApi,
     warnSessionDetailStore,
     sourceSummary,
     metadataRefresh,
@@ -1148,73 +1070,20 @@ export function useSessionMessages(
 
   // Handle streaming content updates (from useStreamingContent)
   const handleStreamingUpdate = useCallback(
-    (streamingMessage: Message, agentId?: string) => {
+    (streamingMessage: Message) => {
       const messageId = getMessageId(streamingMessage);
       if (!messageId) return;
 
       dispatchSessionDetailAction({
         type: "upsertStreamingPlaceholder",
         message: streamingMessage,
-        agentId,
       });
     },
     [dispatchSessionDetailAction],
   );
 
-  // Handle stream message event (with buffering)
-  const handleStreamMessageEvent = useCallback(
-    (incoming: Message) => {
-      const incomingId = getMessageId(incoming);
-      const pending = pendingStreamReplacementRef.current;
-      if (pending && getMessageId(pending.message) !== incomingId) {
-        flushPendingStreamMessage();
-      }
-
-      const currentMessages = coordinator.readSelected(
-        selectSessionDetailMessages,
-      );
-      const replacesPublishedMessage =
-        incoming._isStreaming !== true &&
-        incomingId.length > 0 &&
-        currentMessages?.some(
-          (message) => getMessageId(message) === incomingId,
-        ) === true;
-      if (replacesPublishedMessage) {
-        const currentPending = pendingStreamReplacementRef.current;
-        if (
-          currentPending &&
-          getMessageId(currentPending.message) === incomingId
-        ) {
-          currentPending.message = incoming;
-          return;
-        }
-        pendingStreamReplacementRef.current = {
-          message: incoming,
-          timer: setTimeout(
-            flushPendingStreamMessage,
-            SAME_ID_STREAM_REPLACEMENT_DELAY_MS,
-          ),
-        };
-        return;
-      }
-      coordinator.handleStreamMessage(incoming, processStreamMessage);
-    },
-    [coordinator, flushPendingStreamMessage, processStreamMessage],
-  );
-
-  useEffect(() => flushPendingStreamMessage, [flushPendingStreamMessage]);
-
-  // Handle stream subagent message event (with buffering)
-  const handleStreamSubagentMessage = useCallback(
-    (incoming: Message, agentId: string) => {
-      coordinator.handleStreamSubagentMessage(
-        incoming,
-        agentId,
-        processStreamSubagentMessage,
-      );
-    },
-    [coordinator, processStreamSubagentMessage],
-  );
+  const { flushPendingStreamMessage, handleStreamMessageEvent } =
+    useSameIdStreamReplacement(coordinator, processStreamMessage);
 
   // Register toolUse → agent mapping
   const registerToolUseAgent = useCallback(
@@ -1222,38 +1091,6 @@ export function useSessionMessages(
       dispatchSessionDetailAction({
         type: "registerToolUseAgent",
         toolUseId,
-        agentId,
-      });
-    },
-    [dispatchSessionDetailAction],
-  );
-
-  const mergeLoadedAgentContent = useCallback(
-    (agentId: string, content: AgentContent) => {
-      dispatchSessionDetailAction({
-        type: "mergeLoadedAgentContent",
-        agentId,
-        content,
-      });
-    },
-    [dispatchSessionDetailAction],
-  );
-
-  const updateAgentContextUsage = useCallback(
-    (agentId: string, contextUsage: AgentContextUsage) => {
-      dispatchSessionDetailAction({
-        type: "updateAgentContextUsage",
-        agentId,
-        contextUsage,
-      });
-    },
-    [dispatchSessionDetailAction],
-  );
-
-  const clearAgentStreamingPlaceholders = useCallback(
-    (agentId: string) => {
-      dispatchSessionDetailAction({
-        type: "clearAgentStreamingPlaceholders",
         agentId,
       });
     },
@@ -1293,26 +1130,22 @@ export function useSessionMessages(
           sessionId,
           requestId,
         };
-        // Replace the loaded window with the server's bounded tail projection.
-        const reconcileTail = async () => {
+        // Replace the loaded window with the server's bounded tail projection,
+        // unless another window did so first.
+        const reconcileTail = async (
+          load: (input: GetSessionInput) => Promise<GetSessionResult>,
+        ) => {
           markReloadPerfPhase(
             "session_incremental_reconciliation_request_start",
             { ...perfDetail, afterMessageId },
           );
-          const data = await sourceApi.getSession(
-            buildInitialHistoryRequest({
-              projectId,
-              sessionId,
-              compactBoundaries: initialHistoryCompactions,
-              tailTurns: effectiveTailTurns,
-              tailFrom,
-            }),
-          );
+          const data = await load(buildInitialHistoryRequest(historyWindow));
           markReloadPerfPhase("session_incremental_reconciliation_data_ready", {
             ...perfDetail,
             afterMessageId,
             sourceMessageCount: data.messages.length,
           });
+          if (!coordinator.isCurrent(data)) return "overtaken" as const;
           sourceSummary.reportProviderRuntimeStatusSnapshot(
             coordinator.buildProviderRuntimeStatusSnapshot(data),
           );
@@ -1333,6 +1166,7 @@ export function useSessionMessages(
               sourceMessageCount: applied.sourceMessageCount,
             },
           );
+          return undefined;
         };
         markReloadPerfPhase(
           "session_incremental_fetch_request_start",
@@ -1342,31 +1176,26 @@ export function useSessionMessages(
         // catch-up cannot express; only the server's projection can.
         if (tailReconciliationRequestedRef.current) {
           tailReconciliationRequestedRef.current = false;
-          await reconcileTail();
-          return;
+          const overtaken = await reconcileTail((input) =>
+            coordinator.loadDetail(input),
+          );
+          if (overtaken) tailReconciliationRequestedRef.current = true;
+          return overtaken;
         }
         try {
           afterMessageId = readStoreLastMessageId();
-          const data = await sourceApi.getSession(
+          // Without an anchor this still joins the rows the stream has brought.
+          const data = await coordinator.loadFullDetail(
             afterMessageId
-              ? {
-                  projectId,
-                  sessionId,
-                  afterMessageId,
-                }
-              : buildInitialHistoryRequest({
-                  projectId,
-                  sessionId,
-                  compactBoundaries: initialHistoryCompactions,
-                  tailTurns: effectiveTailTurns,
-                  tailFrom,
-                }),
+              ? { projectId, sessionId, afterMessageId }
+              : buildInitialHistoryRequest(historyWindow),
           );
           markReloadPerfPhase("session_incremental_fetch_data_ready", {
             ...perfDetail,
             afterMessageId,
             sourceMessageCount: data.messages.length,
           });
+          if (!coordinator.isCurrent(data)) return "overtaken";
           sourceSummary.reportProviderRuntimeStatusSnapshot(
             coordinator.buildProviderRuntimeStatusSnapshot(data),
           );
@@ -1413,7 +1242,11 @@ export function useSessionMessages(
           }
 
           try {
-            await reconcileTail();
+            // This still answers a catch-up, which always loads complete.
+            const overtaken = await reconcileTail((input) =>
+              coordinator.loadFullDetail(input),
+            );
+            if (overtaken) return overtaken;
             debugLogIncrementalRefreshDiagnostic(
               incrementalRefreshDiagnosticRef.current,
               {
@@ -1444,20 +1277,18 @@ export function useSessionMessages(
             );
           }
         }
+        return undefined;
       });
     },
     [
       coordinator,
-      effectiveTailTurns,
-      initialHistoryCompactions,
+      historyWindow,
       notifyTranscriptReconciled,
       reloadSession,
       projectId,
       sessionId,
-      tailFrom,
       readStoreLastMessageId,
       reportStoreDivergence,
-      sourceApi,
       sourceSummary,
       updateSession,
     ],
@@ -1472,10 +1303,11 @@ export function useSessionMessages(
     }
   }, [fetchNewMessages, reloadSession]);
 
-  // One reader demand advances through compact-boundary pages until it exposes
-  // a real user turn. Bound both pages and newly retained bytes so a pathologically
-  // large tool/assistant span requires an explicit continuation instead of
-  // monopolizing the client.
+  useEffect(
+    () => coordinator.onFullWindowNeeded(refreshTranscriptTail),
+    [coordinator, refreshTranscriptTail],
+  );
+
   const loadOlderMessages = useCallback(async () => {
     if (!coordinator.buildOlderPageRequest().requested) {
       return;
@@ -1483,89 +1315,22 @@ export function useSessionMessages(
     coordinator.suppressActiveWindowTrimForHistoryExpansion();
     setOlderLoadContinuation({ routeKey: snapshotKeyString, required: false });
     setLoadingOlder(true);
-    const initialBytes = coordinator.getEntryApproxBytes() ?? 0;
-    const additionalByteLimit = Math.max(
-      1,
-      getSessionDetailRetentionDefaults().maxBytes,
-    );
     try {
-      const seenCursors = new Set<string>();
-      let pageCount = 0;
-      let staleCursorRecoveryAttempted = false;
-      while (pageCount < OLDER_USER_TURN_LOAD_PAGE_LIMIT) {
-        const request = coordinator.buildOlderPageRequest();
-        if (!request.requested) {
-          break;
-        }
-        const cursor = request.input.beforeMessageId;
-        if (!cursor || seenCursors.has(cursor)) {
-          break;
-        }
-        seenCursors.add(cursor);
-
-        const data = await sourceApi.getSession(request.input);
-        sourceSummary.reportProviderRuntimeStatusSnapshot(
-          coordinator.buildProviderRuntimeStatusSnapshot(data),
-        );
-
-        // A server/client identity change can leave a mounted transcript with
-        // a before-message cursor the freshly normalized transcript no longer
-        // contains. The API reports that miss as an empty terminal page.
-        // Refresh the bounded tail once to acquire its current cursor, then
-        // continue the same explicit older-history demand.
-        if (data.messages.length === 0) {
-          if (staleCursorRecoveryAttempted) {
-            break;
-          }
-          staleCursorRecoveryAttempted = true;
-          const refreshedTail = await sourceApi.getSession(
-            buildInitialHistoryRequest({
-              projectId,
-              sessionId,
-              compactBoundaries: initialHistoryCompactions,
-              tailTurns: effectiveTailTurns,
-              tailFrom,
-            }),
-          );
+      await loadOlderHistory({
+        coordinator,
+        buildTailRequest: () => buildInitialHistoryRequest(historyWindow),
+        onReply: (data) =>
           sourceSummary.reportProviderRuntimeStatusSnapshot(
-            coordinator.buildProviderRuntimeStatusSnapshot(refreshedTail),
-          );
-          if (refreshedTail.messages.length === 0) {
-            break;
-          }
-          coordinator.applyFullTailReconciliation(refreshedTail);
-          reportStoreDivergence("older-page-cursor-recovery", {
-            session: refreshedTail.session,
-          });
-          continue;
-        }
-
-        pageCount += 1;
-        coordinator.applyOlderPage(data);
-        reportStoreDivergence("older-page", { session: data.session });
-
-        if (data.messages.some(isActiveWindowRealUserTurn)) {
-          break;
-        }
-        const nextRequest = coordinator.buildOlderPageRequest();
-        if (!nextRequest.requested) {
-          break;
-        }
-        const retainedAdditionalBytes = Math.max(
-          0,
-          (coordinator.getEntryApproxBytes() ?? initialBytes) - initialBytes,
-        );
-        const reachedSafetyBoundary =
-          pageCount >= OLDER_USER_TURN_LOAD_PAGE_LIMIT ||
-          retainedAdditionalBytes >= additionalByteLimit;
-        if (reachedSafetyBoundary) {
+            coordinator.buildProviderRuntimeStatusSnapshot(data),
+          ),
+        onApplied: (boundary, data) =>
+          reportStoreDivergence(boundary, { session: data.session }),
+        onContinuationRequired: () =>
           setOlderLoadContinuation({
             routeKey: snapshotKeyString,
             required: true,
-          });
-          break;
-        }
-      }
+          }),
+      });
     } catch {
       // Silent fail for loading older messages
     } finally {
@@ -1573,26 +1338,21 @@ export function useSessionMessages(
     }
   }, [
     coordinator,
-    effectiveTailTurns,
-    initialHistoryCompactions,
-    projectId,
+    historyWindow,
     reportStoreDivergence,
-    sessionId,
     snapshotKeyString,
-    sourceApi,
     sourceSummary,
-    tailFrom,
   ]);
 
   const readOlderSearchPage = useCallback(
     (beforeMessageId: string) =>
-      sourceApi.getSession({
+      coordinator.loadFullDetail({
         projectId,
         sessionId,
         tailCompactions: 2,
         beforeMessageId,
       }),
-    [projectId, sessionId, sourceApi],
+    [coordinator, projectId, sessionId],
   );
 
   const updateRouteScrollSnapshot = useCallback(
@@ -1698,7 +1458,6 @@ export function useSessionMessages(
 
   return {
     messages: returnedMessages,
-    agentContent: returnedAgentContent,
     toolUseToAgent: returnedToolUseToAgent,
     markdownAugments: returnedMarkdownAugments,
     applyFinalMarkdownAugment,
@@ -1709,11 +1468,7 @@ export function useSessionMessages(
     handleStreamingUpdate,
     handleStreamMessageEvent,
     flushPendingStreamMessage,
-    handleStreamSubagentMessage,
     registerToolUseAgent,
-    mergeLoadedAgentContent,
-    updateAgentContextUsage,
-    clearAgentStreamingPlaceholders,
     clearStreamingPlaceholders,
     removeUnconfirmedSelfSend,
     fetchNewMessages,
@@ -1731,5 +1486,6 @@ export function useSessionMessages(
     restoredFromSnapshot: Boolean(cachedLoad),
     refreshTranscriptTail,
     reloadSession,
+    messageHydration: coordinator.hydration,
   };
 }

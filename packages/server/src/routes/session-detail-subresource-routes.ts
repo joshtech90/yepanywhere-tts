@@ -1,7 +1,9 @@
 import type { Hono } from "hono";
 import { principalFor } from "../auth/limitedLaunchPolicy.js";
+import { isLimitedRequest } from "../auth/principal.js";
 import { createdSessionParentField } from "../sessions/created-session-parent-read.js";
 import {
+  PUBLIC_SHARE_MAX_SUBAGENTS,
   type ProviderName,
   type SessionMetadataResponse,
   type SessionOwnership,
@@ -9,9 +11,16 @@ import {
   isUrlProjectId,
   nativeViewerFields,
 } from "@yep-anywhere/shared";
-import { nonHumanUserTurnField } from "../metadata/SessionMetadataService.js";
+import {
+  nonHumanUserTurnField,
+  type SessionMetadata,
+} from "../metadata/SessionMetadataService.js";
 import { tryClaimProjectPathIndex } from "../projects/projectPathIndex.js";
-import { augmentPersistedSessionMessages } from "../sessions/persisted-augments.js";
+import { detachSessionMessageProjection } from "../sessions/normalization.js";
+import {
+  augmentEditToolUses,
+  augmentPersistedSessionMessages,
+} from "../sessions/persisted-augments.js";
 import {
   confirmCreationFromHistory,
   creationAwaitsHistory,
@@ -19,9 +28,15 @@ import {
 import { normalizeSession } from "../sessions/normalization.js";
 import {
   mergeProviderChildAgentMappings,
+  type ProviderChildLookupMode,
   projectProviderChildren,
   resolveProviderChildSessions,
 } from "../sessions/provider-child-sessions.js";
+import {
+  overlayProviderChildStatuses,
+  providerChildPageStatus,
+} from "../sessions/provider-child-status.js";
+import { listVerifiedSubagents } from "../sessions/verified-subagents.js";
 import { findSessionSummaryAcrossProviders } from "../sessions/provider-resolution.js";
 import {
   applyRecapOverlayToSummary,
@@ -36,19 +51,166 @@ import {
   sessionActivityFromProcess,
   sessionOwnershipFromProcess,
 } from "../sessions/session-runtime-overlay.js";
+import { isAgentId } from "../sessions/agent-id.js";
 import type { ISessionReader } from "../sessions/types.js";
+import type { Process } from "../supervisor/Process.js";
 import {
-  type SessionDetailRouteDeps,
-  type SessionDetailRouting,
   effectiveModelSettingsFromMetadata,
   getSessionSlashCommands,
 } from "./session-detail-routes.js";
+import type {
+  SessionDetailRouteDeps,
+  SessionDetailRouting,
+} from "./session-detail-route-deps.js";
 import {
   providerResolutionDeps,
   resolveSessionReader,
 } from "./session-provider-resolution.js";
 import { sessionQueueSummaries } from "./session-queue-summaries.js";
 import { codexSessionAccount } from "../sdk/providers/codex-launch-accounts.js";
+
+type ResolvedSessionRouting = Extract<
+  Awaited<ReturnType<SessionDetailRouting["resolveSessionProjectRouting"]>>,
+  { identityLookup: unknown }
+>;
+
+/** The saved creation of a session YA recorded, when it has one to show. */
+function storedCreationView(
+  deps: SessionDetailRouteDeps,
+  routing: ResolvedSessionRouting,
+  missingNativeTranscript?: boolean,
+) {
+  if (routing.identityLookup.kind !== "stored") return undefined;
+  return savedCreationView(
+    deps.sessionMetadataService,
+    routing.identityLookup.identity,
+    routing.workingProjectId,
+    deps.signal,
+    missingNativeTranscript,
+  );
+}
+
+/**
+ * The provider summary the metadata read shows, with recaps overlaid, and the
+ * provider's own update time. Settles a pending creation the history confirms.
+ */
+async function readMetadataSummary(
+  deps: SessionDetailRouteDeps,
+  {
+    sessionId,
+    routing,
+    process,
+    provider,
+    storedIdentityFor,
+  }: {
+    sessionId: string;
+    routing: ResolvedSessionRouting;
+    process: Process | undefined;
+    provider: ProviderName | undefined;
+    storedIdentityFor: SessionDetailRouting["storedIdentityFor"];
+  },
+) {
+  const sessionSummaryResult = await findSessionSummaryAcrossProviders(
+    routing.transcriptProject,
+    sessionId,
+    routing.transcriptProjectId,
+    providerResolutionDeps(deps),
+    provider,
+    undefined,
+    routing.identityLookup,
+  );
+  // Only an unsettled startup pays for a history read here.
+  if (
+    sessionSummaryResult &&
+    creationAwaitsHistory(
+      deps.sessionMetadataService,
+      storedIdentityFor(sessionId),
+    )
+  ) {
+    const loaded = await sessionSummaryResult.source.reader.getSession(
+      sessionSummaryResult.nativeSessionId ?? sessionId,
+      routing.transcriptProjectId,
+    );
+    if (loaded)
+      confirmCreationFromHistory(
+        deps.sessionMetadataService,
+        storedIdentityFor(sessionId),
+        normalizeSession(loaded).messages,
+      );
+  }
+  const rawSessionSummary = sessionSummaryResult?.summary ?? null;
+  const providerUpdatedAt = getEffectiveProviderUpdatedAt(
+    rawSessionSummary?.updatedAt ?? "",
+    process,
+  );
+  const recapMessages =
+    deps.sessionMetadataService?.getRecapMessages?.(sessionId) ?? [];
+  const sessionSummary = rawSessionSummary
+    ? applyRecapOverlayToSummary(
+        { ...rawSessionSummary, updatedAt: providerUpdatedAt },
+        recapMessages,
+      )
+    : null;
+  return { sessionSummaryResult, sessionSummary, providerUpdatedAt };
+}
+
+/** The provider YA recorded for the session, before any transcript is read. */
+function recordedProvider(
+  deps: SessionDetailRouteDeps,
+  routing: ResolvedSessionRouting,
+  sessionId: string,
+  metadata: SessionMetadata | undefined,
+): ProviderName | undefined {
+  return (
+    (routing.identityLookup.kind === "stored"
+      ? routing.identityLookup.identity.provider
+      : undefined) ??
+    (metadata?.provider as ProviderName | undefined) ??
+    (deps.sessionMetadataService?.getProvider(sessionId) as
+      | ProviderName
+      | undefined)
+  );
+}
+
+async function readMetadataChildren(
+  deps: SessionDetailRouteDeps,
+  sessionId: string,
+  sessionSummaryResult: Awaited<
+    ReturnType<typeof findSessionSummaryAcrossProviders>
+  >,
+  process: Process | undefined,
+) {
+  return projectProviderChildren(
+    await resolveProviderChildSessions(
+      sessionSummaryResult?.source.reader,
+      sessionSummaryResult?.nativeSessionId ?? sessionId,
+      "fresh",
+      deps.providerChildRelationships && sessionSummaryResult?.native
+        ? {
+            service: deps.providerChildRelationships,
+            native: sessionSummaryResult.native,
+            publicSessionId: sessionId,
+          }
+        : undefined,
+    ),
+    sessionId,
+    process,
+  );
+}
+
+function sharedSubagents(
+  deps: SessionDetailRouteDeps,
+  source: NonNullable<Awaited<ReturnType<typeof resolveSessionReader>>>,
+  sessionId: string,
+  mode: ProviderChildLookupMode,
+) {
+  return listVerifiedSubagents(source, {
+    service: deps.providerChildRelationships,
+    publicSessionId: sessionId,
+    mode,
+    limit: PUBLIC_SHARE_MAX_SUBAGENTS,
+  });
+}
 
 /**
  * The agent-mapping, agent-content and metadata reads under
@@ -88,7 +250,7 @@ export function registerSessionDetailSubresourceRoutes(
         buildSessionProjectRedirectPath(
           routing.redirectProjectId,
           c.req.param("sessionId"),
-          "",
+          "/agents",
           c.req.url,
         ),
         307,
@@ -105,6 +267,23 @@ export function registerSessionDetailSubresourceRoutes(
       projectId: routing.transcriptProjectId,
     });
     if (!source) return c.json({ error: "Session not found" }, 404);
+    if (c.req.query("publicShare") === "1") {
+      // A share opens these by relation, so it needs every depth and no call
+      // that only names one.
+      const listed = await sharedSubagents(
+        deps,
+        source,
+        c.req.param("sessionId"),
+        c.req.query("fresh") === "1" ? "fresh" : "accepted-or-cheap",
+      );
+      return c.json({
+        ...listed,
+        subagents: overlayProviderChildStatuses(
+          listed.subagents,
+          deps.supervisor.getProcessForSession(c.req.param("sessionId")),
+        ),
+      });
+    }
     const accepted = source.native
       ? deps.providerChildRelationships?.accepted(
           source.native,
@@ -135,6 +314,9 @@ export function registerSessionDetailSubresourceRoutes(
       if (!isUrlProjectId(projectId)) {
         return c.json({ error: "Invalid project ID format" }, 400);
       }
+      if (!isAgentId(agentId)) {
+        return c.json({ error: "Invalid agent ID format" }, 400);
+      }
 
       const routing = await resolveSessionProjectRouting(
         projectId as UrlProjectId,
@@ -145,7 +327,7 @@ export function registerSessionDetailSubresourceRoutes(
           buildSessionProjectRedirectPath(
             routing.redirectProjectId,
             c.req.param("sessionId"),
-            "",
+            `/agents/${encodeURIComponent(agentId)}`,
             c.req.url,
           ),
           307,
@@ -162,33 +344,69 @@ export function registerSessionDetailSubresourceRoutes(
         projectId: routing.transcriptProjectId,
       });
       if (!source) return c.json({ error: "Session not found" }, 404);
-      const agentSession = await source.reader.getAgentSession(
-        agentId,
-        source.nativeSessionId,
-      );
+      const publicShare = c.req.query("publicShare") === "1";
+      const shared = publicShare
+        ? (
+            await sharedSubagents(
+              deps,
+              source,
+              c.req.param("sessionId"),
+              "accepted-or-cheap",
+            )
+          ).subagents.find(({ id }) => id === agentId)
+        : undefined;
+      const agentSession =
+        publicShare && !shared
+          ? null
+          : await source.reader.getAgentSession(
+              agentId,
+              shared?.parentSessionId ?? source.nativeSessionId,
+            );
 
       if (!agentSession) {
         return c.json({ error: "Agent session not found" }, 404);
       }
 
-      // Add server-rendered HTML to text blocks for markdown display
+      const { statusFromTranscript, ...child } = agentSession;
+      const status = providerChildPageStatus(
+        { id: agentId, statusFromTranscript, ...child },
+        {
+          process: deps.supervisor.getProcessForSession(
+            c.req.param("sessionId"),
+          ),
+          isExternal:
+            deps.externalTracker?.isExternal(c.req.param("sessionId")) ?? false,
+        },
+      );
+
+      // Add server-rendered HTML to text blocks for markdown display. It holds
+      // the links this reader may see, so it goes on a copy, not on the messages
+      // a reader may keep and serve to the next one.
+      const messages = detachSessionMessageProjection(agentSession.messages);
+      if (publicShare) {
+        // The share renders its own links, which reach less than the owner's.
+        await augmentEditToolUses(messages);
+        return c.json({ ...child, messages, status });
+      }
       const pathIndex = await tryClaimProjectPathIndex(
         routing.workingProject.path,
       );
       try {
-        await augmentPersistedSessionMessages(agentSession.messages, {
+        await augmentPersistedSessionMessages(messages, {
           projectFileLinks: {
             projectId: routing.workingProjectId,
             projectPath: routing.workingProject.path,
             ...(pathIndex ? { index: pathIndex } : {}),
-            resolveAbsoluteFilePaths: deps.resolveAbsoluteFilePaths,
+            resolveAbsoluteFilePaths: isLimitedRequest(c)
+              ? undefined
+              : deps.resolveAbsoluteFilePaths,
           },
         });
       } finally {
         pathIndex?.release();
       }
 
-      return c.json(agentSession);
+      return c.json({ ...child, messages, status });
     },
   );
 
@@ -225,17 +443,10 @@ export function registerSessionDetailSubresourceRoutes(
       routing.identityLookup.kind === "stored" &&
       !routing.identityLookup.identity.native
     ) {
-      const saved = savedCreationView(
-        deps.sessionMetadataService,
-        routing.identityLookup.identity,
-        routing.workingProjectId,
-        deps.signal,
-      );
+      const saved = storedCreationView(deps, routing);
       if (saved) return c.json(saved);
     }
     const project = routing.workingProject;
-    const transcriptProject = routing.transcriptProject;
-    const transcriptProjectId = routing.transcriptProjectId;
 
     // Check if session is actively owned by a process
     const process = deps.supervisor.getProcessForSession(sessionId);
@@ -263,73 +474,30 @@ export function registerSessionDetailSubresourceRoutes(
       null;
 
     // Read minimal session info from disk (just for title/timestamps, no messages)
-    const metadataProvider =
-      (routing.identityLookup.kind === "stored"
-        ? routing.identityLookup.identity.provider
-        : undefined) ??
-      (metadata?.provider as ProviderName | undefined) ??
-      (deps.sessionMetadataService?.getProvider(sessionId) as
-        | ProviderName
-        | undefined);
+    const metadataProvider = recordedProvider(
+      deps,
+      routing,
+      sessionId,
+      metadata,
+    );
     const slashCommands = await getSessionSlashCommands(
       process,
       process?.provider ?? metadataProvider ?? project.provider,
       metadata,
     );
     const deferredMessages = sessionQueueSummaries(deps, sessionId, process);
-    const sessionSummaryResult = await findSessionSummaryAcrossProviders(
-      transcriptProject,
-      sessionId,
-      transcriptProjectId,
-      providerResolutionDeps(deps),
-      metadataProvider ?? process?.provider,
-      undefined,
-      routing.identityLookup,
-    );
-    // Only an unsettled startup pays for a history read here.
-    if (
-      sessionSummaryResult &&
-      creationAwaitsHistory(
-        deps.sessionMetadataService,
-        storedIdentityFor(sessionId),
-      )
-    ) {
-      const loaded = await sessionSummaryResult.source.reader.getSession(
-        sessionSummaryResult.nativeSessionId ?? sessionId,
-        transcriptProjectId,
-      );
-      if (loaded)
-        confirmCreationFromHistory(
-          deps.sessionMetadataService,
-          storedIdentityFor(sessionId),
-          normalizeSession(loaded).messages,
-        );
-    }
-    const rawSessionSummary = sessionSummaryResult?.summary ?? null;
-    const providerUpdatedAt = getEffectiveProviderUpdatedAt(
-      rawSessionSummary?.updatedAt ?? "",
-      process,
-    );
-    const recapMessages =
-      deps.sessionMetadataService?.getRecapMessages?.(sessionId) ?? [];
-    const sessionSummary = rawSessionSummary
-      ? applyRecapOverlayToSummary(
-          { ...rawSessionSummary, updatedAt: providerUpdatedAt },
-          recapMessages,
-        )
-      : null;
+    const { sessionSummaryResult, sessionSummary, providerUpdatedAt } =
+      await readMetadataSummary(deps, {
+        sessionId,
+        routing,
+        process,
+        provider: metadataProvider ?? process?.provider,
+        storedIdentityFor,
+      });
 
     if (!sessionSummary && !process) {
-      if (routing.identityLookup.kind === "stored") {
-        const saved = savedCreationView(
-          deps.sessionMetadataService,
-          routing.identityLookup.identity,
-          routing.workingProjectId,
-          deps.signal,
-          true,
-        );
-        if (saved) return c.json(saved);
-      }
+      const saved = storedCreationView(deps, routing, true);
+      if (saved) return c.json(saved);
 
       const canonicalProjectId = await getGrokNativeProjectId(
         sessionId,
@@ -357,20 +525,11 @@ export function registerSessionDetailSubresourceRoutes(
         )
       : undefined;
 
-    const providerChildren = projectProviderChildren(
-      await resolveProviderChildSessions(
-        sessionSummaryResult?.source.reader,
-        sessionSummaryResult?.nativeSessionId ?? sessionId,
-        "fresh",
-        deps.providerChildRelationships && sessionSummaryResult?.native
-          ? {
-              service: deps.providerChildRelationships,
-              native: sessionSummaryResult.native,
-              publicSessionId: sessionId,
-            }
-          : undefined,
-      ),
+    const providerChildren = await readMetadataChildren(
+      deps,
       sessionId,
+      sessionSummaryResult,
+      process,
     );
 
     const response = {

@@ -22,6 +22,7 @@ export interface CodexSessionFile {
   size: number;
   isSubagent: boolean;
   parentThreadId?: string | null;
+  agentPath?: string;
   agentNickname?: string;
   agentRole?: string;
   spawnDepth?: number;

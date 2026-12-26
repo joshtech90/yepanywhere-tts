@@ -103,11 +103,14 @@ Claude-style SDK iterator or the Codex app-server JSON-RPC surface. That makes
 the provider useful for local and alternate model backends, but the adapter must
 translate more provider-specific concepts itself:
 
-- live SSE events from `packages/server/src/sdk/providers/opencode.ts`;
+- live SSE events read by `packages/server/src/sdk/providers/opencode.ts` and
+  converted by `opencode-event-conversion.ts` beside it;
 - durable file or `opencode export` reads in
-  `packages/server/src/sessions/opencode-reader.ts`;
+  `packages/server/src/sessions/opencode-reader.ts`, with the JSON file tree
+  read by `opencode-file-storage.ts` and CLI output converted by
+  `opencode-export-conversion.ts` beside it;
 - normalized session content in
-  `packages/server/src/sessions/normalization.ts`;
+  `packages/server/src/sessions/opencode-entry-normalization.ts`;
 - generic YA content block rendering in
   `packages/client/src/components/renderers/`.
 
@@ -666,6 +669,9 @@ the live reply, and never re-read the completed row until a reload.
 - The prompt `POST /session/:id/message` resolves only after the turn ends, so
   the adapter drains `/event` concurrently with it. The POST body is still the
   fallback reply when the event stream carries no assistant content.
+- OpenCode does not replay events, so the prompt is sent only once `/event`
+  has connected or failed. A stream that has not connected after five seconds
+  no longer holds the prompt; that turn may lack live output.
 - Live output republishes each assistant message's reasoning and text so far
   under the durable message id, marked `_isStreaming` (the Codex item
   pattern). It commits once, when `message.updated` reports `time.completed`,

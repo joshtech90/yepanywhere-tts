@@ -3,12 +3,12 @@ import { BrowserNativeProvider } from "../speechProviders/BrowserNativeProvider"
 import { DirectXaiStreamingSpeechProvider } from "../speechProviders/DirectXaiStreamingSpeechProvider";
 import { DirectXaiSpeechProvider } from "../speechProviders/DirectXaiSpeechProvider";
 import { UnavailableSpeechProvider } from "../speechProviders/UnavailableSpeechProvider";
+import { YaServerProvider } from "../speechProviders/YaServerProvider";
+import { decideSmartTurn } from "../speechProviders/yaServerSmartTurn";
 import {
-  YaServerProvider,
   browserSelectedSpeechModel,
-  decideSmartTurn,
   prewarmYaServerSpeechBackend,
-} from "../speechProviders/YaServerProvider";
+} from "../speechProviders/yaServerSpeechTransport";
 import type {
   SpeechProvider,
   SpeechProviderStatus,
@@ -592,7 +592,7 @@ describe("browser-native speech provider", () => {
 
   it("accepts the final result after stop and settles only on end", () => {
     class DelayedRecognition extends FakeSpeechRecognition {
-      stop() {}
+      override stop() {}
     }
     const Recognition = installFakeSpeechRecognition(DelayedRecognition);
     const onResult = vi.fn();
@@ -614,7 +614,7 @@ describe("browser-native speech provider", () => {
   it("fails a stalled finalization and ignores late results", () => {
     vi.useFakeTimers();
     class DelayedRecognition extends FakeSpeechRecognition {
-      stop() {}
+      override stop() {}
     }
     const Recognition = installFakeSpeechRecognition(DelayedRecognition);
     const onResult = vi.fn();

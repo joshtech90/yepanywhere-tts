@@ -532,7 +532,7 @@ export function CockpitSessionDetail({
   // real one, the address follows it so a reload finds the session again.
   useEffect(() => {
     if (!actualSessionId || actualSessionId === sessionId) return;
-    navigate(navigation.session(projectId, actualSessionId), {
+    void navigate(navigation.session(projectId, actualSessionId), {
       replace: true,
       state: location.state,
     });

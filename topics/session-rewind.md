@@ -82,6 +82,27 @@ is one server-wide value).
 - **Rewound group.** The dropped tail, kept in YA's durable session view as
   one collapsed outline entry at the cut.
 
+## Task boundaries
+
+On servers advertising `task-boundary`, the composer passes a first-line
+`/new-task [compact|clear] [150k|60%|always]` or `/clear [N]` with a prompt
+on later lines through to session input. The v0 CLI puts the same header
+before the body, including any sender prefix. The server checks for an
+idle owner with no waiting input. A stopped session can be activated.
+Even a deferred request gets 409 on an active turn. No reset is queued.
+
+The default is to compact at 150,000 input tokens. Percentages use the
+effective context window. As with [patient sends](patient-topic-shift.md),
+missing and stale usage let the body through immediately. Zero and
+`always` skip measurement. Claude, Codex and Antigravity must confirm
+native compaction without instructions before YA sends the body as its
+own prompt. Failure or intervening input prevents that delivery.
+
+Full clear creates a fresh session with the source's provider, model
+and boot instructions. The returned session ID identifies it. A positive
+turn number instead keeps the Claude session ID and uses its usual rewind
+guards. The original commands below still apply when there is no body.
+
 ## Commands
 
 All three are YA-routed commands resolved by the composer's typed command
@@ -350,13 +371,15 @@ if `m < M` the next iteration starts, else the loop completes.
 
 **Background tasks hold the boundary.** While Claude reports a background
 task still running (a backgrounded command or agent; session crons do not
-count, since they last as long as the process), the session is busy for
-the loop: no countdown runs and no rewind happens. The rewind would stop
-the process and kill the task, and the task's completion notification
-would start a turn the agent needs to see. Once no task remains, the
-window counts from the last progress as usual. The hold is bounded: after
-30 minutes of waiting on background tasks alone (a task that never exits,
-such as a dev server) the boundary proceeds and the rewind stops them.
+count, since they last as long as the process), or a Codex subagent still
+runs (background terminals do not count), the session is busy for the loop:
+no countdown runs and no rewind happens. The rewind would stop the process
+and kill the task or child, and a Claude task's completion notification
+would start a turn the agent needs to see. Once none remains, the window
+counts from the last progress as usual. The hold is bounded: after 30
+minutes of waiting on background work alone (a task that never exits, such
+as a dev server, or a Codex child that is still working) the boundary
+proceeds and the rewind stops it, in patient mode too.
 
 **Why inactivity, not turn counting.** A strict "one assistant turn plus its
 blocking question and answer" boundary requires YA to classify every user
@@ -460,9 +483,10 @@ resume that sends the next prompt (a clearloop iteration or the user's next
 send) uses what was last applied mid-session rather than the original launch
 values. An iteration's resume is assembled by the same code as the `/resume`
 route, with those saved launch settings standing in for a client's request:
-the session's saved model, executor, recap mode and timing, prompt-suggestion
-preference, saved tool rules and settled sandbox all apply. A helper side
-model supplied only by a client is absent when omitted.
+the session's saved model, recap mode and timing, prompt-suggestion
+preference, and settled sandbox all apply. Choices only a client request
+carries and the session never saves (a helper side model, permission rules)
+are absent, exactly as in a resume request that omits them.
 
 **The loop's own rewind is not a stop.** Rewinding aborts the live process
 to arm the truncating resume, which raises the same abort signal as a kill.
@@ -569,14 +593,17 @@ Durable pointers by symbol and module; grep for the symbol.
   `isRealUserTurn`, the one "is this a turn" predicate.
 
 **Server** (`packages/server/src`)
-- `routes/sessions.ts` — `runRewindCommand`, the one operation behind the
+- `routes/task-boundary.ts` handles task delivery for browser and API sends.
+  `routes/task-rewind.ts` checks numbered cuts before applying them.
+- `routes/session-rewind-command.ts` — `runRewindCommand`, the one operation behind the
   `/rewind` and `/clearloop` routes and queued `/clear N` / `/clearloop`
   commands (provider and running-loop refusals, one session read, typed-N
   resolution, then rewind or loop start); `rewindSessionToCut` (the rewind
-  itself, also run by each clearloop iteration), `resolveRewindCut`,
-  `sendClearloopPrompt` over `buildResumeLaunch` (the resume launch assembly
+  itself, also run by each clearloop iteration), and `resolveRewindCut`.
+- `routes/sessions.ts` — `sendClearloopPrompt` over `buildResumeLaunch` (the resume launch assembly
   shared with the `/resume` route), the clearloop runner, `rewindRecordIdsFor`
-  on the detail responses, the `/clone` rewind-state copy.
+  on the detail responses.
+- `routes/session-clone-routes.ts` — the `/clone` rewind-state copy.
 - `supervisor/resume-truncation.ts` — `resolveResumeTruncation` (the
   activation-seam consumption of `pendingRewind`) and
   `isResumeDropsTurnRefusal`; `Supervisor.consumePendingRewind`,
@@ -595,8 +622,9 @@ Durable pointers by symbol and module; grep for the symbol.
   `sessions/normalization.ts`.
 - `sessions/turn-index.ts` — `stampTurnIndexes` (the `turnIndex` stamp
   applied by `normalizeSession` for every provider), `turnIndexOf` (used by
-  the rewind routes for the record's `N`); `routes/sessions.ts` fork and
-  rewind boundaries use the same shared predicate.
+  the rewind routes for the record's `N`); the fork and rewind
+  boundaries in `routes/session-fork-boundary.ts` use the same shared
+  predicate.
 - `sessions/pagination.ts` — the tail window backs up to a group header.
 - `metadata/SessionMetadataService.ts` — `rewindRecords`, `pendingRewind`,
   `clearloop` fields and their accessors.
@@ -605,7 +633,7 @@ Durable pointers by symbol and module; grep for the symbol.
 - `supervisor/SessionActivationCoordinator.ts`
   `settleStoppingProcessLaunchSettings` — the rewind's abort, like every
   stop, saves settings applied since the last save.
-- `sdk/providers/types.ts` / `sdk/providers/claude.ts` — `resumeDropsTurn`.
+- `sdk/providers/types.ts` / `sdk/providers/claude-session.ts` — `resumeDropsTurn`.
 - `routes/version.ts` `BASE_CAPABILITIES`; `routes/settings.ts` and
   `services/ServerSettingsService.ts` `clearloopInactivitySeconds`.
 - `routes/global-sessions.ts`, `sessions/Session.ts`, `routes/processes.ts`

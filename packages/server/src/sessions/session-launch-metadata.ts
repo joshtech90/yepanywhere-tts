@@ -8,11 +8,11 @@ import type {
   SessionMetadataService,
 } from "../metadata/index.js";
 import type { ForkOrdinalClaim } from "../metadata/SessionMetadataService.js";
-import { ForkSettingsPersistenceError } from "../supervisor/Supervisor.js";
+import { ForkSettingsPersistenceError } from "../supervisor/session-copy-types.js";
 import type { EventBus } from "../watcher/index.js";
 
 /** The sandbox a launched session records for later resumes. */
-export interface LaunchSandboxRecord {
+interface LaunchSandboxRecord {
   level: SessionSandboxLevel;
   networkFirewall?: boolean;
   stateKey?: string;
@@ -102,7 +102,7 @@ export interface NewSessionRecord extends NewSessionAnnouncement {
  * copy's title and source; they are announced, not written again. The
  * announcement carries every field but the lineage root.
  */
-export async function recordNewSessionMetadata(
+async function recordNewSessionMetadata(
   service: SessionMetadataService | undefined,
   eventBus: EventBus | undefined,
   sessionId: string,
@@ -123,6 +123,30 @@ export async function recordNewSessionMetadata(
     ...announced,
     timestamp: new Date().toISOString(),
   });
+}
+
+/**
+ * `recordNewSessionMetadata` bound to a host's metadata service and event
+ * bus. Stateless; it reads `deps` at call time.
+ */
+export function createNewSessionRecorder(deps: {
+  sessionMetadataService?: SessionMetadataService;
+  eventBus?: EventBus;
+}) {
+  const recordNewSession = (
+    sessionId: string,
+    record: NewSessionRecord,
+    admitted?: NewSessionAnnouncement,
+  ): Promise<void> =>
+    recordNewSessionMetadata(
+      deps.sessionMetadataService,
+      deps.eventBus,
+      sessionId,
+      record,
+      admitted,
+    );
+
+  return recordNewSession;
 }
 
 /**

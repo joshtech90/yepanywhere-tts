@@ -10,31 +10,53 @@ import {
 } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import {
-  type NativeSessionId,
-  type NativeSessionRef,
-  type OpenCodeMessage,
-  type OpenCodeSessionEntry,
-  type OpenCodeStoredPart,
-  type ProviderChildSessionSummary,
-  type UrlProjectId,
-  getModelContextWindow,
-  truncateSessionTitle,
+import type {
+  NativeSessionId,
+  NativeSessionRef,
+  OpenCodeSessionEntry,
+  ProviderChildSessionSummary,
+  UrlProjectId,
 } from "@yep-anywhere/shared";
 import { getProjectIdentityKey, encodeProjectId } from "../projects/paths.js";
-import type {
-  ContextUsage,
-  Message,
-  SessionSummary,
-} from "../supervisor/types.js";
+import type { SessionSummary } from "../supervisor/types.js";
 import { resolveNativeSessionRef } from "./SessionIdentityStore.js";
 import { normalizeSession } from "./normalization.js";
 import {
   OpenCodeDbReader,
-  type OpenCodeDbChildSessionRow,
   type OpenCodeDbSessionRow,
   type OpenCodeProjectScope,
 } from "./opencode-db-reader.js";
+import {
+  childSessionIdFromStoredTaskPart,
+  childSummaryFromDbRow,
+  childSummaryFromFileSession,
+} from "./opencode-child-summary.js";
+import {
+  type OpenCodeCliListSession,
+  type OpenCodeExport,
+  cliListSessionBelongsToProject,
+  cliListSessionParentId,
+  exportBelongsToProject,
+  exportMessagesToEntries,
+  parseJsonOutput,
+  summaryFromCliListSession,
+  summaryFromExport,
+} from "./opencode-export-conversion.js";
+import {
+  type OpenCodeSessionJson,
+  findOpenCodeProjectId,
+  getFileSessionSummary,
+  loadSessionMessages,
+  readFileSessionJson,
+} from "./opencode-file-storage.js";
+import {
+  canonicalModelId,
+  contextUsageFromTokens,
+  dateFromMillis,
+  numberField,
+  stringField,
+  truncateTitle,
+} from "./opencode-summary-fields.js";
 import type {
   GetSessionOptions,
   ISessionReader,
@@ -69,15 +91,6 @@ const OPENCODE_CLI_MAX_SESSIONS = 200;
 // bursts — the periodic index revalidation re-runs it anyway.
 const OPENCODE_CLI_LIST_CACHE_TTL_MS = 10_000;
 
-/**
- * OpenCode storage directory structure:
- * ~/.local/share/opencode/storage/
- *   project/{projectId}.json        - Project metadata
- *   session/{projectId}/{sessionId}.json  - Session metadata
- *   message/{sessionId}/{messageId}.json  - Message metadata
- *   part/{messageId}/{partId}.json        - Message parts (text, tool-use, tool-result)
- */
-
 export interface OpenCodeSessionReaderOptions {
   /** Base storage directory (e.g., ~/.local/share/opencode/storage) */
   storageDir?: string;
@@ -91,48 +104,6 @@ export interface OpenCodeSessionReaderOptions {
   nativeStorageScope?: string;
 }
 
-/**
- * OpenCode JSON file schemas (simplified for reading)
- */
-interface OpenCodeProjectJson {
-  id: string;
-  worktree: string;
-  time?: {
-    created?: number;
-    updated?: number;
-  };
-}
-
-interface OpenCodeSessionJson {
-  id: string;
-  version?: string;
-  projectID: string;
-  directory?: string;
-  title?: string;
-  parentID?: string;
-  time?: {
-    created?: number;
-    updated?: number;
-  };
-  summary?: {
-    additions?: number;
-    deletions?: number;
-    files?: number;
-  };
-}
-
-interface OpenCodeCliListSession {
-  id?: unknown;
-  title?: unknown;
-  directory?: unknown;
-  created?: unknown;
-  updated?: unknown;
-  projectId?: unknown;
-  projectID?: unknown;
-  parentID?: unknown;
-  parentId?: unknown;
-}
-
 // Shared across reader instances (one per project): the CLI list output is
 // global, so any project's spawn serves them all. Keyed by the opencode
 // binary path; holds the in-flight promise so concurrent validations
@@ -141,70 +112,6 @@ const cliSessionListCache = new Map<
   string,
   { atMs: number; promise: Promise<OpenCodeCliListSession[]> }
 >();
-
-interface OpenCodeExportSessionInfo {
-  id?: unknown;
-  directory?: unknown;
-  title?: unknown;
-  projectID?: unknown;
-  model?: unknown;
-  time?: {
-    created?: unknown;
-    updated?: unknown;
-  };
-}
-
-interface OpenCodeExportMessage {
-  info?: unknown;
-  parts?: unknown;
-}
-
-interface OpenCodeExport {
-  info?: OpenCodeExportSessionInfo;
-  messages?: OpenCodeExportMessage[];
-}
-
-// Use OpenCodeMessage and OpenCodeStoredPart types from shared
-
-/**
- * Find the OpenCode project ID for a given project path by scanning project files.
- *
- * OpenCode uses an opaque hash as project ID. This function reads all project
- * JSON files and returns the ID whose worktree matches the given path.
- *
- * @param projectPath - The absolute path to the project directory
- * @param storageDir - The OpenCode storage directory (default: ~/.local/share/opencode/storage)
- * @returns The OpenCode project ID, or null if not found
- */
-export async function findOpenCodeProjectId(
-  projectPath: string,
-  storageDir: string = OPENCODE_STORAGE_DIR,
-): Promise<string | null> {
-  const projectDir = join(storageDir, "project");
-
-  try {
-    const files = await readdir(projectDir);
-    const jsonFiles = files.filter(
-      (f) => f.endsWith(".json") && f !== "global.json",
-    );
-
-    for (const file of jsonFiles) {
-      try {
-        const content = await readFile(join(projectDir, file), "utf-8");
-        const project = JSON.parse(content) as OpenCodeProjectJson;
-        if (project.worktree === projectPath) {
-          return project.id;
-        }
-      } catch {
-        // Skip unreadable files
-      }
-    }
-  } catch {
-    // Directory doesn't exist
-  }
-
-  return null;
-}
 
 /**
  * OpenCode-specific session reader for OpenCode's file-based storage.
@@ -395,11 +302,24 @@ export class OpenCodeSessionReader implements ISessionReader {
       afterMessageId,
     );
     if (fromDb || this.closed) return fromDb;
+    return this.loadSessionOutsideDb(sessionId, projectId, { afterMessageId });
+  }
+
+  /** With `childOf`, only when the source read records that parent. */
+  private async loadSessionOutsideDb(
+    sessionId: string,
+    projectId: UrlProjectId,
+    { afterMessageId, childOf }: { afterMessageId?: string; childOf?: string },
+  ): Promise<LoadedSession | null> {
     if (!(await this.mayUseFallback(sessionId))) return null;
 
     const fileSummary = await this.getFileSessionSummary(sessionId, projectId);
     if (this.closed) return null;
     if (fileSummary) {
+      if (childOf) {
+        const stored = await this.readFileSessionJson(sessionId);
+        if (stored?.parentID !== childOf) return null;
+      }
       const messages = await this.loadSessionMessages(
         sessionId,
         afterMessageId,
@@ -417,10 +337,12 @@ export class OpenCodeSessionReader implements ISessionReader {
     }
 
     const exported = await this.loadCliExport(sessionId);
-    if (!exported || !this.exportBelongsToProject(exported)) return null;
-    const entries = this.exportMessagesToEntries(exported, afterMessageId);
+    if (!exported || !exportBelongsToProject(exported, this.projectPath))
+      return null;
+    if (childOf && exported.info?.parentID !== childOf) return null;
+    const entries = exportMessagesToEntries(exported, afterMessageId);
     if (entries.length === 0) return null;
-    const summary = this.summaryFromExport(exported, entries, projectId);
+    const summary = summaryFromExport(exported, entries, projectId);
     if (!summary) return null;
 
     return {
@@ -499,12 +421,12 @@ export class OpenCodeSessionReader implements ISessionReader {
     const cliSessions = await this.loadCliSessionList();
     const cliRow = cliSessions.find(
       (session) =>
-        this.stringField(session.id) === sessionId &&
-        this.cliListSessionBelongsToProject(session),
+        stringField(session.id) === sessionId &&
+        cliListSessionBelongsToProject(session, this.projectPath),
     );
     if (!cliRow) return null;
 
-    const summary = this.summaryFromCliListSession(cliRow, projectId);
+    const summary = summaryFromCliListSession(cliRow, projectId);
     if (!summary) return null;
 
     const mtime = Date.parse(summary.updatedAt);
@@ -541,11 +463,11 @@ export class OpenCodeSessionReader implements ISessionReader {
       if (stored?.id === sessionId) root = dirname(this.storageDir);
       else {
         const exported = await this.loadCliExport(sessionId);
-        const id = this.stringField(exported?.info?.id);
+        const id = stringField(exported?.info?.id);
         if (
           !exported ||
           id !== sessionId ||
-          !this.exportBelongsToProject(exported)
+          !exportBelongsToProject(exported, this.projectPath)
         )
           return null;
         root = dirname(OPENCODE_DB_PATH);
@@ -641,13 +563,14 @@ export class OpenCodeSessionReader implements ISessionReader {
     if (!hasDbProject) {
       const cliSessions = await this.loadCliSessionList();
       for (const session of cliSessions) {
-        if (!this.cliListSessionBelongsToProject(session)) continue;
+        if (!cliListSessionBelongsToProject(session, this.projectPath))
+          continue;
         const sessionId = String(session.id);
-        if (seen.has(sessionId) || this.cliListSessionParentId(session)) {
+        if (seen.has(sessionId) || cliListSessionParentId(session)) {
           continue;
         }
         if (options?.activeAfterMs !== undefined) {
-          const updatedAt = this.numberField(session.updated);
+          const updatedAt = numberField(session.updated);
           if (updatedAt !== undefined && updatedAt < options.activeAfterMs) {
             continue;
           }
@@ -746,28 +669,7 @@ export class OpenCodeSessionReader implements ISessionReader {
   ): Promise<OpenCodeSessionJson | null> {
     const openCodeProjectId = await this.getOpenCodeProjectId();
     if (!openCodeProjectId) return null;
-    try {
-      const content = await readFile(
-        join(
-          this.storageDir,
-          "session",
-          openCodeProjectId,
-          `${sessionId}.json`,
-        ),
-        "utf-8",
-      );
-      return JSON.parse(content) as OpenCodeSessionJson;
-    } catch {
-      return null;
-    }
-  }
-
-  private cliListSessionParentId(
-    session: OpenCodeCliListSession,
-  ): string | undefined {
-    return (
-      this.stringField(session.parentID) ?? this.stringField(session.parentId)
-    );
+    return readFileSessionJson(this.storageDir, openCodeProjectId, sessionId);
   }
 
   private async listFileSessions(
@@ -816,96 +718,12 @@ export class OpenCodeSessionReader implements ISessionReader {
     if (!openCodeProjectId) {
       return null;
     }
-
-    const sessionPath = join(
+    return getFileSessionSummary(
       this.storageDir,
-      "session",
       openCodeProjectId,
-      `${sessionId}.json`,
+      sessionId,
+      projectId,
     );
-
-    try {
-      const content = await readFile(sessionPath, "utf-8");
-      const session = JSON.parse(content) as OpenCodeSessionJson;
-
-      // Get message count and first user message for title
-      const messageDir = join(this.storageDir, "message", sessionId);
-      let messageCount = 0;
-      let firstUserMessageText: string | null = null;
-      let model: string | undefined;
-
-      try {
-        const messageFiles = await readdir(messageDir);
-        const jsonFiles = messageFiles.filter((f) => f.endsWith(".json"));
-        messageCount = jsonFiles.length;
-
-        // Sort by filename (which contains timestamp) to get chronological order
-        jsonFiles.sort();
-
-        // Find first user message and model
-        for (const file of jsonFiles) {
-          const msgPath = join(messageDir, file);
-          try {
-            const msgContent = await readFile(msgPath, "utf-8");
-            const msg = JSON.parse(msgContent) as OpenCodeMessage;
-
-            // Track the latest assistant model (a session's model can
-            // change mid-transcript); files iterate in chronological order.
-            if (msg.role === "assistant" && msg.modelID) {
-              model =
-                this.canonicalModelId(msg.providerID, msg.modelID) ??
-                msg.modelID;
-            }
-
-            // Get first user message text
-            if (!firstUserMessageText && msg.role === "user") {
-              const text = await this.getMessageText(msg.id);
-              if (text) {
-                firstUserMessageText = text;
-              }
-            }
-
-            // Stop if we have both
-            if (model && firstUserMessageText) break;
-          } catch {
-            // Skip unreadable messages
-          }
-        }
-      } catch {
-        // No messages yet
-      }
-
-      // Skip sessions with no messages
-      if (messageCount === 0) {
-        return null;
-      }
-
-      const stats = await stat(sessionPath);
-      const contextUsage = await this.extractContextUsage(sessionId, model);
-
-      // Use session title if available, otherwise first user message
-      const fullTitle = session.title || firstUserMessageText?.trim() || null;
-
-      return {
-        id: sessionId,
-        projectId,
-        title: this.truncateTitle(fullTitle),
-        fullTitle,
-        createdAt: session.time?.created
-          ? new Date(session.time.created).toISOString()
-          : stats.birthtime.toISOString(),
-        updatedAt: session.time?.updated
-          ? new Date(session.time.updated).toISOString()
-          : stats.mtime.toISOString(),
-        messageCount,
-        ownership: { owner: "none" }, // Will be updated by Supervisor
-        contextUsage,
-        provider: "opencode",
-        model,
-      };
-    } catch {
-      return null;
-    }
   }
 
   private async getFileSessionSummaryIfChanged(
@@ -975,9 +793,7 @@ export class OpenCodeSessionReader implements ISessionReader {
 
     return {
       summary,
-      transcriptSnapshotUpdatedAt: this.dateFromMillis(
-        row.timeUpdated ?? undefined,
-      ),
+      transcriptSnapshotUpdatedAt: dateFromMillis(row.timeUpdated ?? undefined),
       data: {
         provider: "opencode",
         session: { messages: entries },
@@ -1051,7 +867,7 @@ export class OpenCodeSessionReader implements ISessionReader {
     row: OpenCodeDbSessionRow,
     projectId: UrlProjectId,
   ): Promise<SessionSummary> {
-    const model = this.canonicalModelId(
+    const model = canonicalModelId(
       row.model?.providerID,
       row.model?.id ?? row.model?.modelID,
     );
@@ -1071,13 +887,13 @@ export class OpenCodeSessionReader implements ISessionReader {
     return {
       id: row.id,
       projectId,
-      title: this.truncateTitle(fullTitle),
+      title: truncateTitle(fullTitle),
       fullTitle,
-      createdAt: this.dateFromMillis(row.timeCreated ?? undefined),
-      updatedAt: this.dateFromMillis(row.timeUpdated ?? undefined),
+      createdAt: dateFromMillis(row.timeCreated ?? undefined),
+      updatedAt: dateFromMillis(row.timeUpdated ?? undefined),
       messageCount: row.messageCount,
       ownership: { owner: "none" },
-      contextUsage: this.contextUsageFromTokens(tokens ?? undefined, model),
+      contextUsage: contextUsageFromTokens(tokens ?? undefined, model),
       provider: "opencode",
       model,
     };
@@ -1108,9 +924,9 @@ export class OpenCodeSessionReader implements ISessionReader {
     const summaries: SessionSummary[] = [];
 
     for (const session of sessions) {
-      if (!this.cliListSessionBelongsToProject(session)) continue;
-      if (this.cliListSessionParentId(session)) continue;
-      const summary = this.summaryFromCliListSession(session, projectId);
+      if (!cliListSessionBelongsToProject(session, this.projectPath)) continue;
+      if (cliListSessionParentId(session)) continue;
+      const summary = summaryFromCliListSession(session, projectId);
       if (summary) summaries.push(summary);
     }
 
@@ -1122,12 +938,13 @@ export class OpenCodeSessionReader implements ISessionReader {
     projectId: UrlProjectId,
   ): Promise<SessionSummary | null> {
     const exported = await this.loadCliExport(sessionId);
-    if (!exported || !this.exportBelongsToProject(exported)) return null;
+    if (!exported || !exportBelongsToProject(exported, this.projectPath))
+      return null;
 
-    const entries = this.exportMessagesToEntries(exported);
+    const entries = exportMessagesToEntries(exported);
     if (entries.length === 0) return null;
 
-    return this.summaryFromExport(exported, entries, projectId);
+    return summaryFromExport(exported, entries, projectId);
   }
 
   private async loadCliSessionList(): Promise<OpenCodeCliListSession[]> {
@@ -1155,12 +972,12 @@ export class OpenCodeSessionReader implements ISessionReader {
     ]);
     if (!output) return [];
 
-    const parsed = this.parseJsonOutput(output);
+    const parsed = parseJsonOutput(output);
     if (!Array.isArray(parsed)) return [];
 
     return parsed.filter((value): value is OpenCodeCliListSession => {
       if (!value || typeof value !== "object") return false;
-      return Boolean(this.stringField((value as OpenCodeCliListSession).id));
+      return Boolean(stringField((value as OpenCodeCliListSession).id));
     });
   }
 
@@ -1171,7 +988,7 @@ export class OpenCodeSessionReader implements ISessionReader {
     if (!sessionId.startsWith("ses_")) return null;
     const output = await this.runOpenCodeCli(["export", sessionId]);
     if (!output) return null;
-    const parsed = this.parseJsonOutput(output);
+    const parsed = parseJsonOutput(output);
     if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
       return null;
     }
@@ -1237,319 +1054,36 @@ export class OpenCodeSessionReader implements ISessionReader {
     }
   }
 
-  private parseJsonOutput(output: string): unknown {
-    const trimmed = output.trim();
-    const objectStart = trimmed.indexOf("{");
-    const arrayStart = trimmed.indexOf("[");
-    const starts = [objectStart, arrayStart].filter((index) => index >= 0);
-    if (starts.length === 0) return null;
-    const jsonStart = Math.min(...starts);
-
-    try {
-      return JSON.parse(trimmed.slice(jsonStart));
-    } catch {
-      return null;
-    }
-  }
-
-  private cliListSessionBelongsToProject(
-    session: OpenCodeCliListSession,
-  ): boolean {
-    const directory = this.stringField(session.directory);
-    return !directory || directory === this.projectPath;
-  }
-
-  private exportBelongsToProject(exported: OpenCodeExport): boolean {
-    const directory = this.stringField(exported.info?.directory);
-    return !directory || directory === this.projectPath;
-  }
-
-  private exportMessagesToEntries(
-    exported: OpenCodeExport,
-    afterMessageId?: string,
-  ): OpenCodeSessionEntry[] {
-    const messages = Array.isArray(exported.messages) ? exported.messages : [];
-    const entries: OpenCodeSessionEntry[] = [];
-    let foundAfterMessage = !afterMessageId;
-
-    for (const exportedMessage of messages) {
-      const message = this.asOpenCodeMessage(exportedMessage.info);
-      if (!message) continue;
-
-      if (!foundAfterMessage) {
-        if (message.id === afterMessageId) {
-          foundAfterMessage = true;
-        }
-        continue;
-      }
-
-      const parts = Array.isArray(exportedMessage.parts)
-        ? exportedMessage.parts
-            .map((part) => this.asOpenCodeStoredPart(part))
-            .filter((part): part is OpenCodeStoredPart => Boolean(part))
-        : [];
-      entries.push({ message, parts });
-    }
-
-    return entries;
-  }
-
-  private asOpenCodeMessage(value: unknown): OpenCodeMessage | null {
-    if (!value || typeof value !== "object" || Array.isArray(value)) {
-      return null;
-    }
-    const raw = value as Record<string, unknown>;
-    const id = this.stringField(raw.id);
-    const role = this.stringField(raw.role);
-    if (!id || (role !== "user" && role !== "assistant")) {
-      return null;
-    }
-    const sessionID =
-      this.stringField(raw.sessionID) ??
-      this.stringField(raw.sessionId) ??
-      this.stringField(raw.session_id) ??
-      "";
-
-    return {
-      ...raw,
-      id,
-      sessionID,
-      role,
-    } as OpenCodeMessage;
-  }
-
-  private asOpenCodeStoredPart(value: unknown): OpenCodeStoredPart | null {
-    if (!value || typeof value !== "object" || Array.isArray(value)) {
-      return null;
-    }
-    const raw = value as Record<string, unknown>;
-    const type = this.stringField(raw.type);
-    if (!type) return null;
-    return raw as OpenCodeStoredPart;
-  }
-
-  private summaryFromCliListSession(
-    session: OpenCodeCliListSession,
-    projectId: UrlProjectId,
-  ): SessionSummary | null {
-    const id = this.stringField(session.id);
-    if (!id) return null;
-
-    const title = this.stringField(session.title)?.trim() || null;
-    const updatedAt = this.dateFromMillis(
-      this.numberField(session.updated) ?? this.numberField(session.created),
-    );
-    const createdAt = this.dateFromMillis(
-      this.numberField(session.created) ?? this.numberField(session.updated),
-    );
-
-    return {
-      id,
-      projectId,
-      title: this.truncateTitle(title),
-      fullTitle: title,
-      createdAt,
-      updatedAt,
-      messageCount: 1,
-      ownership: { owner: "none" },
-      provider: "opencode",
-    };
-  }
-
-  private summaryFromExport(
-    exported: OpenCodeExport,
-    entries: OpenCodeSessionEntry[],
-    projectId: UrlProjectId,
-  ): SessionSummary | null {
-    const id =
-      this.stringField(exported.info?.id) ??
-      entries.find((entry) => entry.message.sessionID)?.message.sessionID;
-    if (!id) return null;
-
-    const exportTitle = this.stringField(exported.info?.title)?.trim() || null;
-    const firstUserText = this.firstUserText(entries);
-    const fullTitle =
-      exportTitle && exportTitle !== "Yep Anywhere Session"
-        ? exportTitle
-        : (firstUserText ?? exportTitle);
-    const model = this.modelFromExport(exported, entries);
-    const createdAt = this.dateFromMillis(
-      this.numberField(exported.info?.time?.created) ??
-        entries[0]?.message.time?.created,
-    );
-    const lastMessage = entries[entries.length - 1]?.message;
-    const updatedAt = this.dateFromMillis(
-      this.numberField(exported.info?.time?.updated) ??
-        lastMessage?.time?.completed ??
-        lastMessage?.time?.created,
-    );
-
-    return {
-      id,
-      projectId,
-      title: this.truncateTitle(fullTitle),
-      fullTitle,
-      createdAt,
-      updatedAt,
-      messageCount: entries.length,
-      ownership: { owner: "none" },
-      contextUsage: this.extractContextUsageFromEntries(entries, model),
-      provider: "opencode",
-      model,
-    };
-  }
-
-  private firstUserText(entries: OpenCodeSessionEntry[]): string | null {
-    for (const entry of entries) {
-      if (entry.message.role !== "user") continue;
-      for (const part of entry.parts) {
-        if (part.type === "text" && part.text?.trim()) {
-          return part.text.trim();
-        }
-      }
-    }
-    return null;
-  }
-
-  private modelFromExport(
-    exported: OpenCodeExport,
-    entries: OpenCodeSessionEntry[],
-  ): string | undefined {
-    const model = exported.info?.model;
-    if (typeof model === "string" && model.trim()) {
-      return model.trim();
-    }
-    if (model && typeof model === "object" && !Array.isArray(model)) {
-      const raw = model as Record<string, unknown>;
-      const canonical = this.canonicalModelId(
-        raw.providerID,
-        this.stringField(raw.id) ?? this.stringField(raw.modelID),
-      );
-      if (canonical) return canonical;
-    }
-
-    for (const entry of entries) {
-      if (entry.message.role !== "assistant") continue;
-      const nested =
-        entry.message.model &&
-        typeof entry.message.model === "object" &&
-        !Array.isArray(entry.message.model)
-          ? (entry.message.model as Record<string, unknown>)
-          : undefined;
-      const canonical = this.canonicalModelId(
-        entry.message.providerID ?? nested?.providerID,
-        entry.message.modelID ?? this.stringField(nested?.modelID),
-      );
-      if (canonical) return canonical;
-    }
-
-    return undefined;
-  }
-
-  /**
-   * Canonical OpenCode model id as `providerID/modelID` — the form
-   * `opencode models` prints and `parseOpenCodeModelSelection` requires.
-   * A reload must not drop the provider prefix, or the next turn fails with
-   * `OpenCode model must use provider/model format`. modelID may itself
-   * contain slashes (e.g. `local-glm/Qwen/Qwen3.6-27B`); only the first
-   * slash separates provider from model, so a present prefix is preserved.
-   */
-  private canonicalModelId(
-    providerID: unknown,
-    modelID: unknown,
-  ): string | undefined {
-    const mid = this.stringField(modelID);
-    if (!mid) return undefined;
-    const pid = this.stringField(providerID);
-    if (!pid || mid.startsWith(`${pid}/`)) return mid;
-    return `${pid}/${mid}`;
-  }
-
-  private extractContextUsageFromEntries(
-    entries: OpenCodeSessionEntry[],
-    model: string | undefined,
-  ): ContextUsage | undefined {
-    for (const entry of [...entries].reverse()) {
-      const msg = entry.message;
-      if (msg.role !== "assistant") continue;
-      const usage = this.contextUsageFromTokens(msg.tokens, model);
-      if (usage) return usage;
-    }
-
-    return undefined;
-  }
-
-  /**
-   * Context-window fill from an assistant message's token counts — input plus
-   * cache-read represents the prompt size carried into the next turn. Shared by
-   * the entries scan (file/export paths) and the DB path's last-assistant probe.
-   */
-  private contextUsageFromTokens(
-    tokens: OpenCodeMessage["tokens"] | undefined,
-    model: string | undefined,
-  ): ContextUsage | undefined {
-    if (!tokens) return undefined;
-    const inputTokens = (tokens.input ?? 0) + (tokens.cache?.read ?? 0);
-    if (inputTokens === 0) return undefined;
-
-    const contextWindowSize = getModelContextWindow(model);
-    const result: ContextUsage = {
-      inputTokens,
-      percentage: Math.round((inputTokens / contextWindowSize) * 100),
-      contextWindow: contextWindowSize,
-    };
-    if (tokens.output !== undefined && tokens.output > 0) {
-      result.outputTokens = tokens.output;
-    }
-    if (tokens.cache?.read !== undefined && tokens.cache.read > 0) {
-      result.cacheReadTokens = tokens.cache.read;
-    }
-    return result;
-  }
-
-  private stringField(value: unknown): string | undefined {
-    return typeof value === "string" && value.trim() ? value : undefined;
-  }
-
-  private numberField(value: unknown): number | undefined {
-    return typeof value === "number" && Number.isFinite(value)
-      ? value
-      : undefined;
-  }
-
-  private dateFromMillis(value: number | undefined): string {
-    if (value !== undefined) {
-      const date = new Date(value);
-      if (Number.isFinite(date.getTime())) {
-        return date.toISOString();
-      }
-    }
-    return new Date(0).toISOString();
-  }
-
   async listProviderChildSessions(
     parentSessionId: string,
   ): Promise<ProviderChildSessionSummary[]> {
     if (this.closed || !(await this.mayUseFallback(parentSessionId))) return [];
-    const byId = new Map<string, ProviderChildSessionSummary>();
-    const dbScope = await this.dbReader.resolveProjectScope(
-      await this.projectScope,
-    );
-    const hasDbProject = await this.dbReader.hasProject(dbScope);
-    if (hasDbProject) {
-      for (const row of await this.dbReader.listChildSessionRows(
-        dbScope,
-        parentSessionId,
-      )) {
-        byId.set(row.id, childSummaryFromDbRow(parentSessionId, row));
-      }
-    }
+    const children = await this.listDbChildren(parentSessionId);
+    const listed = new Set(children.map((child) => child.id));
+    const scope = await this.projectScope;
     for (const child of await this.listFileProviderChildSessions(
       parentSessionId,
     )) {
-      if (!byId.has(child.id)) byId.set(child.id, child);
+      if (listed.has(child.id)) continue;
+      // Its transcript would come from the database, which says otherwise.
+      const row = await this.dbReader.getSessionRow(child.id, scope);
+      if (!row?.messageCount) children.push(child);
     }
-    return sortProviderChildSessions([...byId.values()]);
+    return sortProviderChildSessions(children);
+  }
+
+  private async listDbChildren(
+    parentSessionId: string,
+  ): Promise<ProviderChildSessionSummary[]> {
+    const scope = await this.dbReader.resolveProjectScope(
+      await this.projectScope,
+    );
+    if (!(await this.dbReader.hasProject(scope))) return [];
+    const rows = await this.dbReader.listChildSessionRows(
+      scope,
+      parentSessionId,
+    );
+    return rows.map((row) => childSummaryFromDbRow(parentSessionId, row));
   }
 
   async getAgentMappings(
@@ -1583,15 +1117,27 @@ export class OpenCodeSessionReader implements ISessionReader {
   async getAgentSession(
     agentId: string,
     parentSessionId?: string,
-  ): Promise<{ messages: Message[]; status: string } | null> {
+  ): ReturnType<ISessionReader["getAgentSession"]> {
+    if (this.closed) return null;
+    const projectId = encodeProjectId(this.projectPath);
+    const fromDb = await this.loadDbSession(agentId, projectId);
     if (parentSessionId) {
-      const children = await this.listProviderChildSessions(parentSessionId);
-      if (!children.some((child) => child.id === agentId)) return null;
+      if (!(await this.mayUseFallback(parentSessionId))) return null;
+      // Parentage is judged in the store the transcript is read from: the
+      // database, the older JSON files and a CLI export can disagree.
+      if (
+        fromDb &&
+        !(await this.listDbChildren(parentSessionId)).some(
+          (child) => child.id === agentId,
+        )
+      )
+        return null;
     }
-    const loaded = await this.getSession(
-      agentId,
-      encodeProjectId(this.projectPath),
-    );
+    const loaded =
+      fromDb ??
+      (await this.loadSessionOutsideDb(agentId, projectId, {
+        childOf: parentSessionId,
+      }));
     if (!loaded) return null;
     const session = normalizeSession(loaded);
     return {
@@ -1611,181 +1157,7 @@ export class OpenCodeSessionReader implements ISessionReader {
     afterMessageId?: string,
   ): Promise<OpenCodeSessionEntry[]> {
     if (this.closed) return [];
-    const messageDir = join(this.storageDir, "message", sessionId);
-    const messages: OpenCodeSessionEntry[] = [];
-
-    try {
-      const messageFiles = await readdir(messageDir);
-      const jsonFiles = messageFiles.filter((f) => f.endsWith(".json"));
-
-      // Sort by filename to get chronological order
-      jsonFiles.sort();
-
-      let foundAfterMessage = !afterMessageId;
-
-      for (const file of jsonFiles) {
-        const messageId = file.replace(".json", "");
-
-        // Skip messages until we find afterMessageId
-        if (!foundAfterMessage) {
-          if (messageId === afterMessageId) {
-            foundAfterMessage = true;
-          }
-          continue;
-        }
-
-        const entry = await this.loadMessageEntry(messageDir, file);
-        if (entry) {
-          messages.push(entry);
-        }
-      }
-    } catch {
-      // Directory doesn't exist or not readable
-    }
-
-    return messages;
-  }
-
-  /**
-   * Load a single message with its parts as an OpenCodeSessionEntry.
-   */
-  private async loadMessageEntry(
-    messageDir: string,
-    file: string,
-  ): Promise<OpenCodeSessionEntry | null> {
-    try {
-      const msgPath = join(messageDir, file);
-      const content = await readFile(msgPath, "utf-8");
-      const message = JSON.parse(content) as OpenCodeMessage;
-
-      // Load parts for this message
-      const parts = await this.loadMessageParts(message.id);
-
-      return { message, parts };
-    } catch {
-      return null;
-    }
-  }
-
-  /**
-   * Load all parts for a message.
-   */
-  private async loadMessageParts(
-    messageId: string,
-  ): Promise<OpenCodeStoredPart[]> {
-    const partDir = join(this.storageDir, "part", messageId);
-    const parts: OpenCodeStoredPart[] = [];
-
-    try {
-      const partFiles = await readdir(partDir);
-      const jsonFiles = partFiles.filter((f) => f.endsWith(".json"));
-
-      // Sort by filename to get chronological order
-      jsonFiles.sort();
-
-      for (const file of jsonFiles) {
-        try {
-          const partPath = join(partDir, file);
-          const content = await readFile(partPath, "utf-8");
-          const part = JSON.parse(content) as OpenCodeStoredPart;
-          parts.push(part);
-        } catch {
-          // Skip unreadable parts
-        }
-      }
-    } catch {
-      // No parts directory
-    }
-
-    return parts;
-  }
-
-  /**
-   * Get the text content of a message by loading its parts.
-   */
-  private async getMessageText(messageId: string): Promise<string | null> {
-    const parts = await this.loadMessageParts(messageId);
-
-    for (const part of parts) {
-      if (part.type === "text" && part.text) {
-        return part.text;
-      }
-    }
-
-    return null;
-  }
-
-  /**
-   * Extract context usage from the last assistant message's tokens.
-   *
-   * @param sessionId - Session ID to extract usage from
-   * @param model - Model ID for determining context window size
-   */
-  private async extractContextUsage(
-    sessionId: string,
-    model: string | undefined,
-  ): Promise<ContextUsage | undefined> {
-    const contextWindowSize = getModelContextWindow(model);
-    const messageDir = join(this.storageDir, "message", sessionId);
-
-    try {
-      const messageFiles = await readdir(messageDir);
-      const jsonFiles = messageFiles.filter((f) => f.endsWith(".json"));
-
-      // Sort and reverse to get most recent first
-      jsonFiles.sort().reverse();
-
-      for (const file of jsonFiles) {
-        try {
-          const msgPath = join(messageDir, file);
-          const content = await readFile(msgPath, "utf-8");
-          const msg = JSON.parse(content) as OpenCodeMessage;
-
-          if (msg.role === "assistant" && msg.tokens) {
-            const inputTokens =
-              (msg.tokens.input ?? 0) + (msg.tokens.cache?.read ?? 0);
-
-            if (inputTokens === 0) continue;
-
-            const percentage = Math.round(
-              (inputTokens / contextWindowSize) * 100,
-            );
-
-            const result: ContextUsage = {
-              inputTokens,
-              percentage,
-              contextWindow: contextWindowSize,
-            };
-
-            if (msg.tokens.output !== undefined && msg.tokens.output > 0) {
-              result.outputTokens = msg.tokens.output;
-            }
-            if (
-              msg.tokens.cache?.read !== undefined &&
-              msg.tokens.cache.read > 0
-            ) {
-              result.cacheReadTokens = msg.tokens.cache.read;
-            }
-
-            return result;
-          }
-        } catch {
-          // Skip unreadable messages
-        }
-      }
-    } catch {
-      // No messages
-    }
-
-    return undefined;
-  }
-
-  /**
-   * Truncate title to max length.
-   */
-  private truncateTitle(title: string | null): string | null {
-    if (!title) return null;
-    return truncateSessionTitle(title) || null;
+    return loadSessionMessages(this.storageDir, sessionId, afterMessageId);
   }
 }
 
@@ -1810,68 +1182,4 @@ function withoutUnfinishedAssistantTail(loaded: LoadedSession): LoadedSession {
       session: { ...loaded.data.session, messages: entries.slice(0, -1) },
     },
   };
-}
-
-function childSummaryFromDbRow(
-  parentSessionId: string,
-  row: OpenCodeDbChildSessionRow,
-): ProviderChildSessionSummary {
-  const title = row.title?.trim() || undefined;
-  const agentType =
-    row.agent?.trim() || agentTypeFromOpenCodeChildTitle(title) || undefined;
-  return {
-    id: row.id,
-    parentSessionId,
-    ...(title ? { title } : {}),
-    ...(agentType ? { agentType } : {}),
-    updatedAt: new Date(row.timeUpdated ?? 0).toISOString(),
-  };
-}
-
-function childSummaryFromFileSession(
-  parentSessionId: string,
-  sessionId: string,
-  session: OpenCodeSessionJson,
-): ProviderChildSessionSummary {
-  const title = session.title?.trim() || undefined;
-  const agentType = agentTypeFromOpenCodeChildTitle(title);
-  return {
-    id: session.id || sessionId,
-    parentSessionId,
-    ...(title ? { title } : {}),
-    ...(agentType ? { agentType } : {}),
-    updatedAt: new Date(
-      session.time?.updated ?? session.time?.created ?? 0,
-    ).toISOString(),
-  };
-}
-
-function agentTypeFromOpenCodeChildTitle(
-  title: string | undefined,
-): string | undefined {
-  const match = title?.match(/\(@([^\s)]+)\s+subagent\)\s*$/i);
-  return match?.[1];
-}
-
-function childSessionIdFromStoredTaskPart(
-  part: OpenCodeStoredPart,
-): string | undefined {
-  const metadata = asRecord(asRecord(part.state)?.metadata);
-  const fromMeta =
-    stringFromUnknown(metadata?.sessionId) ??
-    stringFromUnknown(metadata?.session_id);
-  if (fromMeta) return fromMeta;
-  const output = asRecord(part.state)?.output;
-  if (typeof output !== "string") return undefined;
-  return output.match(/session_id:\s*(ses_[A-Za-z0-9]+)/)?.[1];
-}
-
-function asRecord(value: unknown): Record<string, unknown> | undefined {
-  return value && typeof value === "object" && !Array.isArray(value)
-    ? (value as Record<string, unknown>)
-    : undefined;
-}
-
-function stringFromUnknown(value: unknown): string | undefined {
-  return typeof value === "string" && value.length > 0 ? value : undefined;
 }

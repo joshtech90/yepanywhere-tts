@@ -16,7 +16,7 @@ import {
   type CockpitToolDisplay,
 } from "./toolDisplay";
 
-export interface CockpitTextSegment {
+interface CockpitTextSegment {
   id: string;
   text: string;
   augmentHtml?: string;
@@ -24,7 +24,7 @@ export interface CockpitTextSegment {
   abortedMidStream: boolean;
 }
 
-export interface CockpitThinkingSegment {
+interface CockpitThinkingSegment {
   id: string;
   text: string;
   status: "streaming" | "complete";
@@ -44,7 +44,7 @@ interface CockpitTranscriptEntryBase {
   turnAborted?: true;
 }
 
-export interface CockpitUserAttachment {
+interface CockpitUserAttachment {
   name: string;
   size: string;
 }

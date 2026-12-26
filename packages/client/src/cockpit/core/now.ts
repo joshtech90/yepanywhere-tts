@@ -26,7 +26,7 @@ export interface CockpitNowView {
  * A session nobody opened stays unread for good; only the last day counts as
  * news, so the block shows what happened recently rather than a backlog.
  */
-export const COCKPIT_NOW_FRESH_WINDOW_MS = 24 * 60 * 60 * 1000;
+const COCKPIT_NOW_FRESH_WINDOW_MS = 24 * 60 * 60 * 1000;
 export const COCKPIT_NOW_FRESH_LIMIT = 8;
 
 function time(value: string | undefined): number {
@@ -43,7 +43,7 @@ function oldestFirst(
     left.session.key.localeCompare(right.session.key);
 }
 
-export function isCockpitSessionWaiting(
+function isCockpitSessionWaiting(
   session: Pick<CockpitCatalogSession, "status">,
 ): boolean {
   return (

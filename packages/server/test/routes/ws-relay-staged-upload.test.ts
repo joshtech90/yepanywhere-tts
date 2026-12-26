@@ -8,15 +8,15 @@ import type {
   YepMessage,
 } from "@yep-anywhere/shared";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { limitedIdentityForConnection } from "../../src/routes/ws-connection-identity.js";
+import { createConnectionState } from "../../src/routes/ws-relay-connection-lifecycle.js";
 import {
   type RelayUploadState,
   cleanupUploads,
-  createConnectionState,
-  draftStagingOwnerForConnection,
   handleStagedUploadStart,
   handleUploadChunk,
   handleUploadEnd,
-} from "../../src/routes/ws-relay-handlers.js";
+} from "../../src/routes/ws-relay-uploads.js";
 import {
   AttachmentStagingService,
   UploadManager,
@@ -180,20 +180,23 @@ describe("WS relay staged uploads", () => {
     // The tunneled routes read the owner's relay identity as the superuser,
     // so drafts they validate and queue must live in the root store.
     expect(
-      draftStagingOwnerForConnection(connection("owner", true), "owner"),
+      limitedIdentityForConnection(connection("owner", true), "owner"),
     ).toBeNull();
     expect(
-      draftStagingOwnerForConnection(connection("alice", true), "owner"),
+      limitedIdentityForConnection(connection("alice", true), "owner"),
     ).toBe("alice");
     // An identity still awaiting its proof names no account.
     expect(
-      draftStagingOwnerForConnection(connection("owner", false), "owner"),
+      limitedIdentityForConnection(connection("owner", false), "owner"),
     ).toBeNull();
     expect(
-      draftStagingOwnerForConnection(
+      limitedIdentityForConnection(
         { ...connection(null, false), directLoginUsername: "alice" },
         "alice",
       ),
     ).toBe("alice");
+    expect(
+      limitedIdentityForConnection(connection(null, false), "owner"),
+    ).toBeNull();
   });
 });

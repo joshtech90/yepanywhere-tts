@@ -1,7 +1,8 @@
 import { readFile, stat } from "node:fs/promises";
-import { dirname, isAbsolute, join, resolve } from "node:path";
+import { join } from "node:path";
 import { getLogger } from "../logging/logger.js";
 import { hostGitDirectory, runGit } from "./gitExec.js";
+import { findGitDirs, ignoreMissing, pathExists } from "./worktrees.js";
 
 /**
  * HEAD's commit id read from the repository's own files instead of a `git`
@@ -18,9 +19,9 @@ import { hostGitDirectory, runGit } from "./gitExec.js";
 export async function readHeadSha(cwd: string): Promise<string | null> {
   const directory = hostGitDirectory(cwd);
   if (directory === null) return null;
-  const repo = await findGitDirs(directory);
+  const repo = await findGitDirs(directory, stat);
   if (!repo) return null;
-  if (await exists(join(repo.commonDir, "reftable")))
+  if (await pathExists(join(repo.commonDir, "reftable")))
     return revParseHead(cwd, "reftable ref storage");
   const head = (await readFile(join(repo.gitDir, "HEAD"), "utf8")).trim();
   if (OBJECT_ID.test(head)) return head;
@@ -38,46 +39,6 @@ export async function readHeadSha(cwd: string): Promise<string | null> {
 }
 
 const OBJECT_ID = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
-
-interface GitDirs {
-  gitDir: string;
-  commonDir: string;
-}
-
-async function findGitDirs(cwd: string): Promise<GitDirs | null> {
-  for (let dir = resolve(cwd); ; dir = dirname(dir)) {
-    const dotGit = join(dir, ".git");
-    const entry = await stat(dotGit).catch(ignoreMissing);
-    // Like git's discovery, skip a `.git` directory that is no repository.
-    if (
-      entry &&
-      (!entry.isDirectory() || (await exists(join(dotGit, "HEAD"))))
-    ) {
-      const gitDir = entry.isDirectory()
-        ? dotGit
-        : await readGitDirFile(dotGit, dir);
-      const common = await readFile(join(gitDir, "commondir"), "utf8").catch(
-        ignoreMissing,
-      );
-      return {
-        gitDir,
-        commonDir: common ? resolveFrom(gitDir, common.trim()) : gitDir,
-      };
-    }
-    if (dirname(dir) === dir) return null;
-  }
-}
-
-async function readGitDirFile(dotGit: string, dir: string): Promise<string> {
-  const content = (await readFile(dotGit, "utf8")).trim();
-  const target = /^gitdir: (.+)$/.exec(content)?.[1];
-  if (!target) throw new Error(`Unrecognized .git file at ${dotGit}`);
-  return resolveFrom(dir, target);
-}
-
-function resolveFrom(base: string, path: string): string {
-  return isAbsolute(path) ? path : resolve(base, path);
-}
 
 interface PackedRefsCacheEntry {
   validator: string;
@@ -123,13 +84,4 @@ async function revParseHead(
   } catch {
     return null;
   }
-}
-
-async function exists(path: string): Promise<boolean> {
-  return (await stat(path).catch(ignoreMissing)) !== null;
-}
-
-function ignoreMissing(error: NodeJS.ErrnoException): null {
-  if (error.code === "ENOENT" || error.code === "ENOTDIR") return null;
-  throw error;
 }

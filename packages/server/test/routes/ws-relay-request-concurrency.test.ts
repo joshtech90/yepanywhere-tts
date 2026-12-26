@@ -13,18 +13,24 @@ import { Hono } from "hono";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { getLogger } from "../../src/logging/logger.js";
 import type { RelayHandlerDeps } from "../../src/routes/ws-relay-handlers.js";
+import type { SendFn } from "../../src/routes/ws-relay-connection-state.js";
 import {
-  LEGACY_PUBLIC_SHARE_RELAY_MAX_BYTES,
-  LEGACY_PUBLIC_SHARE_RESPONSE_CHUNK_MAX_BYTES,
-  __relayResponseSerializationTest,
   cleanupConnectionState,
   createConnectionState,
+} from "../../src/routes/ws-relay-connection-lifecycle.js";
+import {
   createSendFn,
   handleMessage,
   handleRequest,
-  relayResponseSerializationDiagnostics,
-  type SendFn,
 } from "../../src/routes/ws-relay-handlers.js";
+import {
+  __relayResponseSerializationTest,
+  relayResponseSerializationDiagnostics,
+} from "../../src/routes/ws-relay-response-payload.js";
+import {
+  LEGACY_PUBLIC_SHARE_RELAY_MAX_BYTES,
+  LEGACY_PUBLIC_SHARE_RESPONSE_CHUNK_MAX_BYTES,
+} from "../../src/services/PublicShareService.js";
 
 beforeEach(() => {
   __relayResponseSerializationTest.reset();

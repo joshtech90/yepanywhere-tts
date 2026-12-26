@@ -113,6 +113,16 @@ function locatorSlots(owner: object) {
   }, 0);
 }
 
+/** A reader and the collaborators that hold state on its behalf. */
+function stateOwners(value: CodexSessionReader): object[] {
+  return [
+    value,
+    ...Object.values(value).filter(
+      (member: unknown) => typeof member === "object" && member !== null,
+    ),
+  ];
+}
+
 it("retains one store's locators as project readers return only their own rows", async () => {
   const projects = Array.from({ length: 6 }, (_, i) => join(root, `p${i}`));
   const files = await Promise.all(projects.map((project) => rollout(project)));
@@ -125,7 +135,11 @@ it("retains one store's locators as project readers return only their own rows",
   );
   // This is the regression: a reader-count ceiling cannot bound the bytes of
   // complete store mirrors in each reader. Parsed transcripts stay unopened.
-  expect(scoped.reduce((n, value) => n + locatorSlots(value), 0)).toBe(0);
+  expect(
+    scoped
+      .flatMap(stateOwners)
+      .reduce((n, value) => n + locatorSlots(value), 0),
+  ).toBe(0);
   expect(locatorSlots(codexRootFileIndex(root))).toBe(files.length * 2);
 });
 
@@ -219,7 +233,9 @@ it("does not treat a filtered enumeration as proof that cold sessions are absent
   ).toEqual([{ sessionId: hot.id, filePath: hot.file }]);
   expect(await value.getSessionFilePath(cold.id)).toBe(cold.file);
   expect(
-    (await value.listSessionFiles(root)).map((row) => row.sessionId).sort(),
+    (await value.listSessionFiles(root))
+      .map((row) => row.sessionId)
+      .sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)),
   ).toEqual([cold.id, hot.id].sort());
 });
 
@@ -418,13 +434,17 @@ it("retains a freshly enumerated fallback while a full scan proves its incumbent
     const fresh = await reader(project).listSessionFiles(root, {
       activeAfterMs: 1,
     });
-    expect(fresh.map((row) => row.sessionId).sort()).toEqual(
-      [other.id, newest.id].sort(),
-    );
+    expect(
+      fresh
+        .map((row) => row.sessionId)
+        .sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)),
+    ).toEqual([other.id, newest.id].sort());
     hold.release();
-    expect((await pending).map((row) => row.sessionId).sort()).toEqual(
-      [other.id, newest.id].sort(),
-    );
+    expect(
+      (await pending)
+        .map((row) => row.sessionId)
+        .sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)),
+    ).toEqual([other.id, newest.id].sort());
     expect(await value.getSessionFilePath(newest.id)).toBe(survivor.file);
   } finally {
     hold.release();
@@ -451,9 +471,11 @@ it("retains newer fallback proof when an older filtered scan displaces its winne
     firstHold.release();
     await firstRead;
     fullHold.release();
-    expect((await fullRead).map((row) => row.sessionId).sort()).toEqual(
-      [other.id, newest.id].sort(),
-    );
+    expect(
+      (await fullRead)
+        .map((row) => row.sessionId)
+        .sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)),
+    ).toEqual([other.id, newest.id].sort());
     expect(await full.getSessionFilePath(newest.id)).toBe(survivor.file);
   } finally {
     firstHold.release();

@@ -25,7 +25,6 @@ import {
 } from "../../lib/clientSummaryStore";
 import { SourceRuntimeProvider } from "../../contexts/SourceRuntimeContext";
 import {
-  selectSessionDetailAgentContent,
   selectSessionDetailMessages,
   selectSessionDetailToolUseToAgentEntries,
 } from "../../lib/sessionDetail/selectors";
@@ -40,7 +39,7 @@ import type {
   GetSessionResult,
   SourceSummaryRuntime,
   YaSourceRuntime,
-} from "../../lib/sourceRuntime";
+} from "../../lib/sourceRuntimeTypes";
 import { FakeSourceTransport } from "../../lib/transport";
 import { UI_KEYS } from "../../lib/storageKeys";
 import type { SessionRouteScrollSnapshot } from "../../lib/sessionRouteSnapshots";
@@ -61,6 +60,11 @@ const DEFAULT_INITIAL_TAIL_TURNS = 20;
 
 vi.mock("../../api/client", () => ({
   api: apiMocks,
+}));
+
+// Session reads name their transport, which builds its own client.
+vi.mock("../../api/sessionClient", () => ({
+  createSessionApi: () => apiMocks,
 }));
 
 vi.mock("../useStreamingEnabled", () => ({
@@ -195,6 +199,7 @@ function fakeRuntime(sourceKey: string, messageId: string): YaSourceRuntime {
     api: {
       getSession: vi.fn(async () => sessionResponse(messageId)),
       getSessionMetadata: vi.fn(),
+      hydrateSessionMessages: vi.fn(),
     },
     summary: fakeSummaryRuntime(runtimeSourceKey),
     sessionDetails: {
@@ -270,13 +275,6 @@ function readRuntimeMessageIds(
     )
     ?.map((message) => message.uuid)
     .filter((uuid): uuid is string => typeof uuid === "string");
-}
-
-function readStoreAgentContent(projectId = "proj-1", sessionId = "sess-1") {
-  return defaultSessionDetailMemoryCache.readSelected(
-    defaultStoreEntryKey(projectId, sessionId),
-    selectSessionDetailAgentContent,
-  );
 }
 
 function readStoreToolUseToAgent(projectId = "proj-1", sessionId = "sess-1") {
@@ -1038,7 +1036,6 @@ describe("useSessionMessages cache", () => {
     await waitFor(() => expect(rendered.result.current.loading).toBe(false));
     const settledRenderCount = renderCount;
     const returnedMessages = rendered.result.current.messages;
-    const returnedAgentContent = rendered.result.current.agentContent;
     const returnedToolUseToAgent = rendered.result.current.toolUseToAgent;
 
     act(() => {
@@ -1063,7 +1060,6 @@ describe("useSessionMessages cache", () => {
     expect(renderCount).toBe(settledRenderCount + 1);
     expect(rendered.result.current.session?.title).toBe("After");
     expect(rendered.result.current.messages).toBe(returnedMessages);
-    expect(rendered.result.current.agentContent).toBe(returnedAgentContent);
     expect(rendered.result.current.toolUseToAgent).toBe(returnedToolUseToAgent);
   });
 
@@ -1178,7 +1174,6 @@ describe("useSessionMessages cache", () => {
     });
 
     await waitFor(() => expect(rendered.result.current.messages).toEqual([]));
-    expect(rendered.result.current.agentContent).toEqual({});
     expect(rendered.result.current.toolUseToAgent.size).toBe(0);
     expect(
       warn.mock.calls.some(
@@ -1192,58 +1187,6 @@ describe("useSessionMessages cache", () => {
     ).toBe(true);
 
     warn.mockRestore();
-  });
-
-  it("returns store-selected agent content", async () => {
-    apiMocks.getSession.mockResolvedValueOnce({
-      session: {
-        provider: "codex",
-        updatedAt: "2026-05-04T00:00:00.000Z",
-      },
-      messages: [],
-      ownership: { owner: "self" },
-      pendingInputRequest: null,
-      slashCommands: null,
-      pagination: {
-        hasOlderMessages: false,
-        totalMessageCount: 0,
-        returnedMessageCount: 0,
-        totalCompactions: 0,
-      },
-    });
-
-    const rendered = renderHook(() =>
-      useSessionMessages({
-        projectId: "proj-1",
-        sessionId: "sess-1",
-      }),
-    );
-
-    await waitFor(() => expect(rendered.result.current.loading).toBe(false));
-
-    const storeOnlyMessage: Message = {
-      uuid: "agent-store-only-1",
-      type: "assistant",
-      message: { role: "assistant", content: "store only" },
-    };
-
-    act(() => {
-      defaultSessionDetailMemoryCache.dispatch(defaultStoreEntryKey(), {
-        type: "mergeLoadedAgentContent",
-        agentId: "task-store",
-        content: {
-          messages: [storeOnlyMessage],
-          status: "completed",
-        },
-      });
-    });
-
-    await waitFor(() =>
-      expect(rendered.result.current.agentContent["task-store"]).toEqual({
-        messages: [storeOnlyMessage],
-        status: "completed",
-      }),
-    );
   });
 
   it("returns store-selected tool-use mappings", async () => {
@@ -1288,7 +1231,7 @@ describe("useSessionMessages cache", () => {
     );
   });
 
-  it("keeps returned store-backed data coherent across message and subagent transitions", async () => {
+  it("keeps returned store-backed data coherent across message and launch transitions", async () => {
     apiMocks.getSession.mockResolvedValueOnce({
       session: {
         provider: "claude",
@@ -1350,56 +1293,6 @@ describe("useSessionMessages cache", () => {
     );
     expect(readStoreMessageIds()).toEqual(["msg-1"]);
 
-    const subagentStreamMessage: Message = {
-      uuid: "agent-stream-1",
-      type: "assistant",
-      timestamp: "2026-05-04T00:01:00.000Z",
-      message: { role: "assistant", content: "agent stream" },
-    };
-
-    act(() => {
-      rendered.result.current.handleStreamSubagentMessage(
-        subagentStreamMessage,
-        "task-1",
-      );
-    });
-
-    await waitFor(() =>
-      expect(rendered.result.current.agentContent["task-1"]).toEqual({
-        messages: [subagentStreamMessage],
-        status: "running",
-      }),
-    );
-    expect(readStoreAgentContent()?.["task-1"]).toEqual({
-      messages: [subagentStreamMessage],
-      status: "running",
-    });
-
-    const loadedSubagentMessage: Message = {
-      uuid: "agent-loaded-1",
-      type: "assistant",
-      timestamp: "2026-05-04T00:02:00.000Z",
-      message: { role: "assistant", content: "agent loaded" },
-    };
-
-    act(() => {
-      rendered.result.current.mergeLoadedAgentContent("task-1", {
-        messages: [loadedSubagentMessage],
-        status: "completed",
-      });
-    });
-
-    await waitFor(() =>
-      expect(rendered.result.current.agentContent["task-1"]).toEqual({
-        messages: [loadedSubagentMessage, subagentStreamMessage],
-        status: "running",
-      }),
-    );
-    expect(readStoreAgentContent()?.["task-1"]).toEqual({
-      messages: [loadedSubagentMessage, subagentStreamMessage],
-      status: "running",
-    });
-
     act(() => {
       rendered.result.current.registerToolUseAgent("toolu_1", "task-1");
     });
@@ -1457,95 +1350,6 @@ describe("useSessionMessages cache", () => {
       ["toolu_store", "agent-store"],
       ["toolu_hook", "agent-hook"],
     ]);
-  });
-
-  it("keeps store-backed warm agent content gated until hydration", async () => {
-    enableSessionTranscriptCache();
-
-    apiMocks.getSession.mockResolvedValueOnce({
-      session: {
-        provider: "codex",
-        updatedAt: "2026-05-04T00:00:00.000Z",
-      },
-      messages: [],
-      ownership: { owner: "self" },
-      pendingInputRequest: null,
-      slashCommands: null,
-      pagination: {
-        hasOlderMessages: false,
-        totalMessageCount: 0,
-        returnedMessageCount: 0,
-        totalCompactions: 0,
-      },
-    });
-    let resolveDelta!: (value: unknown) => void;
-    apiMocks.getSession.mockReturnValueOnce(
-      new Promise((resolve) => {
-        resolveDelta = resolve;
-      }),
-    );
-
-    const first = renderHook(() =>
-      useSessionMessages({
-        projectId: "proj-1",
-        sessionId: "sess-1",
-      }),
-    );
-
-    await waitFor(() => expect(first.result.current.loading).toBe(false));
-
-    const warmMessage: Message = {
-      uuid: "agent-warm-1",
-      type: "assistant",
-      message: { role: "assistant", content: "warm" },
-    };
-    act(() => {
-      first.result.current.mergeLoadedAgentContent("task-warm", {
-        messages: [warmMessage],
-        status: "completed",
-      });
-    });
-    await waitFor(() =>
-      expect(first.result.current.agentContent["task-warm"]).toEqual({
-        messages: [warmMessage],
-        status: "completed",
-      }),
-    );
-    first.unmount();
-
-    const second = renderHook(() =>
-      useSessionMessages({
-        projectId: "proj-1",
-        sessionId: "sess-1",
-      }),
-    );
-
-    expect(second.result.current.loading).toBe(true);
-    expect(second.result.current.agentContent).toEqual({});
-    expect(readStoreAgentContent()?.["task-warm"]).toEqual({
-      messages: [warmMessage],
-      status: "completed",
-    });
-
-    await waitFor(() => expect(second.result.current.loading).toBe(false));
-    expect(second.result.current.agentContent["task-warm"]).toEqual({
-      messages: [warmMessage],
-      status: "completed",
-    });
-
-    await act(async () => {
-      resolveDelta({
-        session: {
-          provider: "codex",
-          updatedAt: "2026-05-04T00:00:00.000Z",
-        },
-        messages: [],
-        ownership: { owner: "self" },
-        pendingInputRequest: null,
-        slashCommands: null,
-      });
-      await apiMocks.getSession.mock.results[1]?.value;
-    });
   });
 
   it("keeps store-selected messages authoritative across stream events", async () => {
@@ -3322,6 +3126,47 @@ describe("useSessionMessages cache", () => {
     expect(onTranscriptReconciled).not.toHaveBeenCalled();
   });
 
+  it("settles the open session's custom title from catch-up reads", async () => {
+    // The server omits an absent custom title from every detail response.
+    const reply = (messageId: string | null, customTitle?: string) => {
+      const response = sessionResponse(messageId ?? "unused");
+      return {
+        ...response,
+        session: {
+          ...response.session,
+          ...(customTitle ? { customTitle } : {}),
+        },
+        messages: messageId ? response.messages : [],
+        pagination: undefined,
+      };
+    };
+    apiMocks.getSession.mockResolvedValueOnce(reply("msg-1", "Custom"));
+    const { result } = renderHook(() =>
+      useSessionMessages({ projectId: "proj-1", sessionId: "sess-1" }),
+    );
+    await waitFor(() => expect(result.current.loading).toBe(false));
+    const title = () => result.current.session?.customTitle;
+    expect(title()).toBe("Custom");
+
+    // The tab missed the clear, and reconnecting finds no new messages.
+    apiMocks.getSession.mockResolvedValueOnce(reply(null));
+    await act(async () => result.current.fetchNewMessages());
+    expect(title()).toBeUndefined();
+
+    // A reply read before a rename settles after it.
+    for (const messageId of [null, "msg-2"]) {
+      const renamed = `Renamed ${messageId}`;
+      apiMocks.getSession.mockImplementationOnce(async () => {
+        result.current.updateSession(
+          (prev) => prev && { ...prev, customTitle: renamed },
+        );
+        return reply(messageId);
+      });
+      await act(async () => result.current.fetchNewMessages());
+      expect(title()).toBe(renamed);
+    }
+  });
+
   it("takes a rewind's regrouping from the server's tail projection in place", async () => {
     const row = (uuid: string, type: "user" | "assistant", extra = {}) => ({
       uuid,
@@ -3729,154 +3574,6 @@ describe("useSessionMessages cache", () => {
     expect(result.current.messages).toEqual([]);
   });
 
-  it("suppresses Codex subagent live streaming messages when response streaming is disabled", async () => {
-    apiMocks.getSession.mockResolvedValueOnce({
-      session: {
-        provider: "codex",
-        updatedAt: "2026-05-04T00:00:00.000Z",
-      },
-      messages: [],
-      ownership: { owner: "self" },
-      pendingInputRequest: null,
-      slashCommands: null,
-      pagination: {
-        hasOlderMessages: false,
-        totalMessageCount: 0,
-        returnedMessageCount: 0,
-        totalCompactions: 0,
-      },
-    });
-
-    const { result } = renderHook(() =>
-      useSessionMessages({
-        projectId: "proj-1",
-        sessionId: "sess-1",
-      }),
-    );
-
-    await waitFor(() => expect(result.current.loading).toBe(false));
-
-    act(() => {
-      result.current.handleStreamSubagentMessage(
-        {
-          uuid: "codex-subagent-1",
-          type: "assistant",
-          _isStreaming: true,
-          message: { role: "assistant", content: "partial" },
-        },
-        "task-1",
-      );
-    });
-    expect(result.current.agentContent["task-1"]?.messages).toHaveLength(1);
-
-    (getStreamingEnabled as Mock).mockReturnValue(false);
-
-    act(() => {
-      result.current.handleStreamSubagentMessage(
-        {
-          uuid: "codex-subagent-1",
-          type: "assistant",
-          _isStreaming: true,
-          message: { role: "assistant", content: "partial done" },
-        },
-        "task-1",
-      );
-    });
-
-    expect(result.current.agentContent).toEqual({});
-
-    act(() => {
-      result.current.handleStreamSubagentMessage(
-        {
-          uuid: "codex-subagent-1",
-          type: "assistant",
-          message: { role: "assistant", content: "done" },
-        },
-        "task-1",
-      );
-    });
-
-    expect(result.current.agentContent["task-1"]?.messages).toMatchObject([
-      {
-        uuid: "codex-subagent-1",
-        message: { content: "done" },
-      },
-    ]);
-  });
-
-  it("mirrors subagent stream events from the session detail store", async () => {
-    apiMocks.getSession.mockResolvedValueOnce({
-      session: {
-        provider: "codex",
-        updatedAt: "2026-05-04T00:00:00.000Z",
-      },
-      messages: [],
-      ownership: { owner: "self" },
-      pendingInputRequest: null,
-      slashCommands: null,
-      pagination: {
-        hasOlderMessages: false,
-        totalMessageCount: 0,
-        returnedMessageCount: 0,
-        totalCompactions: 0,
-      },
-    });
-
-    const { result } = renderHook(() =>
-      useSessionMessages({
-        projectId: "proj-1",
-        sessionId: "sess-1",
-      }),
-    );
-
-    await waitFor(() => expect(result.current.loading).toBe(false));
-
-    const storeOnlyMessage: Message = {
-      uuid: "agent-store-only-1",
-      type: "assistant",
-      message: { role: "assistant", content: "store only" },
-    };
-    const streamMessage: Message = {
-      uuid: "agent-stream-1",
-      type: "assistant",
-      message: { role: "assistant", content: "stream" },
-    };
-
-    act(() => {
-      defaultSessionDetailMemoryCache.dispatch(defaultStoreEntryKey(), {
-        type: "mergeLoadedAgentContent",
-        agentId: "task-store",
-        content: {
-          messages: [storeOnlyMessage],
-          status: "completed",
-        },
-      });
-      result.current.handleStreamSubagentMessage(streamMessage, "task-1");
-    });
-
-    expect(result.current.agentContent["task-store"]).toEqual({
-      messages: [storeOnlyMessage],
-      status: "completed",
-    });
-    expect(result.current.agentContent["task-1"]).toEqual({
-      messages: [streamMessage],
-      status: "running",
-    });
-    expect(
-      defaultSessionDetailMemoryCache.read(defaultStoreEntryKey())
-        ?.agentContent,
-    ).toMatchObject({
-      "task-1": {
-        messages: [streamMessage],
-        status: "running",
-      },
-      "task-store": {
-        messages: [storeOnlyMessage],
-        status: "completed",
-      },
-    });
-  });
-
   it("upserts main streaming placeholders through the session detail store", async () => {
     apiMocks.getSession.mockResolvedValueOnce({
       session: {
@@ -4154,13 +3851,16 @@ describe("useSessionMessages cache", () => {
     await act(async () => {
       await result.current.fetchSessionMetadata();
     });
-    expect(result.current.session).toBe(acceptedSession);
+    // The unchanged child list counts as read again; the transcript stands.
+    expect(result.current.session).toEqual(acceptedSession);
+    expect(result.current.messages).toBe(messages);
+    const rereadSession = result.current.session;
     // An older server omitting the optional projection cannot erase known data.
     apiMocks.getSessionMetadata.mockResolvedValueOnce({ session: {} });
     await act(async () => {
       await result.current.fetchSessionMetadata();
     });
-    expect(result.current.session).toBe(acceptedSession);
+    expect(result.current.session).toBe(rereadSession);
   });
 
   it("does not publish a retired source's discovery reply after navigation", async () => {
@@ -4244,308 +3944,5 @@ describe("useSessionMessages cache", () => {
     } finally {
       vi.useRealTimers();
     }
-  });
-
-  it("mirrors loaded subagent content from the session detail store", async () => {
-    apiMocks.getSession.mockResolvedValueOnce({
-      session: {
-        provider: "codex",
-        updatedAt: "2026-05-04T00:00:00.000Z",
-      },
-      messages: [],
-      ownership: { owner: "self" },
-      pendingInputRequest: null,
-      slashCommands: null,
-      pagination: {
-        hasOlderMessages: false,
-        totalMessageCount: 0,
-        returnedMessageCount: 0,
-        totalCompactions: 0,
-      },
-    });
-
-    const { result } = renderHook(() =>
-      useSessionMessages({
-        projectId: "proj-1",
-        sessionId: "sess-1",
-      }),
-    );
-
-    await waitFor(() => expect(result.current.loading).toBe(false));
-
-    const loadedMessage: Message = {
-      uuid: "agent-loaded-1",
-      type: "assistant",
-      message: { role: "assistant", content: "loaded" },
-    };
-    const storeOnlyMessage: Message = {
-      uuid: "agent-store-only-1",
-      type: "assistant",
-      message: { role: "assistant", content: "store only" },
-    };
-
-    act(() => {
-      defaultSessionDetailMemoryCache.dispatch(defaultStoreEntryKey(), {
-        type: "mergeLoadedAgentContent",
-        agentId: "task-store",
-        content: {
-          messages: [storeOnlyMessage],
-          status: "completed",
-        },
-      });
-      result.current.mergeLoadedAgentContent("task-1", {
-        messages: [loadedMessage],
-        status: "completed",
-      });
-    });
-
-    expect(result.current.agentContent["task-store"]).toEqual({
-      messages: [storeOnlyMessage],
-      status: "completed",
-    });
-    expect(result.current.agentContent["task-1"]).toEqual({
-      messages: [loadedMessage],
-      status: "completed",
-    });
-    expect(
-      defaultSessionDetailMemoryCache.read(defaultStoreEntryKey())
-        ?.agentContent,
-    ).toMatchObject({
-      "task-1": {
-        messages: [loadedMessage],
-        status: "completed",
-      },
-      "task-store": {
-        messages: [storeOnlyMessage],
-        status: "completed",
-      },
-    });
-  });
-
-  it("mirrors agent context usage from the session detail store", async () => {
-    apiMocks.getSession.mockResolvedValueOnce({
-      session: {
-        provider: "codex",
-        updatedAt: "2026-05-04T00:00:00.000Z",
-      },
-      messages: [],
-      ownership: { owner: "self" },
-      pendingInputRequest: null,
-      slashCommands: null,
-      pagination: {
-        hasOlderMessages: false,
-        totalMessageCount: 0,
-        returnedMessageCount: 0,
-        totalCompactions: 0,
-      },
-    });
-
-    const { result } = renderHook(() =>
-      useSessionMessages({
-        projectId: "proj-1",
-        sessionId: "sess-1",
-      }),
-    );
-
-    await waitFor(() => expect(result.current.loading).toBe(false));
-
-    const contextUsage = { inputTokens: 1200, percentage: 24 };
-    const storeOnlyMessage: Message = {
-      uuid: "agent-store-only-1",
-      type: "assistant",
-      message: { role: "assistant", content: "store only" },
-    };
-
-    act(() => {
-      defaultSessionDetailMemoryCache.dispatch(defaultStoreEntryKey(), {
-        type: "mergeLoadedAgentContent",
-        agentId: "task-store",
-        content: {
-          messages: [storeOnlyMessage],
-          status: "completed",
-        },
-      });
-      result.current.updateAgentContextUsage("task-1", contextUsage);
-    });
-
-    expect(result.current.agentContent["task-store"]).toEqual({
-      messages: [storeOnlyMessage],
-      status: "completed",
-    });
-    expect(result.current.agentContent["task-1"]).toEqual({
-      messages: [],
-      status: "running",
-      contextUsage,
-    });
-    expect(
-      defaultSessionDetailMemoryCache.read(defaultStoreEntryKey())
-        ?.agentContent,
-    ).toMatchObject({
-      "task-1": {
-        messages: [],
-        status: "running",
-        contextUsage,
-      },
-      "task-store": {
-        messages: [storeOnlyMessage],
-        status: "completed",
-      },
-    });
-  });
-
-  it("upserts subagent streaming placeholders through the session detail store", async () => {
-    apiMocks.getSession.mockResolvedValueOnce({
-      session: {
-        provider: "codex",
-        updatedAt: "2026-05-04T00:00:00.000Z",
-      },
-      messages: [],
-      ownership: { owner: "self" },
-      pendingInputRequest: null,
-      slashCommands: null,
-      pagination: {
-        hasOlderMessages: false,
-        totalMessageCount: 0,
-        returnedMessageCount: 0,
-        totalCompactions: 0,
-      },
-    });
-
-    const { result } = renderHook(() =>
-      useSessionMessages({
-        projectId: "proj-1",
-        sessionId: "sess-1",
-      }),
-    );
-
-    await waitFor(() => expect(result.current.loading).toBe(false));
-
-    const first: Message = {
-      uuid: "agent-streaming-1",
-      type: "assistant",
-      _isStreaming: true,
-      message: { role: "assistant", content: "partial" },
-    };
-    const updated: Message = {
-      ...first,
-      message: { role: "assistant", content: "partial done" },
-    };
-    const storeOnlyMessage: Message = {
-      uuid: "agent-store-only-1",
-      type: "assistant",
-      message: { role: "assistant", content: "store only" },
-    };
-
-    act(() => {
-      defaultSessionDetailMemoryCache.dispatch(defaultStoreEntryKey(), {
-        type: "mergeLoadedAgentContent",
-        agentId: "task-store",
-        content: {
-          messages: [storeOnlyMessage],
-          status: "completed",
-        },
-      });
-      result.current.handleStreamingUpdate(first, "task-1");
-      result.current.handleStreamingUpdate(updated, "task-1");
-    });
-
-    expect(result.current.agentContent["task-store"]).toEqual({
-      messages: [storeOnlyMessage],
-      status: "completed",
-    });
-    expect(result.current.agentContent["task-1"]).toEqual({
-      messages: [updated],
-      status: "running",
-    });
-    expect(
-      defaultSessionDetailMemoryCache.read(defaultStoreEntryKey())
-        ?.agentContent["task-1"],
-    ).toEqual({
-      messages: [updated],
-      status: "running",
-    });
-  });
-
-  it("clears subagent streaming placeholders through the session detail store", async () => {
-    apiMocks.getSession.mockResolvedValueOnce({
-      session: {
-        provider: "codex",
-        updatedAt: "2026-05-04T00:00:00.000Z",
-      },
-      messages: [],
-      ownership: { owner: "self" },
-      pendingInputRequest: null,
-      slashCommands: null,
-      pagination: {
-        hasOlderMessages: false,
-        totalMessageCount: 0,
-        returnedMessageCount: 0,
-        totalCompactions: 0,
-      },
-    });
-
-    const { result } = renderHook(() =>
-      useSessionMessages({
-        projectId: "proj-1",
-        sessionId: "sess-1",
-      }),
-    );
-
-    await waitFor(() => expect(result.current.loading).toBe(false));
-
-    const durableMessage: Message = {
-      uuid: "agent-durable-1",
-      type: "assistant",
-      message: { role: "assistant", content: "done" },
-    };
-    const streamingMessage: Message = {
-      uuid: "agent-streaming-1",
-      type: "assistant",
-      _isStreaming: true,
-      message: { role: "assistant", content: "partial" },
-    };
-    const storeOnlyMessage: Message = {
-      uuid: "agent-store-only-1",
-      type: "assistant",
-      message: { role: "assistant", content: "store only" },
-    };
-
-    act(() => {
-      result.current.mergeLoadedAgentContent("task-1", {
-        messages: [durableMessage, streamingMessage],
-        status: "running",
-      });
-      defaultSessionDetailMemoryCache.dispatch(defaultStoreEntryKey(), {
-        type: "mergeLoadedAgentContent",
-        agentId: "task-store",
-        content: {
-          messages: [storeOnlyMessage],
-          status: "completed",
-        },
-      });
-      result.current.clearAgentStreamingPlaceholders("task-1");
-    });
-
-    expect(result.current.agentContent["task-store"]).toEqual({
-      messages: [storeOnlyMessage],
-      status: "completed",
-    });
-    expect(result.current.agentContent["task-1"]).toEqual({
-      messages: [durableMessage],
-      status: "running",
-    });
-    expect(
-      defaultSessionDetailMemoryCache.read(defaultStoreEntryKey())
-        ?.agentContent,
-    ).toMatchObject({
-      "task-1": {
-        messages: [durableMessage],
-        status: "running",
-      },
-      "task-store": {
-        messages: [storeOnlyMessage],
-        status: "completed",
-      },
-    });
   });
 });

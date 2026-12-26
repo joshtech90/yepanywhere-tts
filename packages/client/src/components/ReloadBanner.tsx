@@ -1,12 +1,11 @@
 import type {
   DevReloadFailure,
   DevManualRestartNotice,
-  SafeRestartBlocker,
-  SafeRestartPreservedWork,
   SafeRestartState,
 } from "@yep-anywhere/shared/safe-restart";
 import { type ReactNode, useLayoutEffect, useRef, useState } from "react";
 import { useI18n } from "../i18n";
+import { reloadBannerWarning } from "../lib/reloadBannerWarning";
 import { querySessionRouteLayerElement } from "../lib/sessionRouteLayer";
 import styles from "./ReloadBanner.module.css";
 import { DevManualRestartText } from "./DevManualRestartText";
@@ -177,20 +176,6 @@ export function ReloadBannerStack({
   );
 }
 
-function blockerCount(
-  blockers: SafeRestartBlocker[],
-  type: SafeRestartBlocker["type"],
-): number {
-  return blockers.find((blocker) => blocker.type === type)?.count ?? 0;
-}
-
-function preservedCount(
-  preserved: SafeRestartPreservedWork[] | undefined,
-  type: SafeRestartPreservedWork["type"],
-): number {
-  return preserved?.find((item) => item.type === type)?.count ?? 0;
-}
-
 export function ReloadBanner({
   target,
   onReload,
@@ -231,96 +216,15 @@ export function ReloadBanner({
     onRestartWhenSafe &&
     unsafeToRestart &&
     !hasScheduledRestart;
-  const activeBlockers = safeRestartState
-    ? blockerCount(safeRestartState.blockers, "active-sessions")
-    : 0;
-  const queuedBlockers = safeRestartState
-    ? blockerCount(safeRestartState.blockers, "session-queue")
-    : 0;
-  const recoveredQueuePreserved = safeRestartState
-    ? preservedCount(safeRestartState.preserved, "recovered-session-queue")
-    : 0;
-  const safeRestartStatus =
-    safeRestartState?.status === "restarting"
-      ? t("reloadBannerSafeRestartRestarting")
-      : hasScheduledRestart
-        ? activeBlockers > 0 && queuedBlockers > 0
-          ? t("reloadBannerSafeRestartWaitingActiveAndQueued", {
-              activeCount: activeBlockers,
-              activeSuffix: activeBlockers !== 1 ? "s" : "",
-              queuedCount: queuedBlockers,
-              queuedSuffix: queuedBlockers !== 1 ? "s" : "",
-            })
-          : activeBlockers > 0
-            ? t("reloadBannerSafeRestartWaitingActive", {
-                count: activeBlockers,
-                suffix: activeBlockers !== 1 ? "s" : "",
-              })
-            : queuedBlockers > 0
-              ? t("reloadBannerSafeRestartWaitingQueued", {
-                  count: queuedBlockers,
-                  suffix: queuedBlockers !== 1 ? "s" : "",
-                })
-              : t("reloadBannerSafeRestartReady")
-        : null;
-  const safeRestartPreservedStatus =
-    hasScheduledRestart && recoveredQueuePreserved > 0
-      ? t("reloadBannerSafeRestartPreservedRecoveredQueue", {
-          count: recoveredQueuePreserved,
-          suffix: recoveredQueuePreserved !== 1 ? "s" : "",
-        })
-      : null;
-  const immediateRestartWarning =
-    interruptibleSessionCount > 0 && queuedSessionMessageCount > 0
-      ? t("developmentInterruptedWarningActiveAndQueued", {
-          activeCount: interruptibleSessionCount,
-          activeSuffix: interruptibleSessionCount !== 1 ? "s" : "",
-          queuedCount: queuedSessionMessageCount,
-          queuedSuffix: queuedSessionMessageCount !== 1 ? "s" : "",
-        })
-      : queuedSessionMessageCount > 0
-        ? t("developmentInterruptedWarningQueued", {
-            count: queuedSessionMessageCount,
-            suffix: queuedSessionMessageCount !== 1 ? "s" : "",
-          })
-        : t("developmentInterruptedWarning", {
-            count: interruptibleSessionCount,
-            suffix: interruptibleSessionCount !== 1 ? "s " : " ",
-          });
-  const compactBlockerStatus =
-    activeBlockers > 0 && queuedBlockers > 0
-      ? t("reloadBannerStatusActiveAndQueuedCompact", {
-          activeCount: activeBlockers,
-          queuedCount: queuedBlockers,
-        })
-      : activeBlockers > 0
-        ? t("reloadBannerStatusActiveCompact", { count: activeBlockers })
-        : queuedBlockers > 0
-          ? t("reloadBannerStatusQueuedCompact", { count: queuedBlockers })
-          : null;
-  const compactImmediateRestartWarning =
-    interruptibleSessionCount > 0 && queuedSessionMessageCount > 0
-      ? t("reloadBannerStatusActiveAndQueuedCompact", {
-          activeCount: interruptibleSessionCount,
-          queuedCount: queuedSessionMessageCount,
-        })
-      : queuedSessionMessageCount > 0
-        ? t("reloadBannerStatusQueuedCompact", {
-            count: queuedSessionMessageCount,
-          })
-        : t("reloadBannerStatusActiveCompact", {
-            count: interruptibleSessionCount,
-          });
-  const compactWarningStatus =
-    safeRestartState?.status === "restarting"
-      ? t("reloadBannerSafeRestartRestartingCompact")
-      : hasScheduledRestart
-        ? (compactBlockerStatus ?? t("reloadBannerSafeRestartReadyCompact"))
-        : compactImmediateRestartWarning;
-  const warningStatus = safeRestartStatus ?? immediateRestartWarning;
-  const warningDetail = safeRestartPreservedStatus
-    ? `${warningStatus} ${safeRestartPreservedStatus}`
-    : warningStatus;
+  const canCancelSafeRestart = hasScheduledRestart && onCancelSafeRestart;
+  const showManualRestart = target === "backend" && manualRestartNotice;
+  const warning = reloadBannerWarning({
+    safeRestartState,
+    hasScheduledRestart,
+    interruptibleSessionCount,
+    queuedSessionMessageCount,
+    t,
+  });
   const primaryReloadLabel = showWarning
     ? t("reloadBannerReloadNow")
     : t("reloadBannerReloadTarget", { target: label });
@@ -356,7 +260,14 @@ export function ReloadBanner({
       elevated
       tone={showWarning || reloadProblem ? "error" : "warning"}
       role="status"
-      className={styles.banner}
+      className={[
+        styles.banner,
+        (canScheduleSafeRestart || canCancelSafeRestart) &&
+          styles.withSeveralActions,
+        showManualRestart && styles.withManualRestart,
+      ]
+        .filter(Boolean)
+        .join(" ")}
       data-reload-banner=""
       onDismiss={handleDismissClick}
       dismissLabel={t("reloadBannerDismiss")}
@@ -388,7 +299,7 @@ export function ReloadBanner({
               </span>
             </Button>
           )}
-          {hasScheduledRestart && onCancelSafeRestart && (
+          {canCancelSafeRestart && (
             <Button
               className={styles.button}
               onClick={handleCancelSafeRestartClick}
@@ -415,18 +326,18 @@ export function ReloadBanner({
             <span
               className={styles.warningText}
               aria-hidden="true"
-              title={warningDetail}
+              title={warning.detail}
             >
               {" · "}
-              {compactWarningStatus}
+              {warning.compact}
             </span>
           )}
           {showWarning && (
-            <span className={styles.warningDetail}>{warningDetail}</span>
+            <span className={styles.warningDetail}>{warning.detail}</span>
           )}
         </span>
       )}
-      {target === "backend" && manualRestartNotice && (
+      {showManualRestart && (
         <span className={styles.manualRestart}>
           <DevManualRestartText notice={manualRestartNotice} />
         </span>

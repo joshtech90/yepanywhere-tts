@@ -1,4 +1,11 @@
-import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
+import {
+  mkdir,
+  mkdtemp,
+  realpath,
+  rm,
+  symlink,
+  writeFile,
+} from "node:fs/promises";
 import { join } from "node:path";
 import { Hono } from "hono";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -147,8 +154,8 @@ describe("session-scoped local files", () => {
 
   it("lets a limited user read what their view shows the agent", async () => {
     const { root, projectPath, outside, scope } = await fixture();
-    const shared = join(root, "Leben");
-    const hidden = join(shared, "menschen");
+    const shared = join(root, "shared");
+    const hidden = join(shared, "hidden");
     const attachments = join(
       root,
       "projects",
@@ -158,9 +165,9 @@ describe("session-scoped local files", () => {
     );
     await mkdir(hidden, { recursive: true });
     await mkdir(attachments, { recursive: true });
-    await writeFile(join(shared, "brief.txt"), "brief\n");
-    await writeFile(join(hidden, "akte.txt"), "geheim\n");
-    await writeFile(join(attachments, "foto.png"), "png");
+    await writeFile(join(shared, "letter.txt"), "letter\n");
+    await writeFile(join(hidden, "file.txt"), "secret\n");
+    await writeFile(join(attachments, "photo.png"), "png");
     await writeFile(
       join(root, LIMITED_USER_VIEWS_FILE),
       JSON.stringify({ archer: { lesen: [shared], verbergen: [hidden] } }),
@@ -168,13 +175,13 @@ describe("session-scoped local files", () => {
     const asLimited = app(scope, limited);
     const read = (path: string) =>
       asLimited.request(`/api/sessions/plain/local-file?path=${path}`);
-    expect((await read(join(shared, "brief.txt"))).status).toBe(200);
-    expect((await read(join(hidden, "akte.txt"))).status).toBe(403);
+    expect((await read(join(shared, "letter.txt"))).status).toBe(200);
+    expect((await read(join(hidden, "file.txt"))).status).toBe(403);
     expect((await read(join(outside, "secret.txt"))).status).toBe(403);
     expect(
       (
         await asLimited.request(
-          `/api/sessions/plain/local-image?path=${join(attachments, "foto.png")}`,
+          `/api/sessions/plain/local-image?path=${join(attachments, "photo.png")}`,
         )
       ).status,
     ).toBe(200);
@@ -186,11 +193,36 @@ describe("session-scoped local files", () => {
       allowedPaths: [shared],
       deniedPaths: () => [hidden],
     });
-    await mkdir(join(shared, "familie"));
+    await mkdir(join(shared, "family"));
     const real = await realpath(shared); // callers pass resolved directories
     expect(await policy.isAllowedDirectory(real)).toBe(false);
-    expect(await policy.isAllowedDirectory(join(real, "menschen"))).toBe(false);
-    expect(await policy.isAllowedDirectory(join(real, "familie"))).toBe(true);
+    expect(await policy.isAllowedDirectory(join(real, "hidden"))).toBe(false);
+    expect(await policy.isAllowedDirectory(join(real, "family"))).toBe(true);
+  });
+
+  it("looks up no file named in a limited user's local-file preview", async () => {
+    const { scope, outside, projectPath } = await fixture();
+    const doc = join(projectPath, "doc.md");
+    await writeFile(doc, "![a](../outside/photo) ![b](plot) ![c](leak)\n");
+    await writeFile(join(outside, "photo.png"), "png");
+    await writeFile(join(projectPath, "plot.png"), "png");
+    await symlink(join(outside, "photo.png"), join(projectPath, "leak.png"));
+    const preview = async (principal: Principal | undefined) => {
+      const response = await app(scope, principal).request(
+        `/api/sessions/plain/local-file?render=1&path=${encodeURIComponent(doc)}`,
+      );
+      expect(response.status).toBe(200);
+      return response.text();
+    };
+    const full = await preview(undefined);
+    expect(full).toContain("photo.png");
+    expect(full).toContain("plot.png");
+    expect(full).toContain("leak.png");
+    const confined = await preview(limited);
+    expect(confined).not.toContain("photo.png");
+    // It has no project index to tell a project file from a link out of it.
+    expect(confined).not.toContain("plot.png");
+    expect(confined).not.toContain("leak.png");
   });
 
   it("leaves an unsandboxed session's paths as they are", async () => {

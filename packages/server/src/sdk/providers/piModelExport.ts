@@ -18,15 +18,7 @@
  */
 
 import { constants } from "node:fs";
-import { randomUUID } from "node:crypto";
-import {
-  copyFile,
-  mkdir,
-  readFile,
-  rename,
-  rm,
-  writeFile,
-} from "node:fs/promises";
+import { copyFile, mkdir, readFile, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import {
@@ -39,6 +31,7 @@ import {
   type ModelInfo,
 } from "@yep-anywhere/shared";
 import { getLogger } from "../../logging/logger.js";
+import { writeFileAtomically } from "../../utils/writeFileAtomically.js";
 
 /** Provider ids under YA's control, as written into the user's registry. */
 const PI_PROVIDER_PREFIX = "ya-";
@@ -86,7 +79,7 @@ interface PiModelsConfig {
 }
 
 /** pi's agent directory, honoring the same override pi itself reads. */
-export function piAgentDir(): string {
+function piAgentDir(): string {
   const configured = process.env.PI_CODING_AGENT_DIR;
   if (configured?.trim()) {
     const path = configured.trim();
@@ -197,7 +190,7 @@ export function piProviderEntry(
  * Returns undefined when nothing would change, so an unchanged export never
  * rewrites a file the user may be editing.
  */
-export function mergedPiModelsConfig(
+function mergedPiModelsConfig(
   existing: PiModelsConfig,
   owned: ReadonlyMap<string, PiProviderEntry>,
 ): PiModelsConfig | undefined {
@@ -238,17 +231,6 @@ function parsePiModelsConfig(raw: string): PiModelsConfig | undefined {
     // Reported by the caller, which knows whether YA had anything to change.
   }
   return undefined;
-}
-
-async function writeAtomic(path: string, contents: string): Promise<void> {
-  const temporary = `${path}.${randomUUID()}.tmp`;
-  try {
-    await writeFile(temporary, contents, { mode: 0o600 });
-    await rename(temporary, path);
-  } catch (error) {
-    await rm(temporary, { force: true }).catch(() => undefined);
-    throw error;
-  }
 }
 
 /**
@@ -391,7 +373,7 @@ async function publishPiModels(
     // A freshly installed pi has not created its agent directory yet.
     await mkdir(dirname(path), { recursive: true });
     await backUpOnce(path, existing);
-    await writeAtomic(path, `${JSON.stringify(next, null, 2)}\n`);
+    await writeFileAtomically(path, `${JSON.stringify(next, null, 2)}\n`);
   } catch (error) {
     getLogger().warn(
       { error, path },

@@ -2,11 +2,13 @@ import type { ProviderChildSource } from "./ProviderChildRelationshipService.js"
 /**
  * Session reader interface for provider-agnostic session reading.
  *
- * Each provider (Claude, Codex, Gemini) has different JSONL formats,
+ * Each provider (Claude, Codex, OpenCode) has different JSONL formats,
  * but all readers implement this interface to provide a common API.
  */
 
 import type {
+  AgentStatus,
+  ClaudeSessionEntry,
   EffortLevel,
   PermissionMode,
   ProviderChildSessionSummary,
@@ -240,6 +242,32 @@ export interface RecoveredSessionLaunchSettings {
 /** A bounded rewind-bound read; see `ISessionReader.readRewindBound`. */
 export type RewindBoundRead = { rowId: string } | "unknown" | "absent";
 
+/** Why a bounded walk along the current branch proved nothing. */
+export type CurrentBranchUnknown =
+  /** The branch runs on past the byte budget. */
+  | "tail_budget"
+  /** The next parent is not among the rows read; it may not exist at all. */
+  | "parent_unproven"
+  /** The transcript cache keeps no index to name the tip. */
+  | "index_unavailable"
+  /** The index cannot prove its tip is the one `buildDag` selects. */
+  | "tip_uncertified"
+  /** The transcript or its index moved on during the walk. */
+  | "source_changed"
+  /** The index or the file could not be read; see `error`. */
+  | "error";
+
+/**
+ * How a bounded walk ended: its visitor settled, the branch ran out, this
+ * reader holds no such transcript, or the walk could not prove its next step.
+ */
+export type CurrentBranchWalk =
+  | "settled"
+  | "root"
+  | "absent"
+  | { unknown: Exclude<CurrentBranchUnknown, "error"> }
+  | { unknown: "error"; error: unknown };
+
 /**
  * Common interface for session readers across providers.
  *
@@ -247,6 +275,11 @@ export type RewindBoundRead = { rowId: string } | "unknown" | "absent";
  * For example, ClaudeSessionReader has getAgentSession() for subagent support.
  */
 export interface ISessionReader {
+  /** The whole conversation read forward, for the readable file. */
+  readConversationRows?(
+    sessionId: string,
+    options: import("./conversation-rows.js").ConversationRowQuery,
+  ): Promise<import("./conversation-rows.js").ConversationRowBatch>;
   readIssueTextBatch?(
     sessionId: string,
     options: import("./issue-text-reader.js").IssueReadOptions,
@@ -276,6 +309,18 @@ export interface ISessionReader {
    * Only "absent" lets a merged reader try its next root.
    */
   readRewindBound?(sessionId: string): Promise<RewindBoundRead>;
+
+  /**
+   * Bounded walk from the current branch's tip toward its root
+   * (`sessions/claude-branch-tail.ts`). `visit` returns true once it has its
+   * answer. After an `unknown` the rows visited so far prove nothing. Only
+   * "absent" lets a merged reader try its next root.
+   */
+  walkCurrentBranch?(
+    sessionId: string,
+    visit: (row: ClaudeSessionEntry) => boolean,
+    options?: Pick<GetSessionOptions, "rewindRecords">,
+  ): Promise<CurrentBranchWalk>;
 
   /** Accept one verified native file observation without rescanning its store. */
   observeNativeSessionFile?(
@@ -315,13 +360,13 @@ export interface ISessionReader {
     options?: { deferAsyncQuestions?: boolean },
   ): Promise<SessionListSummary | null>;
 
+  /** The explicit gateway provider in a qualified Codex rollout header. */
+  getGatewayProviderKey?(sessionId: string): Promise<string | undefined>;
   /**
    * Recover the latest launch-relevant provider context for a pre-snapshot
    * session. Reading is side-effect free; successful process launch owns the
    * later metadata write.
    */
-  /** The explicit gateway provider in a qualified Codex rollout header. */
-  getGatewayProviderKey?(sessionId: string): Promise<string | undefined>;
   getRecoveredLaunchSettings?(
     sessionId: string,
   ): Promise<RecoveredSessionLaunchSettings | null>;
@@ -376,7 +421,9 @@ export interface ISessionReader {
     parentSessionId?: string,
   ): Promise<{
     messages: Message[];
-    status: string;
+    status: AgentStatus;
+    /** Set when `status` is inferred from a transcript that may just stop. */
+    statusFromTranscript?: true;
     agentType?: string;
     description?: string;
     spawnDepth?: number;
@@ -429,7 +476,7 @@ export interface ISessionReader {
   /**
    * Enumerate session files in a directory with their IDs.
    * Used by SessionIndexService for providers where the session ID
-   * can't be derived from the filename (e.g., Gemini JSON files).
+   * can't be derived from the filename (e.g., a provider's shared store).
    *
    * When not implemented, the index service falls back to JSONL
    * filename-based enumeration.
@@ -449,10 +496,10 @@ export interface ISessionReader {
   /**
    * Return a stable cache/index scope key for this reader.
    *
-   * Most providers can use the physical sessionDir directly, but providers like
-   * Codex/Gemini share a single root session directory across many projects and
-   * rely on reader-level filtering. Those readers should return a key that also
-   * includes the logical project scope to avoid cache/index contamination.
+   * Most providers can use the physical sessionDir directly, but Codex
+   * shares a single root session directory across many projects and relies on
+   * reader-level filtering. Such a reader should return a key that also includes
+   * the logical project scope to avoid cache/index contamination.
    */
   getIndexScopeKey?(sessionDir: string): string;
 }

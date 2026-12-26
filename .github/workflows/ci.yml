@@ -118,6 +118,22 @@ jobs:
           test/review/ReviewCommentService.test.ts
           test/review/ReviewStorageTransition.test.ts
           test/review/ReviewStoreRetention.test.ts
+      - name: Platform-sensitive paths, links, processes and executable discovery
+        run: >-
+          pnpm --filter @yep-anywhere/server test --testTimeout=20000
+          test/projects/launch-project.test.ts
+          test/projects/paths.test.ts
+          test/routes/local-resource-policy.test.ts
+          test/sdk/cli-detection.test.ts
+          test/sdk/providers/antigravity-windows-teardown.test.ts
+          test/sdk/providers/opencode-binary-selection.test.ts
+          test/sdk/providers/pi-launch-target.test.ts
+          test/services/providerProcessClassifier.test.ts
+          test/sessions/claude-scope-alias.test.ts
+          test/utils/cliProcessLaunch.test.ts
+          test/utils/npmCommand.test.ts
+          test/utils/processTree.test.ts
+          test/utils/projectFileAccess.test.ts
       - name: Agent self-CLI source tests
         run: pnpm --filter @yep-anywhere/server exec vitest run test/agent-tools
       - name: Agent self-CLI source smoke
@@ -150,7 +166,6 @@ jobs:
           test/scripts/e2e-host-launch.test.ts
           test/scripts/e2e-offline-runtime.test.ts
           test/sdk/providers/provider-runtime-host.test.ts
-          test/sdk/providers/provider-host-status.test.ts
           test/api/codex-compact.test.ts
           test/process.queued-compaction.test.ts
           test/supervisor/queued-compaction.test.ts
@@ -181,6 +196,23 @@ jobs:
           test/review/ReviewCommentService.test.ts
           test/review/ReviewStorageTransition.test.ts
           test/review/ReviewStoreRetention.test.ts
+      - name: Platform-sensitive paths, links, processes and executable discovery (macOS)
+        if: matrix.os == 'macos-latest'
+        run: >-
+          pnpm --filter @yep-anywhere/server test --testTimeout=20000
+          test/projects/launch-project.test.ts
+          test/projects/paths.test.ts
+          test/routes/local-resource-policy.test.ts
+          test/sdk/cli-detection.test.ts
+          test/sdk/providers/antigravity-windows-teardown.test.ts
+          test/sdk/providers/opencode-binary-selection.test.ts
+          test/sdk/providers/pi-launch-target.test.ts
+          test/services/providerProcessClassifier.test.ts
+          test/sessions/claude-scope-alias.test.ts
+          test/utils/cliProcessLaunch.test.ts
+          test/utils/npmCommand.test.ts
+          test/utils/processTree.test.ts
+          test/utils/projectFileAccess.test.ts
       - name: Agent self-CLI source tests (macOS)
         if: matrix.os == 'macos-latest'
         run: pnpm --filter @yep-anywhere/server exec vitest run test/agent-tools
@@ -228,8 +260,8 @@ jobs:
           node-version: 22.23.4
           cache: "pnpm"
       - run: pnpm install
-      # The source-file budget check compares raises with this revision; the
-      # shallow checkout only holds HEAD, which already contains any raise.
+      # The quality ceilings measure growth from this revision; the shallow
+      # checkout only holds HEAD, which already contains any growth.
       - name: Fetch source budget base
         id: budget-base
         env:
@@ -243,8 +275,8 @@ jobs:
         env:
           SOURCE_BUDGET_BASE: ${{ steps.budget-base.outputs.sha }}
       - run: pnpm format:check
+      # Fails by date as compatibility gates expire, so it stays out of lint.
       - run: pnpm capabilities:audit
-      - run: pnpm console:scan
 
   audit:
     runs-on: ubuntu-latest

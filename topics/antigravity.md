@@ -21,7 +21,7 @@ YA runs `agy` 1.5.13 or later only; see
 | Patient delivery | YA saves patient intent durably and waits through retained native work and its root wake. The item's quiet interval starts at verified idle. An ordinary deferred message can deliver at the foreground turn boundary. [YA delivery rules](message-control-steer-queue-btw-later-interrupt.md#delivery-intent-behavior-matrix) · [Overlapping wakes](../gaps/antigravity-overlapping-wake-inbox.md) |
 | Detached work | Known shell tasks, schedules and native subagents appear in live work state. An unsettled root wake retains its owner across the last task ending and the root generating a reply. Metadata and the session stream report its activity. [Provider settlement evidence](provider-wait-and-background-work.md#recorded-work) |
 | Cold history and resume | Cold history comes from `agy`'s brain log a page at a time, starting no `agy` and writing nothing but [SQLite's sidecars for the summaries index](../gaps/antigravity-summaries-read-creates-sqlite-sidecars.md); see [cold history from the log](#cold-history-from-the-log). Resume uses ACP `session/resume`, which replays nothing: the resumed session's view is the log through its resume point plus the owner's own rows ([resume](#resume-and-the-live-view)). A live session keeps a bounded recent window in memory and the log serves the rest, so it runs however long it lasts ([live memory](#live-memory)). YA never replays history through ACP `session/load` (removed in plan 195 step 8): a missing or unreadable log is shown as one row saying the earlier history cannot be shown, and the conversation still resumes with `session/resume`, keeping the context `agy` holds in its database ([history YA cannot show](#history-ya-cannot-show)). |
-| Backend reload | Where the Provider Host is available, the owner runs in a Provider Host worker (plan 195 step 9), so a reload, scheduled or immediate, or a crashed backend leaves the session running: the replacement reattaches and rebuilds its view of the owner from the worker. A turn, a pending permission request, a patient message and a detached wake survive it, each shown and delivered once, and control after it is single-writer; idle reap leaves no `agy`. Real `agy` 1.5.13 and 1.5.14 on macOS arm64 ([app cases](../packages/server/test/native-app/app-antigravity-hosted-reload.test.ts)); Linux and hosted CI not run. Without the host the owner stays in the backend: a scheduled reload waits for its work and an immediate one interrupts it ([cases without the host](../packages/server/test/native-app/app-antigravity-gap-repros.test.ts)). [In the Provider Host](#in-the-provider-host) · [Reload contract](reload-safe-provider-runtimes.md#shared-worker-providers) |
+| Backend reload | Where the Provider Host is available, the owner runs in a Provider Host worker (plan 195 step 9), so a reload, scheduled or immediate, or a crashed backend leaves the session running: the replacement reattaches and rebuilds its view of the owner from the worker. A turn, a pending permission request, a patient message and a detached wake survive it, each shown and delivered once, and control after it is single-writer; idle reap leaves no `agy`. Real `agy` 1.5.13 and 1.5.14 on macOS arm64 ([app cases](../packages/server/test/native-app/app-antigravity-hosted-reload.test.ts)); Linux x64 passed on 2026-12-19 with 1.6.1; no hosted CI result is recorded. Without the host the owner stays in the backend: a scheduled reload waits for its work and an immediate one interrupts it ([cases without the host](../packages/server/test/native-app/app-antigravity-gap-repros.test.ts)). [In the Provider Host](#in-the-provider-host) · [Reload contract](reload-safe-provider-runtimes.md#shared-worker-providers) |
 | Other controls | Model and effort changes and advertised `/compact` are implemented. A verified native checkpoint gates delivery of messages queued after compaction. Permission prompts reach the approval handler in default and accept-edits sessions, and `ask_question` tool calls arrive via ACP form elicitation (`elicitation/create`) and route through `AskUserQuestion` in every mode including bypass. Real `agy` cases cover Allow, Deny, Stop, and `ask_question` answer/decline/Stop. Inline images/documents, rewind and fork remain unavailable. |
 
 The [native lifecycle tests](../packages/server/test/native-app/app-antigravity-gap-repros.test.ts)
@@ -140,7 +140,7 @@ runtime reports version 1.4.5. Run \`agy update\`, or install the agy CLI."
 YA dropped the standalone ACP 1.4.x distribution (`agy_acp_server.par`) and
 its `antigravity-acp` store. Conversations that exist only in that store are no
 longer listed or resumable; their native files are left untouched. Both
-decisions are recorded in [plan 195](../docs/tactical/195-antigravity-native-history.md#decisions).
+were decided on 2026-11-22.
 
 This is one integration interface for Antigravity, not a separate model or
 subscription. Google's `agy` terminal CLI also
@@ -222,6 +222,17 @@ Requesting an explicit thinking level on a model that does not offer
 one fails explicitly before mutating active session state. A coalesced, short-lived
 blank probe checks readiness without sending a model prompt, then removes only
 its proven scratch session files.
+
+`agy` makes several backend calls before it answers `session/new` or
+`session/resume`, and an unanswered one hangs that process. On 2026-12-23
+about one HTTPS request in twenty to `daily-cloudcode-pa.googleapis.com`
+connected and then received nothing, which hung 4 of 16 bare `agy` 1.6.3
+launches; other Google hosts did not stall. YA therefore allows an open 5, 5,
+10 and then 30 seconds, each in a new process started after the previous one
+exited. Opening sends no prompt, so a repeat cannot repeat work. An `agy` that
+answers with an error is not retried. When the readiness probe exhausts its
+attempts, the catalog falls back and names the unanswered service, but the
+provider is not reported signed out and a launch still makes its own attempts.
 
 YA's Ask, Edit, Auto and Plan select the native `default`, `accept-edits`,
 `auto` and `plan` modes. Over ACP, `agy` 1.5.13 and 1.5.14 offer `default`,
@@ -339,7 +350,7 @@ the queue advances only after the native command returns and a new completed
 checkpoint appears in the native transcript. A missing checkpoint fails the
 command. An unreadable outcome stays unconfirmed. Both hold later input under
 the existing
-[queued compaction rules](../docs/tactical/173-queued-compact-delivery.md).
+[queued compaction rules](queued-messages.md#explicit-queued-compaction).
 
 `agy` answers instructions: after its checkpoint, in the same native prompt,
 the model receives only the new summary, which lists `/compact <instructions>`
@@ -402,7 +413,8 @@ provider-native UUID is a continuation address under the runtime's canonical
 store, `antigravity-cli/conversations` in the `--gemini-dir` YA passes or else
 `~/.gemini`. Resume
 validates the original store, physical database and project before native
-effects. Rejected native resume never falls back to `session/new` or replays
+effects. A session filed under another project resumes in the folder it
+[started in](session-identity.md#folder-a-resumed-session-runs-in). Rejected native resume never falls back to `session/new` or replays
 queued input into another conversation.
 
 History comes from native file facts and `agy`'s brain log, with no ACP
@@ -475,7 +487,7 @@ It never reads the shortened `transcript.jsonl`.
   with the page as a replacement window and its older-page cursor.
 - **Whole-log reads** happen only when a caller asks for complete history:
   a detail read with `fullHistory=1` (including the saved full-history
-  preference and opt-in aside polling and hydration),
+  preference and reopening an aside),
   public-share capture, restart and handoff sources, the maintenance
   comparison and opt-in instruction restoration.
 - **Message IDs** come from step indexes: `<id>:step-<n>` with `:thinking`,
@@ -569,10 +581,10 @@ It never reads the shortened `transcript.jsonl`.
   database payloads degrade to no recovered rows without failing the transcript
   read.
 - **Children.** An `invoke_subagent` result is shown as the `spawn_agent`
-  `{agent_id}` result that makes the row expandable with Open only when the
+  `{agent_id}` result that gives the row its Open only when the
   child it names is a direct child of the conversation in the summaries
   index; calls and results pair by step, so no argument correlation is used.
-  Expanding or opening a child shows its log's latest page (back to two
+  Opening a child shows its log's latest page (back to two
   checkpoints or about 4 MiB), with the step in progress missing while it
   runs. The agent-session response has no field for earlier content not
   loaded, so a longer child's earlier steps are not shown, as before this
@@ -602,7 +614,7 @@ file, so an append by any program reaches it within the watch's poll.
 ### History YA cannot show
 
 Plan 195 step 8 removed the ACP `session/load` replay that used to stand in
-for a log YA could not read ([decision](../docs/tactical/195-antigravity-native-history.md#8--decide-the-acp-replay-fallback)).
+for a log YA could not read.
 Reading history never starts `agy`, and YA reads Antigravity history only
 from the brain log. Where that history cannot be shown, one informational
 system row stands in its place, in the message vocabulary every client
@@ -854,10 +866,8 @@ log serves everything through its boundary, as above.
   plus a 5-second margin, measured on the monotonic clock (for an owner in
   a Provider Host worker, from when the backend acknowledged every row
   before P; see [in the Provider Host](#in-the-provider-host)). The buckets
-  rotate on a timer, so an event-loop stall longer than the margin can
-  leave a moved row in the buffer for a viewer that joins late, which then
-  receives it under its old ID beside the log's copy until its next
-  replacement.
+  rotate by that clock whenever they are read, so an event-loop stall cannot
+  leave a moved row there for a viewer that joins late.
 
 Nothing is read in the background beyond these checks, no timer drives
 them, and nothing is checked or moved after the owner closes, by natural
@@ -1206,12 +1216,22 @@ file-provider projects. Project notifications follow changed project facts,
 rather than title changes alone. There is no new polling loop or watcher per
 project.
 
+A change to one conversation's database or a SQLite sidecar of it, its WAL
+alone included, rereads that conversation: one row of the summaries index and
+no listing of the directory. The row is added, updated, or removed when the
+conversation is now a child or no longer indexed. Every other change lists the
+whole store again: a database that is gone (deleted or renamed), the directory
+itself, an unrecognized file, the summaries index, which names no conversation,
+or a store the catalog has not yet read whole. `agy` commits the index after
+each turn, so a turn still costs one such listing
+([gap](../gaps/session-catalog-rewrites-whole-generation-per-change.md)).
+
 The next cleanup slice shares exact reader selection for child sessions and
 vocabulary, and Project Queue title lookups read accepted catalog facts without
 provider work. This does not unify all per-project readers, focused history
 watches or process-to-session correlation. Grok and OpenCode do not gain
 a new root watcher here; their existing invalidation and explicit catalog refresh
-behavior remains. Legacy Gemini execution and historical readers remain intact.
+behavior remains.
 Focused Antigravity observation remains unavailable. Database/WAL notifications
 alone did not authorize automatic `session/load`: it starts `agy`, which writes
 store-wide files and the summaries index
@@ -1222,15 +1242,16 @@ The next slice needs owner-aware history acquisition,
 a process budget shared across readers, and WAL-aware source versions before
 turning those notifications into automatic history refresh. The local owner
 map and per-reader limits do not establish those install-wide guarantees.
-The remaining sequence below still applies; this is not Gemini retirement.
+The remaining sequence below still applies.
 
 ## Discovery and cleanup scope — discussion, 2026-11-03
 
 The following records the original scoping discussion. The shared discovery
 first pass above implements the catalog registry and project join. A common
 reader registry, consumer migration, focused observation and transport sharing
-remain proposals, with no approved implementation sequence. Legacy Gemini
-history remains readable and never becomes an Antigravity continuation implicitly.
+remain proposals, with no approved implementation sequence. It predates the
+[Gemini CLI removal](#gemini-removal-and-optional-acp-consolidation); a Gemini
+record never becomes an Antigravity continuation implicitly.
 
 ### Existing work to extend
 
@@ -1323,25 +1344,31 @@ Do not add a common path while leaving the old path in active use by the very
 consumers being migrated. Each slice should identify which duplicate calls,
 switches or caches it removes and verify the surviving behavior.
 
-### Gemini retirement and optional ACP consolidation
+### Gemini removal and optional ACP consolidation
 
 The [ACP topic](acp.md) compares current YA and T3 sharing and recommends a
 bounded transport/session composition. It refines this discussion without
 authorizing implementation or changing the retirement/qualification sequence.
 
-Yep Anywhere retired execution for `gemini` and `gemini-acp` on 2026-11-21.
-Both IDs remain valid in historical records, URLs, and collection filters.
-Gemini transcripts can be opened without the Gemini CLI. The session page
-shows a read-only notice when its server omits the provider from discovery.
-Launch, resume, and saved dispatch refuse retired providers explicitly. A
-Gemini transcript retains its original provider and identity. Users can
-start a separate Antigravity session in the same project.
+The Gemini CLI provider (`gemini` and `gemini-acp`) is removed. Execution was
+retired on 2026-11-21 and history stayed readable; on 2026-12-24 the maintainer
+chose full removal because Antigravity supersedes it. YA no longer scans, lists,
+opens or watches Gemini CLI sessions. It never deletes them: their files stay
+under `~/.gemini/tmp`. `GEMINI_SESSIONS_DIR` has no effect.
+[Records of a removed provider](provider-abstraction.md#records-of-a-removed-provider)
+owns what happens to saved YA records that still name it.
 
-Retired IDs in `ENABLED_PROVIDERS` match no live provider. Replace the
-entries with `antigravity` if desired. Let active Gemini turns finish before
-upgrading and fully restart the provider host along with the server.
+Antigravity is unaffected: its `~/.gemini` home, `gemini-*` model names and
+`gemini` quota buckets are its own.
 
-Then assess a separate, bounded consolidation of Grok and Antigravity's ACP
+Removed ids in `ENABLED_PROVIDERS` match no provider. Replace them with
+`antigravity` if desired. Fully restart the provider host along with the server.
+
+**Decided 2026-11-22: Antigravity keeps its own ACP transport.** The
+consolidation described below is set aside for this provider and stays as
+background.
+
+The proposal was a separate, bounded consolidation of Grok and Antigravity's ACP
 transport: request correlation, framing limits, pending-request failure,
 permission callback plumbing and actual child teardown are candidate shared
 mechanisms. Text/thinking/tool-state assembly is another candidate only where
@@ -1351,8 +1378,8 @@ currently differ; choose one implementation only after it passes both agents'
 real process/protocol cases. Keep session-load methods, native tool meanings,
 identity and permission choices in the individual adapters. Do not generalize
 Claude SDK, Codex app-server or Pi into ACP, or make this transport work a
-prerequisite for discovery. Gemini retirement removes a frozen live consumer;
-it does not authorize breaking retained Grok support.
+prerequisite for discovery. Removing Gemini did not authorize breaking
+retained Grok support.
 
 ### Acceptance and boundaries
 
@@ -1373,12 +1400,11 @@ it does not authorize breaking retained Grok support.
   not proof that a particular external process owns a session.
 - Queue/title lookups join accepted catalog facts without repeated provider
   reads. Each migrated reader consumer preserves its missing-source semantics.
-- With the Gemini executable absent, old histories still open; attempted legacy
-  execution is clearly unsupported and never becomes Antigravity execution.
+- A saved Gemini CLI session is refused as unsupported and never becomes
+  Antigravity execution.
 
 Excluded from the first pass: a new transcript store or application framework,
 account/OAuth management, new installers, model-setting unification, universal
 tool normalization, proving all CLI/IDE/ACP stores interchangeable, and a full
-external-process correlation rollout. Read-only support for old Gemini does
-not imply continuing its execution adapter. Existing storage, identity, resource
+external-process correlation rollout. Existing storage, identity, resource
 and compatibility contracts still govern implementation.

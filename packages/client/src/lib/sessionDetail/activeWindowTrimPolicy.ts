@@ -1,10 +1,11 @@
+import { isClaudeTurnCompanion } from "@yep-anywhere/shared/transcript/claudeTurnCompanion";
 import type { Message } from "../../types";
 import { getMessageId } from "@yep-anywhere/shared/transcript/message";
 import { parseTimestampMs } from "../messageAge";
 
 export const DEFAULT_ACTIVE_WINDOW_TURN_TARGET = 20;
-export const DEFAULT_ACTIVE_WINDOW_TURN_TRIGGER = 30;
-export const ACTIVE_WINDOW_COMPACT_TARGET = 2;
+const DEFAULT_ACTIVE_WINDOW_TURN_TRIGGER = 30;
+const ACTIVE_WINDOW_COMPACT_TARGET = 2;
 export const ACTIVE_WINDOW_MIN_BOUNDARY_AGE_MS = 60_000;
 
 export type ActiveWindowStructuralKind = "compact_boundary" | "user_turn";
@@ -145,7 +146,7 @@ function isSyntheticUserTurn(message: Message): boolean {
   if (hasOnlyToolResultContent(message)) {
     return true;
   }
-  if (isSlashCommandSkillBody(message)) {
+  if (isSlashCommandSkillBody(message) || isClaudeTurnCompanion(message)) {
     return true;
   }
   const text = getMessageText(message);

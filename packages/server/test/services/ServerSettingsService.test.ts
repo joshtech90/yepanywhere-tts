@@ -55,6 +55,26 @@ describe("ServerSettingsService", () => {
     expect(reset.agentContextHints).toEqual({ cockpitVisualizations: false });
   });
 
+  it("requires a boolean opt-in to persist automatic provider host rollover", async () => {
+    const load = async () => {
+      const service = new ServerSettingsService({ dataDir: testDir });
+      await service.initialize();
+      return service;
+    };
+    const service = await load();
+    expect(service.getSetting("providerHostAutoRollover")).toBe(false);
+    await service.updateSettings({ providerHostAutoRollover: true });
+    expect((await load()).getSetting("providerHostAutoRollover")).toBe(true);
+    await fs.writeFile(
+      path.join(testDir, "server-settings.json"),
+      JSON.stringify({
+        version: 1,
+        settings: { providerHostAutoRollover: "true" },
+      }),
+    );
+    expect((await load()).getSetting("providerHostAutoRollover")).toBe(false);
+  });
+
   it("leaves Media Gallery absent by default and normalizes persisted fields independently", async () => {
     const service = new ServerSettingsService({ dataDir: testDir });
     await service.initialize();
@@ -203,6 +223,39 @@ describe("ServerSettingsService", () => {
       codex: { model: "gpt-5.5" },
       claude: defaults!.providers!.claude,
     });
+  });
+
+  it("drops choices saved for a removed provider and keeps the rest", async () => {
+    await fs.writeFile(
+      path.join(testDir, "server-settings.json"),
+      JSON.stringify({
+        version: 2,
+        settings: {
+          serviceWorkerEnabled: false,
+          newSessionDefaults: {
+            provider: "gemini",
+            permissionMode: "plan",
+            providers: {
+              gemini: { model: "old" },
+              codex: { model: "gpt-5.5" },
+            },
+          },
+          clientDefaults: {
+            steerNowDefaultByProvider: { gemini: true, codex: false },
+          },
+        },
+      }),
+    );
+    const service = new ServerSettingsService({ dataDir: testDir });
+    await service.initialize();
+    expect(service.getSetting("newSessionDefaults")).toEqual({
+      permissionMode: "plan",
+      providers: { codex: { model: "gpt-5.5" } },
+    });
+    expect(
+      service.getSetting("clientDefaults")?.steerNowDefaultByProvider,
+    ).toEqual({ codex: false });
+    expect(service.getSetting("serviceWorkerEnabled")).toBe(false);
   });
 
   it("makes retired automation enablement inert without changing other settings", async () => {

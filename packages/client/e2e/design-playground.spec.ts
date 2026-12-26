@@ -3,7 +3,7 @@ import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { UI_KEYS } from "../src/lib/storageKeys";
 import { createTestViteServer } from "./support/vite-server";
-import { recordUiCapture, presentUiCaptures } from "./support/ui-capture";
+import { recordUiCapture } from "./support/ui-capture";
 
 // Each test file boots its own cold server; on CI the first page can take
 // over 10 s to load, leaving little of the 15 s default for the test itself.
@@ -21,7 +21,6 @@ test.beforeAll(async () => {
 });
 test.afterAll(async () => {
   await server?.close();
-  await presentUiCaptures();
 });
 
 for (const phone of [false, true]) {
@@ -143,7 +142,8 @@ for (const phone of [false, true]) {
       if (new URL(request.url()).pathname.startsWith("/api/"))
         apiRequests.push(request.url());
     });
-    for (const theme of ["verydark", "dark", "light"]) {
+    // Themes change colors, not phone layout; one phone theme covers reflow.
+    for (const theme of phone ? ["dark"] : ["verydark", "dark", "light"]) {
       await page.goto(`${base}design.html#/scenes-composer?theme=${theme}`);
       await expect(page.locator("[data-design-ready]")).toBeVisible();
       await expect(

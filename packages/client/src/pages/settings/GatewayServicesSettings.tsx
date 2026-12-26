@@ -35,7 +35,8 @@ import {
   useRef,
   useState,
 } from "react";
-import { api, type ServerSettings } from "../../api/client";
+import { api } from "../../api/client";
+import type { ServerSettings } from "../../api/serverSettingsClient";
 import { Button, IconButton } from "../../components/ui/Button";
 import { Checkbox, Radio } from "../../components/ui/Checkbox";
 import { Field, Select, TextInput } from "../../components/ui/Field";
@@ -309,7 +310,7 @@ export function GatewayServicesSettings({
     // While a save is in flight its own answer is the one to reconcile with;
     // a settings change landing meanwhile may predate what it sent, so it
     // waits for the save to end and is dropped if the answer comes first.
-    if (saving.current) {
+    if (saving.current !== null) {
       savedWhileSaving.current = next;
       return;
     }
@@ -358,7 +359,7 @@ export function GatewayServicesSettings({
         ? undefined
         : sent;
     };
-    if (saving.current) {
+    if (saving.current !== null) {
       saveAgain.current = true;
       return saving.current;
     }

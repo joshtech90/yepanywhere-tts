@@ -29,6 +29,7 @@ import {
 import { z } from "zod";
 import { runGit } from "../git/gitExec.js";
 import { TemplateLibrary } from "./template-library.js";
+import { writeFileAtomically } from "../utils/writeFileAtomically.js";
 
 const githubRepository =
   /^https:\/\/github\.com\/[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+(?:\.git)?$/;
@@ -120,9 +121,7 @@ export type TemplateSourceGit = (
  * rewrites, credential helpers, proxy and CA settings apply to neither call.
  * `emptyConfig` names an empty file standing in for the global config.
  */
-export function isolatedTemplateSourceGit(
-  emptyConfig: string,
-): TemplateSourceGit {
+function isolatedTemplateSourceGit(emptyConfig: string): TemplateSourceGit {
   return (args, options) => {
     const [first, directory, ...rest] = args;
     return runGit(
@@ -436,11 +435,10 @@ export class TemplateSourceService {
 
   private async persist(): Promise<void> {
     await mkdir(this.directory, { recursive: true, mode: 0o700 });
-    const temporary = join(this.directory, `state-${randomUUID()}.json`);
-    await writeFile(temporary, JSON.stringify(this.state, null, 2), {
-      mode: 0o600,
-    });
-    await rename(temporary, join(this.directory, "state.json"));
+    await writeFileAtomically(
+      join(this.directory, "state.json"),
+      JSON.stringify(this.state, null, 2),
+    );
   }
 
   async configure(input: unknown): Promise<ProjectTemplateSourceState> {

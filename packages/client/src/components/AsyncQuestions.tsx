@@ -1,6 +1,7 @@
 import { SelectableCard } from "./ui/SelectableCard";
 import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import type { ProjectPathLinkTarget } from "@yep-anywhere/shared";
+import { proseWithoutYaAsks } from "@yep-anywhere/shared/transcript/yaAskBlocks";
 import { usePublicShareContext } from "../contexts/PublicShareContext";
 import { useProjectPathLinkSettings } from "../contexts/ProjectPathLinkSettingsContext";
 import { useOptionalSessionMetadata } from "../contexts/SessionMetadataContext";
@@ -14,7 +15,7 @@ import { MarkdownPreview } from "./MarkdownPreview";
 import { Banner } from "./ui/Banner";
 import { Button } from "./ui/Button";
 import { Textarea } from "./ui/Field";
-import { renderFixedFontRichContent } from "./ui/FixedFontMathToggle";
+import { renderFixedFontRichContent } from "./ui/fixedFontRichContent";
 
 function InlineQuestion({
   question,
@@ -233,19 +234,40 @@ function InlineQuestion({
 
 export function AsyncQuestionMessage({
   renderId,
+  text,
+  askProseHtml,
   projectPathLinks,
   fallback,
 }: {
   renderId: string;
+  text: string;
+  askProseHtml?: string;
   projectPathLinks?: readonly ProjectPathLinkTarget[];
-  fallback: ReactNode;
+  fallback: (text: string, html?: string) => ReactNode;
 }) {
   const state = useAsyncQuestions();
   const questions =
     state?.questions.filter((question) => question.renderId === renderId) ?? [];
-  if (!questions.length) return fallback;
+  const embedded = questions.some((question) => question.embedded);
+  const prose = useMemo(() => {
+    if (!embedded) return;
+    const body = proseWithoutYaAsks(text);
+    if (!body) return;
+    return {
+      body,
+      html:
+        askProseHtml ??
+        renderFixedFontRichContent(body, {
+          diffAware: false,
+          linkifyUrls: true,
+        }).html,
+    };
+  }, [embedded, text, askProseHtml]);
+  if (!questions.length) return fallback(text);
   return (
     <>
+      {/* A message made only of its questions needs no copy above them. */}
+      {prose && fallback(prose.body, prose.html)}
       {questions.map((question) => (
         <InlineQuestion
           key={question.id}

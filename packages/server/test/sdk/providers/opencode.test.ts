@@ -7,6 +7,7 @@
  */
 
 import { ChildProcess } from "node:child_process";
+import { existsSync } from "node:fs";
 import { PassThrough } from "node:stream";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -15,11 +16,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 function makeFakeProcess(): ChildProcess {
   const fakeStream = new PassThrough();
   return Object.assign(new ChildProcess(), {
-    pid: 12345,
-    killed: false,
+    // Above every platform's pid limit: a stop signals this pid's group.
+    pid: 2 ** 30,
     exitCode: null,
     signalCode: null,
-    kill: vi.fn(() => true),
     stdout: fakeStream,
     stderr: fakeStream,
   });
@@ -91,14 +91,9 @@ describe("OpenCodeProvider.startSession — blocking session ID", () => {
       };
     });
 
-    vi.doMock("node:fs", async (importOriginal) => {
-      const actual = await importOriginal<typeof import("node:fs")>();
-      return {
-        ...actual,
-        existsSync: (p: string) =>
-          p.includes("opencode") || actual.existsSync(p),
-      };
-    });
+    vi.doMock("../../../src/utils/pathExists.js", () => ({
+      pathExists: async (p: string) => p.includes("opencode") || existsSync(p),
+    }));
 
     vi.stubGlobal("fetch", fetchMock);
   });
@@ -190,11 +185,9 @@ describe("OpenCodeProvider.startSession — blocking session ID", () => {
   });
 
   it("returns error iterator immediately when opencode binary is not found", async () => {
-    vi.doMock("node:fs", async (importOriginal) => {
-      const actual = await importOriginal<typeof import("node:fs")>();
-      // existsSync returns false for everything → binary not found
-      return { ...actual, existsSync: () => false };
-    });
+    vi.doMock("../../../src/utils/pathExists.js", () => ({
+      pathExists: async () => false,
+    }));
 
     // Also make exec (which command) fail
     vi.doMock("node:child_process", async (importOriginal) => {
@@ -1282,6 +1275,87 @@ describe("OpenCodeProvider.startSession — blocking session ID", () => {
     ]);
 
     session.abort();
+  });
+
+  it("sends the prompt only after a slow event stream has connected", async () => {
+    const sessionId = "ses_slow_events";
+    const order: string[] = [];
+    fetchMock.mockImplementation(async (url: string, init?: RequestInit) => {
+      if (url.includes("/event")) {
+        await new Promise((resolve) => setTimeout(resolve, 250));
+        order.push("events connected");
+        return sseResponse([
+          { type: "session.idle", properties: { sessionID: sessionId } },
+        ]);
+      }
+      if (url.endsWith(`/session/${sessionId}/message`)) {
+        order.push("prompt sent");
+        return jsonResponse({ ok: true });
+      }
+      if (init?.method === "POST") return jsonResponse({ id: sessionId });
+      return jsonResponse({ sessions: [] });
+    });
+
+    const { OpenCodeProvider } = await import(
+      "../../../src/sdk/providers/opencode.js"
+    );
+    const provider = new OpenCodeProvider({ opencodePath: "/fake/opencode" });
+    const session = await provider.startSession({
+      cwd: "/tmp/test",
+      initialMessage: { text: "hello" },
+    });
+    for (let i = 0; i < 6; i += 1) {
+      const next = await session.iterator.next();
+      if (next.done || next.value.type === "result") break;
+    }
+    expect(order).toEqual(["events connected", "prompt sent"]);
+
+    session.abort();
+  });
+
+  it("ends an aborted turn without waiting for its event stream", async () => {
+    const sessionId = "ses_stuck_events";
+    let connecting: (() => void) | undefined;
+    const connectStarted = new Promise<void>((resolve) => {
+      connecting = resolve;
+    });
+    let promptSent = false;
+    fetchMock.mockImplementation((url: string, init?: RequestInit) => {
+      const signal = init?.signal;
+      if (url.includes("/event")) {
+        connecting?.();
+        return new Promise<Response>((_, reject) => {
+          signal?.addEventListener("abort", () => reject(signal.reason));
+        });
+      }
+      if (url.endsWith(`/session/${sessionId}/message`)) {
+        // Fetch sends nothing once its signal has aborted.
+        if (signal?.aborted) return Promise.reject(signal.reason);
+        promptSent = true;
+      }
+      return Promise.resolve(jsonResponse({ id: sessionId }));
+    });
+
+    const { OpenCodeProvider } = await import(
+      "../../../src/sdk/providers/opencode.js"
+    );
+    const provider = new OpenCodeProvider({ opencodePath: "/fake/opencode" });
+    const session = await provider.startSession({
+      cwd: "/tmp/test",
+      initialMessage: { text: "hello" },
+    });
+    await session.iterator.next(); // init
+    await session.iterator.next(); // user
+    const turnEnd = session.iterator.next();
+    await connectStarted;
+    session.abort();
+
+    const outcome = await Promise.race([
+      turnEnd.then((next) => next.value?.type),
+      new Promise((resolve) => setTimeout(resolve, 2000, "still waiting")),
+    ]);
+    expect(outcome).toBe("result");
+    expect(promptSent).toBe(false);
   });
 
   it("yields live output while the prompt POST is still pending", async () => {

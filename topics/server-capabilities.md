@@ -465,6 +465,16 @@ per-session policy overrides and admission-refresh evidence. Its unreleased
 meaning was broadened on 2026-10-11 without changing a released contract.
 See [router policy](agent-auth-router.md#most-remaining-and-admission-refresh).
 
+### Trimmed session detail
+
+`condensed-session-detail` is one optional bit for the `view` field, the
+`_bodyTrimmed` marker and the hydration route, because a client may only discard
+bodies it can fetch back. It is optional rather than version-implied while the
+feature is an experiment, so no 90-day clock runs. Without it the client sends
+no `view` and never calls the route. Every server with both routes advertises
+it; the developer flag that uses it is the client's. See
+[trimmed loading](conversation-view.md#trimmed-loading-experimental).
+
 ### New Session bundle negotiation
 
 An existing settings GET negotiates `bootstrap=new-session-v1` with

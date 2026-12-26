@@ -1,28 +1,14 @@
 import { createHash } from "node:crypto";
-import { z } from "zod";
 import type { Process } from "../supervisor/Process.js";
-import type { Supervisor } from "../supervisor/Supervisor.js";
+import type { SessionProcessLookup } from "../supervisor/session-process-lookup.js";
 import type { ProcessEvent } from "../supervisor/types.js";
 import type { BusEvent, EventBus } from "../watcher/EventBus.js";
-import { followQuery } from "./conversation.js";
 import { CoreApiError } from "./errors.js";
+import type { SessionFollowQuery } from "./session-follow-contracts.js";
+import type { CoreApiSources } from "./sources.js";
 
 /** Matches conversation/follow's initial acquisition limit (<= 8s total request). */
 export const SESSION_FOLLOW_INITIAL_DEADLINE_MS = 4000;
-
-export const sessionFollowQuery = z
-  .object({
-    after: z
-      .string()
-      .regex(/^s1\.[a-f0-9]{64}$/)
-      .optional()
-      .describe(
-        "Opaque cursor returned by this same server and session follow response. Changed or foreign cursors return current full session detail.",
-      ),
-    waitMs: followQuery.shape.waitMs,
-  })
-  .strict();
-export type SessionFollowQuery = z.infer<typeof sessionFollowQuery>;
 
 export interface SessionFollowResponse<T> {
   cursor: string;
@@ -56,7 +42,7 @@ const RELEVANT_BUS_EVENTS = new Set<BusEvent["type"]>([
  * Hash stable session detail fields (excluding volatile updatedAt timestamps so
  * transcript file writes during a turn do not wake state followers spuriously).
  */
-export function sessionFollowCursor(
+function sessionFollowCursor(
   serverId: string,
   session: Record<string, unknown>,
 ): string {
@@ -74,7 +60,7 @@ export function sessionFollowCursor(
  * transcripts or holding a process viewer retention ref.
  */
 export function createSessionStateSubscriber(deps: {
-  supervisor?: Pick<Supervisor, "getProcessForSession">;
+  supervisor?: SessionProcessLookup;
   eventBus?: Pick<EventBus, "subscribe">;
 }): (sessionId: string, onChange: () => void) => () => void {
   return (sessionId, onChange) => {
@@ -139,6 +125,39 @@ export function createSessionStateSubscriber(deps: {
 
     return cleanup;
   };
+}
+
+/** Observe a session's state together with any launch or resume receipt it has. */
+export function subscribeSessionChanges(
+  sources: Pick<CoreApiSources, "commands" | "subscribeSession">,
+  sessionId: string,
+  onChange: () => void,
+): () => void {
+  const cleanups: Array<() => void> = [];
+  const releaseAll = () => {
+    for (const release of cleanups) {
+      try {
+        release();
+      } catch {
+        // Keep cleaning up remaining listeners.
+      }
+    }
+  };
+  try {
+    const unsubSession = sources.subscribeSession?.(sessionId, onChange);
+    if (unsubSession) cleanups.push(unsubSession);
+    const store = sources.commands?.store;
+    const launch = store?.launchingSession(sessionId);
+    if (store && launch)
+      cleanups.push(store.subscribe(launch.receipt.id, () => onChange()));
+    const resuming = store?.resumingSession(sessionId);
+    if (store && resuming)
+      cleanups.push(store.subscribe(resuming.id, () => onChange()));
+  } catch (error) {
+    releaseAll();
+    throw error;
+  }
+  return releaseAll;
 }
 
 /**

@@ -1,20 +1,13 @@
+import { openBlockingAsks } from "@yep-anywhere/shared/transcript/yaAskBlocks";
 import { isSessionUnreadEvent } from "@yep-anywhere/shared";
 import type {
-  AgentActivity,
-  PendingInputType,
-  ProviderChildSessionSummary,
-  ProviderName,
   ProviderRuntimeStatus,
   ProjectQueueChangedEvent,
-  ProjectQueueDispatchState,
-  ProjectQueueItemSummary,
-  ProjectQueueProjectStatus,
-  ProjectQueueRecoveredSessionQueueSummary,
   SessionMetadataPayload,
-  UrlProjectId,
 } from "@yep-anywhere/shared";
-import type { GlobalSessionItem, InboxItem } from "../api/client";
-import type { Project, SessionStatus } from "../types";
+import type { GlobalSessionItem } from "../api/globalSessionItem";
+import type { InboxItem } from "../api/inbox";
+import type { Project } from "../types";
 import type {
   ProcessStateEvent,
   ProviderRuntimeStatusChangedEvent,
@@ -27,7 +20,6 @@ import type {
 } from "./activityBus";
 import {
   ALL_PROJECTS_QUERY_KEY,
-  applyObservedNativeViewerFields,
   EMPTY_PROJECT_QUEUE_ITEMS,
   pickSessionCollectionContentFields,
   EMPTY_RECOVERED_SESSION_QUEUES,
@@ -41,14 +33,10 @@ import {
   acceptInboxRows,
   type ProjectCollectionRecord,
   type ProjectCollectionSnapshot,
-  type ProjectQueueCollectionRecord,
   type ProjectQueueCollectionSnapshot,
   type ProjectQueueGlobalCollectionSnapshot,
-  type ProjectQueueProjectStatusRecord,
   type ProjectsCollectionSnapshot,
   type ProviderRuntimeStatusSnapshot,
-  type SessionCollectionObservationKind,
-  type SessionCollectionObservationSource,
   type SessionCollectionQueryDescriptor,
   type SessionCollectionRecord,
   isNamedSidebarRecord,
@@ -59,25 +47,31 @@ import {
 import {
   inboxTierIdsEqual,
   normalizedJsonEqual,
-  projectQueueDispatchStatesEqual,
-  projectQueueItemsEqual,
-  projectQueueProjectStatusesEqual,
   providerRuntimeStatusEqual,
-  recoveredSessionQueuesEqual,
   stringSetsEqual,
 } from "./clientSummaryEquality";
+import { createGlobalSessionsQueryKey } from "./clientSummaryQueries";
 import {
-  createGlobalSessionsQueryKey,
-  isActiveActivity,
-} from "./clientSummaryQueries";
-import {
-  canApplyObservedField,
-  isFreshObservation,
   type SessionCollectionObservation,
   sessionRelationMetadataFields,
+  inboxRowNativeTitle,
   wholeRowSessionLabelFields,
   withMetadataFields,
 } from "./clientSummaryMetadataMerge";
+import {
+  putProjectQueueGlobalSnapshot,
+  putProjectQueueSnapshot,
+  remapProjectQueueItems,
+  remapRecoveredSessionQueues,
+} from "./clientSummaryProjectQueues";
+import {
+  createSessionCollectionObservation,
+  withContentFields,
+  withLifecycleFields,
+  withProjectFields,
+  withProjectHint,
+  withUnreadField,
+} from "./clientSummaryRecordFields";
 import { createEmptyInboxTierRecord, INBOX_TIERS } from "./inboxTiers";
 import {
   mergeRemappedSessionRecords,
@@ -172,56 +166,6 @@ function uniqueResolvedSessionIds(
     }
   }
   return resolvedIds;
-}
-
-function remapProjectQueueItemSessionIds(
-  state: ClientSummaryState,
-  item: ProjectQueueItemSummary,
-): ProjectQueueItemSummary {
-  let target = item.target;
-  if (item.target.type === "existing-session") {
-    const sessionId = resolveSessionCollectionId(state, item.target.sessionId);
-    if (sessionId !== item.target.sessionId) {
-      target = { ...item.target, sessionId };
-    }
-  }
-  const createdFromSessionId = item.createdFrom?.sessionId
-    ? resolveSessionCollectionId(state, item.createdFrom.sessionId)
-    : item.createdFrom?.sessionId;
-  const createdFrom =
-    item.createdFrom && createdFromSessionId !== item.createdFrom.sessionId
-      ? { ...item.createdFrom, sessionId: createdFromSessionId }
-      : item.createdFrom;
-  return target === item.target && createdFrom === item.createdFrom
-    ? item
-    : { ...item, target, createdFrom };
-}
-
-function remapProjectQueueItems(
-  state: ClientSummaryState,
-  items: readonly ProjectQueueItemSummary[],
-): readonly ProjectQueueItemSummary[] {
-  let changed = false;
-  const remapped = items.map((item) => {
-    const next = remapProjectQueueItemSessionIds(state, item);
-    changed ||= next !== item;
-    return next;
-  });
-  return changed ? remapped : items;
-}
-
-function remapRecoveredSessionQueues(
-  state: ClientSummaryState,
-  queues: readonly ProjectQueueRecoveredSessionQueueSummary[],
-): readonly ProjectQueueRecoveredSessionQueueSummary[] {
-  let changed = false;
-  const remapped = queues.map((queue) => {
-    const sessionId = resolveSessionCollectionId(state, queue.sessionId);
-    if (sessionId === queue.sessionId) return queue;
-    changed = true;
-    return { ...queue, sessionId };
-  });
-  return changed ? remapped : queues;
 }
 
 function projectFieldsEqual(
@@ -347,97 +291,6 @@ function putProjectsQuery(
   };
 }
 
-function mergeProjectQueueItemDisplayMetadata(
-  existingItems: readonly ProjectQueueItemSummary[] | undefined,
-  snapshotItems: readonly ProjectQueueItemSummary[],
-): readonly ProjectQueueItemSummary[] {
-  if (!existingItems?.length) return snapshotItems;
-  const existingById = new Map(existingItems.map((item) => [item.id, item]));
-  let changed = false;
-  const merged = snapshotItems.map((item) => {
-    if (item.targetTitle !== undefined && item.targetFullTitle !== undefined) {
-      return item;
-    }
-    const existing = existingById.get(item.id);
-    if (!existing) return item;
-    if (!normalizedJsonEqual(item.target, existing.target)) return item;
-    const targetTitle =
-      item.targetTitle !== undefined ? item.targetTitle : existing.targetTitle;
-    const targetFullTitle =
-      item.targetFullTitle !== undefined
-        ? item.targetFullTitle
-        : existing.targetFullTitle;
-    if (
-      targetTitle === item.targetTitle &&
-      targetFullTitle === item.targetFullTitle
-    ) {
-      return item;
-    }
-    changed = true;
-    return {
-      ...item,
-      ...(targetTitle !== undefined ? { targetTitle } : {}),
-      ...(targetFullTitle !== undefined ? { targetFullTitle } : {}),
-    };
-  });
-  return changed ? merged : snapshotItems;
-}
-
-function sameIdsIgnoringOrder(
-  a: readonly ProjectQueueItemSummary[],
-  b: readonly ProjectQueueItemSummary[],
-): boolean {
-  if (a.length !== b.length) return false;
-  const ids = new Set(a.map((item) => item.id));
-  return b.every((item) => ids.has(item.id));
-}
-
-function mergeProjectQueueSnapshotIntoGlobalItems(
-  globalItems: readonly ProjectQueueItemSummary[],
-  projectId: UrlProjectId,
-  snapshotItems: readonly ProjectQueueItemSummary[],
-): readonly ProjectQueueItemSummary[] {
-  if (globalItems.length === 0) return snapshotItems;
-
-  const existingProjectItems = globalItems.filter(
-    (item) => item.projectId === projectId,
-  );
-  if (existingProjectItems.length === 0) {
-    return snapshotItems.length > 0
-      ? [...globalItems, ...snapshotItems]
-      : globalItems;
-  }
-
-  if (sameIdsIgnoringOrder(existingProjectItems, snapshotItems)) {
-    let snapshotIndex = 0;
-    return globalItems.map((item) =>
-      item.projectId === projectId ? snapshotItems[snapshotIndex++]! : item,
-    );
-  }
-
-  const snapshotById = new Map(snapshotItems.map((item) => [item.id, item]));
-  const placedIds = new Set<string>();
-  const merged: ProjectQueueItemSummary[] = [];
-  for (const item of globalItems) {
-    if (item.projectId !== projectId) {
-      merged.push(item);
-      continue;
-    }
-    const replacement = snapshotById.get(item.id);
-    if (!replacement) {
-      continue;
-    }
-    merged.push(replacement);
-    placedIds.add(replacement.id);
-  }
-  for (const item of snapshotItems) {
-    if (!placedIds.has(item.id)) {
-      merged.push(item);
-    }
-  }
-  return merged;
-}
-
 function putProviderRuntimeStatus(
   state: ClientSummaryState,
   sessionId: string,
@@ -492,326 +345,6 @@ function putProviderRuntimeStatus(
   };
 }
 
-function putProjectQueueDispatchState(
-  state: ClientSummaryState,
-  dispatchState: ProjectQueueDispatchState | undefined,
-  observedAt: number,
-): ClientSummaryState {
-  if (!dispatchState) return state;
-  if (
-    observedAt < (state.projectQueues.dispatchStateObservedAt ?? NO_OBSERVATION)
-  ) {
-    return state;
-  }
-  if (
-    projectQueueDispatchStatesEqual(
-      state.projectQueues.dispatchState,
-      dispatchState,
-    ) &&
-    observedAt === state.projectQueues.dispatchStateObservedAt
-  ) {
-    return state;
-  }
-  return {
-    ...state,
-    projectQueues: {
-      ...state.projectQueues,
-      dispatchState,
-      dispatchStateObservedAt: observedAt,
-    },
-  };
-}
-
-function putProjectQueueProjectStatuses(
-  state: ClientSummaryState,
-  projectStatuses: Record<string, ProjectQueueProjectStatus> | undefined,
-  observedAt: number,
-  mode: "merge" | "replace",
-): ClientSummaryState {
-  if (!projectStatuses) return state;
-
-  let byProject: Map<string, ProjectQueueProjectStatusRecord> | null = null;
-  const nextProjectIds = new Set(Object.keys(projectStatuses));
-
-  for (const [projectId, status] of Object.entries(projectStatuses)) {
-    const existing =
-      state.projectQueues.projectStatusesByProject.get(projectId);
-    if (existing && existing.observedAt > observedAt) {
-      continue;
-    }
-    if (
-      existing &&
-      existing.observedAt === observedAt &&
-      projectQueueProjectStatusesEqual(existing.status, status)
-    ) {
-      continue;
-    }
-    if (!byProject) {
-      byProject = new Map(state.projectQueues.projectStatusesByProject);
-    }
-    byProject.set(projectId, {
-      projectId,
-      status,
-      observedAt,
-    });
-  }
-
-  if (mode === "replace") {
-    for (const [projectId, existing] of state.projectQueues
-      .projectStatusesByProject) {
-      if (nextProjectIds.has(projectId) || existing.observedAt > observedAt) {
-        continue;
-      }
-      if (!byProject) {
-        byProject = new Map(state.projectQueues.projectStatusesByProject);
-      }
-      byProject.delete(projectId);
-    }
-  }
-
-  if (!byProject) {
-    return state;
-  }
-
-  return {
-    ...state,
-    projectQueues: {
-      ...state.projectQueues,
-      projectStatusesByProject: byProject,
-    },
-  };
-}
-
-function putRecoveredSessionQueues(
-  state: ClientSummaryState,
-  recoveredSessionQueues:
-    | readonly ProjectQueueRecoveredSessionQueueSummary[]
-    | undefined,
-  observedAt: number,
-): ClientSummaryState {
-  if (!recoveredSessionQueues) return state;
-  const resolvedQueues = remapRecoveredSessionQueues(
-    state,
-    recoveredSessionQueues,
-  );
-  if (
-    observedAt <
-    (state.projectQueues.recoveredSessionQueuesObservedAt ?? NO_OBSERVATION)
-  ) {
-    return state;
-  }
-  if (
-    recoveredSessionQueuesEqual(
-      state.projectQueues.recoveredSessionQueues,
-      resolvedQueues,
-    ) &&
-    observedAt === state.projectQueues.recoveredSessionQueuesObservedAt
-  ) {
-    return state;
-  }
-  return {
-    ...state,
-    projectQueues: {
-      ...state.projectQueues,
-      recoveredSessionQueues: resolvedQueues,
-      recoveredSessionQueuesObservedAt: observedAt,
-    },
-  };
-}
-
-function putProjectQueueSnapshot(
-  state: ClientSummaryState,
-  snapshot: ProjectQueueCollectionSnapshot,
-  observedAt: number,
-): ClientSummaryState {
-  let next = putProjectQueueDispatchState(
-    state,
-    snapshot.dispatchState,
-    observedAt,
-  );
-  next = putProjectQueueProjectStatuses(
-    next,
-    snapshot.projectStatuses,
-    observedAt,
-    "merge",
-  );
-  const existing = next.projectQueues.byProject.get(snapshot.projectId);
-  const resolvedItems = remapProjectQueueItems(next, snapshot.items);
-  const snapshotItems = mergeProjectQueueItemDisplayMetadata(
-    existing?.items,
-    resolvedItems,
-  );
-  if (existing) {
-    if (observedAt < (existing.snapshotObservedAt ?? NO_OBSERVATION)) {
-      return next;
-    }
-
-    if (projectQueueItemsEqual(existing.items, snapshotItems)) {
-      const byProject = new Map(next.projectQueues.byProject);
-      byProject.set(snapshot.projectId, {
-        ...existing,
-        observedAt: Math.max(existing.observedAt, observedAt),
-        snapshotObservedAt: observedAt,
-      });
-      next = {
-        ...next,
-        projectQueues: {
-          ...next.projectQueues,
-          byProject,
-        },
-      };
-      if (
-        next.projectQueues.globalItemsObservedAt !== undefined &&
-        observedAt >= next.projectQueues.globalItemsObservedAt
-      ) {
-        return putProjectQueueGlobalItemsForProject(
-          next,
-          snapshot.projectId,
-          snapshotItems,
-          observedAt,
-        );
-      }
-      return next;
-    }
-  }
-
-  const byProject = new Map(next.projectQueues.byProject);
-  byProject.set(snapshot.projectId, {
-    projectId: snapshot.projectId,
-    items: snapshotItems,
-    observedAt: Math.max(existing?.observedAt ?? NO_OBSERVATION, observedAt),
-    snapshotObservedAt: observedAt,
-  });
-
-  next = {
-    ...next,
-    projectQueues: {
-      ...next.projectQueues,
-      byProject,
-    },
-  };
-  if (
-    next.projectQueues.globalItemsObservedAt !== undefined &&
-    observedAt >= next.projectQueues.globalItemsObservedAt
-  ) {
-    return putProjectQueueGlobalItemsForProject(
-      next,
-      snapshot.projectId,
-      snapshotItems,
-      observedAt,
-    );
-  }
-  return next;
-}
-
-function putProjectQueueGlobalItemsForProject(
-  state: ClientSummaryState,
-  projectId: UrlProjectId,
-  snapshotItems: readonly ProjectQueueItemSummary[],
-  observedAt: number,
-): ClientSummaryState {
-  const globalItems = mergeProjectQueueSnapshotIntoGlobalItems(
-    state.projectQueues.globalItems,
-    projectId,
-    snapshotItems,
-  );
-  if (
-    projectQueueItemsEqual(state.projectQueues.globalItems, globalItems) &&
-    observedAt === state.projectQueues.globalItemsObservedAt
-  ) {
-    return state;
-  }
-  return {
-    ...state,
-    projectQueues: {
-      ...state.projectQueues,
-      globalItems,
-      globalItemsObservedAt: observedAt,
-    },
-  };
-}
-
-function putProjectQueueGlobalSnapshot(
-  state: ClientSummaryState,
-  snapshot: ProjectQueueGlobalCollectionSnapshot,
-  observedAt: number,
-): ClientSummaryState {
-  if (
-    observedAt < (state.projectQueues.globalItemsObservedAt ?? NO_OBSERVATION)
-  ) {
-    return state;
-  }
-  const bySnapshotProject = new Map<UrlProjectId, ProjectQueueItemSummary[]>();
-  const snapshotItems = mergeProjectQueueItemDisplayMetadata(
-    state.projectQueues.globalItems,
-    remapProjectQueueItems(state, snapshot.items),
-  );
-  for (const item of snapshotItems) {
-    const items = bySnapshotProject.get(item.projectId);
-    if (items) {
-      items.push(item);
-    } else {
-      bySnapshotProject.set(item.projectId, [item]);
-    }
-  }
-
-  let next = state;
-  for (const [projectId, items] of bySnapshotProject) {
-    next = putProjectQueueSnapshot(next, { projectId, items }, observedAt);
-  }
-
-  let byProject: Map<string, ProjectQueueCollectionRecord> | null = null;
-  for (const [projectId, existing] of next.projectQueues.byProject) {
-    if (bySnapshotProject.has(projectId as UrlProjectId)) {
-      continue;
-    }
-    if ((existing.snapshotObservedAt ?? NO_OBSERVATION) > observedAt) {
-      continue;
-    }
-    if (!byProject) {
-      byProject = new Map(next.projectQueues.byProject);
-    }
-    byProject.delete(projectId);
-  }
-
-  if (byProject) {
-    next = {
-      ...next,
-      projectQueues: {
-        ...next.projectQueues,
-        byProject,
-      },
-    };
-  }
-
-  if (
-    !projectQueueItemsEqual(next.projectQueues.globalItems, snapshotItems) ||
-    observedAt !== next.projectQueues.globalItemsObservedAt
-  ) {
-    next = {
-      ...next,
-      projectQueues: {
-        ...next.projectQueues,
-        globalItems: snapshotItems,
-        globalItemsObservedAt: observedAt,
-      },
-    };
-  }
-
-  next = putProjectQueueDispatchState(next, snapshot.dispatchState, observedAt);
-  next = putProjectQueueProjectStatuses(
-    next,
-    snapshot.projectStatuses,
-    observedAt,
-    "replace",
-  );
-  return putRecoveredSessionQueues(
-    next,
-    snapshot.recoveredSessionQueues,
-    observedAt,
-  );
-}
-
 function upsertInboxItemRecord(
   state: ClientSummaryState,
   item: InboxItem,
@@ -822,7 +355,7 @@ function upsertInboxItemRecord(
   record = withContentFields(
     record,
     {
-      title: item.sessionTitle,
+      title: inboxRowNativeTitle(item),
       asyncQuestions: item.asyncQuestions,
       updatedAt: item.updatedAt,
     },
@@ -831,10 +364,7 @@ function upsertInboxItemRecord(
 
   record = withProjectFields(
     record,
-    {
-      projectId: item.projectId,
-      projectName: item.projectName,
-    },
+    { projectId: item.projectId, projectName: item.projectName },
     observation,
   );
 
@@ -846,13 +376,15 @@ function upsertInboxItemRecord(
       createdBySessionId: item.createdBySessionId,
       nonHumanUserTurn: item.nonHumanUserTurn,
       isStarred: item.isStarred,
-      ...wholeRowSessionLabelFields(item),
+      ...wholeRowSessionLabelFields(item, observation.source),
     },
     observation,
   );
 
-  const inferredActivity =
-    item.activity ?? (item.pendingInputType ? "waiting-input" : null);
+  // A question in the session's text is no request its harness waits on.
+  const waits =
+    item.pendingInputType && !openBlockingAsks(item.asyncQuestions).length;
+  const inferredActivity = item.activity ?? (waits ? "waiting-input" : null);
   record = withLifecycleFields(
     record,
     {
@@ -921,254 +453,6 @@ function putInboxSnapshot(
   };
 }
 
-function normalizeActivity(
-  activity: AgentActivity | null | undefined,
-): AgentActivity | undefined {
-  return activity === "in-turn" || activity === "waiting-input"
-    ? activity
-    : undefined;
-}
-
-function createSessionCollectionObservation(
-  observedAt: number,
-  kind: SessionCollectionObservationKind,
-  source: SessionCollectionObservationSource,
-): SessionCollectionObservation {
-  return { observedAt, kind, source };
-}
-
-function withContentFields(
-  record: SessionCollectionRecord,
-  fields: {
-    nativeSessionId?: string;
-    nativeSessionFamily?: string;
-    title?: string | null;
-    fullTitle?: string | null;
-    createdAt?: string;
-    updatedAt?: string;
-    messageCount?: number;
-    provider?: ProviderName;
-    model?: string;
-    initialPrompt?: string;
-    lastAgentText?: string;
-    lastHumanTurnAt?: string;
-    asyncQuestions?: GlobalSessionItem["asyncQuestions"];
-    providerChildren?: ProviderChildSessionSummary[];
-  },
-  observation: SessionCollectionObservation,
-): SessionCollectionRecord {
-  if (Object.values(fields).every((value) => value === undefined)) {
-    return record;
-  }
-  const isFresh = isFreshObservation(observation, record.contentObservedAt);
-
-  return {
-    ...record,
-    ...applyObservedNativeViewerFields(record, fields, (current, next) =>
-      canApplyObservedField(current, next, isFresh),
-    ),
-    ...(canApplyObservedField(record.title, fields.title, isFresh)
-      ? { title: fields.title }
-      : {}),
-    ...(canApplyObservedField(record.fullTitle, fields.fullTitle, isFresh)
-      ? { fullTitle: fields.fullTitle }
-      : {}),
-    ...(canApplyObservedField(record.createdAt, fields.createdAt, isFresh)
-      ? { createdAt: fields.createdAt }
-      : {}),
-    ...(canApplyObservedField(record.updatedAt, fields.updatedAt, isFresh)
-      ? { updatedAt: fields.updatedAt }
-      : {}),
-    ...(canApplyObservedField(record.messageCount, fields.messageCount, isFresh)
-      ? { messageCount: fields.messageCount }
-      : {}),
-    ...(canApplyObservedField(record.provider, fields.provider, isFresh)
-      ? { provider: fields.provider }
-      : {}),
-    ...(canApplyObservedField(record.model, fields.model, isFresh)
-      ? { model: fields.model }
-      : {}),
-    ...(canApplyObservedField(
-      record.initialPrompt,
-      fields.initialPrompt,
-      isFresh,
-    )
-      ? { initialPrompt: fields.initialPrompt }
-      : {}),
-    ...(canApplyObservedField(
-      record.lastAgentText,
-      fields.lastAgentText,
-      isFresh,
-    )
-      ? { lastAgentText: fields.lastAgentText }
-      : {}),
-    ...(canApplyObservedField(
-      record.lastHumanTurnAt,
-      fields.lastHumanTurnAt,
-      isFresh,
-    )
-      ? { lastHumanTurnAt: fields.lastHumanTurnAt }
-      : {}),
-    ...(canApplyObservedField(
-      record.providerChildren,
-      fields.providerChildren,
-      isFresh,
-    )
-      ? { providerChildren: fields.providerChildren }
-      : {}),
-    ...(canApplyObservedField(
-      record.asyncQuestions,
-      fields.asyncQuestions,
-      isFresh,
-    )
-      ? { asyncQuestions: fields.asyncQuestions }
-      : {}),
-    ...(isFresh ? { contentObservedAt: observation.observedAt } : {}),
-    observedAt: Math.max(record.observedAt, observation.observedAt),
-  };
-}
-
-function withProjectFields(
-  record: SessionCollectionRecord,
-  fields: {
-    projectId?: string;
-    projectName?: string;
-  },
-  observation: SessionCollectionObservation,
-): SessionCollectionRecord {
-  if (Object.values(fields).every((value) => value === undefined)) {
-    return record;
-  }
-  const isFresh = isFreshObservation(observation, record.projectObservedAt);
-
-  return {
-    ...record,
-    ...(canApplyObservedField(record.projectId, fields.projectId, isFresh)
-      ? { projectId: fields.projectId }
-      : {}),
-    ...(canApplyObservedField(record.projectName, fields.projectName, isFresh)
-      ? { projectName: fields.projectName }
-      : {}),
-    ...(isFresh ? { projectObservedAt: observation.observedAt } : {}),
-    observedAt: Math.max(record.observedAt, observation.observedAt),
-  };
-}
-
-function withProjectHint(
-  record: SessionCollectionRecord,
-  fields: {
-    projectId?: string;
-    projectName?: string;
-  },
-  observation: SessionCollectionObservation,
-): SessionCollectionRecord {
-  const projectMatches =
-    record.projectId === undefined ||
-    fields.projectId === undefined ||
-    record.projectId === fields.projectId;
-  return withProjectFields(
-    record,
-    {
-      projectId: record.projectId === undefined ? fields.projectId : undefined,
-      projectName:
-        projectMatches && record.projectName === undefined
-          ? fields.projectName
-          : undefined,
-    },
-    observation,
-  );
-}
-
-function withLifecycleFields(
-  record: SessionCollectionRecord,
-  fields: {
-    ownership?: SessionStatus;
-    activity?: AgentActivity | null;
-    activityInferredFromInboxTier?: boolean;
-    pendingInputType?: PendingInputType;
-  },
-  observation: SessionCollectionObservation,
-): SessionCollectionRecord {
-  if (
-    fields.ownership === undefined &&
-    fields.activity === undefined &&
-    fields.activityInferredFromInboxTier === undefined &&
-    fields.pendingInputType === undefined
-  ) {
-    return record;
-  }
-
-  const isFresh = isFreshObservation(observation, record.lifecycleObservedAt);
-  const normalizedActivity = normalizeActivity(fields.activity);
-  const wasActive = isActiveActivity(record.activity);
-  const nextActivity = isFresh ? normalizedActivity : record.activity;
-  const isActive = isActiveActivity(nextActivity);
-  const nextPendingInputType = (() => {
-    if (isFresh) {
-      return nextActivity === "waiting-input"
-        ? fields.pendingInputType
-        : undefined;
-    }
-    if (
-      nextActivity === "waiting-input" &&
-      canApplyObservedField(
-        record.pendingInputType,
-        fields.pendingInputType,
-        isFresh,
-      )
-    ) {
-      return fields.pendingInputType;
-    }
-    return record.pendingInputType;
-  })();
-
-  return {
-    ...record,
-    ...(canApplyObservedField(record.ownership, fields.ownership, isFresh)
-      ? { ownership: fields.ownership }
-      : {}),
-    activity: nextActivity,
-    activityInferredFromInboxTier:
-      isFresh && nextActivity
-        ? fields.activityInferredFromInboxTier === true
-        : isFresh
-          ? undefined
-          : record.activityInferredFromInboxTier,
-    activeStartedAt: isFresh
-      ? isActive
-        ? wasActive
-          ? record.activeStartedAt
-          : observation.observedAt
-        : undefined
-      : record.activeStartedAt,
-    pendingInputType: nextPendingInputType,
-    ...(isFresh ? { lifecycleObservedAt: observation.observedAt } : {}),
-    observedAt: Math.max(record.observedAt, observation.observedAt),
-  };
-}
-
-function withUnreadField(
-  record: SessionCollectionRecord,
-  hasUnread: boolean | undefined,
-  observation: SessionCollectionObservation,
-): SessionCollectionRecord {
-  if (hasUnread === undefined) {
-    return record;
-  }
-
-  const isFresh = isFreshObservation(observation, record.unreadObservedAt);
-  if (!isFresh && record.hasUnread !== undefined) {
-    return record;
-  }
-
-  return {
-    ...record,
-    hasUnread,
-    ...(isFresh ? { unreadObservedAt: observation.observedAt } : {}),
-    observedAt: Math.max(record.observedAt, observation.observedAt),
-  };
-}
-
 function snapshotRecord(
   state: ClientSummaryState,
   row: GlobalSessionItem,
@@ -1191,6 +475,7 @@ function snapshotRecord(
       isStarred: row.isStarred,
       // A list row is a whole row: no category here means none.
       sidebarCategory: row.sidebarCategory ?? null,
+      projectBossRole: row.projectBossRole ?? null,
       createdByUser: row.createdByUser,
       apiClient: row.apiClient,
       clearloop: row.clearloop,
@@ -1198,7 +483,7 @@ function snapshotRecord(
       ...sessionRelationMetadataFields(row),
       creationProvenance: row.creationProvenance,
       executor: row.executor,
-      ...wholeRowSessionLabelFields(row),
+      ...wholeRowSessionLabelFields(row, observation.source),
     },
     observation,
   );
@@ -1400,7 +685,8 @@ export function applyGlobalSessionsCollectionSnapshot(
   const observation = createSessionCollectionObservation(
     requestStartedAt,
     snapshot.catalog ? "partial-snapshot" : "full-snapshot",
-    "global-sessions",
+    // Only a live creation is prepended; its row is not one the server listed.
+    snapshot.mode === "prepend" ? "session-created" : "global-sessions",
   );
   if (!snapshot.sessions.length)
     return upsertQuery(state, snapshot, requestStartedAt);
@@ -1724,7 +1010,7 @@ export function applySessionCollectionCreated(
       clearloop: session.clearloop,
       ...sessionRelationMetadataFields(session),
       creationProvenance: session.creationProvenance,
-      ...wholeRowSessionLabelFields(session),
+      ...wholeRowSessionLabelFields(session, observation.source),
     },
     observation,
   );
@@ -1800,6 +1086,10 @@ export function applySessionCollectionMetadataChanged(
       isArchived: event.archived,
       isStarred: event.starred,
       sidebarCategory: event.sidebarCategory,
+      projectBossRole:
+        event.projectBoss === null || event.projectBoss?.role === "removed"
+          ? null
+          : event.projectBoss?.role,
       ...sessionRelationMetadataFields(event),
       creationProvenance: event.creationProvenance,
       clearloop: event.clearloop,

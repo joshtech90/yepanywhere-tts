@@ -23,6 +23,7 @@ interface FileWatcherTestAccess {
     index: Map<string, { mtimeMs: number; size: number }>,
     metrics: unknown,
     lifecycleGeneration: number | null,
+    seenDirectories: Set<string>,
   ): Promise<boolean>;
   emitEvent(filePath: string, eventType: string): void;
   handleFileEvent(eventType: string, filename: string): void;
@@ -310,6 +311,117 @@ describe("FileWatcher", () => {
     });
   });
 
+  it("reports a directory removed only once it is gone", async () => {
+    const watchDir = join(tmpdir(), `file-watcher-${randomUUID()}`);
+    tempDirs.push(watchDir);
+    const directory = join(watchDir, "project");
+    await mkdir(directory, { recursive: true });
+    const events: FileChangeEvent[] = [];
+    const eventBus = new EventBus();
+    eventBus.subscribe((event) => {
+      if (event.type === "file-change") events.push(event);
+    });
+    const watcher = new FileWatcher({
+      watchDir,
+      provider: "claude",
+      eventBus,
+      rescanSlowLogThresholdMs: 60_000,
+    });
+    (watcher as unknown as FileWatcherTestAccess).emitEvent(
+      directory,
+      "rename",
+    );
+    events.length = 0;
+
+    // A walk lists files only, so the directory is absent from every one.
+    await forceRescan(watcher);
+    expect(events).toEqual([]);
+    await rm(directory, { recursive: true });
+    await forceRescan(watcher);
+    expect(events).toEqual([
+      expect.objectContaining({ path: directory, changeType: "delete" }),
+    ]);
+  });
+
+  it("keeps a directory published while a rescan is walking the tree", async () => {
+    const watchDir = join(tmpdir(), `file-watcher-${randomUUID()}`);
+    tempDirs.push(watchDir);
+    const directory = join(watchDir, "project");
+    await mkdir(directory, { recursive: true });
+    const events: FileChangeEvent[] = [];
+    const eventBus = new EventBus();
+    eventBus.subscribe((event) => {
+      if (event.type === "file-change") events.push(event);
+    });
+    const watcher = new FileWatcher({
+      watchDir,
+      provider: "claude",
+      eventBus,
+      rescanSlowLogThresholdMs: 60_000,
+    });
+    const internals = watcher as unknown as FileWatcherTestAccess;
+    const scan = internals.scanDirAsync.bind(watcher);
+    vi.spyOn(internals, "scanDirAsync").mockImplementationOnce(
+      async (...args) => {
+        const completed = await scan(...args);
+        // Its event came before the walk, and its debounce ends during it.
+        internals.emitEvent(directory, "rename");
+        return completed;
+      },
+    );
+
+    await forceRescan(watcher);
+    await forceRescan(watcher);
+    expect(events).toEqual([
+      expect.objectContaining({ path: directory, changeType: "create" }),
+    ]);
+  });
+
+  it.each(["seen", "lost"])(
+    "rescans a file that took a directory's name after its event was %s",
+    async (event) => {
+      const watchDir = join(tmpdir(), `file-watcher-${randomUUID()}`);
+      tempDirs.push(watchDir);
+      const path = join(watchDir, "project");
+      await mkdir(path, { recursive: true });
+      const events: FileChangeEvent[] = [];
+      const eventBus = new EventBus();
+      eventBus.subscribe((event) => {
+        if (event.type === "file-change") events.push(event);
+      });
+      const watcher = new FileWatcher({
+        watchDir,
+        provider: "claude",
+        eventBus,
+        rescanSlowLogThresholdMs: 60_000,
+      });
+      const internals = watcher as unknown as FileWatcherTestAccess;
+      internals.emitEvent(path, "rename");
+      await rm(path, { recursive: true });
+      await writeFile(path, "one\n");
+      if (event === "seen") internals.emitEvent(path, "rename");
+      else await forceRescan(watcher);
+      const size = async () => (await stat(path)).size;
+      expect(events.at(-1)).toMatchObject({
+        changeType: "modify",
+        size: await size(),
+      });
+
+      for (const text of ["two\n", "three\n"]) {
+        events.length = 0;
+        await appendFile(path, text);
+        await forceRescan(watcher);
+        expect(events).toEqual([
+          expect.objectContaining({
+            path,
+            changeType: "modify",
+            size: await size(),
+          }),
+        ]);
+      }
+    },
+  );
+
   it("records fallback rescan metrics and emitted change counts", async () => {
     const watchDir = join(tmpdir(), `file-watcher-${randomUUID()}`);
     tempDirs.push(watchDir);
@@ -336,10 +448,11 @@ describe("FileWatcher", () => {
     });
 
     await forceRescan(watcher);
-    expect(events.map((event) => event.changeType).sort()).toEqual([
-      "create",
-      "create",
-    ]);
+    expect(
+      events
+        .map((event) => event.changeType)
+        .sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)),
+    ).toEqual(["create", "create"]);
 
     events.length = 0;
     await new Promise((resolve) => setTimeout(resolve, 10));
@@ -349,11 +462,11 @@ describe("FileWatcher", () => {
 
     await forceRescan(watcher);
 
-    expect(events.map((event) => event.changeType).sort()).toEqual([
-      "create",
-      "delete",
-      "modify",
-    ]);
+    expect(
+      events
+        .map((event) => event.changeType)
+        .sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)),
+    ).toEqual(["create", "delete", "modify"]);
     expect(events.every((event) => event.fileType === "session")).toBe(true);
 
     const metrics = watcher.getLastRescanMetrics();

@@ -5,7 +5,8 @@ import {
   getMessageId,
   type Message,
 } from "@yep-anywhere/shared/transcript/message";
-import type { GlobalSessionItem, PaginationInfo } from "../../api/client";
+import type { GlobalSessionItem } from "../../api/globalSessionItem";
+import type { PaginationInfo } from "../../api/sessionApiTypes";
 import { useCurrentSourceRuntime } from "../../contexts/SourceRuntimeContext";
 import { useI18n } from "../../i18n";
 import { getSessionDisplayTitle } from "../../utils";
@@ -241,6 +242,28 @@ export function SearchPreviews({
   );
 }
 
+/**
+ * The other half of the matched exchange as far as one page shows it. An
+ * `index` below zero means the match sits on a newer page, so this whole page
+ * precedes it.
+ */
+function findNeighborTurn(
+  turns: TurnText[],
+  index: number,
+  role: SearchMatch["role"],
+  nextAssistant: TurnText | undefined,
+): TurnText | undefined {
+  if (role === "user")
+    return (
+      turns.slice(index + 1).find((turn) => turn.role === "assistant") ??
+      nextAssistant
+    );
+  return turns
+    .slice(0, index < 0 ? turns.length : index)
+    .reverse()
+    .find((turn) => turn.role === "user");
+}
+
 function useTurnContext(
   { session, match }: SearchPreviewTarget,
   active: boolean,
@@ -281,30 +304,19 @@ function useTurnContext(
             return text ? [text] : [];
           });
           const index = turns.findIndex((turn) => turn.id === match.id);
-          if (index >= 0) {
-            target = turns[index];
-            const neighbor =
-              match.role === "user"
-                ? (turns
-                    .slice(index + 1)
-                    .find((turn) => turn.role === "assistant") ?? nextAssistant)
-                : turns
-                    .slice(0, index)
-                    .reverse()
-                    .find((turn) => turn.role === "user");
+          if (index >= 0) target = turns[index];
+          if (target) {
+            const neighbor = findNeighborTurn(
+              turns,
+              index,
+              match.role,
+              nextAssistant,
+            );
             if (
               neighbor ||
               match.role === "user" ||
               !page.pagination?.hasOlderMessages
             ) {
-              setContext({ text: target!.text, neighbor });
-              return;
-            }
-          } else if (target) {
-            const neighbor = [...turns]
-              .reverse()
-              .find((turn) => turn.role === "user");
-            if (neighbor || !page.pagination?.hasOlderMessages) {
               setContext({ text: target.text, neighbor });
               return;
             }
@@ -445,7 +457,7 @@ export function MatchPreview({
           href={fullHref}
           onNavigate={(event) => {
             event.preventDefault();
-            navigate(href);
+            void navigate(href);
           }}
         >
           {t("sessionSearchOpenTurn")}

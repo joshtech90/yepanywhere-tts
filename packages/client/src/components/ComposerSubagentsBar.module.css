@@ -4,6 +4,12 @@
   min-width: 0;
 }
 
+.header {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+}
+
 .summary,
 .finishedToggle,
 .rowLink,
@@ -15,7 +21,6 @@
   display: flex;
   align-items: center;
   gap: var(--space-2);
-  align-self: flex-start;
   max-width: 100%;
   min-width: 0;
   padding: 0 var(--space-2);
@@ -172,8 +177,23 @@
   max-width: 50%;
 }
 
+.project {
+  flex: 0 0 auto;
+  max-width: 24%;
+  color: var(--text-muted);
+  font-size: var(--font-size-xs);
+  overflow: hidden;
+  text-align: right;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .attention {
   color: var(--link-color);
+}
+
+.failed {
+  color: var(--error-color);
 }
 
 .age {
@@ -183,6 +203,16 @@
 .rowMeta {
   flex-shrink: 0;
   max-width: 45%;
+}
+
+.bar[data-boss] .rowMeta {
+  display: grid;
+  grid-template-columns: 4.25em 3.5ch;
+  justify-items: start;
+}
+
+.bar[data-boss] .age {
+  justify-self: end;
 }
 
 .openInTab {
@@ -217,6 +247,12 @@
 }
 
 @media (width <= 768px) {
+  .bar[data-boss] .row,
+  .bar[data-boss] .rowLink,
+  .bar[data-boss] .rowMeta {
+    gap: var(--space-1);
+  }
+
   .rowMain {
     flex-direction: column;
     align-items: stretch;
@@ -227,7 +263,7 @@
     max-width: 100%;
   }
 
-  .openInTab {
+  .bar:not([data-boss]) .openInTab {
     display: none;
   }
 }

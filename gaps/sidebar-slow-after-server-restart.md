@@ -83,17 +83,18 @@ livelock: a project discovery is discarded when a session file changes
 while it runs, and until one is accepted each attempt dropped the Codex
 enumeration and walked the store again, which about twenty live sessions
 kept from settling. A discovery handover now keeps an enumeration the
-watcher has covered (`CodexSessionScanner.invalidateUnlessObserved`); the
-discarded project discovery itself, and its Claude directory listing,
-still repeat. Nothing persists a per-store "last observed" mark, so a
+watcher has covered (`CodexSessionScanner.invalidateUnlessObserved`), and
+`ProjectDiscoveryHandover` does the same for the Claude directory listing. The discarded discovery itself still repeats, rereading only
+what changed; `project_scanner_slow` reports the streak. Nothing persists a per-store "last observed" mark, so a
 restart walks each store once. With the walk near a second, a persisted
 Codex mark (resuming `createCodexThreadChangeHints` from a saved
 high-water mark to skip unchanged rollouts' stats) would save about that
 second at the cost of trusting rows never stat'ed; it is not worth building
 on this evidence. Retained
-list and sidebar reads now share one run among identical waiting requests
+list, sidebar and Inbox reads now share one run among identical waiting requests
 (`RetainedSessionQuery.runShared`), which bounds the reconnect herd on those
-two routes.
+routes. Background validation runs up to four scopes at once
+(`BackgroundValidationQueue`) instead of one.
 
 Contributing-model: fable-5.2
 

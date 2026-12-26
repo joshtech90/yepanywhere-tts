@@ -8,6 +8,10 @@
 
 import { AsyncLocalStorage } from "node:async_hooks";
 import { isClaudeNarrationBlock } from "@yep-anywhere/shared/transcript/narration";
+import {
+  YA_ASK_MARKER,
+  proseWithoutYaAsks,
+} from "@yep-anywhere/shared/transcript/yaAskBlocks";
 import { SourceVersionedSingleFlight } from "../lib/sourceVersionedSingleFlight.js";
 import {
   type AugmentGenerator,
@@ -18,12 +22,15 @@ import {
   citationOptionsForMessages,
   citationOptionsForText,
 } from "./citation-sources.js";
+import { withMessageFileBase } from "./message-file-base.js";
 import {
   linkifyProjectPaths,
   prepareProjectPathLinks,
   type ProjectPathLinkOptions,
   resolveShapedPaths,
 } from "./project-path-links.js";
+import { hostPathLookupRoots } from "./host-path-lookups.js";
+import { renderWithProvenProjectFiles } from "./proven-project-files.js";
 import {
   collectMarkdownHeadingSlugs,
   type SafeMarkdownRenderOptions,
@@ -34,10 +41,24 @@ let generatorPromise: Promise<AugmentGenerator> | null = null;
 
 const MAX_RETAINED_MARKDOWN_HTML_BYTES = 32 * 1024 * 1024;
 
+/** Why a rendered body was not kept, so its next read renders it again. */
+export type MarkdownUnretainedReason =
+  /** Inline images embed file bytes that have no revision of their own. */
+  | "inline_local_images"
+  | "no_path_index"
+  | "path_index_unavailable"
+  | "unversioned_lookup"
+  /** Highlighting was cut short, so a later render can do better. */
+  | "degraded_highlight"
+  /** The project path index moved while the body rendered. */
+  | "source_changed"
+  | "over_budget";
+
 interface CachedMarkdownHtml {
   html: string;
   retainedBytes: number;
-  retainable: boolean;
+  /** Absent when the result may be kept. */
+  unretainedReason?: MarkdownUnretainedReason;
   needsPathLinking?: boolean;
 }
 
@@ -49,7 +70,7 @@ function createMarkdownHtmlOwner(): SourceVersionedSingleFlight<
     acceptUnretainedWhenStale: true,
     maxRetainedBytes: MAX_RETAINED_MARKDOWN_HTML_BYTES,
     estimateBytes: (value) => value.retainedBytes,
-    shouldRetain: (value) => value.retainable,
+    shouldRetain: (value) => value.unretainedReason === undefined,
   });
 }
 
@@ -57,14 +78,20 @@ let markdownHtmlOwner = createMarkdownHtmlOwner();
 let fileExistsIdentityClock = 0;
 let fileExistsIdentities = new WeakMap<(...args: never[]) => unknown, number>();
 
-export type MarkdownAugmentCacheResult = "hit" | "joined" | "miss";
+type MarkdownAugmentCacheResult = "hit" | "joined" | "miss";
 
-const markdownCacheObserver = new AsyncLocalStorage<
-  (result: MarkdownAugmentCacheResult, retained: boolean) => void
->();
+/** `unretainedReason` is present exactly when `retained` is false. */
+export type MarkdownAugmentCacheObserver = (
+  result: MarkdownAugmentCacheResult,
+  retained: boolean,
+  unretainedReason?: MarkdownUnretainedReason,
+) => void;
+
+const markdownCacheObserver =
+  new AsyncLocalStorage<MarkdownAugmentCacheObserver>();
 
 export function observeMarkdownAugmentCache<T>(
-  observer: (result: MarkdownAugmentCacheResult, retained: boolean) => void,
+  observer: MarkdownAugmentCacheObserver,
   work: () => Promise<T>,
 ): Promise<T> {
   return markdownCacheObserver.run(observer, work);
@@ -94,12 +121,14 @@ function markdownCacheKey(
   return JSON.stringify([
     markdown,
     options?.localFileBasePath ?? null,
+    options?.messageFileBasePath ?? null,
     options?.localHomePaths ?? false,
     options?.inlineLocalImages ?? false,
     options?.quartoMarkdown ?? false,
     options?.siteRelativeReferences ?? false,
     options?.documentAnchors ?? null,
     [...(options?.citationSources ?? [])],
+    hostPathLookupRoots(options) ?? null,
     projectLinks?.projectId ?? null,
     projectLinks?.projectPath ?? null,
     projectLinks?.pathDiscovery ?? "resolve",
@@ -152,7 +181,6 @@ async function renderMarkdownToHtmlUncached(
     return {
       html: "",
       retainedBytes: Buffer.byteLength(key),
-      retainable: true,
     };
   }
 
@@ -161,11 +189,14 @@ async function renderMarkdownToHtmlUncached(
   // Inline images embed mutable file bytes. They may share in-flight work but
   // stay outside retained Markdown HTML until they have their own content
   // revision fence.
-  let retainable =
-    !safeMarkdownOptions?.inlineLocalImages &&
-    (!projectLinks || Boolean(index));
+  let unretainedReason: MarkdownUnretainedReason | undefined =
+    safeMarkdownOptions?.inlineLocalImages
+      ? "inline_local_images"
+      : projectLinks && !index
+        ? "no_path_index"
+        : undefined;
   const markUnversionedLookup = (): void => {
-    retainable = false;
+    unretainedReason ??= "unversioned_lookup";
     projectLinks?.onUnversionedLookup?.();
   };
   if (index && projectLinks?.pathDiscovery !== "known-only") {
@@ -177,6 +208,7 @@ async function renderMarkdownToHtmlUncached(
       }
     } catch {
       // Path links are advisory; an unavailable index must not fail the render.
+      unretainedReason ??= "path_index_unavailable";
       markUnversionedLookup();
     }
   }
@@ -205,31 +237,36 @@ async function renderMarkdownToHtmlUncached(
 
   // Render each block and concatenate HTML. A document's blocks continue each
   // other's heading slugs, so ids match a single render.
-  const documentAnchors = renderOptions?.documentAnchors;
-  const precedingHeadingSlugs = [
-    ...(documentAnchors?.precedingHeadingSlugs ?? []),
-  ];
-  const htmlParts: string[] = [];
-  for (let i = 0; i < allBlocks.length; i++) {
-    const block = allBlocks[i];
-    if (!block) continue;
-    const blockOptions = documentAnchors
-      ? {
-          ...renderOptions,
-          documentAnchors: {
-            precedingHeadingSlugs: [...precedingHeadingSlugs],
-          },
-        }
-      : renderOptions;
-    const augment = await generator.processBlock(block, i, blockOptions);
-    if (augment.degraded) retainable = false;
-    htmlParts.push(augment.html);
-    if (documentAnchors) {
-      precedingHeadingSlugs.push(...collectMarkdownHeadingSlugs(block.content));
+  const renderBlocks = async (options: SafeMarkdownRenderOptions) => {
+    const { documentAnchors } = options;
+    const precedingHeadingSlugs = [
+      ...(documentAnchors?.precedingHeadingSlugs ?? []),
+    ];
+    const htmlParts: string[] = [];
+    for (let i = 0; i < allBlocks.length; i++) {
+      const block = allBlocks[i];
+      if (!block) continue;
+      const blockOptions = documentAnchors
+        ? {
+            ...options,
+            documentAnchors: {
+              precedingHeadingSlugs: [...precedingHeadingSlugs],
+            },
+          }
+        : options;
+      const augment = await generator.processBlock(block, i, blockOptions);
+      if (augment.degraded) unretainedReason ??= "degraded_highlight";
+      htmlParts.push(augment.html);
+      if (documentAnchors) {
+        precedingHeadingSlugs.push(
+          ...collectMarkdownHeadingSlugs(block.content),
+        );
+      }
     }
-  }
+    return htmlParts.join("\n");
+  };
 
-  let html = htmlParts.join("\n");
+  let html = await renderWithProvenProjectFiles(renderOptions, renderBlocks);
   const pathLinks = pathLinkOptions
     ? prepareProjectPathLinks(html, {
         ...pathLinkOptions,
@@ -244,7 +281,7 @@ async function renderMarkdownToHtmlUncached(
   return {
     html,
     retainedBytes: Buffer.byteLength(key) + Buffer.byteLength(html),
-    retainable,
+    ...(unretainedReason ? { unretainedReason } : {}),
     needsPathLinking,
   };
 }
@@ -303,13 +340,16 @@ export async function renderMarkdownToHtml(
     markdownCacheObserver.getStore()?.(
       result.status === "computed" ? "miss" : result.status,
       result.retained,
+      result.retained
+        ? undefined
+        : (result.value.unretainedReason ?? "over_budget"),
     );
     return html;
   }
 
   // Continuous watcher churn must not prevent the response itself. The direct
   // result is deliberately outside retention after two fenced attempts.
-  markdownCacheObserver.getStore()?.("miss", false);
+  markdownCacheObserver.getStore()?.("miss", false, "source_changed");
   const result = await compute();
   return result.needsPathLinking && pathLinkOptions
     ? linkifyProjectPaths(result.html, pathLinkOptions)
@@ -344,17 +384,19 @@ export async function augmentTextBlocks(
     compactSummaryText?: unknown;
     staysIfReplyIsCut?: unknown;
     narration_block_indexes?: unknown;
+    codexFileLinkBase?: unknown;
     message?: { content?: unknown };
     content?: unknown;
   }>,
-  safeMarkdownOptions?: SafeMarkdownRenderOptions,
+  baseMarkdownOptions?: SafeMarkdownRenderOptions,
 ): Promise<void> {
-  safeMarkdownOptions = {
-    ...safeMarkdownOptions,
-    ...citationOptionsForMessages(messages, safeMarkdownOptions),
+  const sharedMarkdownOptions = {
+    ...baseMarkdownOptions,
+    ...citationOptionsForMessages(messages, baseMarkdownOptions),
   };
   // Process all messages in parallel
   const messagePromises = messages.map(async (msg) => {
+    const safeMarkdownOptions = withMessageFileBase(sharedMarkdownOptions, msg);
     // Compaction handoffs are Markdown too, but their chip label and raw
     // provider metadata must stay outside the prose renderer.
     if (
@@ -376,6 +418,17 @@ export async function augmentTextBlocks(
     // Only process assistant messages
     if (msg.type !== "assistant") return;
 
+    // Keep the full augment for readers without answer cards (including
+    // public shares). Card readers need the same Markdown pipeline and links.
+    async function renderProse(target: object, text: string) {
+      if (!text.includes(YA_ASK_MARKER)) return;
+      const prose = proseWithoutYaAsks(text);
+      if (!prose || prose === text) return;
+      Object.assign(target, {
+        _askProseHtml: await renderMarkdownToHtml(prose, safeMarkdownOptions),
+      });
+    }
+
     // Get content from nested message object (SDK structure) or top-level
     const content = msg.message?.content ?? msg.content;
     if (typeof content === "string") {
@@ -386,6 +439,7 @@ export async function augmentTextBlocks(
         if (msg.message && typeof msg.message === "object") {
           (msg.message as { _html?: string })._html = html;
         }
+        await renderProse(msg, content);
       } catch {
         // Ignore errors during augmentation
       }
@@ -415,6 +469,7 @@ export async function augmentTextBlocks(
             safeMarkdownOptions,
           );
           (block as { _html?: string })._html = html;
+          if (block.type === "text") await renderProse(block, textToRender);
         } catch {
           // Ignore errors during augmentation
         }

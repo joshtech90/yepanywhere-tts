@@ -15,7 +15,7 @@ consumer if selected. Do not build a universal agent framework or adopt T3's
 implementation wholesale.
 
 Extend the existing
-[Antigravity consolidation discussion](antigravity.md#gemini-retirement-and-optional-acp-consolidation),
+[Antigravity consolidation discussion](antigravity.md#gemini-removal-and-optional-acp-consolidation),
 rather than opening an unrelated provider rewrite. Discovery, reader selection
 and provider-session command ownership have their own owners; ACP sharing
 must not become a prerequisite for their remaining work. The
@@ -33,7 +33,7 @@ behavior. Access to a model through another harness is a different integration.
 | Antigravity | Google's `agy acp`, 1.5.13 or later | Local `AntigravityRuntime` transport and `AntigravityTranscript` projection |
 | Grok Build | `grok agent … --no-leader stdio` | Shared `ACPClient`; separate Grok session loop and conversion |
 
-Gemini CLI execution is retired. Antigravity is available by default when a
+The Gemini CLI provider is removed. Antigravity is available by default when a
 runtime is installed, with platform and history limits in its
 [support status](antigravity.md#support-status--2026-11-22).
 
@@ -132,6 +132,9 @@ Keep YA public IDs distinct from native continuation handles and preserve
 per-input identity through queue and protocol boundaries.
 
 ## Suggested implementation sequence, if selected
+
+Antigravity was taken out of step 1 on 2026-11-22: it keeps its own ACP
+transport.
 
 1. **Share Grok and Antigravity transport ownership.** Inventory the two
    implementations against their actual notifications and failure behavior.

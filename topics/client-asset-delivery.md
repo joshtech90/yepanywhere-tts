@@ -9,34 +9,39 @@ Topic: client-asset-delivery
 Status: Immutable recognition, scoped Cloudflare Pages `/assets/404.html`,
 hosted multi-generation retention (`schemaVersion: 3`), non-CSS-blocked HTML
 boot recovery, and bounded service-worker navigation restores are implemented.
-API response compression is implemented; production static encoding,
-validators, and direct-server generation retention are not.
+API response compression, negotiated static encoding, streamed static
+responses and validators are implemented. The development client build carries
+one previous generation's assets; other direct-server generation retention is
+not implemented.
 
 ## Current demonstrated behavior
 
-The production static handler reads the requested file completely with
-`fs.promises.readFile`. Hono compression is mounted only for `/api/*` and
-`/public-api/*`, so the application JavaScript and CSS bypass it.
+The local client build (`packages/client/vite-plugin-precompressed-assets.ts`)
+writes `.br` and `.gz` siblings beside every generated JavaScript, CSS, SVG and
+JSON file of at least 1 KB under `assets/`. The production static route
+(`packages/server/src/frontend/static.ts`) sends the sibling the request
+prefers, Brotli first on a tie, and streams it from one opened descriptor. It
+compresses nothing at request time. An asset without siblings, such as a small
+file or an older build, is sent as it is. Browsers offer Brotli only over HTTPS
+or on localhost, so a plain-HTTP LAN client receives gzip.
 
-The handler now treats the Vite-owned `/assets/` namespace as immutable instead
+Files outside `assets/` keep stable names, so they get no siblings: one could
+outlive the bytes it encodes. They carry `ETag` and `Last-Modified`, and an
+unchanged one answers `304`. The SPA fallback's `index.html` is still read
+fresh on every request.
+
+Brotli runs at quality 9. Quality 11 made the whole build's output 7% smaller
+and took 44 seconds instead of 5, a cost every development client rebuild would
+pay. The npm package omits the `.br` siblings: they save about 7% over gzip and
+would add about 5 MB of incompressible data to each install. The hosted build
+has no siblings, because Cloudflare and GitHub Pages compress at the edge.
+
+The handler treats the Vite-owned `/assets/` namespace as immutable instead
 of guessing at Rollup hash characters. Current Vite names include hashes such
 as `D3zWbkxu` and `BPXPYV9_`; both direct/LAN responses and the latest hosted
 Cloudflare Pages deployment serve these paths with a one-year immutable browser
 lifetime. HTML, the service worker, manifests, and other entry resources remain
-revalidated. Before this correction, a fresh isolated build served the
-2,668,843-byte application JavaScript response with:
-
-```text
-Content-Length: 2668843
-Cache-Control: public, max-age=0, must-revalidate
-```
-
-It sent no `Content-Encoding`, `ETag`, or `Last-Modified`. The 565,170-byte CSS
-response had the same delivery shape. A cache-disabled browser therefore
-transferred both files in full. Ten repeated JavaScript requests added about
-26.70 MB of server logical reads even though the operating-system page cache
-prevented physical storage reads; each request still created whole-file read
-work and a transient buffer.
+revalidated.
 
 The older assumption in tactical 022 that static assets were cacheable is
 false for these generated filenames and headers. Cloudflare may compress or
@@ -88,7 +93,7 @@ are serialized with `cancel-in-progress: false`, newest-verified-SHA selection,
 immutable predecessor confirmation before upload, Wrangler `deployment_id`
 canonical promotion verification, and live `GET`/`HEAD` missing-asset `404` +
 `no-store` smoke checks. This does not complete direct/LAN static-server
-generation retention or static encoding.
+generation retention.
 
 Production `index.html` and `remote.html` builds (never `design.html` or
 `play.html`, and never `vite dev`) emit `<meta name="ya-app-shell">`,
@@ -106,6 +111,13 @@ while the user is typing or composing (offering an inline Reload button beside
 the field instead). `__ya_reload` is stripped once before `BrowserRouter`
 mounts while preserving `history.state` and `__ya_share`, and `ErrorBoundary`'s
 Reload Page button also routes through `__ya_reload`.
+
+Automatic recovery is skipped when the browser is offline, when the document
+already started with `__ya_reload`, when the same path and query recovered
+within the last 60 seconds, or when the user has typed or is composing. The
+timeout stops while the tab is hidden and starts over when it is visible again.
+Only entry-script and entry-stylesheet failures count; failed preloads and
+route failures after mount belong to the route error boundary.
 
 Dragging upward past the bottom of a page never triggers a Yep Anywhere
 reload or shows a reload prompt.
@@ -131,6 +143,12 @@ before synthetic `503`), scopes cache names and cleanup to registration scope,
 expires cached shells after 24 hours, and falls back to a self-contained `503`
 recovery page with an escaped same-origin Retry link whenever no fresh shell is
 eligible or available.
+
+Origin redirects and HTTP errors are returned, not replaced with a cached shell.
+When the network fails fast and no cached shell can be used, the worker retries
+once if at least 500 ms of the budget remains. The 24-hour shell expiry must
+stay inside the 7-day asset retention window, or a cached shell could name
+assets that no longer exist.
 
 For an initial New Session URL, both browser entrypoints resolve the app,
 layout and page component wrappers before mounting React. The hosted entry

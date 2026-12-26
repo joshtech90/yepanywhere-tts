@@ -27,7 +27,7 @@ import type { Message } from "../types";
 import type { DraftControls } from "./useDraftPersistence";
 import { useRemoteBasePath } from "./useRemoteBasePath";
 
-export type SessionRewindCommand = "clear" | "fork" | "clearloop";
+type SessionRewindCommand = "clear" | "fork" | "clearloop";
 
 export interface UseSessionRewindControlsOptions {
   projectId: string;
@@ -278,7 +278,7 @@ export function useSessionRewindControls({
     const params = new URLSearchParams({ projectId });
     if (provider) params.set("provider", provider);
     if (model) params.set("model", model);
-    navigate(`${basePath}/new-session?${params.toString()}`);
+    void navigate(`${basePath}/new-session?${params.toString()}`);
   }, [basePath, model, navigate, projectId, provider]);
   const contextValue = useMemo<SessionRewindContextValue>(
     () => ({

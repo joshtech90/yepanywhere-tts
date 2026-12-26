@@ -22,6 +22,86 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
+it("keeps Markdown on both sides of a question and the full text for cardless readers", async () => {
+  const text =
+    "An *important* detail.\n\n[YA-ASK mode=async]\nQ: Continue?\n[/YA-ASK]\n\n**After**";
+  for (const content of [text, [{ type: "text" as const, text }]]) {
+    const row: Message = {
+      uuid: "ask",
+      type: "assistant",
+      message: { role: "assistant", content },
+    };
+    await augmentTextBlocks([row]);
+    const item = compileTranscriptProjection([row])[0];
+    expect(item).toMatchObject({
+      type: "text",
+      text,
+      augmentHtml: expect.stringContaining("YA-ASK"),
+      askProseHtml: await renderMarkdownToHtml(
+        "An *important* detail.\n\n\n**After**",
+      ),
+    });
+  }
+});
+
+describe("relative file links in messages", () => {
+  const render = async (
+    text: string,
+    message: { codexFileLinkBase?: string | null } = {},
+    project: { publicShare?: boolean } = {},
+  ) => {
+    const row: Message = {
+      type: "assistant",
+      ...message,
+      message: { role: "assistant", content: text },
+    };
+    await augmentTextBlocks([row], {
+      projectFileLinks: {
+        projectId: "project-1",
+        projectPath: "/work/project",
+        fileExists: () => true,
+        ...project,
+      },
+    });
+    return String(row._html);
+  };
+
+  it("start from the project", async () => {
+    expect(await render("[a](docs/a.md:12)")).toMatch(
+      /href="\/projects\/project-1\/file\?path=docs%2Fa\.md[^"]*12/,
+    );
+    expect(await render("[a](../other/a.md)")).toContain(
+      encodeURIComponent("/work/other/a.md"),
+    );
+    expect(await render("![shot](docs/shot.png)")).toContain("shot.png");
+    expect(await render("[a](#part)")).not.toContain("project-1");
+    expect(await render("[a](https://example.com/a.md)")).toContain(
+      'href="https://example.com/a.md"',
+    );
+  });
+
+  it("keep file:// links working and leave Quarto includes alone", async () => {
+    expect(await render("[a](file:///work/project/a.md)")).toContain("<a ");
+    expect(await render("{{< include docs/a.md >}}")).toContain("include");
+  });
+
+  it("start from the message's own directory when it records one", async () => {
+    const moved = { codexFileLinkBase: "/work/project/docs" };
+    expect(await render("[a](a.md)", moved)).toContain("path=docs%2Fa.md");
+    // The same text elsewhere must not reuse the cached link.
+    expect(await render("[a](a.md)")).toContain("path=a.md");
+  });
+
+  it("do not open local files for another computer or a public share", async () => {
+    expect(await render("[a](docs/a.md)", { codexFileLinkBase: null })).toBe(
+      "<p>a</p>",
+    );
+    expect(await render("[a](docs/a.md)", {}, { publicShare: true })).toBe(
+      "<p>a</p>",
+    );
+  });
+});
+
 describe("assistant markdown augments", () => {
   it("renders compact summary prose safely and keeps provider metadata separate", async () => {
     const summary =

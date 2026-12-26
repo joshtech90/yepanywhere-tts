@@ -58,6 +58,7 @@ import {
   localMediaApiPath,
   type LocalMediaSource,
 } from "../lib/localMediaSource";
+import { toProjectRelativeViewerPath } from "../lib/projectViewerFilePath";
 import { toSourceTransportApiPath } from "../lib/sourceTransportPaths";
 import {
   clearSessionViewer,
@@ -65,6 +66,7 @@ import {
   presentSessionViewer,
 } from "../lib/sessionViewerController";
 import { useFileViewerController } from "../lib/fileViewerController";
+import type { FileViewPresentation } from "../lib/fileViewerTypes";
 import {
   getAbsoluteFilePath,
   getPathBasename,
@@ -80,9 +82,7 @@ import {
   readBlobText,
 } from "../lib/localResourceContentTypes";
 import {
-  FilePathContextMenu,
   ResourceContextMenu,
-  type FileViewPresentation,
   supportsSourceAndPreview,
   useStartNewSessionFromFileAction,
 } from "./FileResourceActions";
@@ -100,7 +100,7 @@ import styles from "./LocalMediaModal.module.css";
 import {
   useSessionArtifactLink,
   useSessionViewerSessionId,
-} from "./SessionManagedViewer";
+} from "../contexts/SessionViewerContext";
 import { MediaModalNavigation } from "./MediaModalNavigation";
 import { Banner } from "./ui/Banner";
 import { Modal } from "./ui/Modal";
@@ -206,7 +206,7 @@ function normalizeResourceForProjectContext(
 ): ProjectFileModalTarget | null {
   if (resource.kind === "project-file" && resource.projectId) {
     return {
-      filePath: resource.path,
+      filePath: toProjectRelativeViewerPath(resource.projectId, resource.path),
       lineEnd: resource.lineEnd,
       lineNumber: resource.lineNumber,
       projectId: resource.projectId,
@@ -256,9 +256,10 @@ function localResourceApiPath(
     resource.kind === "project-raw-file" ||
     (resource.kind === "project-file" && resource.projectId)
   ) {
+    const projectId = resource.projectId ?? "";
     return projectRawFileApiPath(
-      resource.projectId ?? "",
-      resource.path,
+      projectId,
+      toProjectRelativeViewerPath(projectId, resource.path),
       download,
     );
   }
@@ -974,7 +975,7 @@ function LocalResourceContextMenu({
   };
 
   return (
-    <FilePathContextMenu
+    <ResourceContextMenu
       x={contextMenu.x}
       y={contextMenu.y}
       canStartNewSession={

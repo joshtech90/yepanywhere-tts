@@ -10,6 +10,7 @@ import type {
   ReviewSubmissionSummary,
 } from "@yep-anywhere/shared";
 import { fetchJSON } from "./sourceApiFetch";
+import { viewReadSignal } from "./viewReadSignal";
 
 /**
  * Client for the source-review draft-comment endpoints (topic:
@@ -26,7 +27,7 @@ export interface ReviewCommentsList {
  * Structural mirror of the server's per-comment relocation (from
  * `relocateAnchors.ts`) — flattened so the client needs no server import.
  */
-export interface ReviewPreviewRelocation {
+interface ReviewPreviewRelocation {
   status: "relocated" | "gone";
   path: string;
   line?: number;
@@ -95,9 +96,10 @@ export const reviewApi = {
       { method: "DELETE" },
     ),
 
-  previewReview: (projectId: string) =>
+  previewReview: (projectId: string, signal?: AbortSignal) =>
     fetchJSON<ReviewPreviewResult>(`/projects/${projectId}/review/preview`, {
       method: "POST",
+      signal: viewReadSignal(signal),
     }),
 
   submitReview: (

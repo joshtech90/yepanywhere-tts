@@ -10,11 +10,14 @@ import {
   getSessionSourceForProvider,
   resolveLegacySessionSource,
   type SessionSource,
-  type ProviderProjectCatalog,
   type ProviderResolutionDeps,
 } from "./provider-resolution.js";
 import type { ISessionReader } from "./types.js";
 import type { AgentMapping } from "./reader.js";
+import {
+  overlayProviderChildStatuses,
+  type ProviderChildStatusProcess,
+} from "./provider-child-status.js";
 
 /** Preserve fresh native anchors and supplement unavailable legacy metadata. */
 export function mergeProviderChildAgentMappings(
@@ -131,26 +134,22 @@ export async function resolveProviderChildSessions(
   return reader.listProviderChildSessions?.(nativeParentSessionId);
 }
 
-/** Child handles stay native beneath the canonical public parent /agents URL. */
+/**
+ * Child handles stay native beneath the canonical public parent /agents URL.
+ * `process` is the live process that owns the parent, when there is one.
+ */
 export function projectProviderChildren(
   children: ProviderChildSessionSummary[] | undefined,
   sessionId: string,
+  process: ProviderChildStatusProcess | null | undefined,
 ): ProviderChildSessionSummary[] | undefined {
-  return children?.map((child) => ({ ...child, parentSessionId: sessionId }));
-}
-
-export function readerForProviderChildren(
-  project: Project,
-  deps: ProviderResolutionDeps,
-  provider?: ProviderName,
-  catalog?: ProviderProjectCatalog,
-): ISessionReader | undefined {
-  return getSessionSourceForProvider(
-    project,
-    deps,
-    provider ?? project.provider,
-    catalog,
-  )?.reader;
+  return (
+    children &&
+    overlayProviderChildStatuses(
+      children.map((child) => ({ ...child, parentSessionId: sessionId })),
+      process,
+    )
+  );
 }
 
 export async function attachProviderChildSessions<
@@ -164,7 +163,6 @@ export async function attachProviderChildSessions<
   project: Project,
   deps: ProviderResolutionDeps,
   mode: ProviderChildLookupMode,
-  catalog?: ProviderProjectCatalog,
 ): Promise<Array<T & { providerChildren?: ProviderChildSessionSummary[] }>> {
   if (sessions.length === 0) {
     return sessions;
@@ -191,8 +189,7 @@ export async function attachProviderChildSessions<
         if (bound === null) continue;
         if (!bound && !legacySource) {
           legacySource =
-            getSessionSourceForProvider(project, deps, provider, catalog) ??
-            undefined;
+            getSessionSourceForProvider(project, deps, provider) ?? undefined;
           if (
             deps.identities &&
             deps.providerChildRelationships &&
@@ -242,6 +239,7 @@ export async function attachProviderChildSessions<
               : undefined,
           ),
           session.id,
+          undefined,
         );
         if (
           children?.length ||

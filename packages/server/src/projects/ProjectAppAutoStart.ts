@@ -23,11 +23,11 @@ const fileSchema = z.strictObject({
 type AutoStartFile = z.infer<typeof fileSchema>;
 
 /** At most one automatic start per project in this interval. */
-export const AUTO_START_MIN_INTERVAL_MS = 30_000;
+const AUTO_START_MIN_INTERVAL_MS = 30_000;
 /** An app unreachable this soon after an automatic start failed it. */
-export const AUTO_START_EARLY_FAILURE_MS = 60_000;
-export const AUTO_START_FAILURE_WINDOW_MS = 10 * 60_000;
-export const AUTO_START_FAILURE_LIMIT = 3;
+const AUTO_START_EARLY_FAILURE_MS = 60_000;
+const AUTO_START_FAILURE_WINDOW_MS = 10 * 60_000;
+const AUTO_START_FAILURE_LIMIT = 3;
 
 export interface ProjectAppAutoStartStatus {
   enabled: boolean;
@@ -202,7 +202,7 @@ export class ProjectAppAutoStart {
     run: (guard: Guard) => Promise<ProjectServiceUpstream | null>,
   ): Promise<ProjectServiceUpstream | null> {
     const guard = this.guard(projectId);
-    if (guard.inFlight) return guard.inFlight;
+    if (guard.inFlight !== undefined) return guard.inFlight;
     if (guard.paused) return null;
     const now = this.now();
     // An app that is gone again this soon after an automatic start failed it.

@@ -25,7 +25,7 @@ deciding ad hoc:
 
 - `UserMessageMetadata.hidden?: boolean` (`packages/shared/src/user-message-metadata.ts`)
   is the only signal.
-- `Process.isHiddenInjectedMessage(message)` (`packages/server/src/supervisor/Process.ts`)
+- `isHiddenInjectedMessage(message)` (`packages/server/src/supervisor/provider-input.ts`)
   is the only reader. It gates the optimistic **user echo** in
   `queuePreparedMessage` (both the SSE-replay bucket push and the live emit) —
   and nothing else. It is deliberately **not** folded into `shouldEmitMessage`,
@@ -127,6 +127,15 @@ one-line header is the echoed slash command (for example
 expandable detail, but does not render as a user bubble. Server-side user-turn
 slicing also treats the skill body as synthetic, and fork-after source
 validation rejects the body as a selected user-authored request.
+
+### Claude turn companion (landed 2026-12-24)
+
+When a background child ends, Claude Code can start the next turn with a user
+row of its own beside the task notification. It holds only `<system-reminder>`
+text and carries `isMeta: true` with `turnCompanion: true`. The transcript
+does not show the row, and it is not a user prompt or a turn for turn numbers,
+rewind, forks or history windows. Other `isMeta` rows stay visible unless a
+rule here names them, since they can hold text that the reader needs.
 
 ### Claude `/goal` command row (landed 2026-11-13)
 

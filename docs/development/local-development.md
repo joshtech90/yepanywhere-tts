@@ -19,6 +19,26 @@ pnpm dev
 
 Open http://localhost:3400 in your browser.
 
+`pnpm install` also turns on the repository's Git hooks, which a clone does not
+do by itself: its `prepare` script runs husky, which sets `core.hooksPath`. Run
+it even in a clone you only commit and push from. To check, run
+`git config core.hooksPath`, which prints `.husky/_`. An install with
+`--ignore-scripts` skips this; `pnpm exec husky` turns the hooks on afterwards.
+The `pre-push` hook checks commit attribution, verifies the files being pushed
+([after editing code](testing.md#after-editing-code)) and prints the
+[import cycle report](../../topics/import-cycle-report.md).
+
+If you rebase or merge often, let Git resolve `scripts/quality-ceilings.json`
+by itself. Without this, two branches that both change it conflict as usual:
+
+```bash
+git config merge.quality-ceilings.driver "node scripts/merge-quality-ceilings.mjs %O %A %B"
+```
+
+The driver picks one side's ceiling without measuring the merged code, and
+prints both values when it had to choose. If a check fails afterwards, see
+[after a merge](../../topics/typescript-module-boundary-refactor.md#after-a-merge).
+
 For everyday use of a source checkout with fewer browser requests, run
 `pnpm dev --built-client`. It builds the client once at startup and again on
 manual reload, serves cached production chunks, and keeps the source backend
@@ -65,9 +85,29 @@ pnpm typecheck        # TypeScript type checking
 pnpm test             # Unit tests for non-Android workspaces
 pnpm --filter @yep-anywhere/android test # Android unit tests
 pnpm test:e2e         # E2E tests
+pnpm worktree:open x  # Sibling worktree on branch work/x, ready to test
 pnpm references:sync  # Clone/sync upstream source to pinned provider versions
 pnpm references:check # Verify local references match pinned provider versions
 ```
+
+### Parallel worktrees
+
+```bash
+pnpm worktree:open fix-foo                    # ../yepanywhere-fix-foo on work/fix-foo
+pnpm worktree:open fix-foo --base origin/main # start from another ref (default: main)
+pnpm worktree:open --remove fix-foo           # retire it once merged
+```
+
+Opening installs dependencies and builds `@yep-anywhere/shared`, which the
+other packages need before their tests or `tsc` can run. `--skip-install`
+leaves out both. If either step fails, the worktree is kept and the command
+prints how to finish.
+
+`--remove` deletes the worktree and its branch. It refuses while the branch has
+commits missing from `main` (or `--base <ref>`) or the worktree has uncommitted
+or untracked files. `--force` discards both and prints the deleted branch's
+last commit. A worktree that has a detached HEAD or another branch checked out
+is always refused. Ignored files, such as `.env`, are deleted without a prompt.
 
 ## Port Configuration
 
@@ -250,8 +290,7 @@ YEP_PROVIDER_HOST_ENABLED=false pnpm dev
 ENABLED_PROVIDERS=claude VOICE_INPUT=false PORT=4000 YEP_PROFILE=dev pnpm dev
 ```
 
-Gemini CLI history remains readable after retirement. Replace `gemini` or
-`gemini-acp` with `antigravity` in an existing allowlist to expose Antigravity.
+The Gemini CLI provider is removed. Replace `gemini` or `gemini-acp` with `antigravity` in an existing allowlist to expose Antigravity.
 
 Environment variables:
 - `ENABLED_PROVIDERS` - Comma-separated list of provider names to expose (default: all). Valid names: `claude`, `claude-gateway`, `claude-ollama`, `codex`, `codex-oss`, `antigravity`, `opencode`, `grok`, `pi`

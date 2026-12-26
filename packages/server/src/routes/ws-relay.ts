@@ -1,4 +1,3 @@
-import type { ConversationSubscriptions } from "../experimental/conversation-subscriptions.js";
 import type { HttpBindings } from "@hono/node-server";
 import type { Context, Hono } from "hono";
 import type { WSEvents } from "hono/ws";
@@ -28,19 +27,22 @@ import {
   deriveWsConnectionPolicy,
   isPolicyTrustedWithoutSrp,
 } from "./ws-auth-policy.js";
+import type {
+  ConnectionState,
+  WSAdapter,
+} from "./ws-relay-connection-state.js";
 import {
-  type ConnectionState,
-  type RelayHandlerDeps,
-  type RelayUploadState,
-  type WSAdapter,
   cleanupConnectionState,
-  cleanupDeviceSessions,
-  cleanupSubscriptions,
-  cleanupUploads,
   createConnectionState,
+} from "./ws-relay-connection-lifecycle.js";
+import {
+  type RelayHandlerDeps,
+  cleanupDeviceSessions,
   createSendFn,
   handleMessage,
 } from "./ws-relay-handlers.js";
+import { cleanupSubscriptions } from "./ws-relay-subscriptions.js";
+import { type RelayUploadState, cleanupUploads } from "./ws-relay-uploads.js";
 import {
   listenerPathFromIncoming,
   recordWsConnectionPath,
@@ -54,7 +56,6 @@ export interface WsRelayDeps {
   limitedUsers?: RelayHandlerDeps["limitedUsers"];
   authorizeSubscription?: RelayHandlerDeps["authorizeSubscription"];
   activityEventForIdentity?: RelayHandlerDeps["activityEventForIdentity"];
-  conversationSubscriptions?: ConversationSubscriptions;
   upgradeWebSocket: UpgradeWebSocketFn;
   app: Hono<{ Bindings: HttpBindings }>;
   /** Base URL for internal requests (e.g., "http://localhost:3400") */
@@ -98,7 +99,6 @@ export interface AcceptRelayConnectionDeps {
   limitedUsers?: RelayHandlerDeps["limitedUsers"];
   authorizeSubscription?: RelayHandlerDeps["authorizeSubscription"];
   activityEventForIdentity?: RelayHandlerDeps["activityEventForIdentity"];
-  conversationSubscriptions?: ConversationSubscriptions;
   app: Hono<{ Bindings: HttpBindings }>;
   /** Base URL for internal requests (e.g., "http://localhost:3400") */
   baseUrl: string;
@@ -236,7 +236,6 @@ export function createWsRelayRoutes(
     dataDir,
     serverSettingsService,
     resolveAbsoluteFilePaths,
-    conversationSubscriptions,
     limitedUsers,
     authorizeSubscription,
     activityEventForIdentity,
@@ -263,7 +262,6 @@ export function createWsRelayRoutes(
     dataDir,
     serverSettingsService,
     resolveAbsoluteFilePaths,
-    conversationSubscriptions,
     limitedUsers,
     authorizeSubscription,
     activityEventForIdentity,
@@ -440,7 +438,6 @@ export function createAcceptRelayConnection(
     dataDir,
     serverSettingsService,
     resolveAbsoluteFilePaths,
-    conversationSubscriptions,
     limitedUsers,
     authorizeSubscription,
     activityEventForIdentity,
@@ -467,7 +464,6 @@ export function createAcceptRelayConnection(
     dataDir,
     serverSettingsService,
     resolveAbsoluteFilePaths,
-    conversationSubscriptions,
     limitedUsers,
     authorizeSubscription,
     activityEventForIdentity,

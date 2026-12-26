@@ -141,6 +141,7 @@ export function createAuthRoutes(deps: AuthRoutesDeps): Hono {
     if (c.res.status === 401) loginThrottle.recordFailure(key, policy);
     else if (c.res.ok) loginThrottle.recordSuccess(key);
     else loginThrottle.release(key);
+    return undefined;
   });
 
   /** An owner cookie session or a Remote Access owner login. */

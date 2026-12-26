@@ -2,7 +2,7 @@ import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect, test } from "@playwright/test";
 import { createTestViteServer } from "./support/vite-server";
-import { presentUiCaptures, recordUiCapture } from "./support/ui-capture";
+import { recordUiCapture } from "./support/ui-capture";
 import {
   startTypingDiagnostics,
   typingAckLimitMs,
@@ -20,7 +20,6 @@ test.beforeAll(async () => {
 });
 test.afterAll(async () => {
   await server?.close();
-  await presentUiCaptures();
 });
 
 // Browser layout and native input identity are the boundary: a clear action
@@ -106,7 +105,7 @@ test("field slots retain native typing, focus and touch targets under updates", 
         [...text].map((_, index) => text.slice(0, index + 1)),
       );
       expect(samples.every((sample) => sample.retained)).toBe(true);
-      expect(maxMs).toBeLessThanOrEqual(typingAckLimitMs);
+      expect(maxMs).toBeLessThanOrEqual(typingAckLimitMs());
       expect(
         await search.evaluate(
           (element) =>

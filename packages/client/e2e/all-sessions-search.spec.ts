@@ -6,7 +6,7 @@ import {
 import { mkdirSync, writeFileSync, appendFileSync, unlinkSync } from "node:fs";
 import { hostname } from "node:os";
 import { join } from "node:path";
-import type { GlobalSessionsResponse } from "../src/api/client.js";
+import type { GlobalSessionsResponse } from "../src/api/globalSessions.js";
 import { e2ePaths, expect, test } from "./fixtures.js";
 import { recordUiCapture } from "./support/ui-capture.js";
 
@@ -866,7 +866,8 @@ for (const viewport of [
         row.getByRole("button", { name: /^Show one fewer/ }),
       ).toHaveCount(0);
       await plus.hover();
-      await page.waitForTimeout(700);
+      // Twice the 150 ms session hovercard delay.
+      await page.waitForTimeout(300);
       await expect(page.locator("[data-session-hovercard-id]")).toHaveCount(0);
       await expect.poll(() => heldFinalRequests).toBeGreaterThan(0);
       const before = requests;
@@ -1025,8 +1026,20 @@ for (const viewport of [
         )
         .toBeGreaterThan(0);
       await page.setViewportSize(viewport);
-      // Let title-only layout settle before enabling turn acquisition.
-      await page.waitForTimeout(600);
+      // Let title-only layout settle before enabling turn acquisition: the
+      // title is back at its width and two samples in a row agree on its text.
+      let settledText = "";
+      await expect
+        .poll(
+          async () => {
+            const previous = settledText;
+            const width = await title.evaluate((node) => node.clientWidth);
+            settledText = await title.innerText();
+            return width === narrow.width && settledText === previous;
+          },
+          { intervals: [100] },
+        )
+        .toBe(true);
       const request = page.waitForRequest("**/api/sessions/content-search");
       await page.getByRole("checkbox", { name: /^Ass\./ }).check();
       await request;

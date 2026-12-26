@@ -267,6 +267,8 @@ describe("Processes Routes", () => {
       sessionMetadataService: {
         getMetadata: vi.fn(() => ({})),
         getProvider: vi.fn(() => "codex"),
+        getRecordedProviders: () => [],
+        onAutomationPauseChanged: () => () => {},
         updateMetadata,
       } as unknown as SessionMetadataService,
     });
@@ -289,6 +291,7 @@ describe("Processes Routes", () => {
     expect(response.status).toBe(200);
     expect(updateMetadata).toHaveBeenCalledWith("sess-1", {
       autoResumeDisabled: true,
+      automationPausedUntilUserTurn: true,
     });
     await expect(response.json()).resolves.toMatchObject({
       resumeExemption: {
@@ -456,6 +459,15 @@ describe("Processes Routes", () => {
     const routes = createProcessesRoutes({
       supervisor: {
         getProcessInfoList: vi.fn(() => [process]),
+        getProcess: vi.fn(() => ({
+          state: { type: "in-turn" },
+          getProviderRetentionSnapshot: () => ({
+            retained: false,
+            reasons: [],
+            foregroundWaits: [{ id: "child-native-1", kind: "subagent" }],
+            subagents: [],
+          }),
+        })),
       } as unknown as Supervisor,
       scanner: {
         getProject: vi.fn(async () => project),
@@ -480,6 +492,7 @@ describe("Processes Routes", () => {
               id: "child-native-1",
               parentSessionId: "sess-1",
               title: "Review the restart guard",
+              status: "running",
             },
           ],
         },
@@ -654,6 +667,8 @@ describe("Processes Routes", () => {
       sessionMetadataService: {
         getProvider: vi.fn(() => undefined),
         getClearloop: vi.fn(() => undefined),
+        getRecordedProviders: () => [],
+        onAutomationPauseChanged: () => () => {},
         getMetadata,
       } as unknown as SessionMetadataService,
     });

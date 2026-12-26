@@ -3,7 +3,9 @@ import filePageStyles from "./FilePageLayout.module.css";
 import { DEFAULT_RELAY_URL, normalizeRelayUrl } from "@yep-anywhere/shared";
 import { useMemo } from "react";
 import { Link, useParams, useSearchParams } from "react-router-dom";
-import { FileViewer, type FileViewerSource } from "../components/FileViewer";
+import type { FileViewerSource } from "../lib/fileViewerTypes";
+import { setShareMemberParam } from "../lib/publicShareDelegation";
+import { LinkedFileViewer } from "../components/LinkedFileViewer";
 import { createPublicShareFileViewerSource } from "../components/publicShareFileViewerSource";
 import { Banner } from "../components/ui/Banner";
 import {
@@ -29,6 +31,7 @@ export function PublicShareFilePage() {
   const relayUsername = searchParams.get("h") ?? "";
   const standaloneFile = searchParams.get("standalone") === "1";
   const viewerId = searchParams.get("viewerId") ?? undefined;
+  const memberKey = searchParams.get("member") ?? undefined;
   const lineNumber = parsePositiveInteger(searchParams.get("line"));
   const lineEnd = parsePositiveInteger(searchParams.get("lineEnd"));
   const viewMode =
@@ -59,8 +62,10 @@ export function PublicShareFilePage() {
       secret,
       standaloneFile,
       viewerId,
+      memberKey,
     };
   }, [
+    memberKey,
     projectId,
     relayConfig.url,
     relayUsername,
@@ -78,9 +83,10 @@ export function PublicShareFilePage() {
     if (relayConfig.url) params.set("r", relayConfig.url);
     if (projectId) params.set("projectId", projectId);
     if (viewerId) params.set("viewerId", viewerId);
+    setShareMemberParam(params, memberKey);
     const query = params.toString();
     return `/share/${encodeURIComponent(secret)}${query ? `?${query}` : ""}`;
-  }, [projectId, relayConfig.url, relayUsername, secret, viewerId]);
+  }, [memberKey, projectId, relayConfig.url, relayUsername, secret, viewerId]);
 
   const source = useMemo<FileViewerSource | null>(() => {
     if (!publicShareContext || !filePath || relayConfig.error) {
@@ -100,7 +106,7 @@ export function PublicShareFilePage() {
       )}
       <div className={filePageStyles.content}>
         {source ? (
-          <FileViewer
+          <LinkedFileViewer
             projectId={projectId ?? ""}
             filePath={filePath}
             lineEnd={lineEnd}

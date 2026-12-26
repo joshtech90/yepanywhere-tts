@@ -52,7 +52,7 @@ individual YA variables remain in [ya-env-vars.md](ya-env-vars.md).
   pre-2026-08-17 `YEP_AGENT_*` names so a nested YA cannot present the outer
   session's launch as this one's. Model and effort markers describe the initial
   launch only. The later session-id bridge is host-owned: every hosted worker
-  installs `BASH_ENV` before `startSession` so Grok, Gemini, OpenCode, and Pi
+  installs `BASH_ENV` before `startSession` so Grok, OpenCode, and Pi
   inherit it even when the adapter has no session method. Claude and Codex
   still chain their own bridges. A resume may also set `AGENTCTL_SESSION_ID`
   on the worker environment; a new session receives it through the bridge
@@ -140,6 +140,18 @@ individual YA variables remain in [ya-env-vars.md](ya-env-vars.md).
   disposable `HOME` and `USERPROFILE`, then removes that exact directory.
   Real-SDK integration commands retain the operator home behind their explicit
   opt-in gates. Do not add either category to the general config scrub list.
+- Tests do not inherit the variables that route Git to a repository. `GIT_DIR`,
+  `GIT_WORK_TREE`, `GIT_INDEX_FILE` and the other names in
+  `scripts/lib/git-repository-env.mjs` win over the current directory and
+  `git -C`, and Git sets `GIT_DIR` for hooks run from a linked worktree. The
+  safe-home launcher clears them for every child it starts, including dev
+  servers. Server test setup and the client browser-test profile clear them
+  again because direct Vitest and Playwright runs skip the launcher, and
+  `verify-touched.mjs` clears them for its steps but not for its own queries. A
+  new runner whose tests start Git needs the same call. The list includes
+  `GIT_CONFIG_PARAMETERS`, the `-c` options of the Git command that ran a hook.
+  `GIT_CONFIG_COUNT` with its key/value pairs passes through, because people and
+  CI set it on purpose, so a redirecting setting made that way is not blocked.
 - The safe-home launcher resolves workspace `vitest` and `tsx` entrypoints and
   runs them directly with Node on every platform. Native Node invocations also
   preserve arguments literally; Windows shell quoting must not alter their
@@ -153,12 +165,14 @@ individual YA variables remain in [ya-env-vars.md](ya-env-vars.md).
   scrub list.
 - A developer-exported YA config value changes a test that expects built-in
   defaults.
+- A Git fixture changes a repository named by an inherited `GIT_DIR`, through
+  the safe-home launcher or a direct server Vitest run.
 - An inherited `BASH_ENV`, `YEP_ORIGINAL_BASH_ENV`, or
   `AGENTCTL_SESSION_ID` changes an agentctl bridge test.
 - The agentctl bridge stops chaining the prior `BASH_ENV`, publishing a later
   session id with its wake environment, or seeding a known resume id before
   provider startup.
-- A hosted provider other than Claude/Codex (Grok, Gemini, OpenCode, Pi)
+- A hosted provider other than Claude/Codex (Grok, OpenCode, Pi)
   starts without `BASH_ENV` or without `AGENTCTL_SESSION_ID` in later Bash
   shells after init.
 - A session-sandboxed Bash shell reads an empty `AGENTCTL_SESSION_ID` after

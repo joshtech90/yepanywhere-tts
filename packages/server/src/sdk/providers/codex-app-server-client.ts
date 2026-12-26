@@ -1,4 +1,4 @@
-import { type ChildProcess, execFile, spawn } from "node:child_process";
+import { type ChildProcess, spawn } from "node:child_process";
 import type { SessionSandboxRuntime } from "../../session-sandbox.js";
 import type { ProviderActivitySnapshot } from "../types.js";
 import type {
@@ -8,11 +8,17 @@ import type {
   JsonRpcServerRequest,
 } from "./codex-json-rpc.js";
 import { log } from "./codex-log.js";
+import { withCodexTimeout } from "./codex-session-state.js";
 import {
   redactErrorText,
   secretRedactor,
 } from "../../utils/secretRedaction.js";
 import { cliProcessLaunch } from "../../utils/cliProcessLaunch.js";
+import {
+  processTreeSpawnOptions,
+  signalProcessTree,
+  terminateWindowsProcessTree,
+} from "../../utils/processTree.js";
 
 const APP_SERVER_SHUTDOWN_GRACE_MS = 1500;
 
@@ -76,41 +82,20 @@ export async function terminateChildProcess(
   }
 
   if (process.platform === "win32") {
-    const taskkill = new Promise<void>((resolve) => {
-      execFile("taskkill", ["/pid", String(pid), "/T", "/F"], () => resolve());
-    });
-    await Promise.race([
-      taskkill,
-      new Promise<void>((resolve) => setTimeout(resolve, graceMs)),
-    ]);
+    // The exit check below decides whether a failed taskkill matters.
+    await terminateWindowsProcessTree(child, graceMs).catch(() => {});
     if (!(await waitForProcessTargetExit(pid, APP_SERVER_FORCE_KILL_WAIT_MS))) {
       throw new Error(`Failed to terminate Codex app-server PID ${pid}`);
     }
     return;
   }
 
-  try {
-    process.kill(killTarget, "SIGTERM");
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "ESRCH") {
-      return;
-    }
-    throw error;
-  }
-
+  signalProcessTree(child, "SIGTERM");
   if (await waitForProcessTargetExit(killTarget, graceMs)) {
     return;
   }
 
-  try {
-    process.kill(killTarget, "SIGKILL");
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "ESRCH") {
-      return;
-    }
-    throw error;
-  }
-
+  signalProcessTree(child, "SIGKILL");
   if (
     !(await waitForProcessTargetExit(killTarget, APP_SERVER_FORCE_KILL_WAIT_MS))
   ) {
@@ -320,7 +305,7 @@ export class CodexAppServerClient {
           : cliProcessLaunch(this.command, commandArgs, this.env);
         return spawn(launch.command, launch.args, {
           cwd: sandboxed?.cwd ?? this.cwd,
-          detached: process.platform !== "win32",
+          ...processTreeSpawnOptions,
           stdio: sandboxed?.stdio ?? ["pipe", "pipe", "pipe"],
           env: sandboxed?.env ?? this.env,
           shell: false,
@@ -516,30 +501,40 @@ export class CodexAppServerClient {
       });
   }
 
+  /** With `timeoutMs`, an unanswered request is rejected and forgotten. */
   async request<T>(
     method: string,
     params?: unknown,
-    signal?: AbortSignal,
+    timeoutMs?: number,
   ): Promise<T> {
     if (this.closed) {
       throw new Error("Codex app-server client is closed");
     }
-    signal?.throwIfAborted();
+
     const id = this.nextRequestId++;
-    const abort = () => this.pendingRequests.get(id)?.reject(signal?.reason);
+
     const resultPromise = new Promise<T>((resolve, reject) => {
       this.pendingRequests.set(id, {
         resolve: (result) => resolve(result as T),
         reject,
       });
-      signal?.addEventListener("abort", abort, { once: true });
     });
 
+    this.sendRaw({
+      jsonrpc: "2.0",
+      id,
+      method,
+      params,
+    });
+
+    if (timeoutMs === undefined) return await resultPromise;
     try {
-      this.sendRaw({ jsonrpc: "2.0", id, method, params });
-      return await resultPromise;
+      return await withCodexTimeout(
+        resultPromise,
+        timeoutMs,
+        `Codex ${method}`,
+      );
     } finally {
-      signal?.removeEventListener("abort", abort);
       this.pendingRequests.delete(id);
     }
   }
@@ -580,7 +575,7 @@ export class CodexAppServerClient {
   }
 
   async close(): Promise<void> {
-    if (this.closePromise) {
+    if (this.closePromise !== null) {
       return await this.closePromise;
     }
     if (this.closed) return;

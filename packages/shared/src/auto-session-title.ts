@@ -22,19 +22,19 @@ export const AUTO_SESSION_TITLE_MAX_LENGTH = 132;
 export const DEFAULT_AUTO_SESSION_TITLE_MAX_LENGTH = 48;
 
 /** Bounds for how many messages must exist before a session is titled. */
-export const AUTO_SESSION_TITLE_MIN_TRIGGER_MESSAGES = 1;
-export const AUTO_SESSION_TITLE_MAX_TRIGGER_MESSAGES = 20;
+const AUTO_SESSION_TITLE_MIN_TRIGGER_MESSAGES = 1;
+const AUTO_SESSION_TITLE_MAX_TRIGGER_MESSAGES = 20;
 /**
  * Default: wait for the first user turn plus the first assistant reply. The
  * reply disambiguates terse openers ("mach mal weiter", a bare URL) that the
  * user message alone cannot.
  */
-export const DEFAULT_AUTO_SESSION_TITLE_TRIGGER_MESSAGES = 2;
+const DEFAULT_AUTO_SESSION_TITLE_TRIGGER_MESSAGES = 2;
 
 /** Bounds for the settle delay after the triggering message count is reached. */
-export const AUTO_SESSION_TITLE_MIN_DELAY_SECONDS = 0;
-export const AUTO_SESSION_TITLE_MAX_DELAY_SECONDS = 600;
-export const DEFAULT_AUTO_SESSION_TITLE_DELAY_SECONDS = 20;
+const AUTO_SESSION_TITLE_MIN_DELAY_SECONDS = 0;
+const AUTO_SESSION_TITLE_MAX_DELAY_SECONDS = 600;
+const DEFAULT_AUTO_SESSION_TITLE_DELAY_SECONDS = 20;
 
 /** Language the generated title should be written in. */
 export const AUTO_SESSION_TITLE_LANGUAGES = ["auto", "de", "en"] as const;
@@ -81,7 +81,7 @@ function clampInteger(
   return Math.min(max, Math.max(min, Math.round(value)));
 }
 
-export function isAutoSessionTitleLanguage(
+function isAutoSessionTitleLanguage(
   value: unknown,
 ): value is AutoSessionTitleLanguage {
   return (

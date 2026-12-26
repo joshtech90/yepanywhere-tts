@@ -1,3 +1,4 @@
+import type { UrlProjectId } from "@yep-anywhere/shared";
 import { describe, expect, it, vi } from "vitest";
 import { limitedActivityEvent } from "../../src/auth/activityEventAccess.js";
 import { SessionAccessResolver } from "../../src/auth/sessionAccess.js";
@@ -84,6 +85,15 @@ describe("limited-user activity events", () => {
       timestamp,
     };
     expect(deliver(retitled)).toBeNull();
+
+    // The boss's project can be one this user must not learn of.
+    const joined: BusEvent = {
+      type: "session-metadata-changed",
+      sessionId: "granted-session",
+      projectBoss: { role: "member", projectId: "hidden" as UrlProjectId },
+      timestamp,
+    };
+    expect(deliver(joined)).toBeNull();
   });
 
   it("hides worker queue movement with no session to attribute", () => {

@@ -18,7 +18,7 @@ import { SourceRuntimeProvider } from "../../contexts/SourceRuntimeContext";
 import { ToastProvider } from "../../contexts/ToastContext";
 import { asClientSummarySourceKey } from "../../lib/clientSummaryStore";
 import { buildCorrectionText } from "../../lib/correctionText";
-import type { YaSourceRuntime } from "../../lib/sourceRuntime";
+import type { YaSourceRuntime } from "../../lib/sourceRuntimeTypes";
 import { UI_KEYS } from "../../lib/storageKeys";
 import { FakeSourceTransport } from "../../lib/transport";
 import { createTranscriptPositionStore } from "../../lib/transcriptPositionStore";
@@ -839,6 +839,38 @@ describe("MessageList rendering", () => {
         .querySelector("[data-conversation-activity-summary]")
         ?.getAttribute("aria-expanded"),
     ).toBe("true");
+  });
+
+  it("keeps focus on the activity summary that expands and collapses a turn", () => {
+    window.localStorage.setItem(UI_KEYS.conversationView, "true");
+    const turn = (id: string, minute: number) => [
+      userMessage(`user-${id}`, "inspect", `2026-07-28T07:0${minute}:00.000Z`),
+      codexThinkingMessage(
+        `thinking-${id}`,
+        `planning ${id}`,
+        `2026-07-28T07:0${minute}:01.000Z`,
+      ),
+      assistantMessage(
+        `assistant-${id}`,
+        `Answer ${id}`,
+        `2026-07-28T07:0${minute}:02.000Z`,
+      ),
+    ];
+    const { container } = render(
+      <MessageList messages={[...turn("1", 0), ...turn("2", 1)]} />,
+    );
+    const summaries = () =>
+      container.querySelectorAll<HTMLElement>(
+        "[data-conversation-activity-summary]",
+      );
+    expect(summaries()).toHaveLength(2);
+    summaries()[0]?.focus();
+
+    for (const expanded of ["true", "false"]) {
+      fireEvent.click(document.activeElement as HTMLElement);
+      expect(summaries()[0]?.getAttribute("aria-expanded")).toBe(expanded);
+      expect(document.activeElement).toBe(summaries()[0]);
+    }
   });
 
   it("ignores a touch-adjusted activity click that began outside the pill", () => {

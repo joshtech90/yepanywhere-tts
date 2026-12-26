@@ -88,6 +88,13 @@ async function fixture() {
     row,
     { ...row, sessionId: "other" },
     { ...row, sessionId: "launching" },
+    { ...row, sessionId: "agy", catalogFamily: "antigravity" as const },
+    {
+      ...row,
+      sessionId: "agy-untitled",
+      catalogFamily: "antigravity" as const,
+      title: undefined,
+    },
   ];
   let complete = true;
   const eventBus = new EventBus();
@@ -283,6 +290,17 @@ it("saves metadata, wakes followSession, and replays the original detail without
     "metadata-nulls",
   );
   expect(await clearWithNulls.json()).toEqual(initial.session);
+});
+
+it("counts a title Antigravity generated as chosen, but not another harness's first prompt", async () => {
+  const f = await fixture();
+  const chosen = async (id: string) =>
+    (await (await f.app.request(`${catalogPath}/${id}`)).json()).hasCustomTitle;
+  expect(await chosen("agy")).toBe(true);
+  expect(await chosen("agy-untitled")).toBe(false);
+  expect(await chosen("worker")).toBe(false);
+  await f.post({ title: "Mine" });
+  expect(await chosen("worker")).toBe(true);
 });
 
 it("accepts only bounded strict patches and a valid retry header", async () => {
@@ -509,7 +527,7 @@ it("advertises the label filter and metadata contract and rejects label on other
     await f.app.request("/v0/servers/self/capabilities")
   ).json();
   expect(capabilities).toMatchObject({
-    revision: "2026-12-22.1",
+    revision: "2026-12-25.5",
     sessionLabelFilter: true,
     operations: expect.arrayContaining(["updateSessionMetadata"]),
   });
@@ -623,4 +641,53 @@ it("advertises the label filter and metadata contract and rejects label on other
   const result = await f.app.request(`${catalogPath}?label=%20TRIAGE%20`);
   expect(result.status).toBe(200);
   expect(await result.json()).toMatchObject({ items: [], nextCursor: null });
+});
+
+it("lists the sessions under the calling boss and nobody else's", async () => {
+  const f = await fixture();
+  const roster = () => f.app.request(`${catalogPath}?boss=caller`);
+  const supported = async () =>
+    (await (await f.app.request("/v0/servers/self/capabilities")).json())
+      .sessionBossFilter;
+  expect(await supported()).toBe(false);
+  f.sources.sessionsUnderBoss = (bossId) => {
+    if (bossId === "boss") return ["worker", "gone"];
+    throw new CoreApiError("forbidden", "Not a boss", 403);
+  };
+  expect(await supported()).toBe(true);
+  await expectError(await roster(), 403, "forbidden");
+  f.launch({ id: "other", launchId: "launch-1" });
+  await expectError(await roster(), 403, "forbidden");
+  // Reading needs no session commands.
+  f.launch({ id: "boss", launchId: "launch-1" });
+  const listed = await (await roster()).json();
+  expect(listed).toMatchObject({ nextCursor: null });
+  expect(listed.items).toHaveLength(1);
+  expect(listed.items[0]).toMatchObject({ id: "worker", state: "not-running" });
+  await expectError(
+    await f.app.request(`${workerPath}?boss=caller`),
+    400,
+    "invalid_request",
+  );
+});
+
+it("lets only a launched local session put a session under itself", async () => {
+  const f = await fixture();
+  const setBoss = vi.fn(async () => {});
+  f.sources.setSessionBoss = setBoss;
+  const send = (boss: unknown, requestId: string) =>
+    f.post({ boss }, `boss-${requestId}`);
+  expect((await send("other", "another")).status).toBe(400);
+  expect((await send("caller", "operator")).status).toBe(403);
+  f.launch({ id: "boss", launchId: "launch-1", management: true });
+  expect((await send("caller", "adopt")).status).toBe(202);
+  expect((await send(null, "release")).status).toBe(202);
+  expect(setBoss.mock.calls).toEqual([
+    ["worker", "boss", true],
+    ["worker", "boss", false],
+  ]);
+  setBoss.mockRejectedValueOnce(
+    new CoreApiError("session_boss_conflict", "Under another boss", 409),
+  );
+  expect((await send("caller", "refused")).status).toBe(409);
 });

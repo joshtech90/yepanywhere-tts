@@ -117,7 +117,7 @@ function captureCrashContext(): CrashContext {
   };
 }
 
-export function formatClientCrashDiagnostic(
+function formatClientCrashDiagnostic(
   error: Error | null,
   errorInfo: ErrorInfo | null,
   context: CrashContext | null,
@@ -151,7 +151,7 @@ export function formatClientCrashDiagnostic(
   return lines.join("\n");
 }
 
-export function buildClientCrashIssueUrl(
+function buildClientCrashIssueUrl(
   error: Error | null,
   diagnostic: string,
 ): string {
@@ -201,14 +201,14 @@ export class ErrorBoundary extends Component<Props, State> {
     return { hasError: true, error, crashContext: captureCrashContext() };
   }
 
-  componentDidCatch(error: Error, errorInfo: ErrorInfo) {
+  override componentDidCatch(error: Error, errorInfo: ErrorInfo) {
     const crashContext = this.state.crashContext ?? captureCrashContext();
     this.setState({ errorInfo, crashContext, versionLoading: true });
     // The crash report must not sit under a composer that will never load.
     retirePrebootComposer();
 
     // Fetch server version to help diagnose version mismatches
-    this.fetchServerVersion();
+    void this.fetchServerVersion();
 
     // Keep one self-contained string so optional remote console collection
     // preserves the component stack instead of depending on object formatting.
@@ -279,7 +279,7 @@ export class ErrorBoundary extends Component<Props, State> {
     return serverVersion !== getClientVersion();
   }
 
-  render() {
+  override render() {
     if (this.state.hasError) {
       const {
         error,

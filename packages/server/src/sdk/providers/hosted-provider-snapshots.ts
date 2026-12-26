@@ -1,4 +1,5 @@
 import { normalizeProviderWorkItems } from "@yep-anywhere/shared";
+import { normalizeProviderSubagentStates } from "@yep-anywhere/shared/provider-child-status";
 import type {
   ProviderActivitySnapshot,
   ProviderRetentionSnapshot,
@@ -39,5 +40,6 @@ export function reviveRetention(
     lastUpdatedAt: value?.lastUpdatedAt ? new Date(value.lastUpdatedAt) : null,
     backgroundWork: normalizeProviderWorkItems(value?.backgroundWork),
     foregroundWaits: normalizeProviderWorkItems(value?.foregroundWaits),
+    subagents: normalizeProviderSubagentStates(value?.subagents),
   };
 }

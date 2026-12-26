@@ -10,10 +10,8 @@ import {
   WebSocketConnection,
   type WebSocketConnectionSocket,
 } from "../connection/WebSocketConnection";
-import {
-  createSourceRuntimeRegistry,
-  type YaSourceRuntime,
-} from "../sourceRuntime";
+import { createSourceRuntimeRegistry } from "../sourceRuntime";
+import type { YaSourceRuntime } from "../sourceRuntimeTypes";
 import {
   LocalhostSourceTransport,
   type SourceTransport,
@@ -25,13 +23,13 @@ import {
 
 type SourceLabel = "local" | "secondary";
 
-export interface SourceTransportCoexistenceSmokeInput {
+interface SourceTransportCoexistenceSmokeInput {
   secondaryWsUrl: string;
   projectId: string;
   sessionId: string;
 }
 
-export interface SourceTransportCoexistenceSmokeResult {
+interface SourceTransportCoexistenceSmokeResult {
   versions: Record<SourceLabel, string>;
   sessionMessageText: Record<SourceLabel, string[]>;
   connectedEvents: {

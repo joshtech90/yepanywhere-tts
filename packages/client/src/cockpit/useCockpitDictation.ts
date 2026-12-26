@@ -7,9 +7,9 @@ import {
 } from "react";
 import { useVersion } from "../hooks/useVersion";
 import { useI18n } from "../i18n";
-import { transcribeSpeechAudio } from "../lib/speechProviders/YaServerProvider";
+import { transcribeSpeechAudio } from "../lib/speechProviders/yaServerSpeechTransport";
 
-export const COCKPIT_DICTATION_BACKEND = "ya-groq";
+const COCKPIT_DICTATION_BACKEND = "ya-groq";
 /** Long enough for a spoken brief, well below Groq's 25 MB upload limit. */
 const MAX_RECORDING_MS = 10 * 60 * 1000;
 

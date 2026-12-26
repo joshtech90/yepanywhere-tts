@@ -2,12 +2,13 @@ import type {
   SessionClearloopBadge,
   SessionInboxVisibility,
 } from "@yep-anywhere/shared";
-import type { GlobalSessionItem } from "../api/client";
+import type { GlobalSessionItem } from "../api/globalSessionItem";
 import type {
   SessionCollectionObservationKind,
   SessionCollectionObservationSource,
   SessionCollectionRecord,
 } from "./clientSummaryCollections";
+import { receivedAt } from "./receivedAt";
 import { NO_OBSERVATION } from "./sessionRecordRemapMerge";
 
 // Each session reducer entry point names whether it is applying a fuller row
@@ -51,6 +52,59 @@ export function canApplyObservedField<T>(
 }
 
 /**
+ * Children keep their own freshness, for comparison with the process list. A
+ * collection delta repeats rows it did not read, so those keep the time they
+ * were received.
+ */
+export function observedProviderChildren(
+  record: Pick<
+    SessionCollectionRecord,
+    "providerChildren" | "providerChildrenObservedAt"
+  >,
+  providerChildren: SessionCollectionRecord["providerChildren"],
+  observation: SessionCollectionObservation,
+): Pick<
+  SessionCollectionRecord,
+  "providerChildren" | "providerChildrenObservedAt"
+> {
+  if (providerChildren === undefined) return {};
+  const observedAt = receivedAt(providerChildren) ?? observation.observedAt;
+  return observedAt >= (record.providerChildrenObservedAt ?? NO_OBSERVATION)
+    ? { providerChildren, providerChildrenObservedAt: observedAt }
+    : {};
+}
+
+/**
+ * Sources that send every stored custom title, label and Inbox visibility, so a
+ * row omitting one reports a clear. `session-created` is built from transcript
+ * and process facts, without YA metadata, so its omission stays unknown.
+ */
+const YA_METADATA_COMPLETE_SOURCES: ReadonlySet<SessionCollectionObservationSource> =
+  new Set(["global-sessions", "inbox", "session-metadata"]);
+
+/** `null` is an observed clear, which events spell `""`. */
+function observedCustomTitle(
+  customTitle: string | undefined,
+  source: SessionCollectionObservationSource,
+): string | null | undefined {
+  if (customTitle) return customTitle;
+  return customTitle === "" || YA_METADATA_COMPLETE_SOURCES.has(source)
+    ? null
+    : undefined;
+}
+
+/**
+ * An inbox row's `sessionTitle` is its display title. Recording a custom title
+ * as the native one would leave it showing after the custom title is cleared.
+ */
+export function inboxRowNativeTitle(item: {
+  sessionTitle?: string | null;
+  customTitle?: string;
+}): string | null | undefined {
+  return item.sessionTitle === item.customTitle ? undefined : item.sessionTitle;
+}
+
+/**
  * Label metadata as observed. `null` (or `[]` / `"default"`) reports a clear;
  * `undefined` means the observation did not carry the field.
  */
@@ -61,15 +115,20 @@ export interface SessionLabelMetadataFields {
 
 /**
  * A whole session row omits cleared labels and default visibility, so its
- * absence is a clear rather than an unknown. Older servers have neither.
+ * absence is a clear rather than an unknown, unless its source never carries
+ * them. Older servers have neither.
  */
-export function wholeRowSessionLabelFields(row: {
-  labels?: readonly string[];
-  inboxVisibility?: SessionInboxVisibility;
-}): Required<SessionLabelMetadataFields> {
+export function wholeRowSessionLabelFields(
+  row: {
+    labels?: readonly string[];
+    inboxVisibility?: SessionInboxVisibility;
+  },
+  source: SessionCollectionObservationSource,
+): SessionLabelMetadataFields {
+  const omitted = YA_METADATA_COMPLETE_SOURCES.has(source) ? null : undefined;
   return {
-    labels: row.labels ?? null,
-    inboxVisibility: row.inboxVisibility ?? null,
+    labels: row.labels ?? omitted,
+    inboxVisibility: row.inboxVisibility ?? omitted,
   };
 }
 
@@ -126,6 +185,7 @@ export function withMetadataFields(
     isArchived?: boolean;
     isStarred?: boolean;
     sidebarCategory?: string | null;
+    projectBossRole?: "boss" | "member" | null;
     createdByUser?: string;
     apiClient?: string;
     autoResumeDisabled?: boolean;
@@ -139,15 +199,22 @@ export function withMetadataFields(
   } & SessionLabelMetadataFields,
   observation: SessionCollectionObservation,
 ): SessionCollectionRecord {
-  if (Object.values(fields).every((value) => value === undefined)) {
+  const customTitle = observedCustomTitle(
+    fields.customTitle,
+    observation.source,
+  );
+  if (
+    customTitle === undefined &&
+    Object.values(fields).every((value) => value === undefined)
+  ) {
     return record;
   }
   const isFresh = isFreshObservation(observation, record.metadataObservedAt);
 
   return {
     ...record,
-    ...(canApplyObservedField(record.customTitle, fields.customTitle, isFresh)
-      ? { customTitle: fields.customTitle }
+    ...(canApplyObservedField(record.customTitle, customTitle, isFresh)
+      ? { customTitle }
       : {}),
     ...(canApplyObservedField(
       record.nonHumanUserTurn,
@@ -161,6 +228,12 @@ export function withMetadataFields(
       : {}),
     ...(canApplyObservedField(record.isStarred, fields.isStarred, isFresh)
       ? { isStarred: fields.isStarred }
+      : {}),
+    // Recorded only once it matters, so ordinary rows stay as they were.
+    ...(fields.projectBossRole !== undefined &&
+    isFresh &&
+    fields.projectBossRole !== (record.projectBossRole ?? null)
+      ? { projectBossRole: fields.projectBossRole ?? undefined }
       : {}),
     ...(fields.sidebarCategory === null
       ? isFresh

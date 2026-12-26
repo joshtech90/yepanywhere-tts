@@ -63,7 +63,7 @@ interface ParseMetrics {
   maxLineLength: number;
 }
 
-export interface ClaudeSummaryStreamMetrics extends ParseMetrics {
+interface ClaudeSummaryStreamMetrics extends ParseMetrics {
   fileSize: number;
   parseMs: number;
   rssBefore: number;
@@ -309,15 +309,6 @@ export async function readClaudeCatalogHead(
   } finally {
     await file.close();
   }
-}
-
-/** Collection discovery never parses past this prefix to obtain a title.
- * The text is returned whole: search matches the session's own words, and a
- * display-width truncation belongs at the surface that renders them. */
-export async function readClaudeCatalogTitle(
-  filePath: string,
-): Promise<string | undefined> {
-  return (await readClaudeCatalogHead(filePath)).title;
 }
 
 export interface ClaudeCatalogTail {

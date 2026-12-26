@@ -3,8 +3,13 @@ import { copyFileSync, mkdirSync, writeFileSync } from "node:fs";
 import { hostname } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { clearGitRepositoryEnv } from "../../../../scripts/lib/git-repository-env.mjs";
 import { InstallService } from "../../../server/src/services/InstallService.js";
 import { defaultProfilePaths } from "./profile-paths.js";
+
+// Global setup and every worker load this module before they run Git, and
+// Playwright does not go through the launcher that clears these.
+clearGitRepositoryEnv(process.env);
 
 const __dirname = join(dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -15,7 +20,6 @@ export async function seedDefaultProfile(directory: string) {
     testDir: E2E_TEST_DIR,
     claudeSessionsDir: E2E_CLAUDE_SESSIONS_DIR,
     codexSessionsDir: E2E_CODEX_SESSIONS_DIR,
-    geminiSessionsDir: E2E_GEMINI_SESSIONS_DIR,
     dataDir: E2E_DATA_DIR,
     portFile: PORT_FILE,
     maintenancePortFile: MAINTENANCE_PORT_FILE,
@@ -31,14 +35,13 @@ export async function seedDefaultProfile(directory: string) {
   console.log(`[E2E] Creating isolated test directories at ${E2E_TEST_DIR}`);
   mkdirSync(E2E_CLAUDE_SESSIONS_DIR, { recursive: true });
   mkdirSync(E2E_CODEX_SESSIONS_DIR, { recursive: true });
-  mkdirSync(E2E_GEMINI_SESSIONS_DIR, { recursive: true });
   mkdirSync(E2E_DATA_DIR, { recursive: true });
   // This fixture models an installation with saved sessions from these
   // providers. Retained collections only discover successfully used stores;
   // creating transcript files alone intentionally does not enroll a provider.
   const installService = new InstallService({ dataDir: E2E_DATA_DIR });
   await installService.initialize();
-  await installService.recordSuccessfulProviders(["claude", "codex", "gemini"]);
+  await installService.recordSuccessfulProviders(["claude", "codex"]);
   writeFileSync(
     join(E2E_DATA_DIR, "server-settings.json"),
     JSON.stringify(
@@ -62,7 +65,6 @@ export async function seedDefaultProfile(directory: string) {
       testDir: E2E_TEST_DIR,
       claudeSessionsDir: E2E_CLAUDE_SESSIONS_DIR,
       codexSessionsDir: E2E_CODEX_SESSIONS_DIR,
-      geminiSessionsDir: E2E_GEMINI_SESSIONS_DIR,
       dataDir: E2E_DATA_DIR,
       portFile: PORT_FILE,
       maintenancePortFile: MAINTENANCE_PORT_FILE,

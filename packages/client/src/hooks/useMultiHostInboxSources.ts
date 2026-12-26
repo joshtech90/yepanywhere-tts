@@ -8,7 +8,7 @@
  * `useMultiHostHiddenInbox` reports it fresh.
  */
 import { useEffect, useMemo, useRef, useSyncExternalStore } from "react";
-import type { InboxResponse } from "../api/client";
+import type { InboxResponse } from "../api/inbox";
 import type { ClientSummaryState } from "../lib/clientSummaryCollections";
 import {
   selectDraftSessionIds,
@@ -22,7 +22,7 @@ import {
 } from "../lib/multiHostInbox";
 import type { MultiHostWorkspaceHostState } from "../lib/multiHostWorkspace";
 import { retainBackgroundRecentSessions } from "../lib/multiHostWorkspaceRecent";
-import type { YaSourceRuntime } from "../lib/sourceRuntime";
+import type { YaSourceRuntime } from "../lib/sourceRuntimeTypes";
 import type { SessionCollectionRecord } from "../lib/clientSummaryCollections";
 
 interface LiveSource {

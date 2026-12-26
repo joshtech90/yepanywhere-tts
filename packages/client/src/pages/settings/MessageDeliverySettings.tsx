@@ -127,6 +127,7 @@ function PatientCompactThresholdItem({
       : t("messageDeliveryPatientCompactOn", { percent: String(draft) });
   return (
     <SettingsItem
+      shared
       label={label}
       description={description}
       valueText={valueHint}
@@ -681,24 +682,6 @@ export function MessageDeliverySettings() {
   return (
     <SettingsSection description={t("messageDeliveryDescription")}>
       <div className={rowsStyles.group} data-settings-group>
-        {supportsRendez ? (
-          <RendezSettings
-            value={shownRendez}
-            projects={knownProjects}
-            watching={rendezWatching}
-            saving={draftRendez !== null}
-            onChange={saveRendez}
-          />
-        ) : (
-          <SettingsItem
-            label={t("rendezDefaultTitle")}
-            description={t("rendezDefaultDescription")}
-            descriptionLayout="full-width-on-narrow"
-            keywords={["rendez", ".rendez", "rendezvous", "upload", "watch"]}
-          >
-            <span className={rowsStyles.hint}>{t("rendezUnavailable")}</span>
-          </SettingsItem>
-        )}
         <SettingsItem
           label={t("attachmentQualityTitle")}
           description={t("attachmentQualityDescription")}
@@ -734,6 +717,7 @@ export function MessageDeliverySettings() {
           </Select>
         </SettingsItem>
         <SettingsItem
+          shared
           label={t("messageDeliveryJoinWindowTitle")}
           description={t("messageDeliveryJoinWindowDescription")}
           valueText={shownJoinWindowText}
@@ -775,6 +759,7 @@ export function MessageDeliverySettings() {
         </SettingsItem>
 
         <SettingsItem
+          shared
           label={t("messageDeliveryClearloopTitle")}
           description={t("messageDeliveryClearloopDescription")}
           doc="topics/session-rewind.md#clearloop"
@@ -829,6 +814,7 @@ export function MessageDeliverySettings() {
             doc="site/src/content/docs/project-queue.md"
           >
             <SettingsItem
+              shared
               label={t("messageDeliveryProjectQueueQuietTitle")}
               description={t("messageDeliveryProjectQueueQuietDescription")}
               valueText={shownProjectQueueQuietText}
@@ -875,6 +861,7 @@ export function MessageDeliverySettings() {
         }
 
         <SettingsItem
+          shared
           as="label"
           label={t("messageDeliveryComposeAnchorsTitle")}
           description={t("messageDeliveryComposeAnchorsDescription")}
@@ -906,6 +893,7 @@ export function MessageDeliverySettings() {
         </SettingsItem>
 
         <SettingsItem
+          shared
           label={t("messageDeliveryTurnTimestampsTitle")}
           description={t("messageDeliveryTurnTimestampsDescription")}
           doc="topics/compose-time-context-anchors.md#opt-in-turn-timestamps-turntimestamps--yep_turn_timestamps"
@@ -958,6 +946,7 @@ export function MessageDeliverySettings() {
 
         {
           <SettingsItem
+            shared
             as="label"
             label={t("messageDeliveryBangCommandsTitle")}
             description={t("messageDeliveryBangCommandsDescription")}
@@ -992,6 +981,7 @@ export function MessageDeliverySettings() {
         </SettingsItem>
 
         <SettingsItem
+          shared
           label={t("appearanceToolbarDefaultActionTitle")}
           description={t("appearanceToolbarDefaultActionDescription")}
           doc="site/src/content/docs/sessions-and-approvals.md#steer-queue-and-interrupt"
@@ -1020,6 +1010,7 @@ export function MessageDeliverySettings() {
         </SettingsItem>
 
         <SettingsItem
+          shared
           as="label"
           label={t("messageDeliverySteerNowDefaultTitle")}
           description={t("messageDeliverySteerNowDefaultDescription")}
@@ -1054,6 +1045,7 @@ export function MessageDeliverySettings() {
         )}
 
         <SettingsItem
+          shared
           as="label"
           label={t("messageDeliveryPatientQueueDefaultTitle")}
           description={t("messageDeliveryPatientQueueDefaultDescription")}
@@ -1108,6 +1100,7 @@ export function MessageDeliverySettings() {
 
         {
           <SettingsItem
+            shared
             as="label"
             label={t("messageDeliveryProjectQueueShortcutTitle")}
             description={t("messageDeliveryProjectQueueShortcutDescription")}
@@ -1126,6 +1119,25 @@ export function MessageDeliverySettings() {
             />
           </SettingsItem>
         }
+
+        {supportsRendez ? (
+          <RendezSettings
+            value={shownRendez}
+            projects={knownProjects}
+            watching={rendezWatching}
+            saving={draftRendez !== null}
+            onChange={saveRendez}
+          />
+        ) : (
+          <SettingsItem
+            label={t("rendezDefaultTitle")}
+            description={t("rendezDefaultDescription")}
+            descriptionLayout="full-width-on-narrow"
+            keywords={["rendez", ".rendez", "rendezvous", "upload", "watch"]}
+          >
+            <span className={rowsStyles.hint}>{t("rendezUnavailable")}</span>
+          </SettingsItem>
+        )}
 
         <HideInSettingsSearch>
           {error && <Banner tone="error">{error}</Banner>}

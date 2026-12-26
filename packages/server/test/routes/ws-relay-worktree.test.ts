@@ -2,12 +2,12 @@ import type { GitWorktreeSubscriptionEvent } from "@yep-anywhere/shared";
 import { toUrlProjectId } from "@yep-anywhere/shared";
 import { describe, expect, it, vi } from "vitest";
 import type { ProjectWorktreeSubscriptionManager } from "../../src/projects/projectWorktreeSubscriptionManager.js";
+import type { SendFn } from "../../src/routes/ws-relay-connection-state.js";
 import {
   cleanupSubscriptions,
   handleUnsubscribe,
   handleWorktreeSubscribe,
-  type SendFn,
-} from "../../src/routes/ws-relay-handlers.js";
+} from "../../src/routes/ws-relay-subscriptions.js";
 
 function deferred<T>() {
   let resolve!: (value: T) => void;

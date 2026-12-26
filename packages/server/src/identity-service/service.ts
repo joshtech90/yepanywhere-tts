@@ -39,7 +39,7 @@ const publicationSchema = z
       .max(32 * 1024),
   })
   .strict();
-export function accessRelationship(
+function accessRelationship(
   store: IdentityServiceStore,
   auth: IdentityServiceAuth,
   claims: IdentityServiceControlClaims,
@@ -155,6 +155,7 @@ export function createIdentityService(
     }
     c.header("Cache-Control", "no-store");
     c.header("X-Content-Type-Options", "nosniff");
+    return;
   });
   app.onError((error, c) => {
     if (error instanceof IdentityServiceNonceChallenge) {

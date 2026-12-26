@@ -6,9 +6,13 @@ import {
 } from "./antigravity-ask-question.js";
 import {
   extractAntigravityInboxContent,
-  normalizeInvokeSubagentInput,
   summarizeFirstLine,
 } from "./antigravity-subagent-links.js";
+import {
+  decodeAntigravityArgs,
+  normalizeAntigravityCommandResult,
+  normalizeAntigravityLogToolCall,
+} from "./antigravity-tool-calls.js";
 import { parseAntigravityUserRequest } from "./antigravity-user-request.js";
 
 /**
@@ -95,6 +99,8 @@ export type AntigravityLogRecord = {
   createdAt: string;
   /** Shown from its first bytes only: too large to hold. */
   oversized?: true;
+  /** Fields YA does not know, holding plain values; not shown. */
+  newFields?: string[];
 } & (
   | {
       type: "USER_INPUT";
@@ -137,8 +143,14 @@ export type AntigravityLogRecord = {
 /**
  * `CANCELED` (`agy` 1.5.26): a call cut off when the turn stopped, such as
  * an `ask_question` nobody answered; its content is only "Step was canceled".
+ * `INVALID`: a call refused for its arguments, before it ran.
  */
-export type AntigravityResultStatus = "DONE" | "ERROR" | "RUNNING" | "CANCELED";
+type AntigravityResultStatus =
+  | "DONE"
+  | "ERROR"
+  | "RUNNING"
+  | "CANCELED"
+  | "INVALID";
 
 type RecordType = AntigravityLogRecord["type"];
 interface Shape {
@@ -203,6 +215,7 @@ const SHAPES = new Map<string, Shape>([
         "tool_calls",
         "error",
         "error_code",
+        "response_id",
         ...TOKEN_KEYS,
       ],
     },
@@ -211,7 +224,7 @@ const SHAPES = new Map<string, Shape>([
     "GENERIC",
     {
       source: "MODEL",
-      statuses: ["DONE", "ERROR", "RUNNING", "CANCELED"],
+      statuses: ["DONE", "ERROR", "RUNNING", "CANCELED", "INVALID"],
       required: "content",
       keys: ["error", "error_code", "media", "exit_code"],
     },
@@ -226,7 +239,7 @@ const SHAPES = new Map<string, Shape>([
       source: "SYSTEM",
       statuses: ["DONE"],
       required: "content",
-      keys: TOKEN_KEYS,
+      keys: ["response_id", ...TOKEN_KEYS],
     },
   ],
   [
@@ -239,6 +252,12 @@ const SHAPES = new Map<string, Shape>([
     },
   ],
 ]);
+/** Every field some type has: on another type, it is not a new field. */
+const KNOWN_KEYS = new Set(
+  [...SHAPES.values()].flatMap(({ required, keys }) =>
+    required ? [required, ...keys] : keys,
+  ),
+);
 const STRING_KEYS = new Set(["model", "content", "thinking", "error"]);
 
 const SYSTEM_OPEN =
@@ -280,9 +299,11 @@ function describe(value: unknown): string {
 
 /**
  * One log line as a record, or the reason it is not one YA recognizes. A
- * key, source, status, field type or wrapper outside what was observed is a
- * reason, so a later `agy` that adds content makes the log unknown rather
- * than silently projecting less. Never throws.
+ * source, status, field type or wrapper outside what was observed is a
+ * reason, and so is a new field holding a list or an object, which may be
+ * content. A new field holding a plain value is reported in `newFields` and
+ * the record is read without it: refusing it hid every reply when `agy`
+ * 1.6.4 added `response_id`. Never throws.
  */
 export function parseAntigravityLogRecord(
   line: string,
@@ -330,14 +351,19 @@ function parseRecord(line: string): AntigravityLogRecord | { unknown: string } {
   const createdAt = field("created_at");
   if (typeof createdAt !== "string")
     return { unknown: `${at} has no created_at` };
+  const newFields: string[] = [];
   for (const key of Object.keys(raw)) {
+    const value = raw[key];
     if (
       !COMMON_KEYS.includes(key) &&
       key !== shape.required &&
       !shape.keys.includes(key)
-    )
-      return { unknown: `${at} has an unrecognized field ${describe(key)}` };
-    const value = raw[key];
+    ) {
+      if (KNOWN_KEYS.has(key) || (typeof value === "object" && value !== null))
+        return { unknown: `${at} has an unrecognized field ${describe(key)}` };
+      newFields.push(`${type}.${key.slice(0, 40)}`);
+      continue;
+    }
     if (
       (STRING_KEYS.has(key) && typeof value !== "string") ||
       (TOKEN_KEYS.includes(key) && typeof value !== "number") ||
@@ -350,7 +376,11 @@ function parseRecord(line: string): AntigravityLogRecord | { unknown: string } {
   }
   if (shape.required && typeof field(shape.required) !== "string")
     return { unknown: `${at} has no ${shape.required}` };
-  const base = { step, createdAt };
+  const base = {
+    step,
+    createdAt,
+    ...(newFields.length ? { newFields } : {}),
+  };
   const text = (key: string) => field(key) as string | undefined;
   switch (type as RecordType) {
     case "USER_INPUT": {
@@ -649,6 +679,87 @@ interface OpenGroup {
   calls?: Message[];
 }
 
+/** A record in a tool result's place, readable or not. */
+type ToolResultRecord = AntigravityLogRecord &
+  ({ type: "GENERIC" } | { type: "UNREADABLE"; generic: true });
+
+function isToolResultRecord(
+  record: AntigravityLogRecord,
+): record is ToolResultRecord {
+  return (
+    record.type === "GENERIC" ||
+    (record.type === "UNREADABLE" && record.generic)
+  );
+}
+
+function isErrorResult(record: ToolResultRecord): boolean {
+  return (
+    record.type === "UNREADABLE" ||
+    record.status === "ERROR" ||
+    record.status === "INVALID" ||
+    record.status === "CANCELED"
+  );
+}
+
+/** A result's structured form, for the calls whose results have one. */
+function structuredToolResult(
+  owner: OpenGroup,
+  index: number,
+  record: ToolResultRecord,
+  content: string,
+): Message["toolUseResult"] {
+  const askQuestion = isErrorResult(record)
+    ? undefined
+    : owner.askQuestions?.[index];
+  if (askQuestion)
+    return {
+      questions: askQuestion.questions,
+      answers: parseAntigravityAskQuestionAnswers(
+        askQuestion.questions,
+        content,
+      ),
+    };
+  return owner.commandCalls?.[index] === true &&
+    record.type === "GENERIC" &&
+    record.status !== "RUNNING"
+    ? normalizeAntigravityCommandResult(content, record.exitCode)
+    : undefined;
+}
+
+/** The tool group a non-result record opens, if results may follow it. */
+function openToolGroup(
+  record: AntigravityLogRecord,
+  project: boolean,
+): OpenGroup | undefined {
+  const { step } = record;
+  // An unreadable record may have been a planner: whatever results follow
+  // it are covered, as a planner placeholder's are.
+  if (record.type === "UNREADABLE") return { step, seen: [], opaque: true };
+  if (record.type !== "PLANNER_RESPONSE") return undefined;
+  if (record.opaque) return { step, seen: [], opaque: true };
+  if (!record.calls.length) return undefined;
+  const askQuestions = record.calls.map((call) =>
+    call.name === "ask_question"
+      ? normalizeAntigravityAskQuestionInput(decodeAntigravityArgs(call.args))
+      : undefined,
+  );
+  const commandCalls = record.calls.map((call) => call.name === "run_command");
+  return {
+    step,
+    seen: record.calls.map(() => false),
+    ...(askQuestions.some(Boolean) ? { askQuestions } : {}),
+    ...(commandCalls.some(Boolean) ? { commandCalls } : {}),
+    ...(record.error || record.canceled ? { failed: true as const } : {}),
+    ...(project ? { calls: [] } : {}),
+  };
+}
+
+/** Marks a call's message as interrupted: it never ran to a result. */
+function markCallInterrupted(message: Message): void {
+  const [block] = message.message!.content as Array<{ id: string }>;
+  message.orphanedToolUseIds = [block!.id];
+}
+
 /**
  * Projects records in order into `messages`. A window is a run of records
  * passed to `add`; records outside it go to `observe`, which updates the
@@ -668,6 +779,8 @@ export class AntigravityLogProjection {
   readonly messages: Message[] = [];
   /** Steps of the unreadable records this projection showed. */
   readonly unreadable: number[] = [];
+  /** Fields YA does not know in the records it read, as `TYPE.field`. */
+  readonly newFields = new Set<string>();
   records = 0;
   private previous?: number;
   private group?: OpenGroup;
@@ -778,13 +891,13 @@ export class AntigravityLogProjection {
     const group = this.group;
     this.group = undefined;
     group?.calls?.forEach((message, index) => {
-      const [block] = message.message!.content as Array<{ id: string }>;
-      if (!group.seen[index]) message.orphanedToolUseIds = [block!.id];
+      if (!group.seen[index]) markCallInterrupted(message);
     });
   }
 
   private take(record: AntigravityLogRecord, project: boolean): boolean {
     this.records++;
+    for (const field of record.newFields ?? []) this.newFields.add(field);
     const { step } = record;
     if (this.previous !== undefined && step <= this.previous)
       return this.fail(`step_index ${step} follows ${this.previous}`);
@@ -792,90 +905,7 @@ export class AntigravityLogProjection {
     const group = this.group;
     if (group && !group.opaque && step > group.step + group.seen.length)
       this.closeGroup();
-    if (
-      record.type === "GENERIC" ||
-      (record.type === "UNREADABLE" && record.generic)
-    ) {
-      const owner = this.group;
-      if (!owner)
-        return this.fail(
-          `GENERIC at step ${step} has no owning planner record`,
-        );
-      // A result follows: a later record is not repeating the planner's error.
-      this.plannerError = undefined;
-      // Covered by its planner's placeholder.
-      if (owner.opaque) return true;
-      const index = step - owner.step - 1;
-      owner.seen[index] = true;
-      if (
-        record.type === "GENERIC" &&
-        record.status === "CANCELED" &&
-        antigravityResultText(record.content) === CANCELED_CONTENT
-      ) {
-        // Never ran to a result: interrupted, as a call the log ends before.
-        // A canceled record with any other content shows it, as an error.
-        const call = owner.calls?.[index];
-        if (call) {
-          const [block] = call.message!.content as Array<{ id: string }>;
-          call.orphanedToolUseIds = [block!.id];
-        }
-      } else if (project) {
-        if (record.type === "UNREADABLE") this.unreadable.push(step);
-        const id = antigravityStepToolId(
-          this.conversationId,
-          owner.step,
-          index,
-        );
-        const content =
-          record.type === "GENERIC"
-            ? antigravityResultText(record.content)
-            : `This result cannot be shown: YA cannot read its record in Antigravity's log (${record.reason}).`;
-        const isError =
-          record.type === "UNREADABLE" ||
-          record.status === "ERROR" ||
-          record.status === "CANCELED";
-        const askQuestion = !isError ? owner.askQuestions?.[index] : undefined;
-        const isCommand = owner.commandCalls?.[index] === true;
-        const toolUseResult = askQuestion
-          ? {
-              questions: askQuestion.questions,
-              answers: parseAntigravityAskQuestionAnswers(
-                askQuestion.questions,
-                content,
-              ),
-            }
-          : isCommand &&
-              record.type === "GENERIC" &&
-              record.status !== "RUNNING"
-            ? normalizeAntigravityCommandResult(content, record.exitCode)
-            : undefined;
-        const resultMessage = this.push({
-          type: "user",
-          uuid: `${id}:result`,
-          timestamp: record.createdAt,
-          message: {
-            role: "user",
-            content: [
-              {
-                type: "tool_result",
-                tool_use_id: id,
-                content,
-                is_error: isError,
-              },
-            ],
-          },
-          ...(toolUseResult ? { toolUseResult } : {}),
-        });
-        if (record.type === "GENERIC" && record.status === "RUNNING") {
-          const taskMatch = BACKGROUND_TASK_ID_RE.exec(content);
-          if (taskMatch?.[1]) {
-            this.backgroundTaskResults.set(taskMatch[1], resultMessage);
-          }
-        }
-      }
-      if (owner.seen.every(Boolean)) this.group = undefined;
-      return true;
-    }
+    if (isToolResultRecord(record)) return this.takeResult(record, project);
     if (this.group?.opaque) this.group = undefined;
     // A failed planner's unanswered calls never ran: they are interrupted.
     if (this.group?.failed) this.closeGroup();
@@ -883,46 +913,89 @@ export class AntigravityLogProjection {
       return this.fail(
         `${record.type} at step ${step} is inside the calls of step ${this.group.step}`,
       );
+    this.settlePlannerError(record);
+    this.group = openToolGroup(record, project);
+    if (project) this.project(record);
+    return true;
+  }
+
+  private takeResult(record: ToolResultRecord, project: boolean): boolean {
+    const { step } = record;
+    const owner = this.group;
+    if (!owner)
+      return this.fail(`GENERIC at step ${step} has no owning planner record`);
+    // A result follows: a later record is not repeating the planner's error.
+    this.plannerError = undefined;
+    // Covered by its planner's placeholder.
+    if (owner.opaque) return true;
+    const index = step - owner.step - 1;
+    owner.seen[index] = true;
+    if (
+      record.type === "GENERIC" &&
+      record.status === "CANCELED" &&
+      antigravityResultText(record.content) === CANCELED_CONTENT
+    ) {
+      // Never ran to a result: interrupted, as a call the log ends before.
+      // A canceled record with any other content shows it, as an error.
+      const call = owner.calls?.[index];
+      if (call) markCallInterrupted(call);
+    } else if (project) {
+      this.projectResult(owner, index, record);
+    }
+    if (owner.seen.every(Boolean)) this.group = undefined;
+    return true;
+  }
+
+  private projectResult(
+    owner: OpenGroup,
+    index: number,
+    record: ToolResultRecord,
+  ): void {
+    if (record.type === "UNREADABLE") this.unreadable.push(record.step);
+    const id = antigravityStepToolId(this.conversationId, owner.step, index);
+    const content =
+      record.type === "GENERIC"
+        ? antigravityResultText(record.content)
+        : `This result cannot be shown: YA cannot read its record in Antigravity's log (${record.reason}).`;
+    const toolUseResult = structuredToolResult(owner, index, record, content);
+    const resultMessage = this.push({
+      type: "user",
+      uuid: `${id}:result`,
+      timestamp: record.createdAt,
+      message: {
+        role: "user",
+        content: [
+          {
+            type: "tool_result",
+            tool_use_id: id,
+            content,
+            is_error: isErrorResult(record),
+          },
+        ],
+      },
+      ...(toolUseResult ? { toolUseResult } : {}),
+    });
+    if (record.type === "GENERIC" && record.status === "RUNNING") {
+      const taskMatch = BACKGROUND_TASK_ID_RE.exec(content);
+      if (taskMatch?.[1]) {
+        this.backgroundTaskResults.set(taskMatch[1], resultMessage);
+      }
+    }
+  }
+
+  /** Drops a planner's error row when the next record repeats the failure. */
+  private settlePlannerError(next: AntigravityLogRecord): void {
     const plannerError = this.plannerError;
     this.plannerError = undefined;
     if (
       plannerError &&
-      record.type === "ERROR_MESSAGE" &&
-      record.error.includes(plannerError.text)
+      next.type === "ERROR_MESSAGE" &&
+      next.error.includes(plannerError.text)
     ) {
       // The next step repeats the same failure, as a 1.5.14 cancel does.
       const index = this.messages.lastIndexOf(plannerError.message);
       if (index >= 0) this.messages.splice(index, 1);
     }
-    // An unreadable record may have been a planner: whatever results follow
-    // it are covered, as a planner placeholder's are.
-    if (
-      (record.type === "PLANNER_RESPONSE" && record.opaque) ||
-      record.type === "UNREADABLE"
-    )
-      this.group = { step, seen: [], opaque: true };
-    else if (record.type === "PLANNER_RESPONSE" && record.calls.length) {
-      const askQuestions = record.calls.map((call) =>
-        call.name === "ask_question"
-          ? normalizeAntigravityAskQuestionInput(
-              decodeAntigravityArgs(call.args),
-            )
-          : undefined,
-      );
-      const commandCalls = record.calls.map(
-        (call) => call.name === "run_command",
-      );
-      this.group = {
-        step,
-        seen: record.calls.map(() => false),
-        ...(askQuestions.some(Boolean) ? { askQuestions } : {}),
-        ...(commandCalls.some(Boolean) ? { commandCalls } : {}),
-        ...(record.error || record.canceled ? { failed: true as const } : {}),
-        ...(project ? { calls: [] } : {}),
-      };
-    }
-    if (project) this.project(record);
-    return true;
   }
 
   private push(message: Message): Message {
@@ -1090,220 +1163,6 @@ export class AntigravityLogProjection {
         return;
     }
   }
-}
-
-function decodeAntigravityArgValue(value: unknown): unknown {
-  if (typeof value !== "string") return value;
-  const trimmed = value.trim();
-  if (
-    (trimmed.startsWith('"') && trimmed.endsWith('"')) ||
-    (trimmed.startsWith("{") && trimmed.endsWith("}")) ||
-    (trimmed.startsWith("[") && trimmed.endsWith("]")) ||
-    trimmed === "true" ||
-    trimmed === "false" ||
-    trimmed === "null" ||
-    /^-?(?:0|[1-9]\d*)(?:\.\d+)?$/.test(trimmed)
-  ) {
-    try {
-      return JSON.parse(trimmed);
-    } catch {
-      return value;
-    }
-  }
-  return value;
-}
-
-function decodeAntigravityArgs(
-  rawArgs: Record<string, unknown>,
-): Record<string, unknown> {
-  const decoded: Record<string, unknown> = {};
-  for (const [key, value] of Object.entries(rawArgs)) {
-    decoded[key] = decodeAntigravityArgValue(value);
-  }
-  return decoded;
-}
-
-function asNonEmpty(value: unknown): string | undefined {
-  return typeof value === "string" && value.trim().length > 0
-    ? value
-    : undefined;
-}
-
-function asPositiveInt(value: unknown): number | undefined {
-  return typeof value === "number" && Number.isInteger(value) && value > 0
-    ? value
-    : undefined;
-}
-
-const ANTIGRAVITY_COMMAND_EXIT_RE =
-  /(?:^|\n)Command exited with code (-?\d+)\./;
-const ANTIGRAVITY_COMMAND_OUTPUT_RE = /(?:^|\n)Command output:\r?\n([\s\S]*)$/;
-
-export interface AntigravityCommandToolResult {
-  stdout: string;
-  stderr: string;
-  interrupted: boolean;
-  isImage: boolean;
-  exitCode?: number;
-}
-
-/**
- * Unwrap Antigravity's `run_command` text or ACP `{ output }` envelope into the
- * canonical Bash `toolUseResult` surface (`topics/provider-output-contract.md`).
- * Keeps providers free of commentary logic while letting downstream renderers
- * (Bash metadata, ACLI commentary, workflow tags) read clean `stdout`.
- */
-export function unwrapAntigravityToolOutput(raw: unknown): string {
-  if (typeof raw === "string") return raw;
-  if (
-    raw &&
-    typeof raw === "object" &&
-    !Array.isArray(raw) &&
-    typeof (raw as { output?: unknown }).output === "string"
-  ) {
-    return (raw as { output: string }).output;
-  }
-  return raw === undefined || raw === null ? "" : JSON.stringify(raw);
-}
-
-export function normalizeAntigravityCommandResult(
-  raw: unknown,
-  explicitExitCode?: number,
-): AntigravityCommandToolResult | undefined {
-  const text = unwrapAntigravityToolOutput(raw);
-  const exitMatch = ANTIGRAVITY_COMMAND_EXIT_RE.exec(text);
-  const outputMatch = ANTIGRAVITY_COMMAND_OUTPUT_RE.exec(text);
-  const parsedExit = exitMatch?.[1]
-    ? Number.parseInt(exitMatch[1], 10)
-    : undefined;
-  const exitCode = explicitExitCode ?? parsedExit;
-  if (!exitMatch && !outputMatch && exitCode === undefined) {
-    return undefined;
-  }
-  const stdout = outputMatch?.[1] ?? "";
-  return {
-    stdout,
-    stderr: "",
-    interrupted: false,
-    isImage: false,
-    ...(exitCode !== undefined ? { exitCode } : {}),
-  };
-}
-
-export function normalizeAntigravityLogToolCall(
-  name: string,
-  rawArgs: Record<string, unknown>,
-): { name: string; input: Record<string, unknown> } {
-  return normalizeAntigravityToolCall(name, decodeAntigravityArgs(rawArgs));
-}
-
-export function normalizeAntigravityToolCall(
-  name: string,
-  args: Record<string, unknown>,
-): { name: string; input: Record<string, unknown> } {
-  if (name === "invoke_subagent") {
-    return { name: "spawn_agent", input: normalizeInvokeSubagentInput(args) };
-  }
-  if (name === "ask_question") {
-    const normalized = normalizeAntigravityAskQuestionInput(args);
-    if (normalized) {
-      return { name: "AskUserQuestion", input: { ...normalized } };
-    }
-  }
-  if (name === "read_file") {
-    const filePath = asNonEmpty(args.Path);
-    if (filePath) {
-      const startLine = asPositiveInt(args.StartLine);
-      const endLine = asPositiveInt(args.EndLine);
-      const limit =
-        startLine !== undefined && endLine !== undefined && endLine >= startLine
-          ? endLine - startLine + 1
-          : undefined;
-      return {
-        name: "Read",
-        input: {
-          file_path: filePath,
-          ...(startLine !== undefined ? { offset: startLine } : {}),
-          ...(limit !== undefined ? { limit } : {}),
-        },
-      };
-    }
-  }
-  if (name === "run_command") {
-    const command = asNonEmpty(args.CommandLine);
-    if (command) {
-      const description = asNonEmpty(args.toolSummary);
-      return {
-        name: "Bash",
-        input: {
-          command,
-          ...(description ? { description } : {}),
-        },
-      };
-    }
-  }
-  if (name === "edit_file") {
-    const filePath = asNonEmpty(args.Path);
-    if (filePath && typeof args.Target === "string") {
-      return {
-        name: "Edit",
-        input: {
-          file_path: filePath,
-          old_string: args.Target,
-          new_string:
-            typeof args.Replacement === "string" ? args.Replacement : "",
-        },
-      };
-    }
-  }
-  if (name === "write_file") {
-    const filePath = asNonEmpty(args.Path);
-    if (filePath && typeof args.Content === "string") {
-      return {
-        name: "Write",
-        input: {
-          file_path: filePath,
-          content: args.Content,
-        },
-      };
-    }
-  }
-  if (name === "search_web") {
-    const query = asNonEmpty(args.query);
-    if (query) {
-      return { name: "WebSearch", input: { query } };
-    }
-  }
-  if (name === "send_message") {
-    const recipient = asNonEmpty(args.Recipient);
-    const message = asNonEmpty(args.Message);
-    if (recipient && message) {
-      return { name: "SendMessage", input: { to: recipient, message } };
-    }
-  }
-  if (name === "update_steps" && Array.isArray(args.steps)) {
-    const todos = args.steps
-      .filter(
-        (s): s is { title: string; status?: string } =>
-          !!s &&
-          typeof s === "object" &&
-          typeof (s as { title?: unknown }).title === "string",
-      )
-      .map((s) => ({
-        content: s.title,
-        activeForm: s.title,
-        status:
-          s.status === "done"
-            ? "completed"
-            : s.status === "in_progress"
-              ? "in_progress"
-              : "pending",
-      }));
-    if (todos.length > 0) {
-      return { name: "TodoWrite", input: { todos } };
-    }
-  }
-  return { name, input: args };
 }
 
 /**

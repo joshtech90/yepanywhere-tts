@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { mkdir, readFile, rm } from "node:fs/promises";
+import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { serve } from "@hono/node-server";
@@ -13,12 +13,13 @@ import type {
 } from "@yep-anywhere/shared";
 import { toUrlProjectId } from "@yep-anywhere/shared";
 import { Hono } from "hono";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import WebSocket from "ws";
 import { attachUnifiedUpgradeHandler } from "../../src/frontend/index.js";
 import type { ProjectScanner } from "../../src/projects/scanner.js";
 import { ProjectStoragePolicy } from "../../src/projects/projectStoragePolicy.js";
 import { createUploadRoutes } from "../../src/routes/upload.js";
+import { sessionAttachmentFolders } from "../../src/uploads/attachmentAccess.js";
 import { AttachmentStagingService } from "../../src/uploads/index.js";
 
 describe("staged upload direct route", () => {
@@ -30,6 +31,9 @@ describe("staged upload direct route", () => {
   let storagePolicy: ProjectStoragePolicy;
   let projectPath: string;
   let projectId: UrlProjectId;
+  const unreadableProjectId = toUrlProjectId("/unreadable-project");
+  let failScan: (error: Error) => void;
+  let failedScan: Promise<never>;
 
   async function completeStagedUpload(
     content: string,
@@ -66,8 +70,9 @@ describe("staged upload direct route", () => {
       "/api",
       createUploadRoutes({
         scanner: {
-          getOrCreateProject: async (requestedProjectId: string) =>
-            requestedProjectId === projectId
+          getOrCreateProject: async (requestedProjectId: string) => {
+            if (requestedProjectId === unreadableProjectId) return failedScan;
+            return requestedProjectId === projectId
               ? {
                   id: projectId,
                   path: projectPath,
@@ -79,11 +84,22 @@ describe("staged upload direct route", () => {
                   lastActivity: null,
                   provider: "claude",
                 }
-              : null,
+              : null;
+          },
         } as unknown as ProjectScanner,
         upgradeWebSocket,
         attachmentStagingService: stagingService,
         storagePolicy,
+        sessionMetadataService: {
+          getMetadata: (id) =>
+            id === "worktree-session" || id === "foreign-session"
+              ? {
+                  worktreePath: join(testDir, "worktree"),
+                  workingProjectId:
+                    id === "foreign-session" ? unreadableProjectId : projectId,
+                }
+              : undefined,
+        },
       }),
     );
 
@@ -103,6 +119,44 @@ describe("staged upload direct route", () => {
   afterEach(async () => {
     server?.close();
     await rm(testDir, { recursive: true, force: true }).catch(() => {});
+  });
+
+  it("rejects the connection when project validation throws", async () => {
+    const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+    failedScan = new Promise((_resolve, reject) => {
+      failScan = reject;
+    });
+    const socket = new WebSocket(
+      `ws://localhost:${port}/api/projects/${unreadableProjectId}/sessions/s/upload/ws`,
+    );
+    const messages: UploadServerMessage[] = [];
+    const start = JSON.stringify({ type: "start", name: "a.txt", size: 1 });
+    socket.on("message", (data) => {
+      messages.push(JSON.parse(data.toString()));
+      // One more message after the rejection.
+      if (messages.length === 1) socket.send(start);
+    });
+    // And one the server holds, as the pong proves, while still validating.
+    socket.on("open", () => {
+      socket.send(start);
+      socket.ping();
+    });
+    socket.on("pong", () => failScan(new Error("scan failed")));
+    const code = await new Promise<number>((resolve, reject) => {
+      socket.on("close", resolve);
+      socket.on("error", reject);
+    });
+    expect(code).toBe(1008);
+    expect(messages[0]).toMatchObject({
+      type: "error",
+      code: "VALIDATION_FAILED",
+    });
+    expect(messages).not.toContainEqual(
+      expect.objectContaining({ code: "INTERNAL_ERROR" }),
+    );
+    // Only the validation failure itself is logged.
+    expect(logged).toHaveBeenCalledOnce();
+    logged.mockRestore();
   });
 
   it("streams draft-staged uploads and returns a staged ref", async () => {
@@ -259,6 +313,51 @@ describe("staged upload direct route", () => {
     );
     expect(served.status).toBe(200);
     await expect(served.text()).resolves.toBe("central materialize");
+  });
+
+  it.each(["app-data", "project"] as const)(
+    "serves a file stored for the worktree its session runs in (%s)",
+    async (mode) => {
+      storageMode = mode;
+      await mkdir(join(testDir, "worktree"));
+      const name = `${randomUUID()}_notes.txt`;
+      const serve = async (sessionId: string) => {
+        const directory = await storagePolicy.ensureWriteDirectory(
+          join(testDir, "worktree"),
+          "attachments",
+          sessionId,
+        );
+        await writeFile(join(directory, name), "from the worktree");
+        return fetch(
+          `http://localhost:${port}/api/projects/${projectId}/sessions/${sessionId}/upload/${name}`,
+        );
+      };
+      const served = await serve("worktree-session");
+      expect(served.status).toBe(200);
+      expect(await served.text()).toBe("from the worktree");
+      // A session filed under another project is not this project's to serve.
+      expect((await serve("foreign-session")).status).toBe(404);
+    },
+  );
+
+  it("takes another spelling of the same Windows project for its own", () => {
+    const folders = (projectId: string) =>
+      sessionAttachmentFolders(
+        {
+          getMetadata: () => ({
+            worktreePath: "C:\\Work\\App-feature",
+            workingProjectId: toUrlProjectId("C:\\Work\\App"),
+          }),
+        },
+        "worktree-session",
+        projectId,
+        "c:/work/app",
+      );
+    expect(folders(toUrlProjectId("c:/work/app"))).toEqual([
+      "c:/work/app",
+      "C:\\Work\\App-feature",
+    ]);
+    expect(folders(toUrlProjectId("c:/work/other"))).toEqual(["c:/work/app"]);
   });
 
   it("forces materialized SVG attachments to download with a scriptless CSP", async () => {

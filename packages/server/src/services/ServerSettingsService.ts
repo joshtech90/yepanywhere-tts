@@ -8,43 +8,25 @@
 import { randomUUID } from "node:crypto";
 import {
   DEFAULT_INSTRUCTION_RESTORATION,
+  DEFAULT_PROJECT_BOSS_SETTINGS,
   parseInstructionRestorationSettings,
   parseSteeringModeSettings,
-  type InstructionRestorationSettings,
 } from "@yep-anywhere/shared";
-import type { ArtifactViewerConfig } from "@yep-anywhere/shared";
-import {
-  normalizeMediaGallerySettings,
-  type MediaGallerySettings,
-} from "@yep-anywhere/shared/media-gallery";
+import { normalizeMediaGallerySettings } from "@yep-anywhere/shared/media-gallery";
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
 import { syncDirectory } from "../utils/syncDirectory.js";
 import type {
-  AgentContextHints,
-  CacheMissBillingSettings,
-  ClaudeAdditionalModelSelection,
-  ClaudeSteerBackgroundBashSettings,
   ClientDefaults,
-  CodexCyberAccessProgram,
-  CodexPlanToolMode,
-  CodexReasoningSummary,
-  GatewayService,
-  GatewayServiceExportPaths,
-  HostIdentity,
-  HostAwakeMode,
-  LongContextEffortWarningSettings,
-  NewSessionDefaults,
-  PromptCacheKeepaliveSettings,
-  ProjectQueueReadinessCommand,
   SessionToolbarPresenceClientDefaults,
-  SubagentMaxDepth,
   ToolbarControlPresence,
-  AutoSessionTitleSettings,
-  CockpitProjectFavorite,
 } from "@yep-anywhere/shared";
 import {
   DEFAULT_AUTO_SESSION_TITLE_SETTINGS,
+  normalizeAutoSessionTitleSettings,
+  normalizeCockpitProjectFavorites,
+} from "@yep-anywhere/shared";
+import {
   DEFAULT_CACHE_MISS_BILLING_SETTINGS,
   defaultLimitedUserInstructions,
   limitedUserInstructionsError,
@@ -54,8 +36,6 @@ import {
   DEFAULT_HOST_AWAKE_BATTERY_FLOOR_PERCENT,
   DEFAULT_CLEARLOOP_INACTIVITY_SECONDS,
   DEFAULT_PROJECT_QUEUE_QUIET_SECONDS,
-  normalizeAutoSessionTitleSettings,
-  normalizeCockpitProjectFavorites,
   DEFAULT_SUBAGENT_MAX_DEPTH,
   clampClearloopInactivitySeconds,
   clampProjectQueueQuietSeconds,
@@ -76,296 +56,19 @@ import {
   DEFAULT_LONG_CONTEXT_EFFORT_WARNING_SETTINGS,
 } from "@yep-anywhere/shared";
 import { reconcileGatewaySettings } from "./gatewayServiceSettings.js";
-import type { FileAccessSettings } from "../middleware/file-access.js";
+import type { ServerSettings } from "./server-settings.js";
 import { publishDeferredDeliverySettings } from "../supervisor/deferredDeliverySettings.js";
-import {
-  parseRendezSettings,
-  type RendezSettings,
-} from "./RendezWatchService.js";
-
-export type { FileAccessSettings };
+import { parseRendezSettings } from "./rendez-settings.js";
+import { withoutUnsupportedProviders } from "./unsupported-provider-settings.js";
 
 const CURRENT_VERSION = 2;
 export const DEFAULT_SPEECH_AUDIO_RETENTION_MAX_AGE_DAYS = 56;
 export const DEFAULT_SPEECH_AUDIO_RETENTION_MAX_BYTES = 400 * 1024 * 1024;
-export const DEFAULT_SOURCE_REVIEW_RESPONSE_TURNS = 8;
+const DEFAULT_SOURCE_REVIEW_RESPONSE_TURNS = 8;
 export const MIN_SOURCE_REVIEW_RESPONSE_TURNS = 1;
 export const MAX_SOURCE_REVIEW_RESPONSE_TURNS = 32;
 export const MAX_CLAUDE_GATEWAY_START_COMMAND_LENGTH = 10_000;
 const DEFAULT_CLIENT_DEFAULTS: ClientDefaults = {};
-
-export interface SpeechAudioRetentionSettings {
-  /** Whether YA persists server-routed speech audio and sidecar metadata. */
-  enabled: boolean;
-  /** Prune retained speech audio older than this many days. */
-  maxAgeDays: number;
-  /** Prune oldest retained speech audio when the store exceeds this many bytes. */
-  maxBytes: number;
-}
-
-export const PROJECT_DIRECTORY_STORAGE_VALUES = [
-  "app-data",
-  "project",
-] as const;
-export type ProjectDirectoryStorage =
-  (typeof PROJECT_DIRECTORY_STORAGE_VALUES)[number];
-
-export const TOOL_RESULT_MEDIA_PRESERVATION_VALUES = [
-  "on-demand",
-  "preserve",
-] as const;
-export type ToolResultMediaPreservation =
-  (typeof TOOL_RESULT_MEDIA_PRESERVATION_VALUES)[number];
-
-/** Server-wide settings */
-export interface ServerSettings {
-  cliInstallations?: import("@yep-anywhere/shared/provider-cli-installations").CliInstallationSelections;
-  steeringModes?: import("@yep-anywhere/shared").SteeringModeSettings;
-  computerControl?: import("../machine-control/legacy-retirement.js").LegacyComputerSettings;
-  /** Experimental issue discovery; absent means disabled, viewed scope. */
-  issueAssociations?: import("@yep-anywhere/shared").IssueSettings;
-  mediaGallery?: MediaGallerySettings;
-  artifactViewer?: ArtifactViewerConfig;
-  /** Opt-in project file delivery, independently overridable by project path. */
-  rendez?: RendezSettings;
-  /** Where YA writes new project-scoped state. */
-  projectDirectoryStorage: ProjectDirectoryStorage;
-  /** Whether new live tool-result images receive durable YA-owned copies. */
-  toolResultMediaPreservation: ToolResultMediaPreservation;
-  /** Whether clients should register the service worker (for push notifications) */
-  serviceWorkerEnabled: boolean;
-  /** Whether remote SRP resume sessions survive restarts (default: true). */
-  persistRemoteSessionsToDisk: boolean;
-  /** Whether the server is requesting browser clients to upload diagnostic logs */
-  clientLogCollectionRequested: boolean;
-  /** Whether approve/deny decisions are written to logs/approval-decisions.jsonl */
-  approvalAuditLogEnabled: boolean;
-  /**
-   * Whether unsandboxed superuser agent sessions receive an in-memory API
-   * token (AGENT_SERVER_TOKEN). Default off
-   * (topics/agent-session-access.md § Operator API token).
-   */
-  agentServerAccessEnabled: boolean;
-  /** Explicit discovery and read-only v0 access for eligible local launches. */
-  agentApiEnabled: boolean;
-  /** Explicit native session command authority for future eligible API launches. */
-  agentApiManagementEnabled: boolean;
-  /**
-   * v0 Schedules beneath agentApiManagementEnabled: effective only while that
-   * is also on, so the default true leaves scheduling off until management is.
-   */
-  agentApiSchedulingEnabled: boolean;
-  /** Whether users may create public read-only share links */
-  publicSharesEnabled: boolean;
-  /**
-   * Whether limited users exist as a second class of principal beside the
-   * superuser. Default off (topics/limited-users.md § Delivery v1).
-   */
-  limitedUsersEnabled?: boolean;
-  limitedUserInstructions?: import("@yep-anywhere/shared").LimitedUserInstructions;
-  /** Whether experimental live Source Control filesystem monitoring is enabled. */
-  liveWorktreeMonitoringEnabled: boolean;
-  /** Whether captured source-review submissions and outcomes are enabled. */
-  sourceReviewSubmissionsEnabled?: boolean;
-  /** Completed assistant turns that may ingest one submission response. */
-  sourceReviewResponseTurns?: number;
-  /** Whether Agents may sample same-user provider processes on this host. */
-  hostProcessObservabilityEnabled: boolean;
-  /** Base URL for the hosted YA client; remote login/share routes are appended */
-  yaClientBaseUrl?: string;
-  /** Optional visual marker identifying this YA host in connected clients. */
-  hostIdentity?: HostIdentity;
-  /** Process-lifetime operating-system idle-sleep assertion mode. */
-  hostAwakeMode: HostAwakeMode;
-  /** Battery percentage at or below which YA releases its sleep assertion. */
-  hostAwakeBatteryFloorPercent: number;
-  /** @deprecated Use yaClientBaseUrl. Kept to migrate older settings files. */
-  publicShareViewerBaseUrl?: string;
-  /** SSH host aliases for ChromeOS device-bridge targets */
-  chromeOsHosts?: string[];
-  /** Allowed hostnames for host/origin validation. "*" = allow all, comma-separated = specific hosts. */
-  allowedHosts?: string;
-  /**
-   * Which local path prefixes the HTTP file doors (media + project-files routes)
-   * may read. Undefined = secure defaults (projects/uploads/temp on, home off,
-   * no custom). Ignored when ALLOWED_FILE_PATHS/ALLOWED_IMAGE_PATHS is set.
-   * See docs/tactical/018-file-access-scoping.md.
-   */
-  fileAccess?: FileAccessSettings;
-  /** Free-form instructions appended to the system prompt for all sessions */
-  globalInstructions?: string;
-  /** Optional client-context hints composed additively with global instructions */
-  agentContextHints?: AgentContextHints;
-  /** Whether authenticated external session-wake turns are enabled by default. */
-  wakeTurnsEnabled?: boolean;
-  /**
-   * Configured model-serving endpoints. Claude Gateway reads every enabled
-   * entry; CodexOSS reads those that opt in. The default entry mirrors the
-   * legacy single-gateway keys below.
-   */
-  gatewayServices?: GatewayService[];
-  /** Which entry Claude Gateway treats as its default service. */
-  defaultGatewayServiceId?: string;
-  /**
-   * Whether YA writes the configured services out for the provider CLIs, so
-   * the same models are selectable from a plain terminal session. Default off.
-   */
-  gatewayServiceExportEnabled?: boolean;
-  /**
-   * Whether YA asks each configured endpoint which thinking efforts it accepts
-   * and offers what it answers. Default on: an endpoint that can describe
-   * itself should not need its levels typed in by hand. An entry stating its
-   * own levels is never asked, and its levels still win.
-   */
-  gatewayServiceEffortDetection?: boolean;
-  /**
-   * Where that export writes. Reported by `GET /api/settings` so the client
-   * can state exact commands; resolved from the server environment and never
-   * accepted from a client.
-   */
-  gatewayServiceExportPaths?: GatewayServiceExportPaths;
-  /** Anthropic-compatible endpoint for the isolated claude-gateway provider */
-  claudeGatewayUrl?: string;
-  /** Optional shell line that starts a loopback Claude Gateway on demand. */
-  claudeGatewayStartCommand?: string;
-  /** Whether Claude Gateway launches deny Claude Code's Agent tool. */
-  claudeGatewayDisableAgent: boolean;
-  /** Whether Claude Gateway launches remove Claude Code's plan-mode tools. */
-  claudeGatewayDisablePlanMode: boolean;
-  /** YA launch override for supported providers' native subagent nesting. */
-  subagentMaxDepth: SubagentMaxDepth;
-  /** Ollama server URL for claude-ollama provider (default: http://localhost:11434) */
-  ollamaUrl?: string;
-  /** Custom system prompt for Ollama provider (overrides the default minimal prompt) */
-  ollamaSystemPrompt?: string;
-  /** Whether to use the full Claude system prompt for Ollama (for large-context models like Qwen3) */
-  ollamaUseFullSystemPrompt?: boolean;
-  /** Whether Grok Build may receive the scrubbed ambient XAI_API_KEY. */
-  grokBuildUseXaiApiKey?: boolean;
-  /** Exact previous/custom Claude model ids opted into provider catalogs. */
-  claudeAdditionalModels?: ClaudeAdditionalModelSelection[];
-  /**
-   * Claude Code launch-time override for the percentage of its own
-   * auto-compaction window. Absent leaves Claude's environment unchanged.
-   */
-  claudeAutoCompactPercentOverride?: number;
-  /** Foreground Bash commands Claude may make resumable when a steer arrives. */
-  claudeSteerBackgroundBash: ClaudeSteerBackgroundBashSettings;
-  /** Whether the device bridge (emulator/device streaming) feature is enabled */
-  deviceBridgeEnabled?: boolean;
-  /** Whether eligible launches advertise installed Machine Control by default. */
-  machineControlEnabled?: boolean;
-  /** Defaults applied when opening the new session form */
-  newSessionDefaults?: NewSessionDefaults;
-  /** Defaults applied by browser clients when their local value is unset. */
-  clientDefaults?: ClientDefaults;
-  /** Server-routed speech audio retention policy. */
-  speechAudioRetention: SpeechAudioRetentionSettings;
-  /**
-   * Local STT backends enabled from the Speech settings UI. Unioned with
-   * `YEP_VOICE_BACKENDS` at startup; the env list is copied into this array
-   * when missing and never removes an already-saved backend.
-   */
-  speechVoiceBackends: string[];
-  /** Explicit Whisper device choice; absent preserves WHISPER_DEVICE. */
-  speechWhisperGpu?: boolean;
-  /** Per-provider prompt-cache keepalive policy and cadence. */
-  promptCacheKeepalive?: PromptCacheKeepaliveSettings;
-  /**
-   * After compaction settles, optionally inject a hidden continuation turn.
-   * Default off. Per-provider because some harnesses already continue from
-   * their own compact summary.
-   */
-  instructionRestoration?: InstructionRestorationSettings;
-  /**
-   * Warn before a mid-session effort change on a long-context session and
-   * offer a fork instead. Per-provider; default on for Claude and Codex.
-   */
-  longContextEffortWarning?: LongContextEffortWarningSettings;
-  /** Usage-accounting monitor for suspected prompt-cache billing misses. */
-  cacheMissBilling?: CacheMissBillingSettings;
-  /** Whether lifecycle webhook delivery is enabled */
-  lifecycleWebhooksEnabled?: boolean;
-  /** External webhook URL that receives lifecycle events */
-  lifecycleWebhookUrl?: string;
-  /** Optional bearer token used for lifecycle webhook delivery */
-  lifecycleWebhookToken?: string;
-  /** When true, include dryRun=true in lifecycle webhook payloads */
-  lifecycleWebhookDryRun?: boolean;
-  /** Reasoning-summary mode applied when Codex app-server sessions start. */
-  codexReasoningSummary: CodexReasoningSummary;
-  /** Stored Codex plan-tool override; absent inherits the startup fallback. */
-  codexPlanToolMode?: CodexPlanToolMode;
-  /**
-   * Stored Codex cyber access program requested per turn; absent inherits the
-   * startup fallback, which omits the field and keeps Codex's own choice.
-   */
-  codexCyberAccessProgram?: CodexCyberAccessProgram;
-  /**
-   * How the server handles Codex CLI updates:
-   * - "auto": update at startup when an update is available and YA can run
-   *   the installation's updater (npm or standalone; best effort, logs only).
-   * - "notify": report updates in Providers settings; a dialog appears only
-   *   when the installed CLI is below YA's declared minimum version.
-   * - "off": never show the dialog.
-   */
-  codexUpdatePolicy?: "auto" | "notify" | "off";
-  /**
-   * Minimum supported Codex version whose required-update dialog the host
-   * administrator dismissed; a higher declared minimum shows it again.
-   */
-  codexRequiredUpdateDismissed?: string;
-  /** Keep eligible local Linux Codex runtimes across YA server reloads. */
-  codexReloadSafeSessions: boolean;
-  /**
-   * Host MCP App views (`topics/mcp-apps.md`): declare the UI extension to
-   * MCP servers of newly started Codex sessions and serve their views.
-   */
-  mcpAppViews: boolean;
-  /** Best-effort idle provider reap grace in hours; negative disables it. */
-  idleReapHours?: number;
-  /**
-   * Max seconds between consecutive compose times for queued-while-busy turns
-   * to join into one `--------`-joined provider turn at a delivery boundary.
-   * 0 = never join (the vanilla default). Unset falls back to env
-   * `YEP_DEFERRED_JOIN_WINDOW_S` (topics/compose-time-context-anchors.md).
-   */
-  deferredJoinWindowSeconds?: number;
-  /**
-   * Prepend `(Ns ago)` / `(Ms later)` compose-time staleness anchors to
-   * delivered queued turns. Unset falls back to env `YEP_COMPOSE_ANCHORS`.
-   */
-  composeAnchorsEnabled?: boolean;
-  /**
-   * Absolute `[sent <ISO>]` compose-time markers on provider-bound user
-   * turns, before or after the text. Unset falls back to env
-   * `YEP_TURN_TIMESTAMPS` (topics/compose-time-context-anchors.md).
-   */
-  turnTimestamps?: "off" | "before" | "after";
-  /**
-   * Seconds the whole-project idle predicate must remain clear before Project
-   * Queue promotes one item. Range 0-300, default 30.
-   */
-  projectQueueQuietSeconds?: number;
-  /**
-   * Seconds without a user send or provider progress that end one
-   * `/clearloop` iteration. Range 10-3600, default 60.
-   */
-  clearloopInactivitySeconds?: number;
-  /** Optional server-wide executable gate; null disables it. */
-  projectQueueReadinessCheck?: ProjectQueueReadinessCommand | null;
-  /**
-   * Name new sessions with the cheap helper model instead of leaving the
-   * truncated first user message as the list title.
-   * See topics/auto-session-title.md.
-   */
-  autoSessionTitle?: AutoSessionTitleSettings;
-  /**
-   * Favourite project folders of the Cockpit's new-session page, with the
-   * short names the user gave them. Empty until the user adds one.
-   */
-  cockpitProjectFavorites?: CockpitProjectFavorite[];
-}
 
 export const CODEX_UPDATE_POLICIES = ["auto", "notify", "off"] as const;
 export type CodexUpdatePolicy = (typeof CODEX_UPDATE_POLICIES)[number];
@@ -385,7 +88,6 @@ export function defaultLiveWorktreeMonitoringEnabled(
 
 /** Default settings */
 export const DEFAULT_SERVER_SETTINGS: ServerSettings = {
-  agentContextHints: { cockpitVisualizations: null },
   projectDirectoryStorage: "app-data",
   toolResultMediaPreservation: "on-demand",
   serviceWorkerEnabled: true,
@@ -399,7 +101,9 @@ export const DEFAULT_SERVER_SETTINGS: ServerSettings = {
   publicSharesEnabled: false,
   limitedUsersEnabled: false,
   limitedUserInstructions: defaultLimitedUserInstructions(),
+  providerHostAutoRollover: false,
   liveWorktreeMonitoringEnabled: defaultLiveWorktreeMonitoringEnabled(),
+  projectBoss: DEFAULT_PROJECT_BOSS_SETTINGS,
   sourceReviewSubmissionsEnabled: true,
   sourceReviewResponseTurns: DEFAULT_SOURCE_REVIEW_RESPONSE_TURNS,
   hostProcessObservabilityEnabled: true,
@@ -422,14 +126,16 @@ export const DEFAULT_SERVER_SETTINGS: ServerSettings = {
   codexUpdatePolicy: "notify",
   codexReloadSafeSessions: false,
   mcpAppViews: false,
+  idleReapAtCacheExpiry: false,
   claudeSteerBackgroundBash: DEFAULT_CLAUDE_STEER_BACKGROUND_BASH,
   clientDefaults: DEFAULT_CLIENT_DEFAULTS,
   cacheMissBilling: DEFAULT_CACHE_MISS_BILLING_SETTINGS,
   projectQueueQuietSeconds: DEFAULT_PROJECT_QUEUE_QUIET_SECONDS,
-  autoSessionTitle: DEFAULT_AUTO_SESSION_TITLE_SETTINGS,
   clearloopInactivitySeconds: DEFAULT_CLEARLOOP_INACTIVITY_SECONDS,
   instructionRestoration: DEFAULT_INSTRUCTION_RESTORATION,
   longContextEffortWarning: DEFAULT_LONG_CONTEXT_EFFORT_WARNING_SETTINGS,
+  autoSessionTitle: DEFAULT_AUTO_SESSION_TITLE_SETTINGS,
+  agentContextHints: { cockpitVisualizations: null },
 };
 
 const TOOLBAR_PRESENCE_TIERS = new Set(["pin", "last", "mid", "first"]);
@@ -528,12 +234,36 @@ function mergeLoadedClientDefaults(
   return Object.keys(merged).length > 0 ? merged : undefined;
 }
 
-function normalizeLoadedSettings(settings: ServerSettings): ServerSettings {
+/** Keys older servers saved, left out of responses and future writes. */
+interface RetiredServerSettings {
+  heartbeatTurnsAfterMinutes?: unknown;
+  heartbeatTurnText?: unknown;
+  helperTargets?: unknown;
+  postCompactReplay?: unknown;
+}
+
+function normalizeLoadedSettings(
+  saved: ServerSettings & RetiredServerSettings,
+): ServerSettings {
+  const {
+    heartbeatTurnsAfterMinutes: _heartbeatTurnsAfterMinutes,
+    heartbeatTurnText: _heartbeatTurnText,
+    helperTargets: _helperTargets,
+    postCompactReplay: _postCompactReplay,
+    ...current
+  } = saved;
+  const settings = withoutUnsupportedProviders(current);
   const normalized = { ...DEFAULT_SERVER_SETTINGS, ...settings };
   normalized.agentContextHints = {
-    cockpitVisualizations: null,
+    ...DEFAULT_SERVER_SETTINGS.agentContextHints,
     ...settings.agentContextHints,
   };
+  normalized.autoSessionTitle = normalizeAutoSessionTitleSettings(
+    settings.autoSessionTitle,
+  );
+  normalized.cockpitProjectFavorites =
+    normalizeCockpitProjectFavorites(settings.cockpitProjectFavorites) ??
+    undefined;
   if (settings.rendez !== undefined) {
     normalized.rendez = parseRendezSettings(settings.rendez);
   }
@@ -588,6 +318,7 @@ function normalizeLoadedSettings(settings: ServerSettings): ServerSettings {
   normalized.idleReapHours = isIdleReapHours(settings.idleReapHours)
     ? normalizeIdleReapHours(settings.idleReapHours)
     : undefined;
+  normalized.idleReapAtCacheExpiry = settings.idleReapAtCacheExpiry === true;
   normalized.hostAwakeMode = isHostAwakeMode(settings.hostAwakeMode)
     ? settings.hostAwakeMode
     : DEFAULT_SERVER_SETTINGS.hostAwakeMode;
@@ -599,12 +330,6 @@ function normalizeLoadedSettings(settings: ServerSettings): ServerSettings {
   normalized.clientDefaults = mergeLoadedClientDefaults(
     settings.clientDefaults,
   );
-  normalized.autoSessionTitle = normalizeAutoSessionTitleSettings(
-    settings.autoSessionTitle,
-  );
-  normalized.cockpitProjectFavorites =
-    normalizeCockpitProjectFavorites(settings.cockpitProjectFavorites) ??
-    undefined;
   normalized.speechVoiceBackends =
     parseSpeechVoiceBackends(settings.speechVoiceBackends) ??
     DEFAULT_SERVER_SETTINGS.speechVoiceBackends;
@@ -703,6 +428,8 @@ function normalizeLoadedSettings(settings: ServerSettings): ServerSettings {
     typeof settings.sourceReviewSubmissionsEnabled === "boolean"
       ? settings.sourceReviewSubmissionsEnabled
       : DEFAULT_SERVER_SETTINGS.sourceReviewSubmissionsEnabled;
+  normalized.providerHostAutoRollover =
+    settings.providerHostAutoRollover === true;
   normalized.liveWorktreeMonitoringEnabled =
     typeof settings.liveWorktreeMonitoringEnabled === "boolean"
       ? settings.liveWorktreeMonitoringEnabled
@@ -718,12 +445,6 @@ function normalizeLoadedSettings(settings: ServerSettings): ServerSettings {
     typeof settings.wakeTurnsEnabled === "boolean"
       ? settings.wakeTurnsEnabled
       : DEFAULT_SERVER_SETTINGS.wakeTurnsEnabled;
-  delete (normalized as unknown as Record<string, unknown>)
-    .heartbeatTurnsAfterMinutes;
-  delete (normalized as unknown as Record<string, unknown>).heartbeatTurnText;
-  delete (normalized as unknown as Record<string, unknown>).helperTargets;
-  // Retired policy: omit saved enablement from responses and future writes.
-  delete (normalized as unknown as Record<string, unknown>).postCompactReplay;
   normalized.instructionRestoration =
     parseInstructionRestorationSettings(settings.instructionRestoration) ??
     DEFAULT_INSTRUCTION_RESTORATION;
@@ -872,20 +593,6 @@ export class ServerSettingsService {
         ...previousSettings,
         ...updates,
       };
-      if ("agentContextHints" in updates) {
-        merged.agentContextHints = updates.agentContextHints
-          ? {
-              ...previousSettings.agentContextHints,
-              ...updates.agentContextHints,
-            }
-          : {
-              cockpitVisualizations:
-                previousSettings.agentContextHints?.cockpitVisualizations ==
-                null
-                  ? null
-                  : false,
-            };
-      }
       // The services list and the legacy single-gateway keys are two views of
       // one configuration, so an edit to either has to settle both before the
       // save — the runtime reads this result, not the reloaded file.

@@ -1,9 +1,8 @@
 import type { ProviderName } from "@yep-anywhere/shared";
 
-export const PROVIDER_CATALOG_FAMILIES = [
+const PROVIDER_CATALOG_FAMILIES = [
   "claude",
   "codex",
-  "gemini",
   "grok",
   "opencode",
   "pi",
@@ -24,9 +23,6 @@ export function providerCatalogFamily(
     case "codex":
     case "codex-oss":
       return "codex";
-    case "gemini":
-    case "gemini-acp":
-      return "gemini";
     case "grok":
       return "grok";
     case "opencode":

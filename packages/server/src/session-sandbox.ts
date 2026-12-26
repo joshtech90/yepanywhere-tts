@@ -11,7 +11,6 @@ import {
 import {
   constants as fsConstants,
   chmod,
-  lstat,
   mkdir,
   mkdtemp,
   open,
@@ -23,7 +22,7 @@ import {
   writeFile,
   type FileHandle,
 } from "node:fs/promises";
-import { homedir, tmpdir } from "node:os";
+import { homedir, networkInterfaces, tmpdir } from "node:os";
 import {
   basename,
   dirname,
@@ -49,13 +48,14 @@ import {
   loadLimitedUserView,
 } from "./limited-user-view.js";
 import { ProjectStoragePolicy } from "./projects/projectStoragePolicy.js";
+import { stripYaControlPlaneCredentials } from "./sdk/providers/env-filter.js";
 import {
   bootstrapProviderState,
-  hostClaudeConfigDir,
+  hasClaudeJsonMountPoint,
+  sharedClaudeCredentials,
   writeEmptyFile,
-} from "./session-sandbox-bootstrap.js";
-import { blockedIpv4Destinations } from "./session-sandbox-blocked-destinations.js";
-import { stripYaControlPlaneCredentials } from "./sdk/providers/env-filter.js";
+} from "./session-sandbox-provider-state.js";
+import { hasErrorCode } from "./utils/errorCode.js";
 
 const BWRAP_CANDIDATES = ["/usr/bin/bwrap", "/bin/bwrap"] as const;
 const UNSHARE_CANDIDATES = ["/usr/bin/unshare", "/bin/unshare"] as const;
@@ -76,6 +76,22 @@ const NETWORK_LAUNCHER_PATH = fileURLToPath(
 const PORT_BROKER_PATH = fileURLToPath(
   new URL("./session-sandbox-port-broker.mjs", import.meta.url),
 );
+const NETWORK_BLOCKED_IPV4_DESTINATIONS = [
+  "0.0.0.0/8",
+  "10.0.0.0/8",
+  "100.64.0.0/10",
+  "127.0.0.0/8",
+  "169.254.0.0/16",
+  "172.16.0.0/12",
+  "192.0.0.0/24",
+  "192.0.2.0/24",
+  "192.168.0.0/16",
+  "198.18.0.0/15",
+  "198.51.100.0/24",
+  "203.0.113.0/24",
+  "224.0.0.0/4",
+  "240.0.0.0/4",
+] as const;
 /**
  * Mount point for one launch's session-environment bridge, inside the
  * sandbox's fresh /run tmpfs, where no other session's bridge can appear.
@@ -169,7 +185,6 @@ export interface PrepareSessionSandboxOptions {
   networkFirewall?: boolean;
   provider: ProviderName;
   projectPath: string;
-  executor?: string;
   /** Restores the project-private state selected by persisted metadata. */
   stateKey?: string;
   /** Limited user whose optional filesystem view narrows the sandbox. */
@@ -267,15 +282,6 @@ function isWithin(parent: string, child: string): boolean {
   return rel === "" || (!rel.startsWith(`..${sep}`) && rel !== "..");
 }
 
-function hasErrorCode(error: unknown, code: string): boolean {
-  return (
-    error !== null &&
-    typeof error === "object" &&
-    "code" in error &&
-    error.code === code
-  );
-}
-
 async function findTrustedSystemExecutable(
   candidates: readonly string[],
 ): Promise<{ path?: string; found: boolean }> {
@@ -371,7 +377,7 @@ interface SessionSandboxPortBroker {
  * host /tmp because every sandbox replaces /tmp with its own private one, so
  * no sandbox can reach another's broker.
  */
-export function sandboxPortBrokerDirectory(): string {
+function sandboxPortBrokerDirectory(): string {
   return join(tmpdir(), `ya-sandbox-ports-${process.getuid?.() ?? "user"}`);
 }
 
@@ -410,6 +416,18 @@ async function resolveSessionSandboxPortBroker(): Promise<
   };
 }
 
+function blockedIpv4Destinations(): string[] {
+  const destinations = new Set<string>(NETWORK_BLOCKED_IPV4_DESTINATIONS);
+  for (const addresses of Object.values(networkInterfaces())) {
+    for (const address of addresses ?? []) {
+      if (address.family === "IPv4") {
+        destinations.add(`${address.address}/32`);
+      }
+    }
+  }
+  return [...destinations];
+}
+
 function buildNetworkLauncherArgs(options: {
   tools: SessionSandboxNetworkTools;
   bwrapPath: string;
@@ -417,7 +435,8 @@ function buildNetworkLauncherArgs(options: {
   blockedDestinations: readonly string[];
   passProjectFd: boolean;
   portBroker?: SessionSandboxPortBroker;
-  hostPorts?: readonly number[]; // limited-user view, needs the broker
+  /** Host ports of a limited user's view; they need the broker. */
+  hostPorts?: readonly number[];
   command: string;
   commandArgs: readonly string[];
 }): string[] {
@@ -758,49 +777,6 @@ export function getSessionSandboxAvailability(options?: {
   return request;
 }
 
-/**
- * The host's Claude login, mounted writable over the private config's
- * `.credentials.json`. Claude rotates its refresh token on every refresh and
- * the old one dies, so a private copy stops working as soon as either side
- * refreshes, and a sandbox refreshing first logs the host out. One shared
- * file keeps both current: Claude rewrites it in place and re-reads it when
- * another process refreshed first. Sandboxes can already read this file
- * through the read-only host view; sharing adds write access to it.
- */
-async function sharedClaudeCredentials(
-  providerStateDir: string,
-): Promise<{ source: string; target: string } | undefined> {
-  const source = join(hostClaudeConfigDir(), ".credentials.json");
-  try {
-    // Claude itself refuses a symlinked credentials file.
-    if (!(await lstat(source)).isFile()) return undefined;
-  } catch (error) {
-    if (hasErrorCode(error, "ENOENT")) return undefined;
-    throw error;
-  }
-  const target = join(providerStateDir, ".credentials.json");
-  // The bind needs an existing mount point; an older sandbox's stale copy
-  // serves, and is hidden under the mount.
-  await writeFile(target, "", { flag: "a", mode: 0o600 });
-  return { source, target };
-}
-
-async function hasClaudeJsonMountPoint(): Promise<boolean> {
-  const destination = join(homedir(), ".claude.json");
-  try {
-    const info = await stat(destination);
-    if (!info.isFile()) {
-      throw new Error(
-        `Cannot sandbox Claude because ${destination} is not a regular file`,
-      );
-    }
-    return true;
-  } catch (error) {
-    if (hasErrorCode(error, "ENOENT")) return false;
-    throw error;
-  }
-}
-
 function claudeProjectDirectory(projectPath: string): string {
   return projectPath.replace(/[/\\:]/g, "-");
 }
@@ -918,7 +894,7 @@ async function resolvConfMountPoint(
   throw sandboxNetworkRuntimeError(`${path} has too many symlink hops`);
 }
 
-function buildBwrapBaseArgs(options: {
+export function buildBwrapBaseArgs(options: {
   projectPath: string;
   projectSourcePath: string;
   providerStateDir: string;
@@ -991,38 +967,30 @@ function buildBwrapBaseArgs(options: {
     args.push("--ro-bind", source, mountPoint);
   }
   if (options.view) args.push(...options.view.mask);
-  args.push(
-    "--chdir",
-    options.projectPath,
-    "--unsetenv",
+  args.push("--chdir", options.projectPath);
+  for (const name of [
     "SSH_AUTH_SOCK",
-    "--unsetenv",
     "GPG_AGENT_INFO",
-    "--unsetenv",
     "DOCKER_HOST",
-    "--unsetenv",
     "CONTAINER_HOST",
-    "--unsetenv",
     "KUBECONFIG",
-    "--unsetenv",
     "AUTH_COOKIE_SECRET",
-    "--unsetenv",
     "DESKTOP_AUTH_TOKEN",
-    "--unsetenv",
     "YEP_PROVIDER_RUNTIME_TOKEN",
-    "--unsetenv",
     "YEP_PROVIDER_RUNTIME_DIR",
-    "--unsetenv",
+    "YEP_PROVIDER_HOST_RUNTIME_ROOT",
     "YEP_PROVIDER_HOST_RUNTIME_DIR",
-  );
+  ])
+    args.push("--unsetenv", name);
   return args;
 }
 
-async function resolveProviderHostRuntimeMask(options: {
+export async function resolveProviderHostRuntimeMask(options: {
   projectPath: string;
   stateDir: string;
 }): Promise<string | undefined> {
   const configured =
+    process.env.YEP_PROVIDER_HOST_RUNTIME_ROOT?.trim() ||
     process.env.YEP_PROVIDER_RUNTIME_DIR?.trim() ||
     process.env.YEP_PROVIDER_HOST_RUNTIME_DIR?.trim();
   if (!configured) return undefined;
@@ -1266,11 +1234,6 @@ export async function prepareSessionSandbox(
   if (level !== "project-write") {
     throw new Error(`Invalid session sandbox level: ${String(level)}`);
   }
-  if (options.executor) {
-    throw new Error(
-      "Project-write session sandboxing is not supported for remote executors.",
-    );
-  }
   if (!SUPPORTED_PROVIDERS.has(options.provider)) {
     throw new Error(
       `Project-write session sandboxing is not yet supported for provider ${options.provider}.`,
@@ -1365,7 +1328,8 @@ export async function prepareSessionSandbox(
     stateDir,
   });
 
-  const viewArgs = view ? buildLimitedUserViewArgs(view) : undefined; // before the anchor opens
+  // Built before the anchor opens: a refused view must not leak it.
+  const viewArgs = view ? buildLimitedUserViewArgs(view) : undefined;
   const initialProjectAnchor = openProjectDirectoryAnchor(projectPath);
   const projectIdentity = initialProjectAnchor.identity;
   const baseArgs = buildBwrapBaseArgs({

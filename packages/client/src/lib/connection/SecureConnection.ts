@@ -1,4 +1,3 @@
-import type { ConversationQuery } from "@yep-anywhere/shared/experimental/simple-client.generated";
 /**
  * Secure connection for remote access using SRP authentication and NaCl encryption.
  *
@@ -8,19 +7,15 @@ import type { ConversationQuery } from "@yep-anywhere/shared/experimental/simple
  * - NaCl secretbox (XSalsa20-Poly1305) for message encryption
  *
  * Protocol logic (request correlation, subscriptions, uploads) is delegated
- * to RelayProtocol. This class owns transport (encrypt/decrypt) and SRP auth.
+ * to RelayProtocol, and the SRP exchange to SecureConnectionHandshake. This
+ * class owns the encrypted transport and the connection's lifecycle.
  */
 import type {
-  ClientCapabilities,
   DeviceServerMessage,
   GitWorktreeCoverage,
-  OriginMetadata,
   RemoteClientMessage,
   RelayChannel,
   RelaySpeechEvent,
-  SrpClientHello,
-  SrpClientProof,
-  SrpSessionResume,
   SrpSessionResumeInit,
   StagedAttachmentRef,
   UploadedFile,
@@ -35,36 +30,34 @@ import {
   decodeResponseChunkPayload,
   encodeUploadChunkPayload,
   isBinaryData,
-  isCompressionSupported,
   isSequencedEncryptedPayload,
-  isSrpError,
-  isSrpServerChallenge,
-  isSrpServerVerify,
-  isSrpSessionInvalid,
-  isSrpSessionResumeChallenge,
-  isSrpSessionResumed,
 } from "@yep-anywhere/shared";
 import { getRelayDebugEnabled } from "../../hooks/useDeveloperMode";
 import { getClientVersion } from "../clientVersion";
-import { getOrCreateBrowserProfileId } from "../storageKeys";
+import { debugLog } from "../diagnostics/debugLog";
 import type { ConnectionManager } from "./ConnectionManager";
 import { connectRelaySocket } from "./connectRelaySocket";
-import {
-  openRelayClientSocket,
-  type OpenRelayClientSocketOptions,
-} from "./RelayClientSocket";
+import { openRelayClientSocket } from "./RelayClientSocket";
 import { RelayProtocol } from "./RelayProtocol";
-import type { SecureConnectionSocket } from "./SecureConnectionSocket";
-import { CryptoWorkerClient } from "./cryptoWorkerClient";
 import {
-  decodeJsonEnvelopePayload,
-  decrypt,
-  deriveSecretboxKey,
-  deriveTransportKey,
-  encrypt,
-  generateNonce,
-} from "./nacl-wrapper";
-import { SrpClientSession } from "./srp-client";
+  type ConnectionState,
+  SecureConnectionHandshake,
+} from "./SecureConnectionHandshake";
+import type { SecureConnectionSocket } from "./SecureConnectionSocket";
+import { SecureConnectionSpeechSocket } from "./SecureConnectionSpeechSocket";
+import {
+  GRACE_FULL_SRP_PROTOCOL_VERSION,
+  uint8ToBase64,
+} from "./secureConnectionResumeProof";
+import type {
+  RelayConnectionConfig,
+  RelaySocketFactory,
+  SecureConnectionCallbacks,
+  SessionEstablishmentKind,
+  StoredSession,
+} from "./secureConnectionTypes";
+import { CryptoWorkerClient } from "./cryptoWorkerClient";
+import { decodeJsonEnvelopePayload, generateNonce } from "./nacl-wrapper";
 import { ResumeError, type ResumeFailureKind } from "./resumeErrors";
 import {
   resumeGeneration,
@@ -89,23 +82,10 @@ import {
   WebSocketCloseError,
 } from "./types";
 
-/** Connection authentication state */
-type ConnectionState =
-  | "disconnected"
-  | "connecting"
-  | "srp_resume_init_sent"
-  | "srp_resume_proof_sent"
-  | "srp_hello_sent"
-  | "srp_proof_sent"
-  | "authenticated"
-  | "failed";
-
 /** Timeout waiting for resume challenge/proof responses before rejecting resume. */
 const RESUME_PHASE_TIMEOUT_MS = 5000;
 const RESUME_INCOMPATIBLE_ERROR =
   "resume_incompatible: session resume unsupported by server";
-const GRACE_FULL_SRP_PROTOCOL_VERSION = 2;
-const CURRENT_RESUME_PROTOCOL_VERSION = 3;
 const UPLOAD_BUFFER_HIGH_WATER_BYTES = 512 * 1024;
 const UPLOAD_BUFFER_LOW_WATER_BYTES = 256 * 1024;
 const UPLOAD_BUFFER_POLL_MS = 16;
@@ -113,58 +93,6 @@ const UPLOAD_BUFFER_POLL_MS = 16;
 // node-environment unit tests independent of host WebSocket globals.
 const WEBSOCKET_OPEN_STATE = 1;
 const WEBSOCKET_CLOSED_STATE = 3;
-
-/** Stored session for resumption (persisted to localStorage) */
-export interface StoredSession {
-  wsUrl: string;
-  username: string;
-  sessionId: string;
-  /** Base64-encoded session key (32 bytes) */
-  sessionKey: string;
-  /**
-   * Highest authenticated resume protocol version observed for this session.
-   * Future resumes must prove at least this version.
-   */
-  resumeProtocolVersion?: number;
-}
-
-export type RelaySocketFactory = (
-  options: OpenRelayClientSocketOptions,
-) => Promise<SecureConnectionSocket>;
-
-export interface RelayConnectionConfig {
-  relayUrl: string;
-  relayUsername: string;
-  channel?: RelayChannel;
-  openSocket?: RelaySocketFactory;
-}
-
-export type SessionEstablishmentKind = "password" | "resume";
-
-export interface SecureConnectionCallbacks {
-  /** Prevent superseded attempts from retiring credentials. */
-  isAttemptCurrent?: () => boolean;
-  /** Diagnostic probes never mutate active credentials. */
-  diagnosticProbe?: boolean;
-  onResumeObservation?: (event: ResumeObservation) => void;
-  /** Session established (for storing session data). */
-  onSessionEstablished?: (
-    session: StoredSession,
-    kind: SessionEstablishmentKind,
-  ) => void | Promise<void>;
-  /** Connection lost (for UI state updates). */
-  onDisconnect?: (error: Error) => void;
-  /** SRP authentication or resumption succeeded. */
-  onAuthenticated?: () => void;
-}
-
-function uint8ToBase64(bytes: Uint8Array): string {
-  let binary = "";
-  for (const byte of bytes) {
-    binary += String.fromCharCode(byte);
-  }
-  return btoa(binary);
-}
 
 function wait(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
@@ -187,20 +115,21 @@ function toUint8ArrayView(
  * 2. SRP authentication handshake
  * 3. Encrypted message exchange
  */
-export class SecureConnection implements Connection {
+export class SecureConnection
+  extends SecureConnectionHandshake
+  implements Connection
+{
   readonly mode = "secure" as const;
 
-  private ws: SecureConnectionSocket | null = null;
-  private srpSession: SrpClientSession | null = null;
+  protected ws: SecureConnectionSocket | null = null;
   private readonly crypto = new CryptoWorkerClient();
-  private get sessionKey(): Uint8Array | null {
+  protected get sessionKey(): Uint8Array | null {
     return this.crypto.key;
   }
-  private set sessionKey(key: Uint8Array | null) {
+  protected set sessionKey(key: Uint8Array | null) {
     this.crypto.setKey(key);
   }
-  private sessionId: string | null = null;
-  private connectionState: ConnectionState = "disconnected";
+  protected connectionState: ConnectionState = "disconnected";
   private connectionPromise: Promise<void> | null = null;
   private forceReconnectPromise: Promise<void> | null = null;
   private protocol: RelayProtocol;
@@ -214,16 +143,13 @@ export class SecureConnection implements Connection {
    */
   private inboundQueue: Promise<void> = Promise.resolve();
   private closingQueue: Promise<void> | null = null;
-  private pendingResumeClientNonce: string | null = null;
-  private pendingResumeServerNonce: string | null = null;
-  private minimumResumeProtocolVersion: number | null = null;
-  private connectionManager: ConnectionManager | null = null;
+  protected connectionManager: ConnectionManager | null = null;
   private externalOnPong: ((id: string) => void) | undefined;
 
   // Credentials for authentication
-  private username: string;
-  private password: string | null;
-  private wsUrl: string;
+  protected username: string;
+  protected password: string | null;
+  protected wsUrl: string;
 
   // Flag indicating this connection was established via relay
   private isRelayConnection = false;
@@ -236,7 +162,7 @@ export class SecureConnection implements Connection {
   private socketLifetime = new AbortController(); // Aborted by close().
 
   // Stored session for resumption (optional)
-  private storedSession: StoredSession | null = null;
+  protected storedSession: StoredSession | null = null;
   private readonly resumeCallbacks: SecureConnectionCallbacks;
   private resumeAttemptId = generateUUID();
   private resumeStartedAt = Date.now();
@@ -245,7 +171,7 @@ export class SecureConnection implements Connection {
   private resumeObservations: ResumeObservation[] = [];
 
   // Callback when session is established (for storing session data)
-  private onSessionEstablished?: (
+  protected onSessionEstablished?: (
     session: StoredSession,
     kind: SessionEstablishmentKind,
   ) => void | Promise<void>;
@@ -254,7 +180,7 @@ export class SecureConnection implements Connection {
   private onDisconnect?: (error: Error) => void;
 
   // Callback when SRP authentication or resumption succeeds
-  private onAuthenticated?: () => void;
+  protected onAuthenticated?: () => void;
 
   /**
    * Create a new secure connection with password authentication.
@@ -265,6 +191,7 @@ export class SecureConnection implements Connection {
     password: string,
     callbacks: SecureConnectionCallbacks = {},
   ) {
+    super();
     this.resumeCallbacks = callbacks;
     this.wsUrl = wsUrl;
     this.username = username;
@@ -425,7 +352,7 @@ export class SecureConnection implements Connection {
         return;
       }
 
-      console.log("[SecureConnection] Resuming session on existing socket");
+      debugLog("[SecureConnection] Resuming session on existing socket");
       this.connectionState = "connecting";
 
       let authResolveHandler: () => void = () => {};
@@ -442,7 +369,7 @@ export class SecureConnection implements Connection {
 
       ws.onmessage = (event) => {
         armResumeTimeout();
-        this.handleSrpResumeResponse(
+        void this.handleSrpResumeResponse(
           event.data,
           authResolveHandler,
           authRejectHandler,
@@ -481,7 +408,7 @@ export class SecureConnection implements Connection {
       };
       ws.send(JSON.stringify(resumeInit));
       this.connectionState = "srp_resume_init_sent";
-      console.log("[SecureConnection] SRP resume init sent");
+      debugLog("[SecureConnection] SRP resume init sent");
       armResumeTimeout();
 
       authPromise
@@ -496,24 +423,7 @@ export class SecureConnection implements Connection {
     });
   }
 
-  /**
-   * Generate a resume proof bound to the server-issued challenge.
-   */
-  private generateResumeProof(
-    base64SessionKey: string,
-    challenge: string,
-    sessionId: string,
-  ): string {
-    const sessionKeyBytes = Uint8Array.from(atob(base64SessionKey), (c) =>
-      c.charCodeAt(0),
-    );
-    const timestamp = Date.now();
-    const proofData = JSON.stringify({ timestamp, challenge, sessionId });
-    const { nonce, ciphertext } = encrypt(proofData, sessionKeyBytes);
-    return JSON.stringify({ nonce, ciphertext });
-  }
-
-  private observeResume(
+  protected observeResume(
     event: ResumeObservation["event"],
     reason?: ResumeObservation["reason"],
   ): void {
@@ -548,7 +458,7 @@ export class SecureConnection implements Connection {
     this.resumeCallbacks.onResumeObservation?.(observation);
   }
 
-  private makeResumeError(
+  protected makeResumeError(
     kind: ResumeFailureKind,
     message: string,
   ): ResumeError {
@@ -557,7 +467,7 @@ export class SecureConnection implements Connection {
     return new ResumeError(kind, message);
   }
 
-  private async quarantineResume(
+  protected async quarantineResume(
     kind: "rejected" | "incompatible",
     reason: ResumeObservation["reason"] = kind === "incompatible"
       ? "stored_protocol"
@@ -604,406 +514,11 @@ export class SecureConnection implements Connection {
     );
   }
 
-  private decryptProofEnvelope(proof: string, key: Uint8Array): string | null {
-    try {
-      const proofEnvelope = JSON.parse(proof) as {
-        nonce?: unknown;
-        ciphertext?: unknown;
-      };
-      if (
-        typeof proofEnvelope.nonce !== "string" ||
-        typeof proofEnvelope.ciphertext !== "string"
-      ) {
-        return null;
-      }
-      return decrypt(proofEnvelope.nonce, proofEnvelope.ciphertext, key);
-    } catch {
-      return null;
-    }
-  }
-
-  private acceptAuthenticatedResumeProtocolVersion(
-    resumeProtocolVersion: number,
-    minimumProtocolVersion = CURRENT_RESUME_PROTOCOL_VERSION,
-  ): boolean {
-    if (
-      !Number.isSafeInteger(resumeProtocolVersion) ||
-      resumeProtocolVersion < minimumProtocolVersion
-    ) {
-      return false;
-    }
-    const pinnedResumeProtocolVersion = Math.max(
-      this.minimumResumeProtocolVersion ?? 0,
-      this.storedSession?.resumeProtocolVersion ?? 0,
-    );
-    if (
-      pinnedResumeProtocolVersion > 0 &&
-      resumeProtocolVersion < pinnedResumeProtocolVersion
-    ) {
-      return false;
-    }
-    this.minimumResumeProtocolVersion = Math.max(
-      pinnedResumeProtocolVersion,
-      resumeProtocolVersion,
-    );
-    return true;
-  }
-
-  private verifyResumeServerProof(params: {
-    serverProof: string | undefined;
-    baseSessionKey: Uint8Array;
-    sessionId: string;
-    transportNonce: string | undefined;
-  }): number | null {
-    if (
-      !params.serverProof ||
-      !params.transportNonce ||
-      !this.pendingResumeClientNonce ||
-      !this.pendingResumeServerNonce ||
-      params.transportNonce !== this.pendingResumeServerNonce
-    ) {
-      return null;
-    }
-
-    try {
-      const decrypted = this.decryptProofEnvelope(
-        params.serverProof,
-        params.baseSessionKey,
-      );
-      if (!decrypted) {
-        return null;
-      }
-
-      const proofData = JSON.parse(decrypted) as {
-        type?: unknown;
-        sessionId?: unknown;
-        serverNonce?: unknown;
-        clientNonce?: unknown;
-        resumeProtocolVersion?: unknown;
-      };
-      if (
-        proofData.type === "srp_resume_server_proof" &&
-        proofData.sessionId === params.sessionId &&
-        proofData.serverNonce === this.pendingResumeServerNonce &&
-        proofData.clientNonce === this.pendingResumeClientNonce
-      ) {
-        return typeof proofData.resumeProtocolVersion === "number"
-          ? proofData.resumeProtocolVersion
-          : null;
-      }
-      return null;
-    } catch {
-      return null;
-    }
-  }
-
-  private readSrpVerifyServerInfoProof(params: {
-    serverInfoProof: string | undefined;
-    baseSessionKey: Uint8Array;
-    sessionId: string | undefined;
-    transportNonce: string | undefined;
-  }): number | null {
-    if (!params.serverInfoProof) {
-      return null;
-    }
-    if (!params.sessionId || !params.transportNonce) {
-      return null;
-    }
-
-    try {
-      const decrypted = this.decryptProofEnvelope(
-        params.serverInfoProof,
-        params.baseSessionKey,
-      );
-      if (!decrypted) {
-        return null;
-      }
-      const proofData = JSON.parse(decrypted) as {
-        type?: unknown;
-        sessionId?: unknown;
-        transportNonce?: unknown;
-        resumeProtocolVersion?: unknown;
-      };
-      if (
-        proofData.type !== "srp_verify_server_info" ||
-        proofData.sessionId !== params.sessionId ||
-        proofData.transportNonce !== params.transportNonce ||
-        typeof proofData.resumeProtocolVersion !== "number"
-      ) {
-        return null;
-      }
-      return proofData.resumeProtocolVersion;
-    } catch {
-      return null;
-    }
-  }
-
-  private acceptGraceProtocolVersion(resumeProtocolVersion: number): boolean {
-    return this.acceptAuthenticatedResumeProtocolVersion(
-      resumeProtocolVersion,
-      GRACE_FULL_SRP_PROTOCOL_VERSION,
-    );
-  }
-
-  /**
-   * Start the full SRP handshake (when session resume fails or no stored session).
-   */
-  private async startFullSrpHandshake(
-    _authRejectHandler: (err: Error) => void,
-  ): Promise<void> {
-    if (!this.password) {
-      throw new Error("Password required for SRP authentication");
-    }
-
-    this.pendingResumeClientNonce = null;
-    this.pendingResumeServerNonce = null;
-    console.log("[SecureConnection] Starting full SRP handshake");
-    this.srpSession = new SrpClientSession();
-    await this.srpSession.generateHello(this.username, this.password);
-
-    const browserProfileId = getOrCreateBrowserProfileId();
-    const originMetadata: OriginMetadata = {
-      origin: window.location.origin,
-      scheme: window.location.protocol.replace(":", ""),
-      hostname: window.location.hostname,
-      port: window.location.port
-        ? Number.parseInt(window.location.port, 10)
-        : null,
-      userAgent: navigator.userAgent,
-    };
-
-    const hello: SrpClientHello = {
-      type: "srp_hello",
-      identity: this.username,
-      browserProfileId,
-      originMetadata,
-    };
-    this.ws?.send(JSON.stringify(hello));
-    this.connectionState = "srp_hello_sent";
-    console.log("[SecureConnection] SRP hello sent");
-  }
-
-  /**
-   * Handle session resume response.
-   */
-  private async handleSrpResumeResponse(
-    data: string,
-    resolve: () => void,
-    reject: (err: Error) => void,
-  ): Promise<void> {
-    if (
-      this.connectionState !== "srp_resume_init_sent" &&
-      this.connectionState !== "srp_resume_proof_sent"
-    )
-      return;
-    try {
-      const msg = JSON.parse(data);
-
-      if (isSrpSessionResumeChallenge(msg)) {
-        if (!this.storedSession) {
-          reject(new Error("No stored session for resumption"));
-          return;
-        }
-        if (msg.sessionId !== this.storedSession.sessionId) {
-          this.connectionState = "failed";
-          reject(
-            this.makeResumeError(
-              "verification",
-              "Resume challenge session mismatch",
-            ),
-          );
-          this.ws?.close();
-          return;
-        }
-        this.observeResume("challenge");
-        this.pendingResumeServerNonce = msg.nonce;
-
-        const proof = this.generateResumeProof(
-          this.storedSession.sessionKey,
-          msg.nonce,
-          this.storedSession.sessionId,
-        );
-        const resume: SrpSessionResume = {
-          type: "srp_resume",
-          identity: this.username,
-          sessionId: this.storedSession.sessionId,
-          proof,
-        };
-        this.ws?.send(JSON.stringify(resume));
-        this.connectionState = "srp_resume_proof_sent";
-        this.observeResume("proof");
-        console.log("[SecureConnection] SRP resume proof sent");
-        return;
-      }
-
-      if (isSrpSessionResumed(msg)) {
-        if (!this.storedSession) {
-          reject(new Error("No stored session for resumption"));
-          return;
-        }
-        if (msg.sessionId !== this.storedSession.sessionId) {
-          this.connectionState = "failed";
-          reject(
-            this.makeResumeError(
-              "verification",
-              "Resume response session mismatch",
-            ),
-          );
-          this.ws?.close();
-          return;
-        }
-        const baseSessionKey = Uint8Array.from(
-          atob(this.storedSession.sessionKey),
-          (c) => c.charCodeAt(0),
-        );
-        if (
-          !msg.transportNonce ||
-          msg.transportNonce !== this.pendingResumeServerNonce
-        ) {
-          console.error("[SecureConnection] Resume server proof failed");
-          this.connectionState = "failed";
-          reject(
-            this.makeResumeError(
-              "verification",
-              "Resume server verification failed",
-            ),
-          );
-          this.ws?.close();
-          return;
-        }
-        const transportNonce = msg.transportNonce;
-        let authenticatedResumeProtocolVersion =
-          GRACE_FULL_SRP_PROTOCOL_VERSION;
-        if (msg.serverProof) {
-          const proofProtocolVersion = this.verifyResumeServerProof({
-            serverProof: msg.serverProof,
-            baseSessionKey,
-            sessionId: this.storedSession.sessionId,
-            transportNonce,
-          });
-          if (
-            proofProtocolVersion === null ||
-            !this.acceptAuthenticatedResumeProtocolVersion(proofProtocolVersion)
-          ) {
-            console.error("[SecureConnection] Resume server proof failed");
-            this.connectionState = "failed";
-            reject(
-              this.makeResumeError(
-                "verification",
-                "Resume server verification failed",
-              ),
-            );
-            this.ws?.close();
-            return;
-          }
-          authenticatedResumeProtocolVersion = proofProtocolVersion;
-        } else if (
-          !this.acceptGraceProtocolVersion(GRACE_FULL_SRP_PROTOCOL_VERSION)
-        ) {
-          console.error(
-            "[SecureConnection] Resume would downgrade authenticated protocol",
-          );
-          this.connectionState = "failed";
-          reject(
-            this.makeResumeError(
-              "verification",
-              "Resume server verification failed",
-            ),
-          );
-          this.ws?.close();
-          return;
-        }
-        console.log("[SecureConnection] Session resumed successfully");
-        this.sessionKey = deriveTransportKey(baseSessionKey, transportNonce);
-        this.sessionId = msg.sessionId;
-        this.connectionState = "authenticated";
-        this.observeResume("authenticated");
-        this.pendingResumeClientNonce = null;
-        this.pendingResumeServerNonce = null;
-        this.storedSession = {
-          ...this.storedSession,
-          resumeProtocolVersion: authenticatedResumeProtocolVersion,
-        };
-        this.resetSequenceState();
-
-        if (this.ws) {
-          this.ws.onmessage = (event) => this.enqueueInboundMessage(event.data);
-        }
-
-        await this.onSessionEstablished?.(this.storedSession, "resume");
-        this.sendCapabilities();
-        this.connectionManager?.markConnected();
-        this.onAuthenticated?.();
-        resolve();
-        return;
-      }
-
-      if (isSrpSessionInvalid(msg)) {
-        // A plaintext refusal is evidence received, not proof of permanent invalidity.
-        const reason =
-          msg.reason === "expired" || msg.reason === "invalid_proof"
-            ? msg.reason
-            : "unknown";
-        await this.quarantineResume("rejected", reason);
-        if (!this.password) {
-          console.log(
-            `[SecureConnection] Session resume failed: ${reason} (no password for fallback)`,
-          );
-          this.connectionState = "failed";
-          reject(
-            this.makeResumeError(
-              "rejected",
-              `Server rejected session resume: ${reason}`,
-            ),
-          );
-          this.ws?.close();
-          return;
-        }
-
-        console.log(
-          `[SecureConnection] Session resume failed: ${reason}, falling back to SRP`,
-        );
-        this.storedSession = null;
-        await this.startFullSrpHandshake(reject);
-        return;
-      }
-
-      if (isSrpError(msg)) {
-        if (msg.code !== "server_error")
-          await this.quarantineResume("rejected");
-        console.error("[SecureConnection] SRP error during resume");
-        this.connectionState = "failed";
-        reject(
-          this.makeResumeError(
-            msg.code === "server_error" ? "server" : "rejected",
-            "Server refused session resume",
-          ),
-        );
-        this.ws?.close();
-        return;
-      }
-
-      console.warn("[SecureConnection] Unexpected message during resume");
-      this.connectionState = "failed";
-      reject(
-        this.makeResumeError("protocol", "Unexpected message during resume"),
-      );
-      this.ws?.close();
-    } catch {
-      console.error("[SecureConnection] Resume response error");
-      this.connectionState = "failed";
-      reject(
-        this.makeResumeError("protocol", "Malformed session resume response"),
-      );
-      this.ws?.close();
-    }
-  }
-
   /**
    * Ensure connection is authenticated, reconnecting if necessary.
    */
   private async ensureConnected(): Promise<void> {
-    if (this.closingQueue) await this.closingQueue;
+    if (this.closingQueue !== null) await this.closingQueue;
     if (
       this.ws?.readyState === WEBSOCKET_OPEN_STATE &&
       this.connectionState === "authenticated"
@@ -1011,7 +526,7 @@ export class SecureConnection implements Connection {
       return;
     }
 
-    if (this.connectionPromise) {
+    if (this.connectionPromise !== null) {
       return this.connectionPromise;
     }
 
@@ -1039,7 +554,7 @@ export class SecureConnection implements Connection {
   ): Promise<void> {
     const closeError = new WebSocketCloseError(event.code, event.reason);
     if (this.ws !== ws) return reject(closeError);
-    console.log("[SecureConnection] Closed:", event.code, event.reason);
+    debugLog("[SecureConnection] Closed:", event.code, event.reason);
     const wasAuthenticated = this.connectionState === "authenticated";
     const key = this.sessionKey;
     if (wasAuthenticated && key) {
@@ -1078,7 +593,7 @@ export class SecureConnection implements Connection {
       // Relay connections need to go through the relay again
       if (this.isRelayConnection) {
         if (this.relayUrl && this.relayUsername && this.storedSession) {
-          console.log(
+          debugLog(
             "[SecureConnection] Relay connection dropped, attempting auto-reconnect",
           );
           this.reconnectThroughRelay()
@@ -1096,7 +611,7 @@ export class SecureConnection implements Connection {
             });
           return;
         }
-        console.log(
+        debugLog(
           "[SecureConnection] Cannot reconnect relay connection (missing config or session)",
         );
         reject(
@@ -1107,7 +622,7 @@ export class SecureConnection implements Connection {
         return;
       }
 
-      console.log("[SecureConnection] Connecting to", this.wsUrl);
+      debugLog("[SecureConnection] Connecting to", this.wsUrl);
       this.connectionState = "connecting";
 
       const ws = new WebSocket(this.wsUrl);
@@ -1142,7 +657,7 @@ export class SecureConnection implements Connection {
 
           if (this.password) {
             this.observeResume("timeout");
-            console.log(
+            debugLog(
               "[SecureConnection] Session resume timed out, falling back to full SRP",
             );
             this.storedSession = null;
@@ -1168,13 +683,12 @@ export class SecureConnection implements Connection {
       };
 
       ws.onopen = async () => {
-        console.log("[SecureConnection] WebSocket connected");
+        debugLog("[SecureConnection] WebSocket connected");
         this.ws = ws;
 
         try {
           if (this.storedSession) {
             if (this.storedSessionSupportsCurrentResume()) {
-              console.log("[SecureConnection] Attempting session resumption");
               const resumeInit: SrpSessionResumeInit = {
                 type: "srp_resume_init",
                 identity: this.username,
@@ -1183,7 +697,7 @@ export class SecureConnection implements Connection {
               };
               ws.send(JSON.stringify(resumeInit));
               this.connectionState = "srp_resume_init_sent";
-              console.log("[SecureConnection] SRP resume init sent");
+              debugLog("[SecureConnection] SRP resume init sent");
               armResumeTimeout();
               return;
             }
@@ -1198,7 +712,7 @@ export class SecureConnection implements Connection {
               return;
             }
 
-            console.log(
+            debugLog(
               "[SecureConnection] Stored session uses an old resume protocol; starting full SRP",
             );
             this.storedSession = null;
@@ -1273,7 +787,7 @@ export class SecureConnection implements Connection {
       throw new Error("Missing relay config or stored session for reconnect");
     }
 
-    console.log("[SecureConnection] Connecting to relay:", this.relayUrl);
+    debugLog("[SecureConnection] Connecting to relay:", this.relayUrl);
     this.connectionState = "connecting";
 
     const lifetime = this.socketLifetime.signal;
@@ -1287,7 +801,6 @@ export class SecureConnection implements Connection {
     if (lifetime.aborted) ws.close(); // close() ran after the helper's check.
     lifetime.throwIfAborted();
 
-    console.log("[SecureConnection] Resuming SRP session on new relay socket");
     ws.onmessage = null;
     ws.onclose = null;
     ws.onerror = null;
@@ -1295,200 +808,13 @@ export class SecureConnection implements Connection {
     await this.resumeOnExistingSocket();
   }
 
-  /**
-   * Handle SRP challenge message from server.
-   */
-  private async handleSrpChallenge(
-    data: string,
-    _resolve: () => void,
-    reject: (err: Error) => void,
-  ): Promise<void> {
-    try {
-      const msg = JSON.parse(data);
-
-      if (isSrpError(msg)) {
-        console.error("[SecureConnection] SRP error:", msg.message);
-        this.connectionState = "failed";
-        reject(new Error(`Authentication failed: ${msg.message}`));
-        this.ws?.close();
-        return;
-      }
-
-      if (!isSrpServerChallenge(msg)) {
-        console.warn(
-          "[SecureConnection] Unexpected message during SRP challenge:",
-          msg,
-        );
-        this.connectionState = "failed";
-        reject(
-          new Error(
-            `Unexpected message during SRP challenge: ${msg?.type ?? "unknown"}`,
-          ),
-        );
-        this.ws?.close();
-        return;
-      }
-
-      if (!this.srpSession) {
-        reject(new Error("No SRP session"));
-        return;
-      }
-
-      console.log("[SecureConnection] Received SRP challenge");
-
-      const { A, M1 } = await this.srpSession.processChallenge(msg.salt, msg.B);
-
-      const proof: SrpClientProof = {
-        type: "srp_proof",
-        A,
-        M1,
-      };
-      this.ws?.send(JSON.stringify(proof));
-      this.connectionState = "srp_proof_sent";
-      console.log("[SecureConnection] SRP proof sent");
-    } catch (err) {
-      console.error("[SecureConnection] SRP challenge error:", err);
-      this.connectionState = "failed";
-      reject(err instanceof Error ? err : new Error(String(err)));
-      this.ws?.close();
-    }
-  }
-
-  /**
-   * Handle SRP verify message from server.
-   */
-  private async handleSrpVerify(
-    data: string,
-    resolve: () => void,
-    reject: (err: Error) => void,
-  ): Promise<void> {
-    try {
-      const msg = JSON.parse(data);
-
-      if (isSrpError(msg)) {
-        console.error("[SecureConnection] SRP error:", msg.message);
-        this.connectionState = "failed";
-        reject(new Error(`Authentication failed: ${msg.message}`));
-        this.ws?.close();
-        return;
-      }
-
-      if (!isSrpServerVerify(msg)) {
-        console.warn(
-          "[SecureConnection] Unexpected message during SRP verify:",
-          msg,
-        );
-        this.connectionState = "failed";
-        reject(
-          new Error(
-            `Unexpected message during SRP verify: ${msg?.type ?? "unknown"}`,
-          ),
-        );
-        this.ws?.close();
-        return;
-      }
-
-      if (!this.srpSession) {
-        reject(new Error("No SRP session"));
-        return;
-      }
-
-      console.log("[SecureConnection] Received SRP verify");
-
-      const valid = await this.srpSession.verifyServer(msg.M2);
-      if (!valid) {
-        console.error("[SecureConnection] Server verification failed");
-        this.connectionState = "failed";
-        reject(new Error("Server verification failed"));
-        this.ws?.close();
-        return;
-      }
-
-      const rawKey = this.srpSession.getSessionKey();
-      if (!rawKey) {
-        reject(new Error("No session key"));
-        return;
-      }
-      const baseSessionKey = deriveSecretboxKey(rawKey);
-      if (!msg.sessionId || !msg.transportNonce) {
-        console.error(
-          "[SecureConnection] SRP verify missing required protocol metadata",
-        );
-        this.connectionState = "failed";
-        reject(new Error("Server protocol verification failed"));
-        this.ws?.close();
-        return;
-      }
-      let authenticatedResumeProtocolVersion = GRACE_FULL_SRP_PROTOCOL_VERSION;
-      if (msg.serverInfoProof) {
-        const proofProtocolVersion = this.readSrpVerifyServerInfoProof({
-          serverInfoProof: msg.serverInfoProof,
-          baseSessionKey,
-          sessionId: msg.sessionId,
-          transportNonce: msg.transportNonce,
-        });
-        if (
-          typeof proofProtocolVersion !== "number" ||
-          !this.acceptAuthenticatedResumeProtocolVersion(proofProtocolVersion)
-        ) {
-          console.error("[SecureConnection] SRP server info proof failed");
-          this.connectionState = "failed";
-          reject(new Error("Server protocol verification failed"));
-          this.ws?.close();
-          return;
-        }
-        authenticatedResumeProtocolVersion = proofProtocolVersion;
-      } else if (
-        !this.acceptGraceProtocolVersion(GRACE_FULL_SRP_PROTOCOL_VERSION)
-      ) {
-        console.error(
-          "[SecureConnection] SRP verify would downgrade authenticated protocol",
-        );
-        this.connectionState = "failed";
-        reject(new Error("Server protocol verification failed"));
-        this.ws?.close();
-        return;
-      }
-      this.sessionKey = deriveTransportKey(baseSessionKey, msg.transportNonce);
-      this.sessionId = msg.sessionId;
-      this.connectionState = "authenticated";
-      this.resetSequenceState();
-
-      const sessionKeyBase64 = btoa(
-        Array.from(baseSessionKey)
-          .map((b) => String.fromCharCode(b))
-          .join(""),
-      );
-      this.storedSession = {
-        wsUrl: this.wsUrl,
-        username: this.username,
-        sessionId: this.sessionId,
-        sessionKey: sessionKeyBase64,
-        resumeProtocolVersion: authenticatedResumeProtocolVersion,
-      };
-      await this.onSessionEstablished?.(this.storedSession, "password");
-
-      this.sendCapabilities();
-      this.connectionManager?.markConnected();
-      this.onAuthenticated?.();
-
-      console.log("[SecureConnection] Authentication complete");
-      resolve();
-    } catch (err) {
-      console.error("[SecureConnection] SRP verify error:", err);
-      this.connectionState = "failed";
-      reject(err instanceof Error ? err : new Error(String(err)));
-      this.ws?.close();
-    }
-  }
-
-  private enqueueInboundMessage(data: unknown): void {
+  protected enqueueInboundMessage(data: unknown): void {
     // An earlier decrypt can finish after a reconnect replaces the queue.
     const key = this.sessionKey;
     this.inboundQueue = this.inboundQueue
-      .then(() => {
-        if (key === this.sessionKey) return this.handleMessage(data);
-      })
+      .then(() =>
+        key === this.sessionKey ? this.handleMessage(data) : undefined,
+      )
       .catch(() => undefined);
   }
 
@@ -1586,14 +912,14 @@ export class SecureConnection implements Connection {
   /**
    * Send an encrypted message over the WebSocket.
    */
-  private send(msg: RemoteClientMessage): void {
+  protected send(msg: RemoteClientMessage): void {
     if (!this.ws || this.ws.readyState !== WEBSOCKET_OPEN_STATE) {
       throw new Error("WebSocket not connected");
     }
     if (!this.sessionKey) throw new Error("Not authenticated");
     const plaintext = JSON.stringify({ seq: this.nextOutboundSeq, msg });
     this.nextOutboundSeq += 1;
-    this.crypto.send(this.ws, plaintext);
+    void this.crypto.send(this.ws, plaintext);
   }
 
   async openSpeechSocket(): Promise<ConnectionSpeechSocket> {
@@ -1630,7 +956,7 @@ export class SecureConnection implements Connection {
     if (!this.ws || this.ws.readyState !== WEBSOCKET_OPEN_STATE) {
       throw new Error("WebSocket not connected");
     }
-    this.crypto.send(this.ws, {
+    void this.crypto.send(this.ws, {
       data: Uint8Array.from(toUint8ArrayView(data)),
       format: BinaryFormat.SPEECH_AUDIO,
     });
@@ -1650,46 +976,12 @@ export class SecureConnection implements Connection {
     return (this.ws?.bufferedAmount ?? 0) + this.crypto.bufferedBytes;
   }
 
-  private resetSequenceState(): void {
+  protected resetSequenceState(): void {
     this.nextOutboundSeq = 0;
     this.lastInboundSeq = null;
     this.inboundChunks.reset();
     this.inboundQueue = Promise.resolve();
     this.closingQueue = null;
-  }
-
-  /**
-   * Send client capabilities to the server.
-   * Called immediately after SRP authentication completes.
-   */
-  private sendCapabilities(): void {
-    const formats: number[] = [
-      BinaryFormat.JSON,
-      BinaryFormat.BINARY_UPLOAD,
-      BinaryFormat.SPEECH_AUDIO,
-      BinaryFormat.TRANSPORT_CHUNK,
-    ];
-
-    if (isCompressionSupported()) {
-      formats.push(BinaryFormat.COMPRESSED_JSON);
-    }
-
-    const msg: ClientCapabilities = {
-      type: "client_capabilities",
-      version: getClientVersion(),
-      capabilityBits: [],
-      formats: formats as ClientCapabilities["formats"],
-    };
-
-    console.log(
-      `[SecureConnection] Sending capabilities: formats=${formats.map((f) => `0x${f.toString(16).padStart(2, "0")}`).join(", ")}`,
-    );
-
-    try {
-      this.send(msg);
-    } catch (err) {
-      console.warn("[SecureConnection] Failed to send capabilities:", err);
-    }
   }
 
   async fetch<T>(path: string, init?: RequestInit): Promise<T> {
@@ -1709,14 +1001,6 @@ export class SecureConnection implements Connection {
     init?: { signal?: AbortSignal | null; headers?: HeadersInit },
   ): Promise<Response> {
     return this.protocol.fetchStream(path, init);
-  }
-
-  subscribeConversation(
-    subscriptionId: string,
-    query: ConversationQuery,
-    handlers: StreamHandlers,
-  ): Subscription {
-    return this.protocol.subscribeConversation(subscriptionId, query, handlers);
   }
 
   subscribeSession(
@@ -1856,7 +1140,7 @@ export class SecureConnection implements Connection {
    * ConnectionManager handles re-subscription; this just tears down and rebuilds the transport.
    */
   async forceReconnect(): Promise<void> {
-    if (this.forceReconnectPromise) {
+    if (this.forceReconnectPromise !== null) {
       return this.forceReconnectPromise;
     }
 
@@ -1872,7 +1156,7 @@ export class SecureConnection implements Connection {
   }
 
   private async performForceReconnect(): Promise<void> {
-    console.log(
+    debugLog(
       `[SecureConnection] Force reconnecting... wsState=${this.ws?.readyState}, connState=${this.connectionState}, isRelay=${this.isRelayConnection}`,
     );
 
@@ -1909,7 +1193,7 @@ export class SecureConnection implements Connection {
     this.connectionPromise = null;
 
     await this.ensureConnected();
-    console.log(
+    debugLog(
       `[SecureConnection] Force reconnect complete, connState=${this.connectionState}`,
     );
   }
@@ -1962,7 +1246,7 @@ export class SecureConnection implements Connection {
         return;
       }
 
-      console.log("[SecureConnection] Authenticating on existing socket");
+      debugLog("[SecureConnection] Authenticating on existing socket");
       this.connectionState = "connecting";
 
       let authResolveHandler: () => void = () => {};
@@ -2021,61 +1305,5 @@ export class SecureConnection implements Connection {
           reject(err);
         });
     });
-  }
-}
-
-class SecureConnectionSpeechSocket implements ConnectionSpeechSocket {
-  onopen: (() => void) | null = null;
-  onmessage: ((event: { data: unknown }) => void) | null = null;
-  onerror: ((event?: unknown) => void) | null = null;
-  onclose: (() => void) | null = null;
-
-  private readonly unsubscribeSpeech: () => void;
-  private closed = false;
-
-  constructor(private readonly connection: SecureConnection) {
-    this.unsubscribeSpeech = connection.onSpeechEvent((message) => {
-      this.onmessage?.({ data: JSON.stringify(message) });
-    });
-  }
-
-  get readyState(): number {
-    return this.connection.getSpeechSocketReadyState();
-  }
-
-  get bufferedAmount(): number {
-    return this.connection.getSpeechSocketBufferedAmount();
-  }
-
-  send(data: string | ArrayBuffer | Uint8Array | ArrayBufferView): void {
-    if (this.closed) {
-      throw new Error("Speech socket is closed");
-    }
-    try {
-      if (typeof data === "string") {
-        this.connection.sendSpeechControlMessage(JSON.parse(data));
-        return;
-      }
-      this.connection.sendSpeechAudioFrame(data);
-    } catch (err) {
-      this.onerror?.(err);
-      throw err;
-    }
-  }
-
-  close(): void {
-    if (this.closed) return;
-    this.closed = true;
-    this.unsubscribeSpeech();
-    this.connection.close();
-    this.onclose?.();
-  }
-
-  handleDisconnect(error: Error): void {
-    if (this.closed) return;
-    this.closed = true;
-    this.unsubscribeSpeech();
-    this.onerror?.(error);
-    this.onclose?.();
   }
 }

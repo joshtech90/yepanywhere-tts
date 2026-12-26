@@ -1,7 +1,6 @@
 import diffStyles from "../components/renderers/DiffOutput.module.css";
 import {
   collectDiffHunks,
-  formatBytes,
   getBinaryPatchSkip,
   getDiffSourceText,
   getPostChangeText,
@@ -12,13 +11,7 @@ import {
 import previewLayoutStyles from "./SourcePreviewLayout.module.css";
 import statusStyles from "./SourceStatus.module.css";
 import diffControlsStyles from "../components/DiffContextControls.module.css";
-import type {
-  GitDiffPreviewSkipped,
-  GitDiffResult,
-  GitFileChange,
-  GitFileDiffMode,
-  ReviewCommentRevision,
-} from "@yep-anywhere/shared";
+import type { GitDiffResult, GitFileChange } from "@yep-anywhere/shared";
 import {
   forwardRef,
   type CSSProperties,
@@ -32,17 +25,24 @@ import {
   useRef,
   useState,
 } from "react";
-import { api } from "../api/client";
+import {
+  commentRevisionsForSource,
+  fetchDiffForSource,
+  type GitDiffSource,
+  revisionForDiffSource,
+  sourceFromPrimitives,
+  WORKTREE_SOURCE,
+} from "./gitDiffSource";
 import { CopyButton } from "../components/CopyButton";
 import { FileRevisionLink } from "../components/FileRevisionLink";
 import { MarkdownPreview } from "../components/MarkdownPreview";
 import { Banner } from "../components/ui/Banner";
 import { IconButton } from "../components/ui/Button";
-import { renderFixedFontRichContent } from "../components/ui/FixedFontMathToggle";
+import { renderFixedFontRichContent } from "../components/ui/fixedFontRichContent";
 import { Modal } from "../components/ui/Modal";
 import { useDiffViewMode } from "../hooks/useDiffViewMode";
 import { isEditableKeyboardTarget } from "../hooks/useSourceKeyboard";
-import { type DiffViewMode, resolveDiffViewMode } from "../lib/diffSideBySide";
+import { resolveDiffViewMode } from "../lib/diffSideBySide";
 import { isMarkdownLikeFile } from "../lib/markdownFiles";
 import {
   captureScrollPositionAnchor,
@@ -52,9 +52,17 @@ import {
 import { DiffCommentController } from "./DiffCommentLayer";
 import { SideBySideDiff } from "./SideBySideDiff";
 import { CHANGED_DIFF_LINE_SELECTOR, UnifiedDiff } from "./UnifiedDiff";
-import type { MessageKey, TranslationFn } from "../i18n";
+import type { TranslationFn } from "../i18n";
 import styles from "./GitStatusDiffPreview.module.css";
-import headerStyles from "../components/ViewerHeader.module.css";
+import { type DiffPaneHeader, DiffPaneToolbar } from "./GitDiffPaneToolbar";
+import { GitDiffPreviewSkippedState } from "./GitDiffPreviewSkippedState";
+import {
+  ContextModeIcon,
+  DiffViewModeIcon,
+  diffViewModeLabelKey,
+  MarkdownModeIcon,
+  RemovedLinesIcon,
+} from "./GitDiffToolbarIcons";
 
 const GIT_DIFF_MAX_RENDERED_HTML_CHARS = 1_000_000 * 20;
 
@@ -72,13 +80,6 @@ interface GitDiffPreviewRetentionProps {
 interface GitDiffScrollRetentionProps {
   retainedScrollRatio?: number;
   onRetainScrollRatio?: (fileKey: string, ratio: number) => void;
-}
-
-interface DiffPaneHeader {
-  title: string;
-  path: string;
-  actions?: ReactNode;
-  revision?: ReactNode;
 }
 
 export interface GitDiffPreviewHandle {
@@ -110,132 +111,6 @@ interface GitDiffPreviewProps
   onToggleIgnoreWhitespace?: () => void;
   onProjectionRequestFailure?: (error: unknown) => void;
   t: TranslationFn;
-}
-
-/**
- * Which revision a diff pane shows: the working tree (an `uncommitted`
- * comment anchor) or a specific commit (a `sha` anchor). The commit browser
- * reuses this whole diff+comment stack by passing `{ kind: "commit", sha }`,
- * so a comment left on a commit diff flows through the exact same
- * relocation/compose pipeline as a working-tree comment.
- */
-export type GitDiffSource =
-  | { kind: "worktree" }
-  | { kind: "working-tree-history" }
-  | { kind: "commit"; sha: string }
-  | { kind: "comparison"; baseSha: string; headSha: string }
-  | { kind: "inclusive-comparison"; baseSha: string; headSha: string }
-  | { kind: "file-projection"; mode: GitFileDiffMode };
-
-const WORKTREE_SOURCE: GitDiffSource = { kind: "worktree" };
-const WORKING_TREE_HISTORY_SOURCE: GitDiffSource = {
-  kind: "working-tree-history",
-};
-
-function revisionForDiffSource(source: GitDiffSource): string | undefined {
-  if (source.kind === "commit") return source.sha;
-  if (source.kind === "comparison" || source.kind === "inclusive-comparison") {
-    return source.headSha;
-  }
-  return undefined;
-}
-
-/**
- * Rebuild a source from its primitives. Effects depend on (kind, sha) rather
- * than the source object, whose identity changes every render.
- */
-function sourceFromPrimitives(
-  kind: GitDiffSource["kind"],
-  baseSha: string,
-  headSha: string,
-  fileDiffMode: GitFileDiffMode,
-): GitDiffSource {
-  return kind === "commit"
-    ? { kind: "commit", sha: baseSha }
-    : kind === "comparison" || kind === "inclusive-comparison"
-      ? { kind, baseSha, headSha }
-      : kind === "file-projection"
-        ? { kind: "file-projection", mode: fileDiffMode }
-        : kind === "working-tree-history"
-          ? WORKING_TREE_HISTORY_SOURCE
-          : WORKTREE_SOURCE;
-}
-
-function fetchDiffForSource(
-  projectId: string,
-  file: GitFileChange,
-  source: GitDiffSource,
-  fullContext?: boolean,
-  ignoreWhitespace?: boolean,
-): Promise<GitDiffResult> {
-  if (source.kind === "commit") {
-    return api.getGitCommitDiff(projectId, {
-      sha: source.sha,
-      path: file.path,
-      status: file.status,
-      ...(file.origPath ? { origPath: file.origPath } : {}),
-      fullContext,
-      ...(ignoreWhitespace ? { ignoreWhitespace: true } : {}),
-    });
-  }
-  if (source.kind === "comparison" || source.kind === "inclusive-comparison") {
-    const getDiff =
-      source.kind === "inclusive-comparison"
-        ? api.getGitInclusiveComparisonDiff
-        : api.getGitComparisonDiff;
-    return getDiff(projectId, {
-      baseSha: source.baseSha,
-      headSha: source.headSha,
-      path: file.path,
-      status: file.status,
-      ...(file.origPath ? { origPath: file.origPath } : {}),
-      fullContext,
-      ...(ignoreWhitespace ? { ignoreWhitespace: true } : {}),
-    });
-  }
-  if (source.kind === "file-projection") {
-    return api.getGitFileProjectionDiff(projectId, {
-      path: file.path,
-      mode: source.mode,
-      ...(file.origPath ? { origPath: file.origPath } : {}),
-      fullContext,
-    });
-  }
-  return api.getGitDiff(projectId, {
-    path: file.path,
-    staged: file.staged,
-    status: file.status,
-    ...(source.kind === "working-tree-history"
-      ? {
-          againstHead: true,
-          ...(file.origPath ? { origPath: file.origPath } : {}),
-        }
-      : {}),
-    fullContext,
-    ...(ignoreWhitespace ? { ignoreWhitespace: true } : {}),
-  });
-}
-
-function commentRevisionsForSource(source: GitDiffSource):
-  | {
-      old: ReviewCommentRevision;
-      new: ReviewCommentRevision;
-    }
-  | undefined {
-  if (source.kind === "commit") {
-    const revision: ReviewCommentRevision = {
-      kind: "sha",
-      sha: source.sha,
-    };
-    return { old: revision, new: revision };
-  }
-  if (source.kind === "comparison" || source.kind === "inclusive-comparison") {
-    return {
-      old: { kind: "sha", sha: source.baseSha },
-      new: { kind: "sha", sha: source.headSha },
-    };
-  }
-  return undefined;
 }
 
 export const GitDiffPreview = forwardRef<
@@ -1382,261 +1257,4 @@ function GitDiffContent({
       </div>
     </>
   );
-}
-
-function DiffPaneToolbar({
-  title,
-  path,
-  actions,
-  revision,
-  children,
-  toolbarRef,
-}: DiffPaneHeader & {
-  children?: ReactNode;
-  toolbarRef?: RefObject<HTMLDivElement | null>;
-}) {
-  const directoryPath =
-    path && path !== title
-      ? path.endsWith(title)
-        ? path.slice(0, -title.length).replace(/\/$/, "")
-        : path
-      : "";
-  return (
-    <div
-      ref={toolbarRef}
-      className={`${styles.paneToolbar} ${headerStyles.header}`}
-      data-source-diff-toolbar
-    >
-      <div className={headerStyles.identity}>
-        <span
-          className={styles.fileIdentity}
-          data-source-diff-identity
-          title={path || title}
-        >
-          {directoryPath && (
-            <>
-              <span className={styles.toolbarPath} data-source-diff-path>
-                {directoryPath}
-              </span>
-              <span className={styles.toolbarSeparator} aria-hidden="true">
-                /
-              </span>
-            </>
-          )}
-          <h3 className={previewLayoutStyles.title} data-source-preview-title>
-            {title}
-          </h3>
-        </span>
-        {revision}
-      </div>
-      <div className={headerStyles.actions}>
-        {children && (
-          <div className={diffControlsStyles.buttons} data-diff-context-buttons>
-            {children}
-          </div>
-        )}
-        {actions && (
-          <div
-            className={styles.previewHeaderActions}
-            data-source-preview-actions
-          >
-            {actions}
-          </div>
-        )}
-      </div>
-    </div>
-  );
-}
-
-function ContextModeIcon({ expanded }: { expanded: boolean }) {
-  return (
-    <svg
-      width="15"
-      height="15"
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="2"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      aria-hidden="true"
-    >
-      <path d="M5 12h14" />
-      {expanded ? (
-        <>
-          <path d="m8 7 4-4 4 4" />
-          <path d="m8 17 4 4 4-4" />
-        </>
-      ) : (
-        <>
-          <path d="m8 3 4 4 4-4" />
-          <path d="m8 21 4-4 4 4" />
-        </>
-      )}
-    </svg>
-  );
-}
-
-function RemovedLinesIcon({ hidden }: { hidden: boolean }) {
-  return (
-    <svg
-      width="15"
-      height="15"
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="2"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      aria-hidden="true"
-    >
-      <path d="M5 7h14M5 12h14M5 17h14" />
-      {hidden && <path d="M4 4l16 16" />}
-    </svg>
-  );
-}
-
-function MarkdownModeIcon({ showDiff }: { showDiff: boolean }) {
-  return showDiff ? (
-    <svg
-      width="15"
-      height="15"
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="2"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      aria-hidden="true"
-    >
-      <path d="m8 9-4 3 4 3M16 9l4 3-4 3M14 5l-4 14" />
-    </svg>
-  ) : (
-    <svg
-      width="15"
-      height="15"
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="2"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      aria-hidden="true"
-    >
-      <path d="M2 12s3.5-6 10-6 10 6 10 6-3.5 6-10 6S2 12 2 12Z" />
-      <circle cx="12" cy="12" r="2.5" />
-    </svg>
-  );
-}
-
-function DiffViewModeIcon({ mode }: { mode: DiffViewMode }) {
-  return (
-    <svg
-      width="15"
-      height="15"
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="2"
-      strokeLinecap="round"
-      aria-hidden="true"
-    >
-      {mode === "side-by-side" ? (
-        <>
-          <path d="M3 7h7M14 7h7" />
-          <path d="M3 12h7M14 12h7" />
-          <path d="M3 17h7M14 17h7" />
-        </>
-      ) : (
-        <>
-          <path d="M4 7h16M4 12h16M4 17h16" />
-          {mode === "auto" && <path d="M5 4h4M5 4v3M19 20h-4M19 20v-3" />}
-        </>
-      )}
-    </svg>
-  );
-}
-
-function diffViewModeLabelKey(mode: DiffViewMode): MessageKey {
-  switch (mode) {
-    case "unified":
-      return "diffViewModeUnified";
-    case "side-by-side":
-      return "diffViewModeSideBySide";
-    default:
-      return "diffViewModeAuto";
-  }
-}
-
-function GitDiffPreviewSkippedState({
-  file,
-  previewSkipped,
-  t,
-}: {
-  file: GitFileChange;
-  previewSkipped: GitDiffPreviewSkipped;
-  t: TranslationFn;
-}) {
-  return (
-    <div className={styles.previewSkipped}>
-      <div className={styles.previewSkippedTitle}>
-        {t("gitStatusDiffPreviewSkipped")}
-      </div>
-      <div className={styles.previewSkippedMessage}>
-        {getDiffPreviewSkippedMessage(previewSkipped, t)}
-      </div>
-      <dl className={styles.previewSkippedDetails}>
-        <div>
-          <dt>{t("gitStatusDiffPreviewSkippedPath")}</dt>
-          <dd>{file.path}</dd>
-        </div>
-        {previewSkipped.totalBytes !== undefined && (
-          <div>
-            <dt>{t("gitStatusDiffPreviewSkippedSize")}</dt>
-            <dd>{formatBytes(previewSkipped.totalBytes)}</dd>
-          </div>
-        )}
-        {previewSkipped.totalChars !== undefined && (
-          <div>
-            <dt>{t("gitStatusDiffPreviewSkippedCharacters")}</dt>
-            <dd>{previewSkipped.totalChars.toLocaleString()}</dd>
-          </div>
-        )}
-        {previewSkipped.totalLines !== undefined && (
-          <div>
-            <dt>{t("gitStatusDiffPreviewSkippedLines")}</dt>
-            <dd>{previewSkipped.totalLines.toLocaleString()}</dd>
-          </div>
-        )}
-        {previewSkipped.maxLineChars !== undefined && (
-          <div>
-            <dt>{t("gitStatusDiffPreviewSkippedLineLength")}</dt>
-            <dd>{previewSkipped.maxLineChars.toLocaleString()}</dd>
-          </div>
-        )}
-        {previewSkipped.htmlChars !== undefined && (
-          <div>
-            <dt>{t("gitStatusDiffPreviewSkippedHtmlSize")}</dt>
-            <dd>{previewSkipped.htmlChars.toLocaleString()}</dd>
-          </div>
-        )}
-      </dl>
-    </div>
-  );
-}
-
-function getDiffPreviewSkippedMessage(
-  previewSkipped: GitDiffPreviewSkipped,
-  t: TranslationFn,
-): string {
-  switch (previewSkipped.reason) {
-    case "binary":
-      return t("gitStatusDiffPreviewSkippedBinary");
-    case "content-too-large":
-      return t("gitStatusDiffPreviewSkippedContentTooLarge");
-    case "line-too-long":
-      return t("gitStatusDiffPreviewSkippedLineTooLong");
-    case "html-too-large":
-      return t("gitStatusDiffPreviewSkippedHtmlTooLarge");
-  }
 }

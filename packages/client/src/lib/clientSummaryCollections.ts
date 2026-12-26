@@ -15,11 +15,8 @@ import type {
   ProviderRuntimeStatus,
   SessionInboxVisibility,
 } from "@yep-anywhere/shared";
-import type {
-  GlobalSessionItem,
-  InboxItem,
-  InboxResponse,
-} from "../api/client";
+import type { GlobalSessionItem } from "../api/globalSessionItem";
+import type { InboxItem, InboxResponse } from "../api/inbox";
 import type { Project, SessionStatus } from "../types";
 import {
   acceptInboxLineage,
@@ -63,10 +60,15 @@ export interface SessionCollectionRecord {
   activity?: AgentActivity;
   activityInferredFromInboxTier?: boolean;
   hasUnread?: boolean;
-  customTitle?: string;
+  /**
+   * `null` is an observed clear, kept so an older observation cannot restore
+   * the title; absent means never observed.
+   */
+  customTitle?: string | null;
   isArchived?: boolean;
   isStarred?: boolean;
   sidebarCategory?: string;
+  projectBossRole?: "boss" | "member";
   createdByUser?: string;
   apiClient?: string;
   autoResumeDisabled?: boolean;
@@ -96,6 +98,8 @@ export interface SessionCollectionRecord {
   observedAt: number;
   snapshotObservedAt?: number;
   contentObservedAt?: number;
+  /** Apart from content: most content events carry no children. */
+  providerChildrenObservedAt?: number;
   metadataObservedAt?: number;
   projectObservedAt?: number;
   lifecycleObservedAt?: number;
@@ -104,16 +108,20 @@ export interface SessionCollectionRecord {
 }
 
 /**
- * Whether a session belongs to a named sidebar section (category, API client
- * or limited user), the membership of the server's categorized feed.
+ * Whether a session belongs to a named sidebar section (bosses and the
+ * sessions put under them, category, API client or limited user), the membership of the server's categorized feed.
  */
 export function isNamedSidebarRecord(record: {
+  projectBossRole?: "boss" | "member";
   sidebarCategory?: string;
   apiClient?: string;
   createdByUser?: string;
 }): boolean {
   return Boolean(
-    record.sidebarCategory || record.apiClient || record.createdByUser,
+    record.projectBossRole ||
+      record.sidebarCategory ||
+      record.apiClient ||
+      record.createdByUser,
   );
 }
 
@@ -143,7 +151,7 @@ export interface ProjectCollectionRecord extends Project {
   snapshotObservedAt?: number;
 }
 
-export interface ProjectCollectionQueryState {
+interface ProjectCollectionQueryState {
   catalog?: RetainedProjectCollectionState;
   key: string;
   ids: string[];
@@ -151,7 +159,7 @@ export interface ProjectCollectionQueryState {
   fetchedAt: number;
 }
 
-export interface ProjectCollectionState {
+interface ProjectCollectionState {
   entities: ReadonlyMap<string, ProjectCollectionRecord>;
   queries: ReadonlyMap<string, ProjectCollectionQueryState>;
 }
@@ -169,7 +177,7 @@ export interface ProjectQueueProjectStatusRecord {
   observedAt: number;
 }
 
-export interface ProjectQueueCollectionState {
+interface ProjectQueueCollectionState {
   byProject: ReadonlyMap<string, ProjectQueueCollectionRecord>;
   globalItems: readonly ProjectQueueItemSummary[];
   globalItemsObservedAt?: number;
@@ -337,14 +345,14 @@ export function acceptInboxRows(
   };
 }
 
-export interface SessionCollectionState {
+interface SessionCollectionState {
   entities: ReadonlyMap<string, SessionCollectionRecord>;
   queries: ReadonlyMap<string, SessionCollectionQueryState>;
   /** Bounded old-ID aliases retained to absorb late activity events. */
   aliases: ReadonlyMap<string, string>;
 }
 
-export interface LocalDecorationState {
+interface LocalDecorationState {
   draftSessionIds: ReadonlySet<string>;
   draftObservedAt?: number;
 }
@@ -356,7 +364,7 @@ export interface ProviderRuntimeStatusRecord {
   observedAt: number;
 }
 
-export interface ProviderRuntimeState {
+interface ProviderRuntimeState {
   bySessionId: ReadonlyMap<string, ProviderRuntimeStatusRecord>;
 }
 

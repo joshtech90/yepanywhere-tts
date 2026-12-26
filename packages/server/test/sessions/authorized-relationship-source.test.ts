@@ -10,8 +10,8 @@ import { SessionIdentityStore } from "../../src/sessions/SessionIdentityStore.js
 import {
   SessionRelationshipStore,
   relationshipResourceKey,
-  type RelationshipResource,
 } from "../../src/sessions/SessionRelationshipStore.js";
+import type { RelationshipResource } from "../../src/sessions/session-relationship-records.js";
 import { migrateDiscoveryDatabase } from "../../src/storage/discovery-sqlite.js";
 import { openSqliteOrThrow } from "../../src/storage/sqlite.js";
 import { encodeProjectId } from "../../src/projects/paths.js";
@@ -319,7 +319,9 @@ describe("SQL-authorized relationship selection", () => {
     f.allowCreators();
     const page = await f.read();
     expect(
-      page.relationships.map((r) => `${r.source}->${r.target}`).sort(),
+      page.relationships
+        .map((r) => `${r.source}->${r.target}`)
+        .sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)),
     ).toEqual(["parent->remote-worker", "remote-parent->parent"]);
   });
 });

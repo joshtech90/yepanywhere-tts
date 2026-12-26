@@ -84,6 +84,33 @@ route grammar. Authority-form targets, fragments, backslashes, dot segments,
 encoded traversal, and encoded path separators fail closed; the canonical path
 that passed authorization is the one handed to routing.
 
+### Delegated sessions
+
+A session link opens one transcript by default. At creation the owner can
+select up to 32 workers from the boss roster. The grant records those
+sessions and their projects. Later roster changes leave the grant alone.
+The independent subagent option follows provider-verified children of
+the root and selected workers, including nested calls and new calls
+while live. The live list covers up to 256 subagents across the link,
+visiting the root first and then workers in selection order. A freeze
+requires complete provider reads and fails if the set exceeds that limit.
+This opens each included
+transcript's history and viewable files, even work the boss never quotes.
+YA omits private roster notes from new public projections. Ordinary text
+and tool output can still disclose names, secrets and work outside the set.
+
+The viewer polls the selected transcript with a compact list of members.
+It can load earlier pages and replace a stale window after a lost cursor.
+Without a member key the viewer gets the root. For any other key the
+server resolves membership under this grant and viewer before serving
+metadata, transcript chunks or files. A session ID in a message confers
+no authority. A sender link uses a member key only when the sender is
+included. When several links freeze together, the shared copy retains
+only sender links common to all its recipients. A link created during
+that capture can require a retry. Revoking the grant covers the entire
+set. A link or viewer
+[freeze](public-share-persistence.md) pins the set and its revisions.
+
 ### Owner management and revocation
 
 Owner controls remain in authenticated `/api/public-shares` routes; the public
@@ -353,6 +380,26 @@ ordinary file link. File links reuse the established public-share
 relay registration and secret-only `/public-api/shares/:secret/files` reads;
 they do not add a relay protocol or registration mode.
 
+**Artifact viewer.** An artifact link names no file, so the header's
+**Share or open files** control asks the server on first open, never when the
+artifact is shown. `GET /api/artifacts/files?url=` (capability
+`artifact-files`) answers for a live grant with the page and up to eight
+sources, each with its owning project. Sources come from the page's own
+`ya-source-target:v1` comments, then source-format files in its
+`ya-artifact:v1` rebuild command, then a same-named source-format file beside
+the page, or one folder up when the page sits in a build folder such as
+`_build`. Each must exist and pass the file-access policy; dotfiles are never
+named. Pages whose source has another name and no declaration list only
+themselves.
+
+Each file is an ordinary file link, with its context menu, beside **Copy public
+link**. The page's link is in play form and a source's is not. Both are the
+bounded, revocable file share above, never a public artifact grant, which would
+cover the whole directory. A file outside every registered project has no
+share and says so. In a session the link opens the session's viewer; in a
+standalone artifact tab it opens another tab. Older servers, limited users and
+public views do not get the control, and it makes no request there.
+
 A live file share's URL is a relay bearer link. For a readable address such as
 `https://name.graehl.org/`, the same dialog can serve the file itself as a
 file vhost; that path uses the operator's tunnel rather than the relay, has
@@ -408,15 +455,14 @@ rescan, authenticated glossary subscription, or arbitrary client rewrite
 authority. Omit those optional enrichments if capturing them would require a
 new abstraction in the standard session or file renderer.
 
-Broadcast share links do not gain access merely because the current
-authenticated renderer or current filesystem would autolink an inline-code
-project filename. The existing public view omits those private anchors. A
-frozen revision may replay a specific autolink only when that already-known
-decision and its allowed target were captured with the revision. Mere
-client-side rewriting or current path existence never expands the allowed set;
-for a session share, exposing all linked project files would be a separate
-explicit capability. A live file share differs by design: its root is a file
-the owner chose, and it serves what that file links to (above).
+Session shares authorize [visible file references](project-path-links.md#public-shares)
+from the server's public projection for the requested member. These include
+public project links, media, attachments and files named by supported tool
+rows. A bare word such as `Makefile` needs a visible file reference just
+like a filename with an extension. Private anchors, hidden metadata,
+client rewrites and the mere existence of a path grant nothing. A live
+file share starts at the file the owner chose and serves what it links to
+(above).
 
 Shares never list folders. The authenticated viewer's clickable path segments
 ([media routing](media-rendering-and-routing.md#resource-actions-and-file-presentation-choice))

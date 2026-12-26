@@ -35,7 +35,7 @@ import {
   readRegisteredProcess,
 } from "./process-registry.js";
 
-export interface MockClaudeSession {
+interface MockClaudeSession {
   assistantContent?: string;
   content: string;
   projectPath: string;
@@ -47,7 +47,6 @@ export interface YaServerProfilePaths {
   claudeSessionsDir: string;
   codexSessionsDir: string;
   dataDir: string;
-  geminiSessionsDir: string;
   profileDir: string;
   tempDir: string;
 }
@@ -80,7 +79,6 @@ export interface YaServerProcess {
   claudeSessionsDir: string;
   codexSessionsDir: string;
   dataDir: string;
-  geminiSessionsDir: string;
   label: string;
   output: {
     stderr: string[];
@@ -260,8 +258,12 @@ export async function startYaServerProcess(
     frontendEnv.CLIENT_DIST_PATH = clientDist;
   }
   const deadline = options.startupDeadline ?? Date.now() + 30_000;
+  // Standalone fixtures nest their own TMPDIR under tempDir; on macOS,
+  // os.tmpdir() is already ~50 bytes, pushing Agent API Unix socket paths
+  // past the 100-byte budget unless standalone profiles sit under /tmp.
+  const standaloneParent = process.platform === "darwin" ? "/tmp" : tmpdir();
   const parent = options.standalone
-    ? tmpdir()
+    ? standaloneParent
     : (getE2EProfileDirectory() ?? tmpdir());
   mkdirSync(parent, { recursive: true });
   const tempDir =
@@ -276,9 +278,6 @@ export async function startYaServerProcess(
   const codexSessionsDir =
     options.profilePaths?.codexSessionsDir ??
     join(profileDir, "codex", "sessions");
-  const geminiSessionsDir =
-    options.profilePaths?.geminiSessionsDir ??
-    join(profileDir, options.standalone ? ".gemini" : "gemini", "tmp");
   const dataDir =
     options.profilePaths?.dataDir ?? join(profileDir, "yep-anywhere");
   // A short run-owned sibling path keeps per-provider Unix sockets below
@@ -300,7 +299,6 @@ export async function startYaServerProcess(
   try {
     mkdirSync(claudeSessionsDir, { recursive: true });
     mkdirSync(codexSessionsDir, { recursive: true });
-    mkdirSync(geminiSessionsDir, { recursive: true });
     writeServerSettings(dataDir);
     if (options.mockClaudeSession) {
       writeMockClaudeSession(claudeSessionsDir, options.mockClaudeSession);
@@ -313,7 +311,6 @@ export async function startYaServerProcess(
       claudeSessionsDir,
       codexSessionsDir,
       dataDir,
-      geminiSessionsDir,
       profileDir,
       tempDir,
     });
@@ -352,7 +349,6 @@ export async function startYaServerProcess(
       OPEN_BROWSER: "false",
       CLAUDE_SESSIONS_DIR: claudeSessionsDir,
       CODEX_SESSIONS_DIR: codexSessionsDir,
-      GEMINI_SESSIONS_DIR: geminiSessionsDir,
       YEP_DATA_DIR: dataDir,
       // Each server owns its runtime inventory as well as its persisted profile.
       YEP_PROVIDER_HOST_RUNTIME_DIR: runtimeDir,
@@ -365,7 +361,6 @@ export async function startYaServerProcess(
           {
             claudeSessionsDir,
             codexSessionsDir,
-            geminiSessionsDir,
             dataDir,
             profileDir,
             tempDir,
@@ -425,7 +420,6 @@ export async function startYaServerProcess(
     claudeSessionsDir,
     codexSessionsDir,
     dataDir,
-    geminiSessionsDir,
     label: options.label,
     output,
     port: 0,

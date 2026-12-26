@@ -1,9 +1,7 @@
 import {
-  createContext,
   type ReactNode,
   type RefObject,
   useCallback,
-  useContext,
   useEffect,
   useId,
   useMemo,
@@ -22,6 +20,12 @@ import { useRetainedVersionInfo } from "../hooks/useVersion";
 import { isArtifactLink } from "../lib/artifactPreview";
 import { ArtifactLinkViewer } from "./ArtifactLinkViewer";
 import {
+  SessionArtifactLinkContext,
+  SessionFileViewerHostContext,
+  SessionViewerContext,
+  useSessionViewerSessionId,
+} from "../contexts/SessionViewerContext";
+import {
   type SendSessionViewerComment,
   SessionViewerCommentProvider,
 } from "../contexts/SessionViewerCommentContext";
@@ -30,10 +34,10 @@ import {
   presentSessionViewer,
   restoreSessionViewer,
   sessionViewerFreezesTranscript,
-  type SessionViewerRenderState,
   useSessionViewerRenderState,
   useSessionViewerController,
 } from "../lib/sessionViewerController";
+import type { SessionViewerRenderState } from "../lib/sessionViewerTypes";
 import { Modal, ModalChrome, useModalLayer } from "./ui/Modal";
 import { SessionAppLinkContext } from "./SessionAppLinks";
 import {
@@ -54,33 +58,6 @@ interface SessionManagedPanelProps {
   briefLabel?: string;
   children: ReactNode;
   onClose: () => void;
-}
-
-const SessionViewerContext = createContext<string | null>(null);
-const SessionFileViewerHostContext = createContext<{
-  target: HTMLElement | null;
-  inactive: boolean;
-  /**
-   * The viewer is a column beside the live session (the wide right pane), not
-   * a layer over it, so it must not take document-level Escape or the scroll
-   * lock from the session's own controls.
-   */
-  docked: boolean;
-} | null>(null);
-
-export function useSessionFileViewerHost() {
-  return useContext(SessionFileViewerHostContext);
-}
-const SessionArtifactLinkContext = createContext<
-  ((url: string, label: string) => boolean) | null
->(null);
-
-export function useSessionArtifactLink() {
-  return useContext(SessionArtifactLinkContext);
-}
-
-export function useSessionViewerSessionId(): string | null {
-  return useContext(SessionViewerContext);
 }
 
 /** Publishes a content panel to the session's shared managed-viewer host. */
@@ -244,7 +221,7 @@ export function SessionViewerTranscriptGate({
   return renderedChildrenRef.current;
 }
 
-export function SessionManagedViewerHost({
+function SessionManagedViewerHost({
   sessionId,
   inactive = false,
   rightPaneTarget,

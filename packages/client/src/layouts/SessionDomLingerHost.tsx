@@ -20,7 +20,7 @@ import {
   useLocation,
   useNavigate,
 } from "react-router-dom";
-import type { SessionNavigationIntent } from "../components/SessionListItem";
+import type { SessionNavigationIntent } from "../components/sessionListItemTypes";
 import { useSessionPerformanceSettings } from "../hooks/useSessionPerformanceSettings";
 import { useClientSummarySourceKey } from "../lib/clientSummaryStore";
 import { markReloadPerfPhase } from "../lib/diagnostics/reloadPerfProbe";
@@ -62,7 +62,7 @@ interface PendingSessionDomLingerSwap {
   targetKey: string;
 }
 
-export interface SessionDomLingerRenderSignal {
+interface SessionDomLingerRenderSignal {
   current: boolean;
   activationVersion?: number;
   supportsCompaction: boolean;
@@ -247,7 +247,7 @@ function readSessionRouteFromPathname(
     : null;
 }
 
-export interface SessionDomLingerHostState {
+interface SessionDomLingerHostState {
   onSessionNavigate: (intent: SessionNavigationIntent) => void;
   renderRouteStack: (foreground: ReactNode) => ReactNode;
 }
@@ -568,7 +568,11 @@ export function SessionDomLingerHost({
           targetUrl.pathname.startsWith(`${basename}/`))
           ? targetUrl.pathname.slice(basename.length) || "/"
           : targetUrl.pathname;
-      navigate({ hash: targetUrl.hash, pathname, search: targetUrl.search });
+      void navigate({
+        hash: targetUrl.hash,
+        pathname,
+        search: targetUrl.search,
+      });
     },
     [
       currentSessionRoute,

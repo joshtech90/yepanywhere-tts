@@ -26,6 +26,7 @@ import {
   subscribeRestartSafety,
 } from "../lib/devReloadStatusStore";
 import { buildFrontendReloadUrl } from "../lib/frontendReload";
+import { useActivityStreamConnected } from "./useActivityStreamConnected";
 import { useRetainedClientQuery } from "./useRetainedClientQuery";
 
 export {
@@ -35,10 +36,7 @@ export {
 } from "../lib/frontendReload";
 
 // Re-export for consumers
-export type {
-  SourceChangeEvent,
-  WorkerActivityEvent,
-} from "../lib/activityBus";
+export type { SourceChangeEvent } from "../lib/activityBus";
 
 export interface PendingReloads {
   backend: boolean;
@@ -53,14 +51,6 @@ export interface PendingReloads {
  */
 const RELOAD_STATUS_REVALIDATE_EVENTS = ["reconnect", "refresh"] as const;
 const RELOAD_STATUS_DEBOUNCE_MS = 0;
-
-function subscribeActivityConnected(listener: () => void): () => void {
-  return activityBus.subscribeConnected(listener);
-}
-
-function getActivityConnected(): boolean {
-  return activityBus.connected;
-}
 
 export function getVisibleReloadBanners(
   isManualReloadMode: boolean,
@@ -144,15 +134,6 @@ function useDevStatusSnapshot() {
 }
 
 /**
- * Just the reload mode, for consumers that show or hide a control rather than
- * render a banner. They share the same one-per-source dev-status acquisition
- * without retaining the restart-safety family they never display.
- */
-export function useIsManualReloadMode(): boolean | undefined {
-  return useDevStatusSnapshot().isManualReloadMode;
-}
-
-/**
  * Hook to manage reload notifications when running in manual reload mode.
  *
  * The server-side facts — reload mode, the persisted dirty flag, worker
@@ -191,11 +172,7 @@ export function useReloadNotifications() {
     readRestartSafety,
     readRestartSafety,
   );
-  const connected = useSyncExternalStore(
-    subscribeActivityConnected,
-    getActivityConnected,
-    getActivityConnected,
-  );
+  const connected = useActivityStreamConnected();
 
   useRetainedClientQuery({
     sourceKey,

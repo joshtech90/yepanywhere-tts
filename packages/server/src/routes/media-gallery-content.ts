@@ -27,6 +27,7 @@ import {
   canonicalizeManagedAttachmentPath,
   resolveAttachmentFile,
   sessionAttachmentDirectories,
+  sessionAttachmentFolders,
 } from "../uploads/attachmentAccess.js";
 import {
   createLocalResourcePathPolicy,
@@ -41,6 +42,7 @@ import {
   openMutableFileSnapshot,
   type MutableFileSnapshot,
 } from "./mutable-file-cache.js";
+import type { SessionLaunchFolderSource } from "../supervisor/session-launch-folder.js";
 import type { SessionPathScopeResolver } from "./session-path-scope.js";
 import { createUntrustedFileResponseHeaders } from "./untrusted-file-response.js";
 
@@ -50,6 +52,7 @@ export interface MediaGalleryContentDeps {
   scope: SessionPathScopeResolver;
   scanner: Pick<ProjectScanner, "listProjects">;
   storagePolicy: ProjectStoragePolicy;
+  metadata?: SessionLaunchFolderSource;
   videoThumbnailsEnabled?: () => boolean;
   extractVideoFrame?: (filePath: string) => Promise<Buffer | undefined>;
 }
@@ -84,26 +87,35 @@ function openLocalMedia(
   const mimeType = LOCAL_MEDIA_CONTENT_TYPES[extname(path).toLowerCase()];
   if (mimeType?.startsWith("image/") || mimeType?.startsWith("video/"))
     return openOriginal(path, mimeType);
+  return undefined;
 }
 
 async function openAttachment(
   path: string,
   item: MediaIndexItem,
   projectPath: string,
-  storagePolicy: ProjectStoragePolicy,
+  { storagePolicy, metadata }: MediaGalleryContentDeps,
 ): Promise<GalleryOriginal | undefined> {
   const filename = basename(path);
   if (!/^[0-9a-f-]{36}_/i.test(filename)) return;
-  for (const location of sessionAttachmentDirectories(
-    storagePolicy,
-    projectPath,
-    item.projectId,
+  for (const location of sessionAttachmentFolders(
+    metadata,
     item.sessionId,
+    item.projectId,
+    projectPath,
+  ).flatMap((folder) =>
+    sessionAttachmentDirectories(
+      storagePolicy,
+      folder,
+      item.projectId,
+      item.sessionId,
+    ),
   )) {
     if (resolve(location.directory, filename) !== path) continue;
     const physicalPath = await resolveAttachmentFile(location, filename);
     if (physicalPath) return openLocalMedia(physicalPath);
   }
+  return undefined;
 }
 
 function handleValidator(item: MediaIndexItem): string | undefined {
@@ -125,6 +137,7 @@ async function cachedThumbnail(
     const cached = validator && (await thumbnails.getCached(validator, width));
     if (cached) return cached;
   }
+  return undefined;
 }
 
 async function resolveOriginal(
@@ -173,7 +186,7 @@ async function resolveOriginal(
       item.filePath,
       item,
       projectPath,
-      deps.storagePolicy,
+      deps,
     );
     if (attachment) return attachment;
   }
@@ -183,7 +196,7 @@ async function resolveOriginal(
     canonicalizeManagedAttachmentPath(item.filePath, deps.storagePolicy.dataDir)
   )
     return;
-  const scoped = deps.scope(c, item.filePath, item.sessionId, projectId);
+  const scoped = await deps.scope(c, item.filePath, item.sessionId, projectId);
   if ("status" in scoped) return;
   const policy = createLocalResourcePathPolicy({
     ...scoped,
@@ -202,6 +215,7 @@ async function resolveOriginal(
     )
       return openLocalMedia(result.file.resolvedPath);
   }
+  return undefined;
 }
 
 function responseMetadata(etag: string) {
@@ -257,6 +271,7 @@ export async function serveMediaGalleryItem(
           if (bytes) return bytes;
           if (file && file.stats.size <= MAX_THUMB_INPUT_BYTES)
             return file.handle.readFile();
+          return undefined;
         },
         signal,
       );

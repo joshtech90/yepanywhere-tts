@@ -2,11 +2,14 @@ import { randomUUID } from "node:crypto";
 import { rm, stat } from "node:fs/promises";
 import { performance } from "node:perf_hooks";
 import { getLogger } from "../logging/logger.js";
+import { boundedErrorMetadata } from "../logging/stall-recording.js";
 import type {
   NativeSessionCatalogAdapter,
+  SessionCatalogAdapterScan,
   SessionCatalogRow,
   SessionCatalogScanMode,
 } from "../sessions/catalog-types.js";
+import { isProviderCatalogFamily } from "../sessions/provider-catalog-family.js";
 import type { SqliteDatabase } from "../storage/sqlite.js";
 import {
   LegacyCatalogCorruptionError,
@@ -26,6 +29,8 @@ import {
   sessionCatalogJsonHash,
 } from "./session-catalog-sqlite.js";
 
+/** A catalog step this long holds up the lists that wait for it. */
+export const SESSION_CATALOG_SLOW_MS = 250;
 const DEFAULT_MAX_ROW_BYTES = 64 * 1024;
 /**
  * Generations a tombstone outlives before it is purged. A change reader at
@@ -67,7 +72,7 @@ export interface SessionCatalogProjectRows extends SessionCatalogToken {
   rows: ReadonlyArray<Readonly<SessionCatalogRow>>;
 }
 
-export interface SessionCatalogReconcileMetrics {
+interface SessionCatalogReconcileMetrics {
   durationMs: number;
   adapterScans: number;
   rowsScanned: number;
@@ -168,7 +173,7 @@ interface Published {
  * Complete reads materialize caller-owned results, outside the retained cache.
  */
 export class SessionCatalogService {
-  private readonly database: SqliteDatabase;
+  private readonly store: SessionCatalogSqliteStore;
   private readonly legacyCatalogDir?: string;
   private readonly maxRowBytes: number;
   private readonly tombstoneGenerations: number;
@@ -192,7 +197,7 @@ export class SessionCatalogService {
   private legacyImport: SessionCatalogLegacyImport | null = null;
 
   constructor(options: SessionCatalogServiceOptions) {
-    this.database = options.database;
+    this.store = new SessionCatalogSqliteStore(options.database);
     this.legacyCatalogDir = options.legacyCatalogDir;
     this.maxRowBytes = positiveInteger(
       options.maxRowBytes ?? DEFAULT_MAX_ROW_BYTES,
@@ -242,6 +247,7 @@ export class SessionCatalogService {
         rowCount: stored.rowCount,
         sources: Object.freeze(sources),
       };
+      this.dropUnsupportedFamilies();
     } catch (error) {
       // A row the store cannot reassemble ends the lineage; the catalog is a
       // cache and reconciliation refills it. A database error (busy, I/O)
@@ -250,6 +256,27 @@ export class SessionCatalogService {
       this.recordReset(error);
       this.startLineage();
     }
+  }
+
+  /**
+   * Point updates never rescan a store no adapter owns, so rows of a provider
+   * family this version removed would otherwise stay published for good.
+   */
+  private dropUnsupportedFamilies(): void {
+    const { sources } = this.requirePublished();
+    const supported = sources.filter((source) =>
+      isProviderCatalogFamily(source.catalogFamily),
+    );
+    if (supported.length === sources.length) return;
+    const removed = sources
+      .filter((source) => !supported.includes(source))
+      .flatMap(({ catalogFamily, storeKey }) =>
+        this.withStore((store) => store.readStoreKeys(catalogFamily, storeKey)),
+      );
+    this.commitPartial(
+      removed.map((key) => ({ type: "delete" as const, key })),
+      supported,
+    );
   }
 
   /**
@@ -311,7 +338,10 @@ export class SessionCatalogService {
     } catch (error) {
       deleted = false;
       getLogger().warn(
-        { err: error, catalogDir },
+        {
+          event: "session_catalog_legacy_cleanup_failed",
+          ...boundedErrorMetadata(error),
+        },
         "SESSION_CATALOG: deleting the catalog files failed",
       );
     }
@@ -332,6 +362,10 @@ export class SessionCatalogService {
     this.resetFailures += 1;
     this.lastResetReason =
       reason instanceof Error ? reason.message : String(reason);
+    getLogger().warn(
+      { event: "session_catalog_reset", ...boundedErrorMetadata(reason) },
+      "SESSION_CATALOG: discarded an unreadable catalog; rebuilding it",
+    );
   }
 
   /** Start a fresh epoch at generation 0 with no rows, in memory and stored. */
@@ -519,7 +553,7 @@ export class SessionCatalogService {
     );
   }
   private scopedRows(
-    kind: "path" | "native" | "questions" | "project",
+    kind: "path" | "native" | "questions" | "project" | "store",
     value: string,
   ) {
     this.ensureRunning();
@@ -568,7 +602,16 @@ export class SessionCatalogService {
         }
       }
       return { ...token, full: false, rows, removed };
-    } catch {
+    } catch (error) {
+      getLogger().warn(
+        {
+          event: "session_catalog_changes_fallback",
+          ...boundedErrorMetadata(error),
+          rowCount: current.rowCount,
+          generationsBehind: current.generation - since.catalogGeneration,
+        },
+        "SESSION_CATALOG: reading changed rows failed; reading every row",
+      );
       return everything();
     }
   }
@@ -698,7 +741,8 @@ export class SessionCatalogService {
     const rows: Readonly<SessionCatalogRow>[] = [],
       index = new Map<string, number>(),
       removed: SessionCatalogSqliteKey[] = [],
-      completeStores: SessionCatalogSqliteSource[] = [];
+      completeStores: SessionCatalogSqliteSource[] = [],
+      scans: SessionCatalogAdapterScan[] = [];
     const sources = replaceAll ? [] : [...basis.sources];
     let rowsScanned = 0;
     for (const adapter of adapters) {
@@ -708,12 +752,22 @@ export class SessionCatalogService {
         targetGeneration: basis.generation + 1,
         mode,
         signal,
+        publishedRows: () =>
+          this.scopedRows(
+            "store",
+            JSON.stringify([adapter.catalogFamily, adapter.storeKey]),
+          ),
       });
+      scans.push(scan);
       requireNonEmpty(scan.sourceVersion, "adapter sourceVersion");
       for await (const candidate of scan.rows) {
         throwIfAborted(signal);
         const { row, key } = this.prepareRow(candidate, adapter);
         rowsScanned++;
+        if (rowsScanned % 100 === 0) {
+          await new Promise<void>((resolve) => setImmediate(resolve));
+          throwIfAborted(signal);
+        }
         const previous = index.get(key);
         if (previous !== undefined) {
           this.duplicateRows++;
@@ -766,6 +820,10 @@ export class SessionCatalogService {
         sources,
       );
     }
+    const publication = this.getToken();
+    // Another process's lineage does not hold the rows these scans describe.
+    if (publication.catalogEpoch === basis.epoch)
+      for (const scan of scans) scan.accepted?.(publication);
     const metrics = {
       durationMs: this.now() - startedAt,
       adapterScans: adapters.length,
@@ -775,10 +833,22 @@ export class SessionCatalogService {
       rowsTombstoned: write?.rowsTombstoned ?? 0,
       writeMs: write?.durationMs ?? 0,
     };
-    getLogger().debug(
-      { metrics, generation: this.published?.generation },
-      "SESSION_CATALOG: reconciled",
-    );
+    if (metrics.durationMs >= SESSION_CATALOG_SLOW_MS)
+      getLogger().warn(
+        {
+          event: "session_catalog_reconcile_slow",
+          generation: this.published?.generation,
+          complete: replaceAll,
+          rowCount: this.published?.rowCount,
+          ...metrics,
+        },
+        "SESSION_CATALOG: slow reconciliation",
+      );
+    else
+      getLogger().debug(
+        { metrics, generation: this.published?.generation },
+        "SESSION_CATALOG: reconciled",
+      );
     return { snapshot: this.getSnapshot(), metrics };
   }
   private prepareRow(
@@ -900,14 +970,8 @@ export class SessionCatalogService {
     return write;
   }
 
-  /** The store's statements are prepared and released within one call. */
   private withStore<T>(use: (store: SessionCatalogSqliteStore) => T): T {
-    const store = new SessionCatalogSqliteStore(this.database);
-    try {
-      return use(store);
-    } finally {
-      store.dispose();
-    }
+    return use(this.store);
   }
 
   private requirePublished(): Published {

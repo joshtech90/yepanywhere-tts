@@ -542,6 +542,66 @@ describe("Sessions API", () => {
       expect(json.pagination).toBeUndefined();
     });
 
+    it("pages a live share backwards and replaces the tail on a missing update cursor", async () => {
+      const path = join(testDir, "live-share");
+      await mkdir(path);
+      const sessionId = "sess-share-pages";
+      await writeCompactedSession(sessionId, path);
+      const publicShareService = new PublicShareService({
+        dataDir: join(testDir, "live-share-data"),
+      });
+      await publicShareService.initialize();
+      const { app } = createApp({
+        provider: mockSdk,
+        projectsDir: testDir,
+        publicShareService,
+        serverSettingsService: createSettingsServiceForPublicShares(),
+      });
+      const { secret } = await publicShareService.createShare({
+        mode: "live",
+        title: "Paging",
+        source: { projectId: encodeProjectId(path), sessionId },
+      });
+      const read = async (query = "") => {
+        const response = await app.request(
+          `/public-api/shares/${secret}${query}`,
+        );
+        expect(response.status).toBe(200);
+        const { session, share } = await response.json();
+        return {
+          ids: session.messages.map((row: { uuid: string }) => row.uuid),
+          history: share.history,
+        };
+      };
+      const initial = await read();
+      expect(initial.history.olderCursor).toBe("cb2");
+      const earlier = await read(
+        `?beforeMessageId=${initial.history.olderCursor}`,
+      );
+      expect([...earlier.ids, ...initial.ids]).toEqual([
+        "u1",
+        "a1",
+        "cb1",
+        "u2",
+        "a2",
+        "cb2",
+        "u3",
+        "a3",
+        "cb3",
+        "u4",
+      ]);
+      expect(earlier.history.olderCursor).toBeUndefined();
+      const update = await read("?afterMessageId=a3");
+      expect(update.ids).toEqual(["cb3", "u4"]);
+      expect(update.history?.replace).toBeFalsy();
+      const replacement = await read("?afterMessageId=gone");
+      expect(replacement.ids).toEqual(initial.ids);
+      expect(replacement.history).toMatchObject({
+        replace: true,
+        olderCursor: "cb2",
+      });
+    });
+
     it("captures complete history for frozen public shares", async () => {
       const shareProjectPath = join(testDir, "share-project");
       const shareProjectId = encodeProjectId(shareProjectPath);
@@ -1334,6 +1394,14 @@ describe("Sessions API", () => {
   });
 
   describe("GET /api/projects/:projectId/sessions/:sessionId/agents/:agentId", () => {
+    // An older SDK keeps every session's children in one directory; the
+    // records name the session each belongs to.
+    const legacyAgent = async (fixture: string) =>
+      (await readFile(join(fixturesDir, fixture), "utf-8")).replaceAll(
+        /^\{/gm,
+        '{"sessionId":"sess-existing",',
+      );
+
     it("returns agent messages for existing agent file", async () => {
       const { app } = createApp({ provider: mockSdk, projectsDir: testDir });
 
@@ -1343,10 +1411,7 @@ describe("Sessions API", () => {
       const sessionDir = join(testDir, "localhost", encodedPath);
 
       // Copy completed agent fixture to session directory
-      const fixtureContent = await readFile(
-        join(fixturesDir, "agent-completed.jsonl"),
-        "utf-8",
-      );
+      const fixtureContent = await legacyAgent("agent-completed.jsonl");
       await writeFile(
         join(sessionDir, "agent-test-agent.jsonl"),
         fixtureContent,
@@ -1397,10 +1462,7 @@ describe("Sessions API", () => {
       const encodedPath = projectPath.replace(/[/\\:]/g, "-");
       const sessionDir = join(testDir, "localhost", encodedPath);
 
-      const fixtureContent = await readFile(
-        join(fixturesDir, "agent-failed.jsonl"),
-        "utf-8",
-      );
+      const fixtureContent = await legacyAgent("agent-failed.jsonl");
       await writeFile(
         join(sessionDir, "agent-failed-agent.jsonl"),
         fixtureContent,
@@ -1415,29 +1477,35 @@ describe("Sessions API", () => {
       expect(json.status).toBe("failed");
     });
 
-    it("infers status correctly for running agent", async () => {
+    it("reads an unowned unfinished agent as running only while it is fresh", async () => {
       const { app } = createApp({ provider: mockSdk, projectsDir: testDir });
 
       const projectPath = "/home/user/myproject";
       const encodedPath = projectPath.replace(/[/\\:]/g, "-");
       const sessionDir = join(testDir, "localhost", encodedPath);
 
-      const fixtureContent = await readFile(
-        join(fixturesDir, "agent-running.jsonl"),
-        "utf-8",
-      );
-      await writeFile(
-        join(sessionDir, "agent-running-agent.jsonl"),
-        fixtureContent,
-      );
+      const fixtureContent = await legacyAgent("agent-running.jsonl");
+      const status = async (transcript: string) => {
+        await writeFile(
+          join(sessionDir, "agent-running-agent.jsonl"),
+          transcript,
+        );
+        const res = await app.request(
+          `/api/projects/${projectId}/sessions/sess-existing/agents/running-agent`,
+        );
+        expect(res.status).toBe(200);
+        return (await res.json()).status;
+      };
 
-      const res = await app.request(
-        `/api/projects/${projectId}/sessions/sess-existing/agents/running-agent`,
-      );
-
-      expect(res.status).toBe(200);
-      const json = await res.json();
-      expect(json.status).toBe("running");
+      expect(await status(fixtureContent)).toBe("interrupted");
+      expect(
+        await status(
+          fixtureContent.replaceAll(
+            /"timestamp":"[^"]*"/g,
+            `"timestamp":"${new Date().toISOString()}"`,
+          ),
+        ),
+      ).toBe("running");
     });
   });
 

@@ -74,7 +74,7 @@ export interface CockpitCatalogSession {
   activeSince?: string;
 }
 
-export interface CockpitCatalogProject {
+interface CockpitCatalogProject {
   key: string;
   id: string | null;
   name: string;

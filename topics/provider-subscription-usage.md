@@ -25,8 +25,12 @@ Related topics: [provider refresh](provider-refresh.md),
 
 - A usage read never sends a provider prompt or creates a user conversation.
   Claude uses the Agent SDK's read-only control query, and Codex uses app-server
-  `account/rateLimits/read`. Antigravity reads the official CLI's status-line
-  quota snapshot. Subscription capacity comes from the provider's quota data.
+  `account/rateLimits/read`. Antigravity runs the official CLI's
+  `agy usage --json`. Subscription capacity comes from the provider's quota data.
+- Usage comes only through facilities the provider ships for its users: an
+  SDK method, app-server protocol or CLI command, experimental ones included.
+  YA never calls reverse-engineered endpoints or uses the login's tokens
+  itself (2026-12-23).
 - The server returns `ProviderSubscriptionUsage | null`. Each normalized window
   carries percent used, optional duration/reset time, and either provider-wide
   scope or an explicit set of YA model ids. Provider-specific response fields
@@ -50,21 +54,65 @@ Related topics: [provider refresh](provider-refresh.md),
 
 ## Antigravity quota
 
-For the normal direct `agy` login on macOS and Linux, YA reads the
-[status-line quota JSON](https://antigravity.google/docs/cli/statusline#available-json-fields)
-in a short-lived terminal via the host's `script` utility. It supplies a
-session-only callback, uses the existing login, and discards the terminal
-output and temporary files after the read. The probe sends no prompt, enters
-no slash command, and leaves the user's CLI settings untouched. Concurrent
-reads, including explicit refreshes, share one running probe. The standard
-60-second subscription cache applies to the normalized snapshot.
+For the normal direct `agy` login on macOS and Linux, YA runs
+`agy usage --json` (`agy` 1.5.22 or later) in an empty temporary directory
+with the existing login. The read sends no prompt and leaves the user's CLI
+settings untouched. Concurrent reads, including explicit refreshes, share one
+running probe. Reads happen when a view that shows limits opens, never per
+turn, and at most hourly unless the user refreshes; after a failed read YA
+waits 15 minutes (2026-12-23). Once YA has a reading, a view never waits for
+the next one: it gets the estimate below while the read runs in the
+background. Only the first read and an explicit refresh are waited for.
+
+`agy` can wait 10 seconds on a stalled backend call before printing limits it
+already has (1.6.3, 2026-12-23), so YA allows 30 seconds.
+
+### Estimates between readings
+
+For a day after a reading, YA adds the usage it can see in the token counts
+`agy` logs for each model step. A window moved this way has `estimated: true`
+and shows as `~77%`; `fetchedAt` stays the time of the reading.
+
+- A step costs its uncached input tokens, plus 0.1 per cached input token and
+  6 per output token. The rate is the weekly percentage at the reading divided
+  by the cost logged since that week began. It needs 2% used and 20 steps. The
+  last measured rate carries into a new week.
+- The five-hour window uses its own rate once 5% used, otherwise four times the
+  weekly rate.
+- After a window resets, its estimate restarts from zero without a reset time,
+  because only `agy` knows the next one. A window with no measured rate stays
+  as read, or is omitted once it has reset.
+- The log sweep runs in the background and rereads only appended bytes. A view
+  waits at most half a second for it. It covers every direct `agy` session on
+  the host; use on other machines appears only at the next reading (2026-12-23).
+
+The weights and the 4:1 ratio were fitted on one account on 2026-12-23, where
+the rate for a week of 1,729 steps and for the next ten minutes agreed within
+1%. Nearly all steps were Gemini 4 Neon, so models priced differently within
+one quota may be misestimated until the next reading.
 
 Gemini, separately metered Gemini models, and the shared Claude and GPT quota
 are scoped to their matching catalog models. Known five-hour and weekly
 windows carry the provider's absolute reset timestamp when available. Unknown
-buckets and the generic default model alias have no quota mapping. Missing
-terminal support, a timeout, and explicitly routed or API-key configurations
-return no quota snapshot.
+buckets and the generic default model alias have no quota mapping. An older
+CLI, a timeout, and explicitly routed or API-key configurations return no
+quota snapshot.
+
+## HTTP API v0
+
+`GET /v0/servers/{serverId}/provider-usage[?provider=<id>]`, or `ya-v0 usage`,
+reports the direct logins' limits so a caller can compare providers before
+launching. Each provider has a `status`; only `observed` describes capacity.
+
+| Provider | Reading |
+| --- | --- |
+| Claude, Codex | Read on request, then shared with the UI's 60-second cache |
+| Antigravity | Never queried for an API caller (2026-12-23). Reports the last reading the UI made since server start, with its `observedAt` and any estimated windows marked `estimated`, or `not-observed` |
+| Others | `unsupported` |
+
+A window's percentages describe the previous window once its `resetsAt` has
+passed, which an old Antigravity reading can reach. Limits of AAR accounts are
+in [selection](http-api-v0.md#launch-selection-and-effective-configuration--2026-11-12).
 
 ## Codex local account commands
 

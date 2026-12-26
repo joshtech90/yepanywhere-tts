@@ -14,22 +14,13 @@ import {
 /**
  * Opens the seeded `mock-session-001` session with its transcript, owner and
  * queue replaced, and records the requests a case answers. Shared by the
- * session-page pin specs so each case states only what it changes.
+ * session-page specs so each case states only what it changes.
  */
 
 export const projectId = Buffer.from(
   join(e2ePaths.tempDir, "mockproject"),
 ).toString("base64url");
 export const sessionId = "mock-session-001";
-
-export async function editLatestMessage(page: Page) {
-  const edit = page.getByRole("button", { name: "Edit latest message" });
-  const prompt = page
-    .locator("[data-user-prompt-container]")
-    .filter({ has: edit });
-  await prompt.hover();
-  await edit.click();
-}
 
 const turnTime = (minute: number) =>
   new Date(Date.UTC(2026, 0, 2, 10, minute)).toISOString();
@@ -49,7 +40,7 @@ export function userTurn(
   };
 }
 
-export function agentReply(
+function agentReply(
   uuid: string,
   text: string,
   minute: number,
@@ -72,12 +63,12 @@ export const twoTurns = [
   agentReply("reply-2", "The lexer splits words.", 3, "turn-2"),
 ];
 
-export interface ApiCall {
+interface ApiCall {
   method: string;
   path: string;
   body: unknown;
 }
-export type Reply = (route: Route, body: unknown) => Promise<void> | void;
+type Reply = (route: Route, body: unknown) => Promise<void> | void;
 
 export const json = (route: Route, status: number, body: object) =>
   route.fulfill({
@@ -99,6 +90,8 @@ interface OpenOptions {
   deferredMessages?: unknown[];
   /** Fields merged into the session the reads return. */
   session?: Record<string, unknown>;
+  /** The provider state each stream connect reports, read at connect time. */
+  liveness?: () => object;
   /** Text that shows the transcript has rendered. */
   ready?: string;
   /** Navigate here instead of the session URL (for arrival paths). */
@@ -115,11 +108,12 @@ export async function openSessionPage(
   const calls: ApiCall[] = [];
   let subscribes = 0;
   let sessionLoads = 0;
-  let deferredMessages = options.deferredMessages ?? [];
+  const deferredMessages = options.deferredMessages ?? [];
+  let dropConnection: (() => Promise<void>) | undefined;
   let send: ((eventType: string, data: object) => void) | undefined;
-  let processState =
+  const processState =
     options.owner === "self" ? (options.processState ?? "idle") : "idle";
-  let ownership: Record<string, string> =
+  const ownership: Record<string, string> =
     options.owner === "self"
       ? { owner: "self", processId: "pin-process" }
       : { owner: "none" };
@@ -176,6 +170,7 @@ export async function openSessionPage(
   );
   await page.routeWebSocket("**/api/ws", (socket) => {
     const upstream = socket.connectToServer();
+    dropConnection = () => socket.close();
     socket.onMessage((message) => {
       const request =
         typeof message === "string"
@@ -205,6 +200,7 @@ export async function openSessionPage(
           permissionMode: "default",
           modeVersion: 1,
           deferredMessages,
+          ...(options.liveness ? { liveness: options.liveness() } : {}),
           ...(options.pendingInputRequest
             ? { request: options.pendingInputRequest }
             : {}),
@@ -262,31 +258,13 @@ export async function openSessionPage(
     /** "METHOD /path" for each answered request, in order. */
     requests: () => calls.map((call) => `${call.method} ${call.path}`),
     answer,
-    toast: (text: string) => page.getByRole("alert").filter({ hasText: text }),
-    status: (text: string) =>
-      page.getByRole("status").filter({ hasText: text }),
     /** Sends a session stream event on the current subscription. */
     emit: (eventType: string, data: object) => send?.(eventType, data),
-    setDeferredMessages: (next: unknown[]) => {
-      deferredMessages = next;
-    },
-    /** What later session reads and stream connects report. */
-    setOwner: (processId: string, state: "idle" | "in-turn") => {
-      ownership = { owner: "self", processId };
-      processState = state;
-    },
+    /** Breaks the page's live connection; it reconnects by itself. */
+    dropConnection: () => dropConnection?.(),
+    /** How often the page has subscribed to the session's stream. */
+    subscribes: () => subscribes,
     header: page.locator("[data-session-header]"),
-    /**
-     * Waits until the page offers forks. Fork support arrives with the
-     * server's version after the page loads; until then the fork shortcut,
-     * `/fork` and bare `/title` do nothing, so a case that types one first
-     * waits here. The turn notch's fork button appears only once forks are
-     * offered.
-     */
-    forksOffered: () =>
-      expect(
-        page.getByRole("button", { name: /^Fork from this turn/ }).first(),
-      ).toBeVisible(),
   };
 }
 
@@ -295,8 +273,8 @@ export type SessionPageHarness = Awaited<ReturnType<typeof openSessionPage>>;
 /**
  * Types `text` into an empty `field` one key at a time, calling `between`
  * before each key (to deliver a live update), and checks every key shows in
- * the field within the typing acknowledgement budget (100 ms target locally;
- * 500 ms shared-CI ceiling with target-miss annotation per AGENTS.md).
+ * the field within the typing acknowledgement budget (100 ms target; 500 ms
+ * ceiling on shared CI or a busy host, with target misses recorded).
  */
 export async function typeEachKeyWithin100ms(
   field: Locator,
@@ -359,7 +337,7 @@ export async function typeEachKeyWithin100ms(
     acknowledgementMs,
     slowest,
   );
-  expect(slowest).toBeLessThan(typingAckLimitMs);
+  expect(slowest).toBeLessThan(typingAckLimitMs());
 }
 
 /**

@@ -9,7 +9,7 @@ import {
   canonicalizeProjectPath,
   encodeProjectId,
 } from "../../src/projects/paths.js";
-import { SessionReader } from "../../src/sessions/reader.js";
+import { ClaudeSessionReader } from "../../src/sessions/reader.js";
 
 // Control enumeration order while retaining real transcript I/O and discovery.
 vi.mock("node:fs/promises", async (original) => ({
@@ -92,7 +92,6 @@ describe("Claude folder ownership", () => {
       const scanner = new ProjectScanner({
         projectsDir,
         enableCodex: false,
-        enableGemini: false,
       });
       try {
         for (const order of [false, true]) {
@@ -109,7 +108,9 @@ describe("Claude folder ownership", () => {
           expect(
             await scanner.getProjectBySessionDirSuffix(suffix),
           ).toMatchObject({ id: encodeProjectId(canonicalRoot) });
-          const reader = new SessionReader({ sessionDir: project!.sessionDir });
+          const reader = new ClaudeSessionReader({
+            sessionDir: project!.sessionDir,
+          });
           expect(
             (await reader.getSessionSummary("root-session", project!.id))?.id,
           ).toBe("root-session");
@@ -130,7 +131,6 @@ describe("Claude folder ownership", () => {
       projectsDir,
       projectScanCachePath,
       enableCodex: false,
-      enableGemini: false,
     };
     const first = new ProjectScanner(options);
     await first.listProjects();
@@ -175,7 +175,6 @@ describe("Claude folder ownership", () => {
     const scanner = new ProjectScanner({
       projectsDir,
       enableCodex: false,
-      enableGemini: false,
     });
     try {
       expect(
@@ -194,7 +193,6 @@ describe("Claude folder ownership", () => {
     const scanner = new ProjectScanner({
       projectsDir: join(projectsDir, "native"),
       enableCodex: false,
-      enableGemini: false,
     });
     try {
       const project = await scanner.getOrCreateProject(

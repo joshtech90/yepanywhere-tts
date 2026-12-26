@@ -34,6 +34,8 @@ export interface RenderNavAnchor {
   id: string;
   preview: string;
   searchText?: string;
+  /** Names what an excerpt comes from, for a row that shows only this. */
+  previewLabel?: string;
   targetId?: string;
   timestampMs?: number | null;
 }
@@ -164,10 +166,7 @@ export function getSearchPreviewFallback(text: string): string {
   return `${compactText.slice(0, 177).trimEnd()}...`;
 }
 
-export function normalizeSearchText(
-  text: string,
-  caseSensitive = false,
-): string {
+function normalizeSearchText(text: string, caseSensitive = false): string {
   const compactText = text.replace(/\s+/g, " ").trim();
   return caseSensitive ? compactText : compactText.toLowerCase();
 }
@@ -216,7 +215,7 @@ export function getSearchScopeLabel(scope: RenderSearchScope): string {
   return scope === "all" ? "All turns" : "User turns";
 }
 
-export function getSearchScopeAriaLabel(scope: RenderSearchScope): string {
+function getSearchScopeAriaLabel(scope: RenderSearchScope): string {
   if (scope === "links") {
     return "Reverse search link labels";
   }
@@ -228,7 +227,7 @@ export function getSearchScopeAriaLabel(scope: RenderSearchScope): string {
     : "Reverse search user turns";
 }
 
-export function getSearchScopeKeys(scope: RenderSearchScope): string {
+function getSearchScopeKeys(scope: RenderSearchScope): string {
   if (scope === "links") {
     return "Ctrl+Alt+K";
   }
@@ -282,7 +281,7 @@ export function getSearchNavigatorStateProjection({
     : null;
 }
 
-export function buildSearchPreview(
+function buildSearchPreview(
   text: string,
   query: string,
   caseSensitive = false,
@@ -298,30 +297,31 @@ export function buildSearchPreview(
     return fallback;
   }
 
-  const matchIndexes: number[] = [];
+  // Up to three matches, each with its surroundings; close ones share theirs.
+  const excerpts: Array<{ start: number; end: number }> = [];
   let searchFrom = 0;
-  while (matchIndexes.length < 3) {
+  for (let found = 0; found < 3; found += 1) {
     const index = normalizedText.indexOf(normalizedQuery, searchFrom);
     if (index === -1) break;
-    matchIndexes.push(index);
     searchFrom = index + normalizedQuery.length;
+    const start = Math.max(0, index - 96);
+    const end = Math.min(compactText.length, searchFrom + 180);
+    const previous = excerpts.at(-1);
+    if (previous && start <= previous.end) previous.end = end;
+    else excerpts.push({ start, end });
   }
-  if (matchIndexes.length === 0) {
+  const first = excerpts[0];
+  const last = excerpts.at(-1);
+  if (!first || !last) {
     return fallback;
   }
 
-  return matchIndexes
-    .map((index) => {
-      const start = Math.max(0, index - 96);
-      const end = Math.min(
-        compactText.length,
-        index + normalizedQuery.length + 180,
-      );
-      const prefix = start > 0 ? "..." : "";
-      const suffix = end < compactText.length ? "..." : "";
-      return `${prefix}${compactText.slice(start, end).trim()}${suffix}`;
-    })
+  const body = excerpts
+    .map(({ start, end }) => compactText.slice(start, end).trim())
     .join(" ... ");
+  return `${first.start > 0 ? "..." : ""}${body}${
+    last.end < compactText.length ? "..." : ""
+  }`;
 }
 
 export function getSearchMatchProjection<TAnchor extends RenderNavAnchor>({
@@ -347,9 +347,16 @@ export function getSearchMatchProjection<TAnchor extends RenderNavAnchor>({
         matches.push(anchor);
         matchIds.add(anchor.id);
         matchTargetIds.add(anchor.targetId ?? anchor.id);
+        const excerpt = buildSearchPreview(
+          searchableText,
+          query,
+          caseSensitive,
+        );
         previewsById.set(
           anchor.id,
-          buildSearchPreview(searchableText, query, caseSensitive),
+          anchor.previewLabel && excerpt.startsWith("...")
+            ? `${anchor.previewLabel}: ${excerpt}`
+            : excerpt,
         );
       }
     }
@@ -385,14 +392,14 @@ export function getSearchSelectionProjection<TAnchor extends RenderNavAnchor>({
   };
 }
 
-export function isSessionSetupText(
+function isSessionSetupText(
   text: string,
   sources: UserPromptItem["sourceMessages"] = [],
 ): boolean {
   return isLegacyCodexSetupText(text, sources);
 }
 
-export function getSearchableUserTurnPreview(item: RenderItem): string | null {
+function getSearchableUserTurnPreview(item: RenderItem): string | null {
   if (item.type !== "user_prompt" || item.isSubagent) {
     return null;
   }
@@ -463,7 +470,7 @@ function stringifySearchValue(value: unknown): string {
   return stringify(value);
 }
 
-export function getContentBlocksText(content: string | ContentBlock[]): string {
+function getContentBlocksText(content: string | ContentBlock[]): string {
   if (typeof content === "string") {
     return content;
   }
@@ -494,16 +501,14 @@ export function getContentBlocksText(content: string | ContentBlock[]): string {
     .join("\n");
 }
 
-export function joinSearchParts(
-  parts: Array<string | null | undefined>,
-): string {
+function joinSearchParts(parts: Array<string | null | undefined>): string {
   return parts
     .map((part) => part?.trim() ?? "")
     .filter(Boolean)
     .join("\n");
 }
 
-export function getToolSearchText(item: RenderItem): string {
+function getToolSearchText(item: RenderItem): string {
   if (item.type !== "tool_call") {
     return "";
   }
@@ -518,13 +523,13 @@ export function getToolSearchText(item: RenderItem): string {
   ]);
 }
 
-export function getToolSearchPreview(item: ToolCallItem): string {
+function getToolSearchPreview(item: ToolCallItem): string {
   const input = stringifySearchValue(item.toolInput).replace(/\s+/g, " ");
   const detail = input ? `: ${getSearchPreviewFallback(input)}` : "";
   return `${item.toolName}${detail}`;
 }
 
-export function getSystemSearchText(item: RenderItem): string {
+function getSystemSearchText(item: RenderItem): string {
   if (item.type !== "system" || item.subtype === "history_search_gap") {
     return "";
   }
@@ -615,6 +620,7 @@ export function getAllTurnSearchAnchors(
           id: item.id,
           preview,
           searchText: systemSearchText,
+          previewLabel: item.content,
           timestampMs: getLatestMessageTimestampMs(item.sourceMessages),
         });
       }
@@ -623,7 +629,7 @@ export function getAllTurnSearchAnchors(
   return anchors;
 }
 
-export function getFullSessionSearchAnchorForItem(
+function getFullSessionSearchAnchorForItem(
   item: RenderItem,
 ): RenderNavAnchor | null {
   switch (item.type) {
@@ -712,6 +718,7 @@ export function getFullSessionSearchAnchorForItem(
             id: item.id,
             preview: getSearchPreviewFallback(systemSearchText),
             searchText: systemSearchText,
+            previewLabel: item.content,
             timestampMs: getLatestMessageTimestampMs(item.sourceMessages),
           }
         : null;
@@ -816,7 +823,7 @@ function getAssistantTextLinkLabels(item: RenderItem & { type: "text" }) {
   return labels;
 }
 
-export function getLinkSearchLabels(item: RenderItem): string[] {
+function getLinkSearchLabels(item: RenderItem): string[] {
   let labels: string[];
   switch (item.type) {
     case "user_prompt":
@@ -882,7 +889,7 @@ export function getLinkSearchAnchors(
   return anchors;
 }
 
-export function getFullSessionSearchAnchorsForSegment(
+function getFullSessionSearchAnchorsForSegment(
   segment: AssistantRenderSegment,
 ): RenderNavAnchor[] {
   if (segment.kind === "item") {

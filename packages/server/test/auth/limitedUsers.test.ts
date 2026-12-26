@@ -14,7 +14,6 @@ import {
   applyLimitedResumePolicy,
   limitQueuedLaunch,
 } from "../../src/auth/limitedLaunchPolicy.js";
-import type { ModelSettings } from "../../src/supervisor/Supervisor.js";
 import { buildUserMessageMetadata } from "../../src/routes/session-request-helpers.js";
 import { createTtsRoutes } from "../../src/routes/tts.js";
 import type { TtsService } from "../../src/services/TtsService.js";
@@ -22,6 +21,7 @@ import {
   PRINCIPAL_VARIABLE,
   signActingUser,
 } from "../../src/auth/principal.js";
+import type { ModelSettings } from "../../src/supervisor/model-settings.js";
 
 /** topics/limited-users.md § Delivery v1 — Authorization. */
 
@@ -189,7 +189,12 @@ describe("limited-user route policy", () => {
   it("treats opening a sandboxed session's app as acting in that session", () => {
     expect(
       decide("POST", "/api/projects/abc/sessions/s1/sandbox-apps"),
-    ).toEqual({ kind: "session", sessionId: "s1", required: "join" });
+    ).toEqual({
+      kind: "session",
+      sessionId: "s1",
+      urlProjectId: "abc",
+      required: "join",
+    });
   });
 
   it("scopes file reads and previews to a session, never the host-wide doors", () => {
@@ -218,10 +223,39 @@ describe("limited-user route policy", () => {
   it("lets a reader refresh a session's list preview, which launches nothing", () => {
     expect(
       decide("POST", "/api/projects/abc/sessions/s1/refresh-preview"),
-    ).toEqual({ kind: "session", sessionId: "s1", required: "view" });
+    ).toEqual({
+      kind: "session",
+      sessionId: "s1",
+      urlProjectId: "abc",
+      required: "view",
+    });
     expect(
       decide("DELETE", "/api/projects/abc/sessions/s1/refresh-preview"),
     ).toEqual({ kind: "deny" });
+  });
+
+  it("lets a reader hydrate messages, which starts no turn", () => {
+    const hydrate = "/api/projects/abc/sessions/s1/messages/hydrate";
+    expect(decide("POST", hydrate)).toEqual({
+      kind: "session",
+      sessionId: "s1",
+      urlProjectId: "abc",
+      required: "view",
+    });
+    // Only that exact route: anything else under `messages` is still a turn.
+    for (const [method, path] of [
+      ["PUT", hydrate],
+      ["POST", `${hydrate}/more`],
+      ["POST", "/api/projects/abc/sessions/s1/messages"],
+      ["POST", "/api/sessions/s1/messages/hydrate"],
+    ] as const)
+      expect(decide(method, path), `${method} ${path}`).toEqual({
+        kind: "session",
+        sessionId: "s1",
+        ...(path.startsWith("/api/projects/") ? { urlProjectId: "abc" } : {}),
+        required: "join",
+        startsTurn: true,
+      });
   });
 
   it("treats sending a turn as a join and anything heavier as new-session", () => {
@@ -240,6 +274,7 @@ describe("limited-user route policy", () => {
     expect(decide("POST", "/api/projects/abc/sessions/s1/fork")).toEqual({
       kind: "session",
       sessionId: "s1",
+      urlProjectId: "abc",
       required: "new-session",
     });
   });
@@ -248,6 +283,7 @@ describe("limited-user route policy", () => {
     expect(decide("POST", "/api/projects/abc/sessions/s1/resume")).toEqual({
       kind: "session",
       sessionId: "s1",
+      urlProjectId: "abc",
       required: "new-session",
       startsTurn: true,
     });
@@ -261,7 +297,12 @@ describe("limited-user route policy", () => {
       expect(
         decide("POST", `/api/projects/abc/sessions/s1/${action}`),
         action,
-      ).toEqual({ kind: "session", sessionId: "s1", required: "new-session" });
+      ).toEqual({
+        kind: "session",
+        sessionId: "s1",
+        urlProjectId: "abc",
+        required: "new-session",
+      });
     }
     for (const action of ["terminate", "archive", "done"]) {
       expect(decide("POST", `/api/sessions/s1/${action}`), action).toEqual({

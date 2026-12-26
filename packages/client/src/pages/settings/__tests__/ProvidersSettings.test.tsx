@@ -24,7 +24,7 @@ import {
   type ProviderInfo,
 } from "@yep-anywhere/shared";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { ServerSettings } from "../../../api/client";
+import type { ServerSettings } from "../../../api/serverSettingsClient";
 import { ProvidersSettings } from "../ProvidersSettings";
 
 const {
@@ -366,11 +366,28 @@ describe("ProvidersSettings additional models", () => {
 
     expect(screen.getByText("providersIdleReapHoursLabel")).toBeTruthy();
     expect(screen.getByText("providersIdleReapNeverHint")).toBeTruthy();
+    expect(screen.queryByText("providersIdleReapCacheLabel")).toBeNull();
     expect(
       document.querySelector<HTMLInputElement>(
         "#providers-idle-reap-hours-control-number",
       )?.value,
     ).toBe("-1");
+  });
+
+  it("saves the server cache cap independently of the hours limit", async () => {
+    hookState.settings = {
+      ...hookState.settings,
+      idleReapHours: 12,
+      idleReapAtCacheExpiry: false,
+    };
+    render(<ProvidersSettings />);
+    fireEvent.click(screen.getByLabelText("providersIdleReapCacheLabel"));
+    await waitFor(() =>
+      expect(mockUpdateSetting).toHaveBeenCalledWith(
+        "idleReapAtCacheExpiry",
+        true,
+      ),
+    );
   });
 
   it("saves fractional idle harness hours from the number field", async () => {

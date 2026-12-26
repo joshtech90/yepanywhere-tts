@@ -81,6 +81,48 @@ Permission modes are provider-dependent. More permissive modes reduce prompts
 and increase risk; use them only in a project and environment where the agent
 is allowed to make those changes.
 
+## Give an idle session a new task
+
+Put the command on its own first line and your prompt below it.
+
+```text
+/new-task
+Check the mobile layout of the settings page.
+```
+
+If the session has used at least 150,000 context tokens, Yep Anywhere
+compacts it first. Below that threshold, or when usage is unknown, your
+prompt goes straight through. For a follow-up, just send your message.
+
+- `/new-task compact 60%` uses the session's context window as the limit
+  and compacts at 60% of it. Use `always` or `0` to skip the size check.
+- `/new-task clear 100k` starts a fresh session at 100,000 tokens.
+- `/clear` with a prompt starts a fresh session regardless of size.
+  The previous conversation stays available. The new session keeps
+  the project, provider, model and boot instructions.
+- On Claude, `/clear 3` with a prompt keeps the conversation through
+  turn 3 and sends the prompt after rewinding the same session.
+
+Wait until the session is idle and its queue is empty. If compaction
+fails, the new task stays unsent.
+
+## Answer a question
+
+Open **Questions** in the composer toolbar or select a question in the
+sidebar to jump to its answer form. Choose an option or write a reply.
+If the form says a choice sends immediately, selecting it submits your
+answer. Otherwise use **Send reply**.
+
+An asynchronous question lets the agent keep working. A blocking question
+waits for your response. Agents can request these forms with
+`[YA-ASK mode=async]` or `[YA-ASK mode=blocking]` blocks.
+
+**Settings → Toolbar → Question reminders** controls when the count fades
+and when the button moves to the overflow menu. Later user turns, including
+your answers, and composer edits count toward these limits. Agent replies
+and recognized automatic updates don't. Set the slider to zero to hide the
+reminder. You can still answer in the transcript.
+
 ## Steer, queue, and interrupt
 
 - **Steer** sends guidance into a compatible active turn.
@@ -92,10 +134,19 @@ The UI reflects provider differences. A missing steering control does not mean
 the app will silently emulate mid-turn delivery. Queued text is delivered
 verbatim by default.
 
+If you enable queued message batching, a change of sender starts a new
+batch. Your reply stays separate from messages sent by another session.
+For a group of related sessions, a [project boss](/docs/project-boss)
+can collect progress and questions for you.
+
 Use [Project Queue](/docs/project-queue) when work should wait for the entire
 project—not merely the current session—to become quiet.
 
 ## Search, recaps, and activity
+
+Select **×** beside **Subagents** to hide finished rows for this session
+in this browser. If none are running, the whole row disappears until a
+new subagent appears or one resumes.
 
 Session search helps locate older work. Recaps summarize bounded activity when
 you return to long-running sessions. The global activity view shows

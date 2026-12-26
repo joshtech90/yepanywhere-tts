@@ -814,6 +814,84 @@ describe("Codex subagent sessions", () => {
     }
   });
 
+  it("replaces a stored nickname title once the native task name is read", async () => {
+    const now = "2026-12-23T00:00:00.000Z";
+    await writeRollout(sessionsDir, "named-parent", [
+      sessionMeta("named-parent", now),
+    ]);
+    await writeRollout(sessionsDir, "named-child", [
+      sessionMeta("named-child", now, {
+        source: {
+          subagent: {
+            thread_spawn: {
+              parent_thread_id: "named-parent",
+              agent_path: "/root/probe_silent",
+              agent_nickname: "Parfit",
+            },
+          },
+        },
+      }),
+    ]);
+    const db = new DiscoverySqliteService({
+      dataDir: join(sessionsDir, "ya"),
+      probeNetworkFilesystem: () => undefined,
+    });
+    const parent = nativeSessionRef(
+      "codex",
+      await realpath(sessionsDir),
+      parseNativeSessionId("named-parent"),
+    );
+    const storedTitle = async (title: string, before = false) => {
+      const reader = new CodexSessionReader({
+        sessionsDir,
+        projectPath: PROJECT_PATH,
+      });
+      const source = reader.getProviderChildSource(parent)!;
+      if (before) {
+        // What a YA that titled children by nickname stored: the title is
+        // part of both versions.
+        const { observe } = source;
+        source.isCurrent = async () => true;
+        source.observe = async (signal) => {
+          const observation = await observe(signal);
+          return {
+            ...observation,
+            version: "before-task-names",
+            children: observation.children.map((child) => ({
+              ...child,
+              version: "before-task-names",
+              summary: { ...child.summary, title: "Parfit" },
+            })),
+          };
+        };
+      }
+      const service = new ProviderChildRelationshipService(
+        db.getDatabase(),
+        "local",
+        () => {},
+      );
+      try {
+        service.demand(parent, { sessionId: "public-parent" }, source);
+        await vi.waitFor(
+          () =>
+            expect(service.accepted(parent, "public-parent")).toMatchObject([
+              { id: "named-child", title },
+            ]),
+          { interval: 5 },
+        );
+      } finally {
+        await service.close();
+        await reader.close();
+      }
+    };
+    try {
+      await storedTitle("Parfit", true);
+      await storedTitle("probe_silent");
+    } finally {
+      db.close();
+    }
+  });
+
   it("keeps review/internal delegates outside the qualified thread-spawn navigation source", async () => {
     const now = "2026-11-04T00:00:00.000Z";
     await writeRollout(sessionsDir, "delegate-parent", [
@@ -1017,6 +1095,176 @@ describe("Codex subagent sessions", () => {
     });
   });
 
+  it("opens a child only through a session it descends from", async () => {
+    const now = "2026-12-23T12:00:00.000Z";
+    const spawned = (parent: string, extra = {}) => ({
+      parent_thread_id: parent,
+      source: { subagent: { thread_spawn: { parent_thread_id: parent } } },
+      ...extra,
+    });
+    const launch = (id: string) =>
+      [
+        { type: "function_call", name: "spawn_agent", arguments: "{}" },
+        {
+          type: "function_call_output",
+          output: JSON.stringify({ agent_id: id }),
+        },
+      ]
+        .map((item) =>
+          line("response_item", { ...item, call_id: `call-${id}` }, now),
+        )
+        .join("\n");
+    const foreign = { cwd: "/test/foreign" };
+    for (const [id, extra, lines] of [
+      ["parent", {}, [launch("child"), launch("foreign-child")]],
+      ["child", spawned("parent"), []],
+      ["grandchild", spawned("child"), []],
+      // A fork's copied history launched the original parent's child.
+      ["fork", { forked_from_id: "parent" }, [launch("child")]],
+      ["unrelated", {}, []],
+      ["foreign-parent", foreign, []],
+      ["foreign-child", spawned("foreign-parent", foreign), []],
+      ["stray", spawned("parent", foreign), []],
+      // Moved to another project, where a later turn started its child.
+      ["moved", {}, [line("turn_context", foreign, now)]],
+      ["moved-child", spawned("moved", foreign), []],
+      // An unmarked copy of the moved session's turns, which ran elsewhere.
+      [
+        "copy",
+        { forked_from_id: "moved" },
+        [line("turn_context", foreign, now), launch("moved-child")],
+      ],
+    ] as const) {
+      await writeRollout(sessionsDir, id, [
+        sessionMeta(id, now, extra),
+        ...lines,
+      ]);
+    }
+    const reader = new CodexSessionReader({
+      sessionsDir,
+      projectPath: PROJECT_PATH,
+    });
+    try {
+      for (const [child, parent] of [
+        ["child", "parent"],
+        ["grandchild", "parent"],
+        ["grandchild", "child"],
+        ["child", "fork"],
+        ["moved-child", "moved"],
+      ] as const) {
+        expect(
+          await reader.getAgentSession(child, parent),
+          `${child} of ${parent}`,
+        ).not.toBeNull();
+      }
+      for (const [child, parent] of [
+        ["child", "unrelated"],
+        ["parent", "child"],
+        ["unrelated", "parent"],
+        ["foreign-parent", "parent"],
+        // Named by the parent's transcript, but another project's.
+        ["foreign-child", "parent"],
+        // Its header names the parent, but it ran in another project.
+        ["stray", "parent"],
+        ["moved-child", "copy"],
+        ["child", "missing"],
+      ] as const) {
+        expect(
+          await reader.getAgentSession(child, parent),
+          `${child} of ${parent}`,
+        ).toBeNull();
+      }
+    } finally {
+      await reader.close();
+    }
+  });
+
+  it("shows a forked child under its task name without its parent's history", async () => {
+    const now = "2026-12-23T12:00:00.000Z";
+    const parentId = "019b4b00-0001-7000-8000-000000000000";
+    const parentTurn = "019b4b00-0002-7000-8000-000000000000";
+    const childId = "019b4b00-0003-7000-8000-000000000000";
+    const childTurn = "019b4b00-0004-7000-8000-000000000000";
+    const text = (value: string) => ({
+      type: "message",
+      role: "assistant",
+      content: [{ type: "output_text", text: value }],
+    });
+    const inherited: Array<[string, object]> = [
+      ["event_msg", { type: "task_started", turn_id: parentTurn }],
+      ["response_item", text("Parent text")],
+      [
+        "event_msg",
+        { type: "turn_aborted", turn_id: parentTurn, reason: "interrupted" },
+      ],
+    ];
+    const spawn = {
+      parent_thread_id: parentId,
+      depth: 1,
+      agent_path: "/root/probe_silent",
+      agent_nickname: "Parfit",
+      agent_role: "reviewer",
+    };
+    const header = (id: string, extra: object = {}) =>
+      JSON.parse(sessionMeta(id, now, { ...extra })) as { payload: object };
+    const numbered = (records: Array<[string, object]>) =>
+      records.map(([type, payload], ordinal) =>
+        JSON.stringify({ type, timestamp: now, ordinal, payload }),
+      );
+    await writeRollout(
+      sessionsDir,
+      parentId,
+      numbered([["session_meta", header(parentId).payload], ...inherited]),
+    );
+    const beginning: Array<[string, object]> = [
+      [
+        "session_meta",
+        header(childId, {
+          parent_thread_id: parentId,
+          forked_from_id: parentId,
+          source: { subagent: { thread_spawn: spawn } },
+          subagent_history_start_ordinal: 5,
+        }).payload,
+      ],
+      ["session_meta", header(parentId).payload],
+      ...inherited,
+      ["event_msg", { type: "task_started", turn_id: childTurn }],
+      ["response_item", text("Child text")],
+    ];
+    const file = await writeRollout(sessionsDir, childId, numbered(beginning));
+    const reader = new CodexSessionReader({
+      sessionsDir,
+      projectPath: PROJECT_PATH,
+    });
+    try {
+      expect(await reader.listProviderChildSessions(parentId)).toMatchObject([
+        { id: childId, title: "probe_silent", agentType: "reviewer" },
+      ]);
+      const running = await reader.getAgentSession(childId);
+      expect(running).toMatchObject({
+        status: "running",
+        description: "probe_silent",
+        agentType: "reviewer",
+        spawnDepth: 1,
+      });
+      expect(JSON.stringify(running)).toContain("Child text");
+      expect(JSON.stringify(running)).not.toContain("Parent text");
+
+      await appendFile(
+        file,
+        `${JSON.stringify({
+          type: "event_msg",
+          timestamp: now,
+          ordinal: beginning.length,
+          payload: { type: "task_complete", turn_id: childTurn },
+        })}\n`,
+      );
+      expect((await reader.getAgentSession(childId))?.status).toBe("completed");
+    } finally {
+      await reader.close();
+    }
+  });
+
   it.each(["item_completed", "sub_agent_activity"] as const)(
     "accepts only correlated %s v2 starts across a partial append",
     async (envelope) => {
@@ -1218,7 +1466,7 @@ describe("Codex subagent sessions", () => {
         expect(
           (await reader.listProviderChildSessions(parent))
             .map((c) => c.id)
-            .sort(),
+            .sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)),
         ).toEqual([child, nested].sort());
         expect(
           (await reader.listProviderChildSessions(fork)).map((c) => c.id),

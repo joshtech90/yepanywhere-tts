@@ -27,6 +27,14 @@ export const requestIdSchema = z
 export const createSessionRequest = z
   .object({
     requestId: requestIdSchema,
+    idleTimeoutSeconds: z
+      .number()
+      .min(0)
+      .max(Number.MAX_SAFE_INTEGER / 1000)
+      .optional()
+      .describe(
+        "Override idle reaping for this session in seconds, including on resume. Zero stops as soon as safely idle. Defaults to the earlier of the server timeout and prompt cache expiry plus one minute.",
+      ),
     projectId: z
       .string()
       .min(1)
@@ -130,6 +138,13 @@ export const createSessionRequest = z
       .optional()
       .describe(
         "Name of the calling program, 1-64 of A-Z a-z 0-9 . _ - starting with a letter or digit. The session is listed in a sidebar section for this client. Caller-asserted, not authentication.",
+      ),
+    title: z
+      .string()
+      .max(1000)
+      .optional()
+      .describe(
+        "Custom session title. Omitted or blank keeps the harness's own; Antigravity generates a good one.",
       ),
     labels: z
       .array(z.string())
@@ -246,6 +261,30 @@ export const createSessionRequest = z
       (body.provider === "codex" && !!body.routerPoolId),
     "routerAllowCredits requires a Codex routerPoolId",
   );
+/** As sent; the server fills in what a launch can leave out. */
+export const createSessionBody = z
+  .strictObject(createSessionRequest.shape)
+  .omit({ requestId: true })
+  .extend({
+    provider: createSessionRequest.shape.provider
+      .optional()
+      .describe(
+        "Enabled native provider. Omit it to have the model name choose one, or to use the saved defaults. Only Claude, Codex and Antigravity support router fields; other providers always launch directly.",
+      ),
+    // No default here: leaving it out differs from asking for "default".
+    permissionMode: createSessionRequest.shape.permissionMode
+      .unwrap()
+      .optional()
+      .describe(
+        "Native permission mode. Omitted, a launch that names a provider or model uses default; otherwise the saved defaults decide.",
+      ),
+    model: createSessionRequest.shape.model.describe(
+      "Model id, or a short name such as opus or sol: first one saved in Settings, then the newest matching model of the vendor's own harness. Omit to use the direct provider default or the inherited router binding's model; a boss session gets its saved default. With routerPoolId or routerAccountId, supply a model id from that selection's catalog.",
+    ),
+  });
+export const sentCreateSessionRequest = createSessionBody.extend({
+  requestId: requestIdSchema,
+});
 const resumeFields = z.strictObject({
   prompt: z.string().max(100000),
   attachmentIds,
@@ -279,7 +318,7 @@ const promptInput = z
       .enum(["deferred", "patient", "steer"])
       .default("deferred")
       .describe(
-        "deferred: YA's regular queue, delivered at the next turn boundary. patient: waits for verified idle plus a short quiet interval, and survives restart paused. steer: joins the active turn where the provider supports steering, otherwise queues after it. An idle session receives deferred and steer input at once.",
+        "deferred: YA's regular queue, delivered at the next turn boundary. patient: waits until the turn and any background work holding the session (state background) have ended, then on Claude Code and Antigravity also for a short quiet interval; survives restart paused. steer: joins the active turn where the provider supports steering, otherwise queues after it. A session with no active turn receives deferred and steer input at once, also while its background work runs.",
       ),
   })
   .strict();
@@ -326,7 +365,7 @@ export const inputRequest = z
     "Prompt text or attachments required",
   );
 export type InputRequest = z.infer<typeof inputRequest>;
-export const inputProgressSchema = z.object({
+const inputProgressSchema = z.object({
   type: z.enum(["prompt", "compact"]),
   delivery: z
     .enum(["deferred", "patient", "steer"])
@@ -347,9 +386,9 @@ export const inputProgressSchema = z.object({
       "Compact inputs only: the requested behavior after compaction. With continue, a model turn on the instructions follows compacted.",
     ),
 });
-export type InputProgress = z.infer<typeof inputProgressSchema>;
+type InputProgress = z.infer<typeof inputProgressSchema>;
 export type CreateSessionRequest = z.infer<typeof createSessionRequest>;
-export const creatorSchema = z.object({
+const creatorSchema = z.object({
   serverId: z
     .string()
     .describe(
@@ -421,6 +460,17 @@ export const receiptSchema = z.object({
     .describe(
       "Prompts stay unknown: no completion claim is inferred from idle activity or unrelated replies, so follow the conversation. Compact inputs report the observed compaction outcome; unconfirmed means no outcome after 180 seconds.",
     ),
+  launch: z
+    .object({
+      provider: z.string(),
+      model: z.string().optional(),
+      thinking: z.string().optional(),
+      permissionMode: z.string(),
+    })
+    .optional()
+    .describe(
+      "On createSession, the request after names and defaults were filled in, before the harness starts. No model means the harness's or the inherited router binding's own.",
+    ),
   input: inputProgressSchema
     .optional()
     .describe("Queue progress for input receipts."),
@@ -433,6 +483,10 @@ export const receiptSchema = z.object({
   failure: z.object({ code: z.string(), message: z.string() }).optional(),
 });
 export type ApiReceipt = z.infer<typeof receiptSchema>;
+/** Receipt changes the input owner reports; SessionCommands applies them. */
+export type InputReceiptPatch = Partial<
+  Pick<ApiReceipt, "delivery" | "completion" | "failure" | "sessionId">
+> & { input?: Partial<InputProgress> };
 export const receiptBindingSchema = receiptSchema
   .pick({
     id: true,

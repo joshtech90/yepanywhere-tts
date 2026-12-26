@@ -60,7 +60,7 @@ function RestrictionEventRow({
       description={details.join(" · ") || undefined}
       onNavigate={(click) => {
         click.preventDefault();
-        navigate(href);
+        void navigate(href);
       }}
     >
       <span className={styles.models}>
@@ -97,7 +97,7 @@ export function SessionCapabilityRestrictionBadge({
  * refusal fallback, and lists each one as a link to its transcript row.
  * Warning-colored while the fallback model is still the one answering.
  */
-export function CapabilityRestrictionBadge({
+function CapabilityRestrictionBadge({
   restriction,
   sessionHref,
   compact = false,

@@ -1,0 +1,269 @@
+# Project Boss
+
+> A project can have one boss session: an ordinary session the user brings the
+> project's work to, which coordinates the project's other sessions. YA records
+> which session that is and which sessions are under it, tells the boss when
+> that changes, and shows the relation. It grants the boss nothing.
+
+Topic: project-boss
+
+Status: shipped, on by default, 2026-12-25 (directed by graehl).
+
+See also:
+[`boss-mode.md`](boss-mode.md) — the general working mode this serves;
+[`provider-child-sessions.md`](provider-child-sessions.md) — the composer rail;
+[`sidebar-session-ordering.md`](sidebar-session-ordering.md#sections);
+[`emulated-slash-commands.md`](emulated-slash-commands.md);
+[`session-defaults.md`](session-defaults.md);
+[remaining ideas](../gaps/sketches/project-boss-session.md);
+[bosses that know of each other](../gaps/sketches/boss-directory.md).
+
+## Contract
+
+- **On by default, and idle until used.** Nothing is recorded, sent or written
+  until the user makes a boss; until then only the menu entries and `/boss`
+  show it. The shared `projectBoss` setting turns it off. While it is off no
+  entry, bar or section appears, `/boss` is ordinary text, nothing is added to
+  any message, and changes are refused. Recorded relations are kept.
+- **One boss per project, one boss per session.** Making a second is refused;
+  the user stops the first one. Archiving a boss frees the place, and making a
+  new one clears the archived session's part so restoring it cannot leave two.
+  The sessions the former boss created stay on the project's roster.
+- **The roster belongs to the project.** It holds the sessions the user added
+  and the sessions the boss created through the API. It can have members while
+  the project has no boss, and the next boss gets them. A member may run in
+  another project. Archived sessions are not listed.
+- **Relations are not authority.** The boss reaches other sessions only through
+  the API access it already has. Questions stay with the user, and so does every
+  approval except one that what the user told the boss already settles
+  (graehl, 2026-12-25). That limit is in its prompt; YA does not enforce it.
+- **Starting sessions needs the API.** The boss can start sessions only with
+  Agent session commands on, and only if it was launched after that. Codex
+  gets the connection only in Bypass permissions mode
+  ([gap](../gaps/project-boss-without-api-connection.md)).
+  For work in another repository, the launch instructions point the boss
+  to `ya-v0 projects` for that repository's `--project` ID.
+- **Superuser only.** The routes are not in the limited-user policy, a limited
+  user's activity stream carries no change of a relation, since a boss can be in
+  a project hidden from them, and a message they sent never starts a boss.
+- **Ending a part leaves every session running.** Removing a session the boss
+  created keeps its `created_session` fact and records only that it is off the
+  roster.
+
+## What the boss is told
+
+YA sends five prompts, edited in Settings → Agent Context: becoming boss (with
+the roster), sessions added, sessions removed, news of its sessions, no longer
+boss. No skill has to
+be installed. The first prompt also says how to read what a session is about and
+how to start a session the user can open and type in.
+
+**How it reaches other sessions** is written by YA for that one session, where
+the prompt says `{{api}}` (`agent-api/command-instructions.ts`), so that what
+it says works (graehl, 2026-12-25):
+
+- With a connection it names the bundled `ya-v0` command in full, run by YA's
+  own runtime from its installed path, quoted for the platform. A bare name on
+  PATH is not enough, because shell profiles rebuild PATH.
+  Antigravity is also told what to do when its command sandbox hides that path
+  ([gap](../gaps/antigravity-sandbox-hides-host-processes.md)).
+- With Agent session commands off, it has only the parts that read. What counts
+  is the credential the session was launched with, which a session kept over a
+  server restart reports itself, not the setting now.
+- It changes with the boss's reach, the message prefix, a wait or YA's own
+  wording, and a running boss is then told (below).
+- `ya-v0 roster` gives the boss the sessions under it as they are now, from
+  every project, including which wait for an approval or an answer.
+- With no connection it says so, gives the reason and the remedy for the boss to
+  pass on, and tells it not to look for another way in: a session started
+  without the caller's identity is not listed under it.
+- With commands, it also tells the boss to start each follow-up with the
+  message prefix from the boss settings and one space, by default
+  `User representative: `. The receiving session's model sees only the bare text,
+  so without it the boss's words pass for the user's. An empty prefix lets the
+  boss write as the user. It is an instruction, not something YA enforces, and
+  the first prompt of a session the boss starts goes without it, because that
+  prompt also becomes the session's title (graehl, 2026-12-25).
+
+The Windows form has been checked only as text, not run on Windows.
+
+**Each listed session** has its title, id, provider and live state, the start of
+its first prompt when the title does not already say it, its project when that is
+another one, and two file paths: YA's readable copy of the conversation (Claude,
+Codex and Pi) and the native transcript. The title and prompt tell sessions
+apart; the conversation file tells the boss their scope. It has
+[everything both sides said](http-api-v0.md#session-scope), with one line for
+the tools between and each item's line number in the transcript, where exact
+commands and output are. YA starts bringing the listed files up to date as it
+sends the note. For one that is not there yet, and later on, the boss calls the
+scope read; without a file it uses the conversation read. The boss then says in a line what it takes each scope to be,
+so the user can correct it before it sends anything. The latest reply is not in
+the note itself, because a note can wait long enough for it to be out of date.
+
+The prompts do not promise a compaction summary: many Codex sessions save theirs
+encrypted, so the file shows one only where the harness left it readable.
+
+**What a session the boss starts runs on.** The boss turns the user's words into
+the launch's own arguments: "have opus high look at X" is
+`--model opus --thinking on:high`. The server, not the boss, supplies
+[what is left out](http-api-v0.md#what-a-launch-can-leave-out), first from
+**Sessions a boss starts** in the boss settings and then from the New Session
+defaults, and resolves short model names. The boss tells the user what the
+receipt says was used.
+
+**Delivery:**
+
+- What the boss is owed is stored, and goes ahead of the session's **next user
+  message**, in a `<ya-boss>` block the transcript folds under that message.
+  A message the user starts with that same block is folded too. Opposite changes
+  made before then cancel out.
+- **Adding a session asks something of the boss, so YA does not wait for the
+  user to write** (graehl, 2026-12-25). After 20 seconds without another
+  addition (`JOINED_QUIET_MS`) it sends the boss one short message that carries
+  the note on all of them. A working boss gets it when its turn ends, and an
+  ended one is resumed. If the user writes first, that message carries the note
+  and YA's own is dropped. A wait cut off by a server restart starts over. If YA's message is cancelled or cannot be
+  delivered, the note goes with the next one.
+- **News of its sessions reaches the boss without its watching** (graehl,
+  2026-12-25). News is a turn that ended, failed or was stopped, a session the
+  user removed, and an approval or question still waiting for the user. All of
+  it goes with the user's next message. If the user writes nothing, YA sends one
+  message of its own when the first wait runs out.
+  - Approvals and blocking questions wait five minutes by default.
+  - A task report (`[YA-DONE scope=all]`) waits five seconds by default.
+  - Ordinary news waits 30 minutes from the oldest item by default. This
+    includes step reports, async questions and changes into or out of Done.
+    The boss gets the latest change for each worker.
+
+  With ordinary news pending and its timer enabled, an idle boss can read
+  the batch about 30 seconds before its estimated cache expiry.
+  `CacheMissBillingMonitor` uses the provider and model, observed usage
+  and successful refreshes. A refresh reschedules the batch. If the cache
+  cools or the boss is busy, the normal deadlines still apply. YA never
+  sends an empty digest to keep a cache warm.
+
+  Any wake brings everything waiting, because each message costs a turn that
+  rereads the boss's context. "At once" is 5 seconds, so that what happens
+  together goes together. The transcript shows the message as the folded note
+  alone, with no user message. A single task or step report folds to a
+  worker name and status. Expand it to read the summary.
+- **YA's own message waits for the boss to be at rest.** It is not queued behind
+  a working boss, so a message the user has queued is read first and brings the
+  news. It is an automatic turn, not a word from the user: it does not end a
+  pause that lasts until the user writes. After Kill or Done, automatic news
+  waits for a deliberate prompt. Once the boss is running again it can receive
+  wakes while idle. Kill still prevents YA from restarting it for news if its
+  process later exits. Additions, which the user makes, are still told.
+- **News is dropped when it is no longer news:** an approval once answered, and
+  either kind once the boss has read that session through the API and got an
+  answer. Each session has one report, its latest, due from its first ending the
+  boss has not heard of, so a session that keeps starting turns does not put the
+  news off. A turn that starts again within 5 seconds was not an end.
+- If YA's own message is lost, refused or taken out of the queue, it waits 10
+  minutes before trying again. Reports are stored, and a restarted server takes
+  them up after 30 seconds; a wait for an approval starts over with the server.
+  YA sees only the sessions this server runs, so a member running in a terminal
+  or on another host brings no news.
+- Making a session boss from its menu sends that session a short message right
+  away, queued if it is working, so the prompt goes too. If
+  that message cannot be delivered, or no worker is free to resume the session,
+  the prompt stays owed. Stopping the boss, or turning the feature off, takes
+  that message back while it still waits in YA's queue.
+- **A note stays owed until the provider reads the message that carries it.** If
+  that message is cancelled, refused or lost with its process or the server, the
+  note goes with a later one. Each session has at most one unread note, so notes
+  are read in order. After a server restart, or when a message is cancelled just
+  as it is read, a note can arrive twice. The remaining way to lose one is in
+  [the gap](../gaps/project-boss-note-stop-races.md).
+- After a compaction the boss prompt and the current roster are owed again.
+- **When a boss's standing instructions change, it is told with the next message
+  to it** (graehl, 2026-12-25), whether the user or an update of YA changed them.
+  Session metadata keeps digests of what it last read. A changed first prompt is
+  sent whole, with the roster and a request not to start over; otherwise only the
+  changed part is sent: the user's additions, or how it reaches other sessions.
+  This never starts a turn. The other prompts are not standing instructions, so a
+  change to one shows when it is next used.
+- The block is not added to hidden or automatic messages, to messages sent
+  through the API (whose receipts promise exact text), or to a message that
+  begins with `/`, since a provider command must come first. It waits.
+- An edited prompt without `{{sessions}}` still gets the list after it.
+- The user's additions in the boss settings go at the end of the first prompt,
+  under "The user adds:", whether that prompt is edited or not. A prompt never
+  edited is stored as absent, so it follows changes to the default; additions
+  are the way to add to it without giving that up (graehl, 2026-12-25).
+
+A session's first message `/boss <prompt>` (or the same typed later) makes it
+the boss and sends `<prompt>`. In a project that has another boss the text is
+sent as typed. A provider's own `boss` command wins once the provider has
+reported its commands; a session's first message goes out before that, so there
+`/boss` is always YA's.
+
+## Where the user does it
+
+- **Session menu**, in sidebar rows, session lists and the session header. A
+  session with no part offers **Make project boss** and **Assign boss…**, or
+  **Add to boss** where the project's is the only one; otherwise **Remove from
+  boss** or **Stop being boss**.
+- **Assign boss… → New session** puts the session on the roster and starts a
+  boss at once with the saved launch choices, which fall back to new-session
+  defaults where unset. If the saved provider or model is not offered, the New
+  Session form opens instead; nothing is substituted. **New session with
+  options…** always opens the form, with `/boss ` in the composer.
+- **The boss's composer rail** lists the sessions under it, and ends with **Add
+  session…**, a list of the project's latest sessions to tick.
+  When the worker's project differs from the roster's project, its short
+  project name sits beside its model badge, using the sidebar's project
+  code name when enabled. The worker link opens its own project. Age tracks
+  session updates and provider content. Reattaching an idle process on
+  server reload or refreshing its available commands leaves its age alone.
+  **Boss of** counts active, idle and done workers. A task report leaves
+  the worker available. Neither a report nor an idle timeout marks it Done.
+  **Terminate** in the worker row or `/done` in its composer sets
+  `members[].done` and moves it into the collapsed **Done** group.
+  A deliberate prompt from the user or boss reopens it. Archiving takes
+  the session off the roster while it is archived.
+  A row says **Pending** ahead of the session's own status until the boss has
+  read about it. The roster reports that as `members[].pending`; an older server
+  omits it and the row shows only the status.
+- **Asking the boss.** The boss can put a session under itself or let it go
+  (`ya-v0 adopt`, `ya-v0 release`), and the rail, folder and header show it as
+  they do the user's own change (graehl, 2026-12-25). Its prompt says to do this
+  when the user asks, and otherwise only to offer. It cannot take a session from
+  another boss. It gets no note about a change it made.
+- **An added session** shows **Boss:** in its header, with a link and Remove.
+- **The sidebar** has a collapsible **Boss sessions** section above Starred. A
+  boss is listed there only, however old it is. Its row is a folder: it opens to
+  the sessions under it, which are listed there instead of in their usual
+  sections, as ordinary rows with their own menus and badges. The rows keep the
+  sidebar's [chronology](sidebar-session-ordering.md). A folder starts closed,
+  showing how many sessions it holds, or that some are working or need the user;
+  this browser remembers which are open. Opening a session inside opens it.
+  - A starred session stays in Starred.
+  - A session that leaves the boss, or whose boss ends or is archived, returns to
+    its usual section, an old one once the list has loaded that far.
+  - What the folder holds is the roster, however old a session is. The server
+    records a session the boss creates as a member when it starts, and adds
+    members to the [categorized feed](session-collection-queries.md#sidebar-snapshots).
+  - The all-hosts Recent list is not divided into sections, so it still shows
+    every recent session.
+
+## Implementation map
+
+- Relation and owed notes: `projectBoss` and `projectBossPending` in session
+  metadata, read by the partial index of migration 049.
+- Rules and prompts: `packages/server/src/services/ProjectBossService.ts`,
+  connected in `project-boss-runtime.ts`. `Supervisor.sessionInput` calls it
+  for each message on its way to a provider and after each compaction, and
+  `Process` reports when the provider reads or loses a message's `heldNote`.
+- Turns and approvals as news: `project-boss-asks.ts`; when to send a message of
+  YA's own: `project-boss-wakes.ts`.
+- Shared types, default prompts and the block format:
+  `packages/shared/src/projectBoss.ts`.
+- Conversation file: `conversation/conversation-files.ts` writes it from the rows
+  of `sessions/conversation-rows.ts`; `core-api/session-scope.ts` is its v0 read.
+- Launch defaults: `core-api/launch-resolution.ts`.
+- API: `GET /api/project-bosses`; `PUT` and `DELETE
+  /api/sessions/:sessionId/project-boss`; the `project-boss` capability. The
+  client asks nothing of a server without it.
+- Client: `useProjectBosses` is the one roster query; `useProjectBossActions`
+  makes the changes.

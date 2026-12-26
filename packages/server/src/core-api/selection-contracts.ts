@@ -3,7 +3,7 @@ import { isRouterId } from "../services/router-launch-selection.js";
 
 export const routerIdSchema = z.string().min(1).max(200).refine(isRouterId);
 
-export const aarProvider = z.enum(["claude", "codex", "antigravity"]);
+const aarProvider = z.enum(["claude", "codex", "antigravity"]);
 export const launchProvider = z.enum([
   ...aarProvider.options,
   "claude-gateway",
@@ -50,8 +50,23 @@ export const selectionQuery = selectionQueryFields
     "This provider only supports direct routing",
   );
 
+export const usageWindowFields = {
+  usedPercent: z.number(),
+  remainingPercent: z.number(),
+  windowMinutes: z
+    .number()
+    .optional()
+    .describe("Window length: 300 is the 5-hour limit, 10080 the weekly one."),
+  resetsAt: z
+    .string()
+    .optional()
+    .describe(
+      "Once this time passes, usedPercent describes the previous window.",
+    ),
+};
+
 /** Public launch choices only: never forward arbitrary provider/router fields. */
-export const selectionModelSchema = z.object({
+const selectionModelSchema = z.object({
   id: z.string(),
   name: z.string(),
   resolvedModel: z.string().optional(),
@@ -175,6 +190,17 @@ export const selectionSchema = z.object({
           .describe(
             "Codex paid credits from the router's last usage read. With includedUsageAllowed false, a session on this account spends credits and is admitted only with routerAllowCredits; balance is in Codex credit units, not currency.",
           ),
+        quota: z
+          .object({
+            observedAt: z.string(),
+            windows: z.array(
+              z.object({ bucket: z.string(), ...usageWindowFields }),
+            ),
+          })
+          .optional()
+          .describe(
+            "Subscription limits from the router's last read, which this request does not refresh. freshness qualifies it; absent means unknown, not unlimited.",
+          ),
         creditUse: z
           .enum(["on-request", "blocked"])
           .optional()
@@ -188,7 +214,7 @@ export const selectionSchema = z.object({
 export type ApiSelection = z.infer<typeof selectionSchema>;
 export type SelectionQuery = z.infer<typeof selectionQuery>;
 
-export const effectiveSettingsSchema = z.object({
+const effectiveSettingsSchema = z.object({
   source: z.enum(["live", "saved", "unavailable"]),
   requestedModel: z.string().nullable(),
   model: z

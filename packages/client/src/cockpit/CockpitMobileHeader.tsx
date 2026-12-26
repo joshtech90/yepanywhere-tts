@@ -6,7 +6,7 @@ import { useCockpitDrawerOpener } from "./CockpitMobileDrawer";
 import { PcIcon } from "./pocketclot/PcIcon";
 import styles from "./CockpitMobileHeader.module.css";
 
-export function CockpitDrawerButton() {
+function CockpitDrawerButton() {
   const { t } = useI18n();
   const openDrawer = useCockpitDrawerOpener();
   if (!openDrawer) return null;

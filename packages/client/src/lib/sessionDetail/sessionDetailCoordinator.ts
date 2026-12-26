@@ -1,3 +1,4 @@
+import { isBodyTrimmed } from "@yep-anywhere/shared/transcript/trimmedBody";
 import type { Message } from "../../types";
 import type {
   SessionRouteScrollSnapshot,
@@ -7,8 +8,10 @@ import type {
   GetSessionInput,
   GetSessionMetadataResult,
   GetSessionResult,
+  SourceApiClient,
   YaSourceRuntime,
-} from "../sourceRuntime";
+} from "../sourceRuntimeTypes";
+import { type OnSessionRead, withReportedReads } from "./reportedReads";
 import type { ProviderRuntimeStatusSnapshot } from "../clientSummaryCollections";
 import {
   DEFAULT_ACTIVE_WINDOW_TURN_TARGET,
@@ -18,6 +21,11 @@ import {
   type ActiveWindowTrimCandidate,
   type ActiveWindowTrimPlanner,
 } from "./activeWindowTrimPolicy";
+import {
+  FULL_DETAIL_VIEW,
+  type ConversationDetailView,
+} from "./conversationDetailView";
+import { MessageHydration, OVERTAKEN_LIMIT } from "./messageHydration";
 import {
   createSessionLoadProgress,
   createSessionLoadProgressForWindow,
@@ -29,6 +37,7 @@ import {
   selectSessionDetailMessages,
   selectSessionDetailPagination,
   selectSessionDetailRuntimeSnapshot,
+  selectSessionDetailSession,
 } from "./selectors";
 import {
   buildSessionDetailRevealSnapshot,
@@ -40,7 +49,6 @@ import type { SessionDetailEntryKeyInput } from "./sessionDetailKey";
 import { getSessionDetailEntryKey } from "./sessionDetailKey";
 import {
   bufferSessionDetailStreamMessage,
-  bufferSessionDetailStreamSubagentMessage,
   createSessionDetailStreamBuffer,
   drainSessionDetailStreamBuffer,
   resetSessionDetailStreamBuffer,
@@ -56,7 +64,10 @@ type SessionDetailReadSelector<T> = (state: SessionDetailState) => T;
 export interface SessionDetailCoordinatorInput {
   entryKey: SessionDetailEntryKeyInput;
   runtime: YaSourceRuntime;
+  onSessionRead?: OnSessionRead;
   activeWindowTrim?: SessionDetailActiveWindowTrimRuntime;
+  /** Omitted: windows always load complete. */
+  detailView?: ConversationDetailView;
 }
 
 export interface SessionDetailActiveWindowTrimRuntime {
@@ -72,7 +83,6 @@ export interface SessionDetailApplyStreamMessageOptions {
 
 export interface SessionDetailStreamProcessors {
   processMessage(message: Message, fromBufferedReplay?: boolean): void;
-  processSubagentMessage(message: Message, agentId: string): void;
 }
 
 export interface SessionDetailBeginInitialLoadOptions {
@@ -185,15 +195,38 @@ const EXPANDED_HISTORY_COURTESY_TURN_TARGET = Math.max(
   30,
 );
 
+/** Resolves to `"overtaken"` when its reply no longer fits the loaded window. */
+type SessionDetailFetchTask = () => Promise<unknown>;
+
 export class SessionDetailCoordinator {
   readonly entryKey: SessionDetailEntryKeyInput;
   readonly runtime: YaSourceRuntime;
+  readonly api: SourceApiClient;
+  /** Fetches the bodies that trimmed windows left out. */
+  readonly hydration: MessageHydration;
 
+  private readonly detailView: ConversationDetailView;
+  /** Set until a window with every body has replaced the loaded one. */
+  private fullWindowRequired = false;
+  private reloadFullWindow: (() => Promise<void>) | undefined;
+  private fullReload: Promise<void> | undefined;
+  /**
+   * The life of the loaded window, which every request belongs to. It ends when
+   * the window is replaced, given up or closed, and stays ended once closed.
+   */
+  private window = new AbortController();
+  private readonly replies = new WeakMap<
+    GetSessionResult,
+    { window: AbortSignal; before: string | undefined }
+  >();
+  /** The view that held this entry is gone. False until one has held it. */
+  private closed = false;
+  private holds = 0;
   private readonly streamBuffer = createSessionDetailStreamBuffer();
   private initialLoadComplete = false;
   private initialLoadEpoch = 0;
   private fetchNewMessagesInFlight: Promise<void> | null = null;
-  private fetchNewMessagesPendingTask: (() => Promise<void>) | null = null;
+  private fetchNewMessagesPendingTask: SessionDetailFetchTask | null = null;
   private readonly activeWindowTrimEnabled: () => boolean;
   private readonly activeWindowTrimNowMs: () => number;
   private readonly activeWindowTrimPlanner: ActiveWindowTrimPlanner;
@@ -207,10 +240,50 @@ export class SessionDetailCoordinator {
   constructor({
     entryKey,
     runtime,
+    onSessionRead,
     activeWindowTrim,
+    detailView = FULL_DETAIL_VIEW,
   }: SessionDetailCoordinatorInput) {
     this.entryKey = entryKey;
     this.runtime = runtime;
+    this.api = onSessionRead
+      ? withReportedReads(runtime.api, onSessionRead)
+      : runtime.api;
+    this.detailView = detailView;
+    this.hydration = new MessageHydration({
+      window: () => this.window.signal,
+      pendingFullReload: () => this.fullReload,
+      readMessages: () => this.readSelected(selectSessionDetailMessages) ?? [],
+      mayRequest: () => detailView.mayHydrate(),
+      request: async (messageIds, signal) => {
+        try {
+          return await runtime.api.hydrateSessionMessages({
+            projectId: entryKey.projectId,
+            sessionId: entryKey.sessionId,
+            messageIds,
+            transport: runtime.transport,
+            signal,
+          });
+        } catch (error) {
+          // An older server refuses a read-only user every session POST before
+          // it looks for the route, so only its version tells a downgrade.
+          if ((error as { status?: unknown } | null)?.status === 403)
+            await detailView.refreshSupport();
+          throw error;
+        }
+      },
+      apply: (messages) => {
+        this.dispatch({ type: "hydrateTrimmedMessages", messages });
+      },
+      reloadInFull: () => {
+        this.fullWindowRequired = true;
+        this.discardWindow();
+        this.startFullReload();
+      },
+    });
+    // A cached window is on screen before anything loads.
+    if (this.readSelected(selectSessionDetailMessages)?.some(isBodyTrimmed))
+      this.hydration.noteTrimmedRows();
     this.activeWindowTrimEnabled =
       typeof activeWindowTrim?.enabled === "function"
         ? activeWindowTrim.enabled
@@ -228,12 +301,153 @@ export class SessionDetailCoordinator {
     return getSessionDetailEntryKey(this.entryKey);
   }
 
-  get api() {
-    return this.runtime.api;
-  }
-
   get cache() {
     return this.runtime.sessionDetails.cache;
+  }
+
+  /**
+   * Load session detail, trimmed when the reader's view hides the bodies.
+   * Only whole windows and older pages can be: a catch-up joins live rows that
+   * its own copies may have to be matched with.
+   */
+  loadDetail(input: GetSessionInput): Promise<GetSessionResult> {
+    if (input.afterMessageId || this.fullWindowRequired)
+      return this.request(input, false);
+    const trim = this.detailView.shouldTrim();
+    return typeof trim === "boolean"
+      ? this.request(input, trim)
+      : this.requestOnceKnown(input, trim);
+  }
+
+  /** Read this session's metadata, which is not tied to the loaded window. */
+  readMetadata(): Promise<GetSessionMetadataResult> {
+    return this.api.getSessionMetadata({
+      projectId: this.entryKey.projectId,
+      sessionId: this.entryKey.sessionId,
+      transport: this.runtime.transport,
+    });
+  }
+
+  /** Load session detail with every body, whatever the reader's view hides. */
+  loadFullDetail(input: GetSessionInput): Promise<GetSessionResult> {
+    return this.request(input, false);
+  }
+
+  /**
+   * The one place a reply is tied to the window it was requested for, and its
+   * custom title settled against the open session.
+   */
+  private request(
+    input: GetSessionInput,
+    trim: boolean,
+    window = this.window.signal,
+  ): Promise<GetSessionResult> {
+    // Work queued before the view closed; its reply could reach the cache.
+    if (this.closed)
+      return Promise.reject(
+        new DOMException("The session view closed.", "AbortError"),
+      );
+    const titleAtRequest = this.readSelected(
+      selectSessionDetailSession,
+    )?.customTitle;
+    return this.api
+      .getSession({
+        ...input,
+        ...(trim ? { view: "conversation" as const } : {}),
+        // Another source can be selected before this view's request is sent.
+        transport: this.runtime.transport,
+      })
+      .then((reply) => {
+        const data = this.settleCustomTitle(reply, titleAtRequest);
+        // Callers ask about the settled copy, so that is the one to know.
+        this.replies.set(data, { window, before: input.beforeMessageId });
+        return data;
+      });
+  }
+
+  /**
+   * Every detail reply carries a stored custom title, so omission is a clear
+   * and is spelled out for merges that keep omitted fields. A title that moved
+   * while the reply was under way is newer than it and is kept.
+   */
+  private settleCustomTitle(
+    reply: GetSessionResult,
+    titleAtRequest: string | undefined,
+  ): GetSessionResult {
+    const current = this.readSelected(selectSessionDetailSession);
+    const customTitle =
+      current && current.customTitle !== titleAtRequest
+        ? current.customTitle
+        : reply.session.customTitle;
+    return { ...reply, session: { ...reply.session, customTitle } };
+  }
+
+  private async requestOnceKnown(
+    input: GetSessionInput,
+    trim: Promise<boolean>,
+  ): Promise<GetSessionResult> {
+    const window = this.window.signal;
+    const supported = await trim;
+    return this.request(input, supported && !this.fullWindowRequired, window);
+  }
+
+  /**
+   * Whether a reply may still change the loaded window: nothing has replaced,
+   * given up or closed it since the request, and an older page still ends where
+   * it begins.
+   */
+  isCurrent(data: GetSessionResult): boolean {
+    const request = this.replies.get(data);
+    if (!request) return true;
+    return (
+      !request.window.aborted &&
+      (request.before === undefined ||
+        request.before ===
+          this.readSelected(selectSessionDetailPagination)
+            ?.truncatedBeforeMessageId)
+    );
+  }
+
+  get isClosed(): boolean {
+    return this.closed;
+  }
+
+  /** The full reload under way, which decides what may be requested next. */
+  get recovery(): Promise<void> | undefined {
+    return this.fullReload;
+  }
+
+  /**
+   * Own how the mounted view replaces its window when hydration cannot
+   * complete it. A request made before the view was listening runs now.
+   */
+  onFullWindowNeeded(reload: () => Promise<void>): () => void {
+    this.reloadFullWindow = reload;
+    if (this.fullWindowRequired) this.startFullReload();
+    return () => {
+      if (this.reloadFullWindow === reload) this.reloadFullWindow = undefined;
+    };
+  }
+
+  /** Every recovery that asks while one reload is under way joins it. */
+  private startFullReload(): void {
+    if (this.closed || this.fullReload || !this.reloadFullWindow) return;
+    const reload = this.reloadFullWindow()
+      .catch(() => {})
+      .finally(() => {
+        this.fullReload = undefined;
+      });
+    this.fullReload = reload;
+  }
+
+  /** Rows just arrived; a view that shows bodies cannot leave any trimmed. */
+  private completeLoadedBodies(loaded: readonly Message[]): void {
+    if (!loaded.some(isBodyTrimmed)) return;
+    this.hydration.noteTrimmedRows();
+    if (this.detailView.needsFullBodies())
+      void this.hydration.hydrateLoaded(() =>
+        this.detailView.needsFullBodies(),
+      );
   }
 
   beginInitialLoad(
@@ -250,6 +464,7 @@ export class SessionDetailCoordinator {
   private resetForInitialLoad(): number {
     this.initialLoadEpoch += 1;
     this.initialLoadComplete = false;
+    this.discardWindow();
     resetSessionDetailStreamBuffer(this.streamBuffer);
     return this.initialLoadEpoch;
   }
@@ -358,19 +573,48 @@ export class SessionDetailCoordinator {
   replaceRouteSnapshot(snapshot: SessionRouteSnapshot): boolean {
     const replaced = this.cache.replaceRouteSnapshot(this.entryKey, snapshot);
     if (replaced) {
+      this.discardWindow();
       this.invalidateActiveWindowStructure();
       this.maybeTrimActiveWindow(false);
+      this.completeLoadedBodies(snapshot.messages);
     }
     return replaced;
   }
 
+  /** Requests made for the window loaded until now no longer apply. */
+  private discardWindow(): void {
+    this.window.abort();
+    if (!this.closed) this.window = new AbortController();
+    this.hydration.reset();
+  }
+
   resetEntryState(): void {
+    this.discardWindow();
     this.cache.resetEntryState(this.entryKey);
     this.invalidateActiveWindowStructure();
   }
 
+  /** Hold the entry for a mounted view, following its choice of view. */
   retain(): () => void {
-    return this.cache.retain(this.entryKey);
+    const release = this.cache.retain(this.entryKey);
+    this.holds += 1;
+    if (this.closed) {
+      this.closed = false;
+      this.window = new AbortController();
+    }
+    const unsubscribe = this.detailView.subscribe(() => {
+      if (!this.hydration.hasSeenTrimmedRows()) return;
+      this.completeLoadedBodies(
+        this.readSelected(selectSessionDetailMessages) ?? [],
+      );
+    });
+    return () => {
+      unsubscribe();
+      this.holds -= 1;
+      this.closed = this.holds === 0;
+      this.discardWindow();
+      release();
+    };
   }
 
   subscribe<T>(
@@ -695,6 +939,7 @@ export class SessionDetailCoordinator {
       messages: data.messages,
       pagination: data.pagination,
     });
+    this.completeLoadedBodies(data.messages);
     const merged = this.readSelected(selectSessionDetailRuntimeSnapshot);
     return {
       messageCount: merged?.messages.length ?? sourceMessageCount,
@@ -784,24 +1029,8 @@ export class SessionDetailCoordinator {
     processMessage(message);
   }
 
-  handleStreamSubagentMessage(
-    message: Message,
-    agentId: string,
-    processSubagentMessage: SessionDetailStreamProcessors["processSubagentMessage"],
-  ): void {
-    if (!this.initialLoadComplete) {
-      bufferSessionDetailStreamSubagentMessage(
-        this.streamBuffer,
-        message,
-        agentId,
-      );
-      return;
-    }
-    processSubagentMessage(message, agentId);
-  }
-
-  runExclusiveFetchNewMessages(task: () => Promise<void>): Promise<void> {
-    if (this.fetchNewMessagesInFlight) {
+  runExclusiveFetchNewMessages(task: SessionDetailFetchTask): Promise<void> {
+    if (this.fetchNewMessagesInFlight !== null) {
       this.fetchNewMessagesPendingTask = task;
       return this.fetchNewMessagesInFlight;
     }
@@ -818,24 +1047,29 @@ export class SessionDetailCoordinator {
   }
 
   private async drainFetchNewMessages(
-    initialTask: () => Promise<void>,
+    initialTask: SessionDetailFetchTask,
   ): Promise<void> {
-    let nextTask: (() => Promise<void>) | null = initialTask;
+    let nextTask: SessionDetailFetchTask | null = initialTask;
     let firstError: unknown;
     let failed = false;
+    let repeats = 0;
 
     while (nextTask) {
-      const task = nextTask;
+      const task: SessionDetailFetchTask = nextTask;
       this.fetchNewMessagesPendingTask = null;
+      let overtaken = false;
       try {
-        await task();
+        overtaken = (await task()) === "overtaken";
       } catch (error) {
         if (!failed) {
           failed = true;
           firstError = error;
         }
       }
-      nextTask = this.fetchNewMessagesPendingTask;
+      if (this.closed) break;
+      nextTask =
+        this.fetchNewMessagesPendingTask ??
+        (overtaken && ++repeats <= OVERTAKEN_LIMIT ? task : null);
     }
 
     this.fetchNewMessagesInFlight = null;
@@ -844,13 +1078,7 @@ export class SessionDetailCoordinator {
 
   private flushBufferedStream(processors: SessionDetailStreamProcessors): void {
     const buffer = drainSessionDetailStreamBuffer(this.streamBuffer);
-    for (const item of buffer) {
-      if (item.type === "message") {
-        processors.processMessage(item.message, true);
-      } else {
-        processors.processSubagentMessage(item.message, item.agentId);
-      }
-    }
+    for (const message of buffer) processors.processMessage(message, true);
   }
 
   private dispatchTranscriptAction(
@@ -869,8 +1097,14 @@ export class SessionDetailCoordinator {
     const completedTranscriptGrowth =
       next.messages.length > (previousMessages?.length ?? 0);
     if (change.invalidateStructure) {
+      this.discardWindow();
+      if (this.fullWindowRequired && !next.messages.some(isBodyTrimmed)) {
+        this.fullWindowRequired = false;
+      }
       this.invalidateActiveWindowStructure();
+      this.completeLoadedBodies(next.messages);
     } else if (change.structuralMessages) {
+      this.completeLoadedBodies(change.structuralMessages);
       let sawStructural = false;
       let sawUserTurn = false;
       for (const message of change.structuralMessages) {

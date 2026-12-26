@@ -14,7 +14,7 @@ import {
   type SessionProviderPhase,
   type SlackChannelPage,
 } from "@yep-anywhere/shared";
-import type { InboxItem, InboxResponse } from "../api/client";
+import type { InboxItem, InboxResponse } from "../api/inbox";
 import { createIssuesApi } from "../api/issuesClient";
 import type { SavedHost } from "../lib/hostStorage";
 import { type InboxSection, splitInboxSections } from "../lib/inboxSections";
@@ -26,7 +26,7 @@ import {
 import { getChrome } from "./chrome";
 import { withHost } from "./hostLinks";
 
-export type PanelSessionState = "approval" | "question" | "running" | "idle";
+type PanelSessionState = "approval" | "question" | "running" | "idle";
 
 export interface PanelSession {
   host: SavedHost;
@@ -45,7 +45,7 @@ export interface PanelSession {
   mentions?: number;
 }
 
-export type HostStatus = "ok" | "issues-off" | "sign-in" | "error";
+type HostStatus = "ok" | "issues-off" | "sign-in" | "error";
 
 export interface HostAnswer {
   host: SavedHost;

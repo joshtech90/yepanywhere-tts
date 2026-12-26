@@ -7,6 +7,7 @@ import {
   ADAPTIVE_RECOVERY_SECONDS,
   type EmulatorFps,
 } from "../hooks/useEmulatorSettings";
+import { debugLog } from "../lib/diagnostics/debugLog";
 
 import styles from "./EmulatorStream.module.css";
 
@@ -154,9 +155,7 @@ function supportsKeyboardInput(deviceType?: DeviceType): boolean {
   );
 }
 
-export function mapKeyboardEventToAndroidKey(
-  event: KeyboardEventLike,
-): string | null {
+function mapKeyboardEventToAndroidKey(event: KeyboardEventLike): string | null {
   if (event.isComposing) return null;
   if (event.ctrlKey || event.metaKey || event.altKey) return null;
 
@@ -235,6 +234,21 @@ function isEditableTarget(target: EventTarget | null): boolean {
   return tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT";
 }
 
+/** Cumulative RTP totals of each inbound video stream in one stats report. */
+function* inboundVideoTotals(
+  stats: RTCStatsReport,
+): Generator<{ pkts: number; bytes: number; lost: number }> {
+  for (const report of stats.values()) {
+    if (report.type === "inbound-rtp" && report.kind === "video") {
+      yield {
+        pkts: report.packetsReceived ?? 0,
+        bytes: report.bytesReceived ?? 0,
+        lost: report.packetsLost ?? 0,
+      };
+    }
+  }
+}
+
 /**
  * Video element for emulator stream with touch and mouse event capture.
  * Coordinates are normalized to 0.0-1.0, accounting for object-fit letterboxing.
@@ -258,11 +272,11 @@ export function EmulatorStream({
     if (!stream) return;
 
     const tracks = stream.getVideoTracks();
-    console.log(
+    debugLog(
       `[DeviceStream] attached stream: ${tracks.length} video track(s), active=${stream.active}`,
     );
     for (const t of tracks) {
-      console.log(
+      debugLog(
         `[DeviceStream] track ${t.id}: readyState=${t.readyState} enabled=${t.enabled} muted=${t.muted}`,
       );
     }
@@ -282,17 +296,12 @@ export function EmulatorStream({
         if (peerConnection && peerConnection.connectionState !== "closed") {
           try {
             const stats = await peerConnection.getStats();
-            for (const report of stats.values()) {
-              if (report.type === "inbound-rtp" && report.kind === "video") {
-                const pkts = report.packetsReceived ?? 0;
-                const bytes = report.bytesReceived ?? 0;
-                const lost = report.packetsLost ?? 0;
-                const pktsDelta = pkts - lastPacketsReceived;
-                const bytesDelta = bytes - lastBytesReceived;
-                lastPacketsReceived = pkts;
-                lastBytesReceived = bytes;
-                statsInfo = ` rtp: +${pktsDelta}pkts/+${bytesDelta}bytes (total=${pkts}, lost=${lost})`;
-              }
+            for (const { pkts, bytes, lost } of inboundVideoTotals(stats)) {
+              const pktsDelta = pkts - lastPacketsReceived;
+              const bytesDelta = bytes - lastBytesReceived;
+              lastPacketsReceived = pkts;
+              lastBytesReceived = bytes;
+              statsInfo = ` rtp: +${pktsDelta}pkts/+${bytesDelta}bytes (total=${pkts}, lost=${lost})`;
             }
           } catch {
             /* pc may be closing */
@@ -316,7 +325,7 @@ export function EmulatorStream({
         }
       } else {
         if (staleCount > 0) {
-          console.log(
+          debugLog(
             `[DeviceStream] video resumed after ${staleCount * 5}s stale`,
           );
         }
@@ -325,11 +334,9 @@ export function EmulatorStream({
         if (peerConnection && peerConnection.connectionState !== "closed") {
           try {
             const stats = await peerConnection.getStats();
-            for (const report of stats.values()) {
-              if (report.type === "inbound-rtp" && report.kind === "video") {
-                lastPacketsReceived = report.packetsReceived ?? 0;
-                lastBytesReceived = report.bytesReceived ?? 0;
-              }
+            for (const { pkts, bytes } of inboundVideoTotals(stats)) {
+              lastPacketsReceived = pkts;
+              lastBytesReceived = bytes;
             }
           } catch {
             /* ignore */
@@ -377,15 +384,11 @@ export function EmulatorStream({
       let lostDelta = 0;
       try {
         const stats = await peerConnection.getStats();
-        for (const report of stats.values()) {
-          if (report.type === "inbound-rtp" && report.kind === "video") {
-            const pkts: number = report.packetsReceived ?? 0;
-            const lost: number = report.packetsLost ?? 0;
-            receivedDelta = pkts - lastPacketsReceived;
-            lostDelta = Math.max(0, lost - lastPacketsLost);
-            lastPacketsReceived = pkts;
-            lastPacketsLost = lost;
-          }
+        for (const { pkts, lost } of inboundVideoTotals(stats)) {
+          receivedDelta = pkts - lastPacketsReceived;
+          lostDelta = Math.max(0, lost - lastPacketsLost);
+          lastPacketsReceived = pkts;
+          lastPacketsLost = lost;
         }
       } catch {
         return; // pc may be closing
@@ -415,7 +418,7 @@ export function EmulatorStream({
           dataChannel.send(
             JSON.stringify({ type: "fps_hint", fps: configuredFps }),
           );
-          console.log(
+          debugLog(
             `[DeviceStream] adaptive: loss-free for ${ADAPTIVE_RECOVERY_SECONDS}s, restoring to ${configuredFps}fps`,
           );
         }

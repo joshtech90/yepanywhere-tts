@@ -12,14 +12,6 @@ test("selecting a settings category clears the search", async ({
   await page.setViewportSize({ width: 1280, height: 800 });
   await page.goto(`${baseURL}/settings`);
 
-  const skipOnboarding = page.getByRole("button", {
-    name: "Skip all",
-    exact: true,
-  });
-  if (await skipOnboarding.isVisible()) {
-    await skipOnboarding.click();
-  }
-
   const search = page.getByRole("searchbox", { name: "Search settings" });
   await expect(search).toBeVisible();
   await search.fill("theme");
@@ -118,7 +110,7 @@ for (const viewport of [
       Array.from("activity", (_, index) => "activity".slice(0, index + 1)),
     );
     expect(maxMs, JSON.stringify(samples)).toBeLessThanOrEqual(
-      typingAckLimitMs,
+      typingAckLimitMs(),
     );
     const activity = results.locator(
       '[data-settings-item="show-session-activity-in-tab-title"]',

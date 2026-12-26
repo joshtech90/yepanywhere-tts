@@ -1,12 +1,14 @@
 import {
   normalizeProviderWorkItems,
+  type ProviderChildSessionSummary,
   type ProviderWorkItem,
   type SessionLivenessSnapshot,
   type SessionProviderPhase,
+  type SessionProviderRetentionSnapshot,
 } from "@yep-anywhere/shared";
 import type { RenderItem } from "@yep-anywhere/shared/transcript/items";
 import { parseTimestampMs } from "./sessionQuietStatus";
-import { canonicalizeToolName } from "./toolNames";
+import { canonicalizeToolName } from "@yep-anywhere/shared/transcript/toolNames";
 
 /** The phases the composer bar shows; `generating` needs no bar. */
 export interface ComposerProviderPhase extends SessionProviderPhase {
@@ -20,6 +22,46 @@ export interface ComposerProviderPhaseInput {
   ownsProcess: boolean;
   canStopOwnedProcess: boolean;
   items: readonly RenderItem[];
+  /** Native subagents that the rail below the bar shows as running now. */
+  runningChildren?: readonly RunningChild[];
+}
+
+type RunningChild = Pick<ProviderChildSessionSummary, "id" | "toolUseId">;
+
+/** Codex's `wait_agent` call, which names no child. */
+const isAnonymousWait = ({ providerType }: ProviderWorkItem) =>
+  /(^|\.)wait_agent$/.test(providerType ?? "");
+
+/**
+ * Drops work that the subagents rail shows as running, matched by child id or
+ * by the call that launched the child. A wait that names no child is dropped
+ * only when the record's subagent work is known and the rail shows all of it
+ * running. In doubt the work stays: shown twice is better than nowhere.
+ */
+function workBesideRail(
+  runningChildren: readonly RunningChild[],
+  retention: SessionProviderRetentionSnapshot | undefined,
+): (work: ProviderWorkItem[]) => ProviderWorkItem[] {
+  if (!runningChildren.length) return (work) => work;
+  const running = new Set<string>();
+  for (const { id, toolUseId } of runningChildren) {
+    running.add(id);
+    if (toolUseId) running.add(toolUseId);
+  }
+  const subagents = [
+    ...(retention?.foregroundWaits ?? []),
+    ...(retention?.backgroundWork ?? []),
+  ].filter((item) => item.kind === "subagent" && !isAnonymousWait(item));
+  const railHasAll =
+    subagents.length > 0 &&
+    subagents.every(({ id }) => running.has(id)) &&
+    (retention?.subagents ?? []).every(
+      ({ id, status }) => status !== "running" || running.has(id),
+    );
+  return (work) =>
+    work.filter((item) =>
+      isAnonymousWait(item) ? !railHasAll : !running.has(item.id),
+    );
 }
 
 /** Source tag for work inferred from the transcript, not reported by YA. */
@@ -113,16 +155,24 @@ export function deriveComposerProviderPhase({
   ownsProcess,
   canStopOwnedProcess,
   items,
+  runningChildren = [],
 }: ComposerProviderPhaseInput): ComposerProviderPhase | null {
   if (!ownsProcess) return null;
   const retention = liveness?.providerRetention;
   const waits = retention?.foregroundWaits ?? [];
   const background = retention?.backgroundWork ?? [];
+  const besideRail = workBesideRail(runningChildren, retention);
   if (liveness?.state === "in-turn") {
-    if (waits.length) return phaseWithWork("waiting", waits);
-    if (background.length) return phaseWithWork("background", background);
+    const otherWaits = besideRail(waits);
+    if (otherWaits.length) return phaseWithWork("waiting", otherWaits);
+    const otherBackground = besideRail(background);
+    if (otherBackground.length)
+      return phaseWithWork("background", otherBackground);
   } else if (liveness?.state === "idle" && retention?.retained) {
-    return phaseWithWork("background", background);
+    const otherBackground = besideRail(background);
+    return background.length && !otherBackground.length
+      ? null
+      : phaseWithWork("background", otherBackground);
   }
   if (
     !canStopOwnedProcess ||
@@ -131,9 +181,8 @@ export function deriveComposerProviderPhase({
   ) {
     return null;
   }
-  const pending = pendingToolWork(
-    items,
-    parseTimestampMs(liveness?.lastStateChangeAt),
+  const pending = besideRail(
+    pendingToolWork(items, parseTimestampMs(liveness?.lastStateChangeAt)),
   );
   return pending.length ? phaseWithWork("waiting", pending) : null;
 }

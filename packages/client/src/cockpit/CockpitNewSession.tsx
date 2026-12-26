@@ -20,7 +20,7 @@ import {
   type KeyboardEvent,
 } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
-import type { SessionOptions } from "../api/client";
+import type { SessionOptions } from "../api/sessionApiTypes";
 import type { ProjectQueueResponse } from "@yep-anywhere/shared";
 import { useCurrentSourceRuntime } from "../contexts/SourceRuntimeContext";
 import { isRequestDeadlineError } from "../api/requestDeadline";
@@ -627,7 +627,7 @@ export function CockpitNewSession({
           void updateSetting("newSessionDefaults", remembered).catch(() => {});
         }
         if (keepNewDraft()) return true;
-        navigate(navigation.cockpit);
+        void navigate(navigation.cockpit);
         return true;
       }
       const result = await createSession(
@@ -641,7 +641,7 @@ export function CockpitNewSession({
         void updateSetting("newSessionDefaults", remembered).catch(() => {});
       }
       if (keepNewDraft()) return true;
-      navigate(navigation.session(result.projectId, result.sessionId), {
+      void navigate(navigation.session(result.projectId, result.sessionId), {
         state: createSessionNavigationState({
           initialTitle: text,
           initialModel: choices.effective.model ?? undefined,
@@ -675,9 +675,9 @@ export function CockpitNewSession({
     const historyIndex = (window.history.state as { idx?: unknown } | null)
       ?.idx;
     if (location.key === "default" || historyIndex === 0) {
-      navigate(navigation.cockpit, { replace: true });
+      void navigate(navigation.cockpit, { replace: true });
     } else {
-      navigate(-1);
+      void navigate(-1);
     }
   };
 

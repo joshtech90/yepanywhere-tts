@@ -146,6 +146,8 @@
   multiplex WebSocket, and secure/relay modes with visible channel status.
 - session-exit-navigation-latency - Large transcript routes must not delay
   first paint of Settings or other lightweight routes when leaving a session.
+- import-cycle-report - Advisory count of files that depend on each other
+  through type-only imports, its warning thresholds, and when to record a gap.
 - typescript-module-boundary-refactor - Tracking-first refactor series for
   extracting large TypeScript/TSX files along existing module boundaries.
 - server-capabilities - Shared registry and lifecycle policy for `/api/version`
@@ -398,8 +400,8 @@
   and PR links, durable association evidence, and SQLite schema evolution.
 - optional-sqlite - Built-in SQLite discovery storage: runtime adapters, data
   directory placement, and the transaction cost callers must respect.
-- simple-client-api - Experimental typed server views with a multi-server web
-  demo and an early Kotlin/Compose consumer; iOS deferred.
+- simple-client-api - Server-owned Conversation backend behind v0 reads; its
+  experimental web and Android preview clients are retired.
 - optional-computer-control - On-demand session-scoped native control,
   local transport and Codex/Sky execution reference findings.
 - multi-machine-architecture - Discussion map for execution ownership,
@@ -526,3 +528,9 @@
 - marketing-onboarding-demo-refresh - Plan 202: PR policy opening, public site accuracy, feature guides, onboarding polish, comparison/news, screenshot capture, static /demo and website deployment.
 - unified-subagent-ui - Issue #17: one session shell and above-composer rail for native provider subagents and v0 child sessions.
 - performance-contract - Durable performance stance (asymptotic flatness + user-visible budgets superseding Plan 190's CPU-per-write micro-targets), Tier-1/Tier-2 provider contracts, three-layer PR/nightly/live-host enforcement, and Plan 204 cleanup.
+- trimmed-session-detail - Experimental session loading without the bodies
+  Conversation View hides, with on-demand hydration (plan 199, conversation-view).
+- tool-row-mount-cost - Page freeze when many tool rows mount: style recalculation, forced layout and per-row measurement.
+- end-of-year-housecleaning - End-of-year 2026 code health, linting/complexity ratchets, dead-code/Gemini/experimental-UI removal, test hygiene, and worktree verification burndown (plan 210).
+- new-task-context-gate - Idle-only task delivery with conditional compaction or clearing.
+- worktree-aware-projects - Plan 212: linked Git worktrees belong to their main project; execution folder saved apart from the owning project.

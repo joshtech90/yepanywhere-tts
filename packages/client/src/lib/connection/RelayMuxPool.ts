@@ -16,7 +16,7 @@ import {
   type OpenRelayClientSocketOptions,
 } from "./RelayClientSocket";
 import { relayEndpoints, type RelayEndpoints } from "./relayEndpoints";
-import type { RelaySocketFactory } from "./SecureConnection";
+import type { RelaySocketFactory } from "./secureConnectionTypes";
 import type { SecureConnectionSocket } from "./SecureConnectionSocket";
 
 const DISCOVERY_TIMEOUT_MS = 2000;
@@ -68,7 +68,7 @@ export class RelayMuxCircuitOpenError extends Error {
  * `circuit_limit` refusal, which enforces relay-wide limits and must surface,
  * local exhaustion is overflow that may use a separate `/ws` socket.
  */
-export class RelayMuxSlotsExhaustedError extends Error {
+class RelayMuxSlotsExhaustedError extends Error {
   constructor() {
     super("Relay mux socket has no free circuit slot");
     this.name = "RelayMuxSlotsExhaustedError";
@@ -657,7 +657,7 @@ class RelayMuxGroup {
   }
 
   private discover(): Promise<boolean> {
-    if (this.discovery) return this.discovery;
+    if (this.discovery !== null) return this.discovery;
     this.discovery = this.runDiscovery();
     return this.discovery;
   }

@@ -37,17 +37,17 @@ import type { UserMessage } from "../../src/sdk/types.js";
 import type { CodexSessionReader } from "../../src/sessions/codex-reader.js";
 import { GrokSessionReader } from "../../src/sessions/grok-reader.js";
 import { PiSessionReader } from "../../src/sessions/pi-reader.js";
-import { SessionReader } from "../../src/sessions/reader.js";
-import { tagCodexEntrySourceByteOffset } from "../../src/sessions/normalization.js";
+import { ClaudeSessionReader } from "../../src/sessions/reader.js";
+import { tagCodexEntrySourceByteOffset } from "../../src/sessions/codex-message-identity.js";
 import type {
   ISessionReader,
   LoadedSession,
 } from "../../src/sessions/types.js";
 import {
-  ResumeCompactionError,
   RetryableSessionLaunchError,
   SessionConfigurationConflictError,
 } from "../../src/supervisor/Supervisor.js";
+import { ResumeCompactionError } from "../../src/supervisor/resume-compaction.js";
 import type {
   Message,
   Project,
@@ -378,7 +378,7 @@ describe("Sessions metadata route", () => {
         }),
       );
       const project = { ...createProject(), sessionDir };
-      const reader = new SessionReader({ sessionDir });
+      const reader = new ClaudeSessionReader({ sessionDir });
       const routes = createTestSessionsRoutes({
         supervisor: {
           getProcessForSession: () => null,
@@ -487,7 +487,7 @@ describe("Sessions metadata route", () => {
     expect(abortSessionWithVerification).toHaveBeenCalledWith("sess-1");
   });
 
-  it("redirects stale active-process detail links to the process project", async () => {
+  it("redirects stale active-process detail and agent links to the process project", async () => {
     const wrongProject = {
       ...createProject(),
       id: encodeProjectId("/tmp/wrong-project"),
@@ -517,6 +517,18 @@ describe("Sessions metadata route", () => {
     expect(response.headers.get("location")).toBe(
       `/api/projects/${rightProject.id}/sessions/sess-1?tailCompactions=2`,
     );
+
+    // A child address must still name the child, or the client reads the
+    // parent's detail response as the child's.
+    for (const path of ["agents", "agents/child-1?source=launch"]) {
+      const child = await routes.request(
+        `/projects/${wrongProject.id}/sessions/sess-1/${path}`,
+      );
+      expect(child.status).toBe(307);
+      expect(child.headers.get("location")).toBe(
+        `/api/projects/${rightProject.id}/sessions/sess-1/${path}`,
+      );
+    }
     expect(getOrCreateProject).not.toHaveBeenCalled();
   });
 
@@ -1712,6 +1724,15 @@ describe("Sessions metadata route", () => {
       status: "completed",
     });
 
+    // An id that is not one path segment reaches no reader.
+    for (const agentId of ["%2E%2E%2Fother", "a%2Fb", "a%5Cb", "a%00b"]) {
+      const refused = await routes.request(
+        `/projects/${project.id}/sessions/sess-1/agents/${agentId}`,
+      );
+      expect(refused.status, agentId).toBe(400);
+    }
+    expect(vi.mocked(codexReader.getAgentSession)).toHaveBeenCalledTimes(1);
+
     expect(vi.mocked(claudeReader.getAgentMappings)).not.toHaveBeenCalled();
     expect(vi.mocked(claudeReader.getAgentSession)).not.toHaveBeenCalled();
     expect(vi.mocked(codexReader.getAgentMappings)).toHaveBeenCalledTimes(1);
@@ -2023,6 +2044,15 @@ describe("Sessions metadata route", () => {
       expect(response.status).toBe(307);
       expect(response.headers.get("location")).toContain(
         `/api/projects/${fixture.rightProjectId}/sessions/${fixture.sessionId}?tailCompactions=2`,
+      );
+
+      const hydration = await routes.request(
+        `/projects/${fixture.wrongProject.id}/sessions/${fixture.sessionId}/messages/hydrate`,
+        { method: "POST", body: JSON.stringify({ messageIds: ["any"] }) },
+      );
+      expect(hydration.status).toBe(307);
+      expect(hydration.headers.get("location")).toBe(
+        `/api/projects/${fixture.rightProjectId}/sessions/${fixture.sessionId}/messages/hydrate`,
       );
     } finally {
       await rm(fixture.tempDir, { recursive: true, force: true });
@@ -3714,6 +3744,7 @@ describe("Sessions metadata route", () => {
           }) as unknown as ISessionReader,
       ),
       sessionMetadataService: {
+        getMetadata: vi.fn(() => undefined),
         getProvider: vi.fn(() => "codex"),
         getRequestedModel: vi.fn(() => undefined),
         setRequestedModel: vi.fn(async () => undefined),
@@ -3870,6 +3901,7 @@ describe("Sessions metadata route", () => {
           }) as unknown as ISessionReader,
       ),
       sessionMetadataService: {
+        getMetadata: vi.fn(() => undefined),
         getProvider: vi.fn(() => "codex"),
         getRequestedModel: vi.fn(() => undefined),
         setRequestedModel: vi.fn(async () => undefined),
@@ -4051,6 +4083,7 @@ describe("Sessions metadata route", () => {
           }) as unknown as ISessionReader,
       ),
       sessionMetadataService: {
+        getMetadata: vi.fn(() => undefined),
         getProvider: vi.fn(() => "claude"),
         getRequestedModel: vi.fn(() => undefined),
         setRequestedModel: vi.fn(async () => undefined),
@@ -4151,6 +4184,7 @@ describe("Sessions metadata route", () => {
           }) as unknown as ISessionReader,
       ),
       sessionMetadataService: {
+        getMetadata: vi.fn(() => undefined),
         getProvider: vi.fn(() => "claude"),
         getRequestedModel: vi.fn(() => undefined),
         setRequestedModel: vi.fn(async () => undefined),
@@ -4266,6 +4300,7 @@ describe("Sessions metadata route", () => {
           }) as unknown as ISessionReader,
       ),
       sessionMetadataService: {
+        getMetadata: vi.fn(() => undefined),
         getProvider: vi.fn(() => "claude"),
         getRequestedModel: vi.fn(() => undefined),
         setRequestedModel: vi.fn(async () => undefined),
@@ -4330,6 +4365,7 @@ describe("Sessions metadata route", () => {
           }) as unknown as ISessionReader,
       ),
       sessionMetadataService: {
+        getMetadata: vi.fn(() => undefined),
         getProvider: vi.fn(() => "claude"),
         getRequestedModel: vi.fn(() => undefined),
         setRequestedModel: vi.fn(async () => undefined),
@@ -4402,7 +4438,6 @@ describe("Sessions metadata route", () => {
           provider: "claude",
           model: "gpt-5.4",
           resolvedModel: "gpt-5.4",
-          executor: undefined,
           noteInputIntent: vi.fn(),
           noteBusySendAction: vi.fn(),
         })),
@@ -4421,6 +4456,7 @@ describe("Sessions metadata route", () => {
           }) as unknown as ISessionReader,
       ),
       sessionMetadataService: {
+        getMetadata: vi.fn(() => undefined),
         getProvider: vi.fn(() => "codex"),
         getRequestedModel: vi.fn(() => undefined),
         setRequestedModel: vi.fn(async () => undefined),
@@ -4469,7 +4505,6 @@ describe("Sessions metadata route", () => {
           provider: "claude",
           model: "sonnet",
           resolvedModel: "claude-sonnet-4-6",
-          executor: undefined,
           noteInputIntent: vi.fn(),
           noteBusySendAction: vi.fn(),
         })),
@@ -4485,6 +4520,7 @@ describe("Sessions metadata route", () => {
           }) as unknown as ISessionReader,
       ),
       sessionMetadataService: {
+        getMetadata: vi.fn(() => undefined),
         getProvider: vi.fn(() => "claude"),
         getRequestedModel: vi.fn(() => "sonnet"),
         setRequestedModel: vi.fn(async () => undefined),
@@ -7153,7 +7189,7 @@ describe("Sessions metadata route", () => {
     );
     const setProvider = vi.fn(async () => undefined);
     const getContextWindow = vi.fn((model: string | undefined) =>
-      model === "sonnet" ? 200_000 : 0,
+      model === "sonnet" ? 200_000 : 400_000,
     );
 
     const routes = createTestSessionsRoutes({
@@ -7263,7 +7299,7 @@ describe("Sessions metadata route", () => {
         effort: "max",
         providerName: "codex",
         compactAtContextPercent: 50,
-        compactAtContextWindow: undefined,
+        compactAtContextWindow: 400_000,
       }),
       expect.objectContaining({
         creation: expect.objectContaining({

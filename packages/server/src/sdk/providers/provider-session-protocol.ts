@@ -2,7 +2,7 @@ import type {
   PermissionMode,
   SessionSandboxEnforcement,
 } from "@yep-anywhere/shared";
-import type { ApiReadPort } from "../../core-api/service.js";
+import type { ApiReadPort } from "../../core-api/read-port.js";
 import type { AgentApiHttpForward } from "../../agent-api/http-forwarding.js";
 import type {
   CanUseTool,
@@ -36,6 +36,8 @@ export interface ProviderSessionReadyMetadata {
   providerRetention: ProviderRetentionSnapshot;
   capabilities: {
     agentApi?: boolean;
+    /** Absent from a worker that an older server started. */
+    agentApiManagement?: boolean;
     peerAgentApi?: boolean;
     publishAgentSelfSelection?: boolean;
     publishAgentSessionViews?: boolean;
@@ -80,6 +82,8 @@ export interface ProviderSessionStartHooks {
   observeNativeStore: (listener: () => void) => () => void;
   /** See `StartSessionOptions.markOutputDelivery`. */
   markOutputDelivery: () => () => number | undefined;
+  /** See `StartSessionOptions.onProviderSpawned`. */
+  onProviderSpawned: (pid: number | undefined) => void;
   onAgentApiRead: ApiReadPort;
   onAgentApiHttp: () => AgentApiHttpForward | undefined;
   onToolApproval: CanUseTool;
@@ -90,7 +94,7 @@ export interface ProviderSessionStartHooks {
   getBrowserDebugEnvironment: (sessionId?: string) => Record<string, string>;
 }
 
-export interface ProviderSessionStartResult {
+interface ProviderSessionStartResult {
   session: AgentSession;
   sandbox?: ProviderSessionSandboxMetadata;
   diagnostics?: Record<string, unknown>;

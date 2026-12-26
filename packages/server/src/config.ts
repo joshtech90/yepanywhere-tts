@@ -86,8 +86,6 @@ export interface Config {
   claudeProjectsDir: string;
   /** Claude sessions directory (~/.claude/projects) */
   claudeSessionsDir: string;
-  /** Gemini sessions directory (~/.gemini/tmp) */
-  geminiSessionsDir: string;
   /** Codex sessions directory (~/.codex/sessions) */
   codexSessionsDir: string;
   /** pi sessions directory (~/.pi/agent/sessions) */
@@ -301,9 +299,6 @@ export function loadConfig(): Config {
       process.env.CLAUDE_CONFIG_DIR ?? path.join(os.homedir(), ".claude"),
       "projects",
     );
-  const geminiSessionsDir =
-    process.env.GEMINI_SESSIONS_DIR ??
-    path.join(os.homedir(), ".gemini", "tmp");
   const codexSessionsDir =
     process.env.CODEX_SESSIONS_DIR ?? getDefaultCodexSessionsDir();
   const piSessionsDir =
@@ -380,7 +375,6 @@ export function loadConfig(): Config {
     ),
     claudeProjectsDir: process.env.CLAUDE_PROJECTS_DIR ?? claudeSessionsDir,
     claudeSessionsDir,
-    geminiSessionsDir,
     codexSessionsDir,
     piSessionsDir,
     codexWatchPeriodicRescanMs,

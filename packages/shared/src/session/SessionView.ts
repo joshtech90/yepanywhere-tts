@@ -274,8 +274,11 @@ export class SessionView {
  * @returns The display title (customTitle > title > "Untitled")
  */
 export function getSessionDisplayTitle(
-  session: { customTitle?: string; title?: string | null } | null | undefined,
+  session:
+    | { customTitle?: string | null; title?: string | null }
+    | null
+    | undefined,
 ): string {
   if (!session) return "Untitled";
-  return session.customTitle ?? session.title ?? "Untitled";
+  return session.customTitle || session.title || "Untitled";
 }

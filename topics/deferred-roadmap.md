@@ -26,7 +26,7 @@ them. Most of the data already exists server-side — this is mostly UI.
     `task_progress` / `task_updated` / `task_notification` system messages).
   - The snapshot rides to the client as `providerRetention` on the
     session-liveness payload (`packages/shared/src/session-liveness.ts`).
-  - `ProcessInfoModal.tsx` already prints `bg=` / `crons=` / `tasks=` for
+  - `ProcessInfoBody.tsx` already prints `bg=` / `crons=` / `tasks=` for
     debugging — proof the counts reach the client today.
 - **1.1 Define what a "backgrounded job" is** (decision, do first). Three
   distinct mechanisms exist; the badge should reconcile them:
@@ -125,8 +125,8 @@ around a primary goal — exposing GitHub Copilot models with copilot auth — a
 adds a **gating baseline review** (the integration was never well-tested and the
 `opencode` binary jumped 1.15.13 → 1.17.9). Related: copilot-as-a-Claude-backend
 is scoped in [`copilot-oauth-claude.md`](copilot-oauth-claude.md). OpenCode is
-integrated over HTTP/SSE via `opencode serve` (not ACP — the ACP family is
-`gemini-acp` and `grok`). Highest-value gaps:
+integrated over HTTP/SSE via `opencode serve` (not ACP, which
+`grok` uses). Highest-value gaps:
 
 - **6.1** Durable reasoning: map stored/export `reasoning` parts to YA
   `thinking` blocks (with a reload fixture) — currently dropped on history view.
@@ -138,8 +138,8 @@ integrated over HTTP/SSE via `opencode serve` (not ACP — the ACP family is
   `tool-use`/`tool-result`), tool-result pairing correctness, native command
   inventory, thinking/effort option mapping, graceful interrupt/steer, and the
   `ses_*` vs YA session-id split — remaining items in the topic.
-- Sibling concern: the ACP providers (`gemini-acp`, `grok`) have their own
-  maturity gaps; track those in their topics, not here.
+- Sibling concern: the ACP provider `grok` has its own maturity gaps; track
+  those in its topic, not here.
 
 ## 7. pi (Zechner) provider + progress tracking
 

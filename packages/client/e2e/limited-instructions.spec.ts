@@ -8,7 +8,7 @@ import {
   DEFAULT_LIMITED_USER_INSTRUCTION_BLOCKS,
 } from "@yep-anywhere/shared";
 import { createTestViteServer } from "./support/vite-server";
-import { recordUiCapture, presentUiCaptures } from "./support/ui-capture";
+import { recordUiCapture } from "./support/ui-capture";
 import {
   startTypingDiagnostics,
   typingAckLimitMs,
@@ -24,8 +24,8 @@ import { SESSION_COOKIE_NAME } from "../../server/src/auth/routes";
 test.setTimeout(60_000);
 
 const clientRoot = resolve(import.meta.dirname, "..");
-const require = createRequire(join(clientRoot, "../server/package.json"));
-const { getRequestListener } = require("@hono/node-server");
+const serverRequire = createRequire(join(clientRoot, "../server/package.json"));
+const { getRequestListener } = serverRequire("@hono/node-server");
 let vite: Awaited<ReturnType<typeof createTestViteServer>>;
 let instance: ReturnType<typeof createApp>;
 let listener: ReturnType<typeof createServer>;
@@ -88,7 +88,6 @@ test.beforeAll(async () => {
 });
 
 test.afterAll(async () => {
-  await presentUiCaptures();
   if (listener) {
     listener.closeAllConnections();
     await new Promise<void>((resolve, reject) =>
@@ -200,7 +199,7 @@ test("edits and persists ordered instructions while concurrent updates retain ev
   expect(acks.map((ack) => ack.value)).toEqual(prefixes);
   const slowest = Math.max(...acks.map((ack) => ack.latency));
   await recordTyping(testInfo, "limited-instructions", acks, slowest);
-  expect(slowest).toBeLessThan(typingAckLimitMs);
+  expect(slowest).toBeLessThan(typingAckLimitMs());
   expect(
     Number(
       await page.getByTestId("background-updates").getAttribute("data-updates"),

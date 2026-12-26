@@ -3,6 +3,7 @@
 Retained `/api/sessions?summaryMode=retained` and `/api/inbox?summaryMode=retained`
 share one query owner per `RetainedSessionCollections` and dependency set.
 `retained-session-query.ts` owns synchronization and lifecycle;
+`session-index-rows.ts` builds the source and v0 rows it stores;
 `session-collection-sql.ts` owns its portable SQLite working tables. The
 unretained compatibility path and standalone `/api/sessions/stats` retain
 their existing behavior. The retained REST response shapes are unchanged.
@@ -72,7 +73,15 @@ Starred counts include archived rows as before; other population/unread counts
 exclude archived rows. Search normalizes each changed row with JavaScript's
 Unicode lowercase rules and searches the four existing fields in SQL.
 
-Inbox queries current time and current queue IDs on every request. Exclusive
+Identical list, sidebar and Inbox reads that are waiting their turn share one
+run. A read stops accepting callers when it starts, so nobody is answered from
+before they asked: a herd that keeps arriving during a run costs that run and
+one more. Reads that differ in principal grants, project, queue IDs, hidden-row
+visibility or creator visibility never share. Nothing is kept after delivery.
+
+Inbox queries current time and current queue IDs on every request. Waiting
+Inbox reads share only within one clock minute. The shared run selects tiers,
+and the response files them, at the latest caller's time. Exclusive
 attention, active/queued, recent, unread8h and unread24h tiers each return at
 most 20 rows. Attention is reserved for pending questions and tool approvals;
 cross-session delivery receipts remain row data without changing selection.
@@ -211,8 +220,8 @@ not close restart, all-consumer memory or transcript-rendering targets.
 `GET /api/sessions/sidebar` returns bounded recent, starred and categorized
 windows from the same retained SQL owner. The categorized window, like
 `GET /api/sessions?categorized=true`, holds every session a named sidebar
-section lists: one with a sidebar category, an `apiClient`, or a limited-user
-creator. It is how a section lists sessions older than the loaded recent page.
+section lists: a project's [boss](project-boss.md) or a session under one, or one
+with a sidebar category, an `apiClient`, or a limited-user creator. It is how a section lists sessions older than the loaded recent page.
 Servers before 2026-11-25 select only sessions with a category; a client
 against one shows creator sections from the recent pages alone. The retained
 query checkpoint carries the selection rule in its signature, so a checkpoint

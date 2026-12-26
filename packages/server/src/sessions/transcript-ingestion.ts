@@ -20,6 +20,8 @@ export interface TranscriptAppendFence {
 export interface TranscriptLineInfo {
   committed: boolean;
   byteLength: number;
+  /** Which line of the range this is, from 1, dropped and blank ones counted. */
+  line?: number;
 }
 export interface TranscriptRange<T> {
   entries: T[];
@@ -99,6 +101,7 @@ export async function readTranscriptRange<T>(
         const entry = parse(line.trim(), lineOffset, {
           committed,
           byteLength: bytes.length,
+          line: lineCount,
         });
         if (entry !== null) entries.push(entry);
         else if (committed) malformedLines++;
@@ -189,6 +192,8 @@ export async function readTranscriptFile<T>(
     info: TranscriptLineInfo,
   ) => T | null,
   previous?: TranscriptAppendFence,
+  /** Optional caller-owned suffix of this range, filled from the same reads. */
+  tail?: Buffer,
 ): Promise<TranscriptRange<T>> {
   try {
     const handle = await open(filePath, "r");
@@ -207,6 +212,16 @@ export async function readTranscriptFile<T>(
             );
             if (!bytesRead) break;
             filled += bytesRead;
+          }
+          if (tail) {
+            const from = start + length - tail.length;
+            if (offset + filled > from)
+              buffer.copy(
+                tail,
+                Math.max(0, offset - from),
+                Math.max(0, from - offset),
+                filled,
+              );
           }
           return buffer.subarray(0, filled);
         },

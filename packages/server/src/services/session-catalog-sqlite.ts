@@ -6,7 +6,7 @@ import type {
   SessionCatalogRow,
 } from "../sessions/catalog-types.js";
 import type { ProviderCatalogFamily } from "../sessions/provider-catalog-family.js";
-import type { SqliteDatabase, SqliteStatement } from "../storage/sqlite.js";
+import type { SqliteDatabase } from "../storage/sqlite.js";
 import { withWellFormedTitle } from "./session-catalog-rows.js";
 
 /**
@@ -84,66 +84,19 @@ const ROW_COLUMNS = `c.id, c.row_hash, c.family, c.store_key, c.native_id,
   c.last_human_turn_at, c.async_questions, c.fidelity, c.row_format,
   c.source_version, c.location_kind, c.location_path, c.location_record_id`;
 
-/**
- * The catalog's rows in `discovery.sqlite` (migration 028). A write diffs the
- * given generation against the stored rows by `row_hash`: an unchanged row is
- * not rewritten, a changed one takes the generation as `changed_gen`, and a
- * row no longer present becomes a tombstone with that generation. Statements
- * are prepared once; the database owns their lifetime.
- */
-export class SessionCatalogSqliteStore {
-  private readonly selectState;
-  private readonly writeState;
-  private readonly selectHashes;
-  private readonly upsertRow;
-  private readonly upsertText;
-  private readonly deleteText;
-  private readonly tombstone;
-  private readonly selectHash;
-  private readonly tombstoneKey;
-  private readonly deleteAllRows;
-  private readonly deleteTextById;
-  private readonly purgeTombstones;
-  private readonly selectSources;
-  private readonly insertSource;
-  private readonly deleteSource;
-  private readonly selectRows;
-  private readonly selectChanged;
-  private readonly statements: SqliteStatement[] = [];
-
-  constructor(private readonly database: SqliteDatabase) {
-    // Prepared on first use: a store lives for one call, which needs only
-    // some of them, and tests cap the statements live at once.
-    const prepare = (sql: string): Omit<SqliteStatement, "finalize"> => {
-      let statement: SqliteStatement | undefined;
-      const prepared = () => {
-        if (!statement) {
-          statement = database.prepare(sql);
-          this.statements.push(statement);
-        }
-        return statement;
-      };
-      return {
-        get: (...parameters) => prepared().get(...parameters),
-        all: (...parameters) => prepared().all(...parameters),
-        run: (...parameters) => prepared().run(...parameters),
-      };
-    };
-    try {
-      this.selectState = prepare(STATE_SQL);
-      this.writeState = prepare(
-        `INSERT INTO catalog_state (id, epoch, generation, tombstone_horizon, completed_at)
+/** The row and state statements; scoped reads build theirs from fixed clauses. */
+const SQL = {
+  selectState:
+    "SELECT epoch, generation, tombstone_horizon, row_count, completed_at FROM catalog_state WHERE id = 1",
+  writeState: `INSERT INTO catalog_state (id, epoch, generation, tombstone_horizon, completed_at)
          VALUES (1, ?, ?, ?, ?)
          ON CONFLICT(id) DO UPDATE SET epoch = excluded.epoch,
            generation = excluded.generation,
            tombstone_horizon = excluded.tombstone_horizon,
            completed_at = excluded.completed_at`,
-      );
-      this.selectHashes = prepare(
-        "SELECT id, family, store_key, native_id, row_hash, deleted FROM session_catalog",
-      );
-      this.upsertRow = prepare(
-        `INSERT INTO session_catalog (family, store_key, native_id,
+  selectHashes:
+    "SELECT id, family, store_key, native_id, row_hash, deleted FROM session_catalog",
+  upsertRow: `INSERT INTO session_catalog (family, store_key, native_id,
            native_storage_scope, native_directory_project_id, project_key,
            project_id, project_path, project_name, provider, title, title_null,
            created_at, updated_at, last_human_turn_at, async_questions, fidelity,
@@ -173,70 +126,47 @@ export class SessionCatalogSqliteStore {
            row_hash = excluded.row_hash,
            changed_gen = excluded.changed_gen,
            deleted = 0,direct_file=excluded.direct_file`,
-      );
-      this.upsertText = prepare(
-        `INSERT INTO session_catalog_text (catalog_id, full_title)
+  upsertText: `INSERT INTO session_catalog_text (catalog_id, full_title)
          SELECT id, ? FROM session_catalog
          WHERE family = ? AND store_key = ? AND native_id = ?
          ON CONFLICT(catalog_id) DO UPDATE SET full_title = excluded.full_title`,
-      );
-      this.deleteText = prepare(
-        `DELETE FROM session_catalog_text WHERE catalog_id = (
+  deleteText: `DELETE FROM session_catalog_text WHERE catalog_id = (
            SELECT id FROM session_catalog
            WHERE family = ? AND store_key = ? AND native_id = ?)`,
-      );
-      this.tombstone = prepare(
-        "UPDATE session_catalog SET deleted = 1, changed_gen = ? WHERE id = ?",
-      );
-      this.selectHash = prepare(
-        `SELECT row_hash, deleted FROM session_catalog
+  tombstone:
+    "UPDATE session_catalog SET deleted = 1, changed_gen = ? WHERE id = ?",
+  selectHash: `SELECT row_hash, deleted FROM session_catalog
          WHERE family = ? AND store_key = ? AND native_id = ?`,
-      );
-      this.tombstoneKey = prepare(
-        `UPDATE session_catalog SET deleted = 1, changed_gen = ?
+  tombstoneKey: `UPDATE session_catalog SET deleted = 1, changed_gen = ?
          WHERE family = ? AND store_key = ? AND native_id = ? AND deleted = 0`,
-      );
-      this.deleteAllRows = prepare("DELETE FROM session_catalog");
-      this.deleteTextById = prepare(
-        "DELETE FROM session_catalog_text WHERE catalog_id = ?",
-      );
-      // Text rows go with them (ON DELETE CASCADE).
-      this.purgeTombstones = prepare(
-        "DELETE FROM session_catalog WHERE deleted = 1 AND changed_gen <= ? RETURNING id",
-      );
-      this.selectSources = prepare(
-        "SELECT family, store_key FROM catalog_sources",
-      );
-      this.insertSource = prepare(
-        "INSERT INTO catalog_sources (family, store_key) VALUES (?, ?)",
-      );
-      this.deleteSource = prepare(
-        "DELETE FROM catalog_sources WHERE family = ? AND store_key = ?",
-      );
-      this.selectRows = prepare(
-        `SELECT ${ROW_COLUMNS} FROM session_catalog c
+  deleteAllRows: "DELETE FROM session_catalog",
+  deleteTextById: "DELETE FROM session_catalog_text WHERE catalog_id = ?",
+  // Text rows go with them (ON DELETE CASCADE).
+  purgeTombstones:
+    "DELETE FROM session_catalog WHERE deleted = 1 AND changed_gen <= ? RETURNING id",
+  selectSources: "SELECT family, store_key FROM catalog_sources",
+  insertSource: "INSERT INTO catalog_sources (family, store_key) VALUES (?, ?)",
+  deleteSource:
+    "DELETE FROM catalog_sources WHERE family = ? AND store_key = ?",
+  selectRows: `SELECT ${ROW_COLUMNS} FROM session_catalog c
          LEFT JOIN session_catalog_text t ON t.catalog_id = c.id
          WHERE c.deleted = 0 ORDER BY c.id`,
-      );
-      this.selectChanged = prepare(
-        `SELECT family, store_key, native_id, deleted FROM session_catalog
+  selectChanged: `SELECT family, store_key, native_id, deleted FROM session_catalog
          WHERE changed_gen > ?`,
-      );
-    } catch (error) {
-      this.dispose();
-      throw error;
-    }
-  }
+} as const;
 
-  private scoped = new Map<string, SqliteStatement>();
+/**
+ * The catalog's rows in `discovery.sqlite` (migration 028). A write diffs the
+ * given generation against the stored rows by `row_hash`: an unchanged row is
+ * not rewritten, a changed one takes the generation as `changed_gen`, and a
+ * row no longer present becomes a tombstone with that generation. Statements
+ * come from the connection's cache, so the store itself holds nothing to release.
+ */
+export class SessionCatalogSqliteStore {
+  constructor(private readonly database: SqliteDatabase) {}
+
   private query(sql: string) {
-    let statement = this.scoped.get(sql);
-    if (!statement) {
-      statement = this.database.prepare(sql);
-      this.scoped.set(sql, statement);
-      this.statements.push(statement);
-    }
-    return statement;
+    return this.database.cached(sql);
   }
   readRow(key: SessionCatalogSqliteKey) {
     const columns =
@@ -265,7 +195,7 @@ export class SessionCatalogSqliteStore {
       store:
         "(c.family,c.store_key)=(SELECT json_extract(value,'$[0]'),json_extract(value,'$[1]') FROM json_each(json_array(?)))",
       questions:
-        "c.family='codex' AND c.location_kind='file' AND c.async_questions IS NULL AND ? IS NOT NULL",
+        "c.family IN ('codex','claude') AND c.location_kind='file' AND c.async_questions IS NULL AND ? IS NOT NULL",
     }[where];
     return this.query(
       `SELECT ${ROW_COLUMNS} FROM session_catalog c LEFT JOIN session_catalog_text t ON t.catalog_id=c.id WHERE c.deleted=0 AND ${condition} ORDER BY c.id`,
@@ -342,7 +272,7 @@ export class SessionCatalogSqliteStore {
   }
 
   readState(): SessionCatalogSqliteState | undefined {
-    return stateFromRow(this.selectState.get<StateColumns>());
+    return stateFromRow(this.query(SQL.selectState).get<StateColumns>());
   }
 
   /**
@@ -364,19 +294,19 @@ export class SessionCatalogSqliteStore {
         previous.epoch !== state.epoch ||
         previous.generation > state.generation;
       if (!previous)
-        this.writeState.run(
+        this.query(SQL.writeState).run(
           state.epoch,
           state.generation,
           state.generation,
           state.completedAt,
         );
-      if (lineageReplaced) this.deleteAllRows.run();
+      if (lineageReplaced) this.query(SQL.deleteAllRows).run();
       const stored = new Map<
         string,
         { id: number; hash: string; deleted: boolean }
       >();
       if (!lineageReplaced) {
-        for (const row of this.selectHashes.all<{
+        for (const row of this.query(SQL.selectHashes).all<{
           id: number;
           family: string;
           store_key: string;
@@ -407,15 +337,16 @@ export class SessionCatalogSqliteStore {
       let rowsTombstoned = 0;
       for (const [key, existing] of stored) {
         if (existing.deleted || seen.has(key)) continue;
-        this.tombstone.run(state.generation, existing.id);
-        this.deleteTextById.run(existing.id);
+        this.query(SQL.tombstone).run(state.generation, existing.id);
+        this.query(SQL.deleteTextById).run(existing.id);
         rowsTombstoned += 1;
       }
-      const sourcesChanged = this.writeSources(sources);
+      const sourceChanges = this.diffSources(sources);
+      this.writeSources(sourceChanges);
       if (
         skipUnchanged &&
         !lineageReplaced &&
-        !sourcesChanged &&
+        !sourceChanges.length &&
         rowsWritten === 0 &&
         rowsTombstoned === 0
       )
@@ -430,9 +361,9 @@ export class SessionCatalogSqliteStore {
         : Math.max(previous!.tombstoneHorizon, purgeTo);
       const tombstonesPurged =
         !lineageReplaced && horizon > previous!.tombstoneHorizon
-          ? this.purgeTombstones.all(horizon).length
+          ? this.query(SQL.purgeTombstones).all(horizon).length
           : 0;
-      this.writeState.run(
+      this.query(SQL.writeState).run(
         state.epoch,
         state.generation,
         horizon,
@@ -453,6 +384,7 @@ export class SessionCatalogSqliteStore {
    * stored row already matches is not rewritten; a delete tombstones a live
    * row. Throws when the stored generation is not `previousGeneration` of the
    * same epoch, since the changes would then be applied to the wrong base.
+   * With `skipUnchanged`, changes that alter nothing take no write lock.
    *
    * A `tombstoneHorizon` above the stored one removes the tombstones at or
    * below it: a change reader at or past the horizon still sees every
@@ -466,7 +398,7 @@ export class SessionCatalogSqliteStore {
     tombstoneHorizon = 0,
     skipUnchanged = false,
   ): SessionCatalogSqliteWrite {
-    return this.database.transaction(() => {
+    const followed = () => {
       const previous = this.readState();
       if (
         previous?.epoch !== state.epoch ||
@@ -477,88 +409,92 @@ export class SessionCatalogSqliteStore {
           "Session catalog changes do not follow the stored generation",
         );
       }
-      let rowsWritten = 0;
-      let rowsTombstoned = 0;
-      // A row that moved buckets is an upsert and a delete; the upsert wins.
-      const upserted = new Set(
-        [...changes].flatMap((change) =>
-          change.type === "upsert"
-            ? [
-                rowKey(
-                  change.row.catalogFamily,
-                  change.row.storeKey,
-                  change.row.sessionId,
-                ),
-              ]
-            : [],
-        ),
-      );
-      for (const change of changes) {
-        if (change.type === "delete") {
-          const { catalogFamily, storeKey, sessionId } = change.key;
-          if (upserted.has(rowKey(catalogFamily, storeKey, sessionId)))
-            continue;
-          const existing = this.selectHash.get<{ deleted: number }>(
-            catalogFamily,
-            storeKey,
-            sessionId,
-          );
-          if (existing?.deleted === 0) {
-            this.tombstoneKey.run(
-              state.generation,
-              catalogFamily,
-              storeKey,
-              sessionId,
-            );
-            this.deleteText.run(catalogFamily, storeKey, sessionId);
-            rowsTombstoned++;
-          }
-          continue;
-        }
-        const row = withWellFormedTitle(change.row);
-        const hash = sessionCatalogRowHash(row);
-        const existing = this.selectHash.get<{
-          row_hash: string;
-          deleted: number;
-        }>(row.catalogFamily, row.storeKey, row.sessionId);
-        if (existing?.deleted === 0 && existing.row_hash === hash) continue;
-        this.writeRow(row, hash, state.generation);
-        rowsWritten += 1;
-      }
-      const sourcesChanged = this.writeSources(sources);
-      if (
-        skipUnchanged &&
-        !sourcesChanged &&
-        rowsWritten === 0 &&
-        rowsTombstoned === 0
-      )
+      return previous;
+    };
+    const { upserts, deletes, sourceChanges } = this.database.readTransaction(
+      () => {
+        followed();
         return {
-          rowsWritten,
-          rowsTombstoned,
-          tombstonesPurged: 0,
-          lineageReplaced: false,
+          ...this.diffChanges(changes),
+          sourceChanges: this.diffSources(sources),
         };
+      },
+    );
+    const counts = {
+      rowsWritten: upserts.length,
+      rowsTombstoned: deletes.length,
+      lineageReplaced: false,
+    };
+    if (
+      skipUnchanged &&
+      !upserts.length &&
+      !deletes.length &&
+      !sourceChanges.length
+    )
+      return { ...counts, tombstonesPurged: 0 };
+    return this.database.transaction(() => {
+      // Every row write advances the generation, so an unmoved one proves the
+      // diff still describes the stored rows.
+      const previous = followed();
+      for (const { row, hash } of upserts)
+        this.writeRow(row, hash, state.generation);
+      for (const { catalogFamily, storeKey, sessionId } of deletes) {
+        this.query(SQL.tombstoneKey).run(
+          state.generation,
+          catalogFamily,
+          storeKey,
+          sessionId,
+        );
+        this.query(SQL.deleteText).run(catalogFamily, storeKey, sessionId);
+      }
+      this.writeSources(sourceChanges);
       const horizon = Math.min(
         state.generation,
         Math.max(previous.tombstoneHorizon, tombstoneHorizon),
       );
       const tombstonesPurged =
         horizon > previous.tombstoneHorizon
-          ? this.purgeTombstones.all(horizon).length
+          ? this.query(SQL.purgeTombstones).all(horizon).length
           : 0;
-      this.writeState.run(
+      this.query(SQL.writeState).run(
         state.epoch,
         state.generation,
         horizon,
         state.completedAt,
       );
-      return {
-        rowsWritten,
-        rowsTombstoned,
-        tombstonesPurged,
-        lineageReplaced: false,
-      };
+      return { ...counts, tombstonesPurged };
     });
+  }
+
+  /** The changes that would alter a stored row, one per key. */
+  private diffChanges(changes: readonly SessionCatalogSqliteChange[]) {
+    const stored = (key: SessionCatalogSqliteKey) =>
+      this.query(SQL.selectHash).get<{ row_hash: string; deleted: number }>(
+        key.catalogFamily,
+        key.storeKey,
+        key.sessionId,
+      );
+    const rows = new Map<string, Readonly<SessionCatalogRow>>();
+    const removed = new Map<string, SessionCatalogSqliteKey>();
+    for (const change of changes) {
+      const key = change.type === "upsert" ? change.row : change.key;
+      const id = rowKey(key.catalogFamily, key.storeKey, key.sessionId);
+      if (change.type === "upsert") rows.set(id, change.row);
+      else removed.set(id, change.key);
+    }
+    const upserts: { row: Readonly<SessionCatalogRow>; hash: string }[] = [];
+    for (const candidate of rows.values()) {
+      const row = withWellFormedTitle(candidate);
+      const hash = sessionCatalogRowHash(row);
+      const existing = stored(row);
+      if (existing?.deleted !== 0 || existing.row_hash !== hash)
+        upserts.push({ row, hash });
+    }
+    // A row that moved buckets is an upsert and a delete; the upsert wins.
+    const deletes = [...removed]
+      .filter(([id, key]) => !rows.has(id) && stored(key)?.deleted === 0)
+      .map(([, key]) => key);
+    return { upserts, deletes };
   }
 
   /** Live rows, reassembled exactly as the adapters published them. */
@@ -576,7 +512,7 @@ export class SessionCatalogSqliteStore {
     hash: string;
     order: number;
   }[] {
-    const stored = this.selectRows.all<CatalogColumns>();
+    const stored = this.query(SQL.selectRows).all<CatalogColumns>();
     try {
       return stored.map((columns) => ({
         row: rowFromColumns(columns),
@@ -598,7 +534,7 @@ export class SessionCatalogSqliteStore {
   readChangedKeys(
     generation: number,
   ): { key: SessionCatalogSqliteKey; deleted: boolean }[] {
-    return this.selectChanged
+    return this.query(SQL.selectChanged)
       .all<{
         family: string;
         store_key: string;
@@ -616,26 +552,12 @@ export class SessionCatalogSqliteStore {
   }
 
   readSources(): SessionCatalogSqliteSource[] {
-    return this.selectSources
+    return this.query(SQL.selectSources)
       .all<{ family: string; store_key: string }>()
       .map((source) => ({
         catalogFamily: source.family as ProviderCatalogFamily,
         storeKey: source.store_key,
       }));
-  }
-
-  /**
-   * Finalize the prepared statements; the store is unusable afterwards. A
-   * failed finalize is ignored: the call it follows may have committed.
-   */
-  dispose(): void {
-    for (const statement of this.statements.splice(0)) {
-      try {
-        statement.finalize();
-      } catch {
-        // Nothing to release that the database does not reclaim on close.
-      }
-    }
   }
 
   private writeRow(
@@ -645,7 +567,7 @@ export class SessionCatalogSqliteStore {
   ): void {
     const title = typeof row.title === "string" ? row.title : null;
     const location = row.location;
-    this.upsertRow.run(
+    this.query(SQL.upsertRow).run(
       row.catalogFamily,
       row.storeKey,
       row.sessionId,
@@ -678,38 +600,32 @@ export class SessionCatalogSqliteStore {
     );
     const key = [row.catalogFamily, row.storeKey, row.sessionId] as const;
     if (title !== null && title.length > CATALOG_TITLE_PREFIX_LENGTH) {
-      this.upsertText.run(title, ...key);
+      this.query(SQL.upsertText).run(title, ...key);
     } else {
-      this.deleteText.run(...key);
+      this.query(SQL.deleteText).run(...key);
     }
   }
 
+  private diffSources(sources: readonly SessionCatalogSqliteSource[]) {
+    const keyOf = (source: SessionCatalogSqliteSource) =>
+      rowKey(source.catalogFamily, source.storeKey);
+    const stored = new Map(this.readSources().map((s) => [keyOf(s), s]));
+    const wanted = new Map(sources.map((s) => [keyOf(s), s]));
+    return [
+      ...[...wanted]
+        .filter(([key]) => !stored.has(key))
+        .map(([, source]) => ({ sql: SQL.insertSource, source })),
+      ...[...stored]
+        .filter(([key]) => !wanted.has(key))
+        .map(([, source]) => ({ sql: SQL.deleteSource, source })),
+    ];
+  }
+
   private writeSources(
-    sources: readonly SessionCatalogSqliteSource[],
-  ): boolean {
-    let changed = false;
-    const stored = new Set(
-      this.selectSources
-        .all<{ family: string; store_key: string }>()
-        .map((source) => rowKey(source.family, source.store_key)),
-    );
-    const wanted = new Set<string>();
-    for (const source of sources) {
-      const key = rowKey(source.catalogFamily, source.storeKey);
-      if (wanted.has(key)) continue;
-      wanted.add(key);
-      if (!stored.has(key)) {
-        this.insertSource.run(source.catalogFamily, source.storeKey);
-        changed = true;
-      }
-    }
-    for (const key of stored) {
-      if (wanted.has(key)) continue;
-      const [family, storeKey] = JSON.parse(key) as [string, string];
-      this.deleteSource.run(family, storeKey);
-      changed = true;
-    }
-    return changed;
+    changes: ReturnType<SessionCatalogSqliteStore["diffSources"]>,
+  ): void {
+    for (const { sql, source } of changes)
+      this.query(sql).run(source.catalogFamily, source.storeKey);
   }
 }
 
@@ -718,9 +634,7 @@ export class SessionCatalogSqliteStore {
  * Rows reach the store already normalized (`SessionCatalogService`), which
  * fixes their property order.
  */
-export function sessionCatalogRowHash(
-  row: Readonly<SessionCatalogRow>,
-): string {
+function sessionCatalogRowHash(row: Readonly<SessionCatalogRow>): string {
   return sessionCatalogJsonHash(JSON.stringify(row));
 }
 
@@ -737,9 +651,6 @@ interface StateColumns {
   completed_at: string;
 }
 
-const STATE_SQL =
-  "SELECT epoch, generation, tombstone_horizon, row_count, completed_at FROM catalog_state WHERE id = 1";
-
 function stateFromRow(
   row: StateColumns | undefined,
 ): SessionCatalogSqliteState | undefined {
@@ -752,18 +663,6 @@ function stateFromRow(
         completedAt: row.completed_at,
       }
     : undefined;
-}
-
-/** The stored lineage, without keeping a store's statements alive. */
-export function readSessionCatalogState(
-  database: SqliteDatabase,
-): SessionCatalogSqliteState | undefined {
-  const statement = database.prepare(STATE_SQL);
-  try {
-    return stateFromRow(statement.get<StateColumns>());
-  } finally {
-    statement.finalize();
-  }
 }
 
 /** The stored prefix, never ending inside a surrogate pair. */

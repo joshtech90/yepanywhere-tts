@@ -30,12 +30,14 @@ is *derived* purely from method presence:
 
 - `routes/providers.ts:101` — `supportsForkSession: typeof
   provider.forkSession === "function"`.
-- `Supervisor.supportsForkSession` (`Supervisor.ts:1919`) — same
+- `Supervisor.supportsForkSession` (`Supervisor.ts`) — same
   `typeof provider?.forkSession === "function"` test.
 
 So enabling a provider means implementing the method; the flag flips on by
-itself, and `routes/sessions.ts` fork endpoints (3622, 3887, 4030, 4185)
-unguard automatically. The interface (`providers/types.ts:294`):
+itself, and the fork endpoints (`routes/session-fork-routes.ts`,
+`session-restart-routes.ts`, `session-retitle-routes.ts` and
+`session-fork-summary-routes.ts`) unguard automatically. The interface
+(`providers/types.ts:294`):
 
 ```ts
 forkSession?: (options: {

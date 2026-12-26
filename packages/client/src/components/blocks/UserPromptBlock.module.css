@@ -191,6 +191,48 @@
   cursor: default;
 }
 
+.bossNote {
+  margin-block: var(--space-1) var(--space-3);
+  padding-left: var(--space-2);
+  color: var(--text-muted);
+  font-size: var(--font-size-xs);
+}
+
+.bossNote > summary {
+  width: fit-content;
+  max-width: 100%;
+  cursor: pointer;
+}
+
+.bossNote > summary:has(.bossCompletion) {
+  width: auto;
+}
+
+.bossCompletion {
+  display: inline-flex;
+  vertical-align: middle;
+  gap: var(--space-1);
+  max-width: calc(100% - 2em);
+  padding: var(--space-1) var(--space-2);
+  border-radius: var(--radius-full);
+  background: var(--bg-tertiary);
+  white-space: nowrap;
+}
+
+.bossCompletion > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--text-primary);
+}
+
+.bossNoteText {
+  margin-top: var(--space-1);
+  padding-left: var(--space-2);
+  border-left: 2px solid var(--border-subtle);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
 .collapsibleText {
   position: relative;
 }

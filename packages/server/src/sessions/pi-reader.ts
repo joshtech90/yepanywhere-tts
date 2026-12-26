@@ -21,10 +21,18 @@
  * derived from the parsed transcript.
  */
 
+import {
+  type ConversationRowQuery,
+  readConversationRows,
+} from "./conversation-rows.js";
 import { resolveNativeSessionRef } from "./SessionIdentityStore.js";
 import { readFile, readdir, stat } from "node:fs/promises";
 import { basename, join } from "node:path";
-import { getModelContextWindow, type UrlProjectId } from "@yep-anywhere/shared";
+import {
+  type AgentStatus,
+  getModelContextWindow,
+  type UrlProjectId,
+} from "@yep-anywhere/shared";
 import {
   type PiMessage,
   type PiSessionEntry,
@@ -952,7 +960,7 @@ export class PiSessionReader implements ISessionReader {
 
   async getAgentSession(
     _agentId: string,
-  ): Promise<{ messages: Message[]; status: string } | null> {
+  ): Promise<{ messages: Message[]; status: AgentStatus } | null> {
     return null;
   }
 
@@ -981,6 +989,13 @@ export class PiSessionReader implements ISessionReader {
       () => undefined,
     );
     return this.closed ? undefined : excerpt;
+  }
+
+  async readConversationRows(sessionId: string, options: ConversationRowQuery) {
+    const info = await this.findSessionInfo(sessionId);
+    options.signal.throwIfAborted();
+    if (!info || this.closed) throw new Error("Pi transcript unavailable");
+    return readConversationRows("pi", [{ path: info.filePath }], options);
   }
 
   async readIssueTextBatch(

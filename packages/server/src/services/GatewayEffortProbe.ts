@@ -69,7 +69,7 @@ class CachedAnswers {
       return Promise.resolve(cached.answer);
     }
     const pending = this.inFlight.get(key);
-    if (pending) return pending;
+    if (pending !== undefined) return pending;
     const attempt = ask()
       .then((answer) => {
         this.set(key, answer);
@@ -321,7 +321,7 @@ export class GatewayEffortProbeCache {
 export const gatewayEffortProbeCache = new GatewayEffortProbeCache();
 
 /** Why an explicit detection could not answer, for a message the user reads. */
-export type GatewayEffortDetectionFailure =
+type GatewayEffortDetectionFailure =
   | "unreachable"
   | "no-models"
   | "undescribed";

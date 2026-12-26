@@ -23,6 +23,11 @@
     "0.15.1": "2026-12-04"
   },
   "sourceIntroductions": {
+    "task-boundary": "2026-12-26",
+    "artifact-grant-check": "2026-12-26",
+    "project-boss": "2026-12-25",
+    "artifact-files": "2026-12-24",
+    "condensed-session-detail": "2026-12-23",
     "relay-request-cancel": "2026-12-22",
     "inbox-hierarchy": "2026-12-22",
     "gateway-service-api-key": "2026-12-22",

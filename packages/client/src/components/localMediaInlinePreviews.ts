@@ -106,7 +106,7 @@ export function useLocalMediaInlinePreviews(
   rootRef: RefObject<HTMLElement | null>,
   refreshKey?: unknown,
   mediaSource?: LocalMediaSource,
-  options: { imagesExpanded?: boolean } = {},
+  options: { suppressAutomaticImages?: boolean; imagesExpanded?: boolean } = {},
 ) {
   const { inlineMediaExpandedByDefault } = useInlineMedia();
   const { sourceKey, transport } = useCurrentSourceRuntime();
@@ -169,9 +169,11 @@ export function useLocalMediaInlinePreviews(
         if (toggle.dataset.userToggled === "true") continue;
         const mediaType = getInlineMediaType(toggle);
         const defaultExpanded =
-          mediaType === "image"
-            ? (options.imagesExpanded ?? inlineMediaExpandedByDefault)
-            : inlineMediaExpandedByDefault;
+          options.suppressAutomaticImages && mediaType === "image"
+            ? false
+            : options.imagesExpanded && mediaType === "image"
+              ? true
+              : inlineMediaExpandedByDefault;
         if (toggle.dataset.defaultExpanded === String(defaultExpanded)) {
           continue;
         }
@@ -355,6 +357,7 @@ export function useLocalMediaInlinePreviews(
     rootRef,
     refreshKey,
     mediaSource,
+    options.suppressAutomaticImages,
     options.imagesExpanded,
     sourceKey,
     transport,

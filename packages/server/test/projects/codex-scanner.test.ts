@@ -132,8 +132,8 @@ describe("CodexSessionScanner", () => {
     const scanner = new CodexSessionScanner({ sessionsDir });
     const listed = await scanner.getSessionsForProject(cwd);
 
-    expect(listed.map((s) => s.id).sort()).toEqual(
-      [interactiveId, ossId, gatewayId].sort(),
+    expect(new Set(listed.map((s) => s.id))).toEqual(
+      new Set([interactiveId, ossId, gatewayId]),
     );
     await expect(scanner.getSessionProjectPath(execId)).resolves.toBeNull();
     expect(

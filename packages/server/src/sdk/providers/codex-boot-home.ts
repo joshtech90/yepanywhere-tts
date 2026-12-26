@@ -17,6 +17,8 @@ import {
   type BootInstructionsLaunch,
   DEFAULT_BOOT_HOME_NAME,
 } from "../../sessions/session-boot-instructions.js";
+import { writeFileAtomically } from "../../utils/writeFileAtomically.js";
+import { seedCodexThreadIndex } from "./codex-boot-thread-index.js";
 
 /**
  * A Codex boot home: a stable `CODEX_HOME` per API client with no user-level
@@ -26,7 +28,7 @@ import {
 const MARKER = ".ya-boot-home";
 
 /** Where a launch's Codex boot home lives. */
-export function codexBootHomePath(boot: BootInstructionsLaunch): string {
+function codexBootHomePath(boot: BootInstructionsLaunch): string {
   if (!boot.homeRoot)
     throw new Error(
       "Boot home root unavailable: this server has no data directory for boot homes",
@@ -168,14 +170,15 @@ async function writeCarriedConfig(
     if ((error as NodeJS.ErrnoException).code === "ENOENT") return;
     throw error;
   }
-  const staging = join(home, `.config.toml.${randomUUID()}`);
-  await writeFile(staging, filterCodexConfigToml(text), { mode: 0o600 });
-  await rename(staging, join(home, "config.toml"));
+  await writeFileAtomically(
+    join(home, "config.toml"),
+    filterCodexConfigToml(text),
+  );
 }
 
 /**
  * Create or verify the launch's boot home, then refresh its carried login,
- * rules, rollout tree and filtered configuration, returning the directory to
+ * rules, rollout tree, filtered configuration and thread index, returning the directory to
  * use as `CODEX_HOME`. Never writes `AGENTS.md`, skills or hooks. Rollouts go
  * to the operator's own `sessions/`, so their native storage scope, readers
  * and resume checks are those of any other Codex session.
@@ -196,6 +199,7 @@ export async function prepareCodexBootHome(
   for (const entry of ["auth.json", "rules", "sessions"])
     await linkCarriedEntry(join(home, entry), join(operatorHome, entry));
   await writeCarriedConfig(operatorHome, home);
+  await seedCodexThreadIndex(operatorHome, home);
   return home;
 }
 

@@ -4,12 +4,11 @@ import {
   MultiHostSignInRequiredError,
 } from "./savedHostConnection";
 export { MultiHostSignInRequiredError } from "./savedHostConnection";
-import type { GlobalSessionsResponse, InboxResponse } from "../api/client";
+import type { GlobalSessionsResponse } from "../api/globalSessions";
+import type { InboxResponse } from "../api/inbox";
 import { RelayMuxSocketPool } from "./connection/RelayMuxPool";
-import type {
-  SecureConnection,
-  RelaySocketFactory,
-} from "./connection/SecureConnection";
+import type { SecureConnection } from "./connection/SecureConnection";
+import type { RelaySocketFactory } from "./connection/secureConnectionTypes";
 import {
   createGlobalSessionsCollectionQueryDescriptor,
   createGlobalSessionsQueryKey,
@@ -23,8 +22,8 @@ import { resolveSourceKeyForSavedHost } from "./sourceIdentity";
 import {
   getSourceRuntimeRegistry,
   type SourceRuntimeRegistry,
-  type YaSourceRuntime,
 } from "./sourceRuntime";
+import type { YaSourceRuntime } from "./sourceRuntimeTypes";
 import { SecureSourceTransport } from "./transport";
 import type { SourceTransportState } from "./transport/types";
 
@@ -34,13 +33,13 @@ export type MultiHostMonitorHostState =
   | "offline"
   | "sign-in-required";
 
-export interface MultiHostMonitorSessionSummary {
+interface MultiHostMonitorSessionSummary {
   id: string;
   projectId?: string;
   title: string;
 }
 
-export interface MultiHostMonitorSourceSummary {
+interface MultiHostMonitorSourceSummary {
   activeAgentCount: number;
   hasMoreSessions: boolean;
   needsAttentionCount: number;
@@ -75,7 +74,7 @@ export interface MultiHostMonitorConnection {
   subscribe(listener: () => void): () => void;
 }
 
-export interface MultiHostMonitorConnectorOptions {
+interface MultiHostMonitorConnectorOptions {
   signal: AbortSignal;
 }
 
@@ -362,7 +361,7 @@ class RuntimeMonitorConnection implements MultiHostMonitorConnection {
   }
 }
 
-export async function connectSavedHostForMonitor(
+async function connectSavedHostForMonitor(
   host: SavedHost,
   options: MultiHostMonitorConnectorOptions,
   relaySocketFactory?: RelaySocketFactory,

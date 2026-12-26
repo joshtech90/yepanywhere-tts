@@ -77,6 +77,7 @@ function notModifiedResponse(
   const metadata = { etag, lastModified: "", modifiedAtSeconds: Number.NaN };
   if (isMutableFileNotModified(c.req.raw.headers, metadata))
     return createNotModifiedResponse(thumbnailHeaders(etag, cacheControl));
+  return undefined;
 }
 
 export function thumbnailResponse(
@@ -97,7 +98,7 @@ export function thumbnailResponse(
  * not resized, an oversized or unreadable image, or a full render queue. Call
  * it only after the route has authorized the original.
  */
-export async function serveImageThumbnail(
+async function serveImageThumbnail(
   c: Context,
   thumbnails: MediaThumbnailService | undefined,
   source: ThumbnailSource,
@@ -128,6 +129,7 @@ export async function serveImageThumbnail(
   );
   if (thumbnail) return thumbnailResponse(c, thumbnail, cacheControl);
   if (signal.aborted) return new Response(null, { status: 499 });
+  return undefined;
 }
 
 /** `serveImageThumbnail` for a file on disk, keyed by its path and stat. */

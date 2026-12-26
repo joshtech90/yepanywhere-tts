@@ -1,4 +1,10 @@
+import type { PersistedSessionSandbox } from "../supervisor/sessionSandboxMetadata.js";
+import {
+  clearedWorkingProject,
+  sandboxRecordProject,
+} from "./session-working-project.js";
 import { recoverInterruptedDisplayObjects } from "./interrupted-display-recovery.js";
+import { SessionBillingEvents } from "./SessionBillingEvents.js";
 import { initializeLegacyMetadata } from "./legacy-session-metadata.js";
 /**
  * SessionMetadataService manages custom session metadata (titles, archive status).
@@ -11,40 +17,36 @@ import { initializeLegacyMetadata } from "./legacy-session-metadata.js";
 import { MetadataWorkingSet } from "./metadata-working-set.js";
 import * as path from "node:path";
 import {
-  type AppSessionSummary,
   type CacheMissBillingRecord,
   type NonHumanUserTurn,
   type DurableRecapMessage,
   type DurableLocalCommandMessage,
   type DurableSyntheticDoneMessage,
   type EffectiveSessionLaunchSettings,
-  type PermissionRules,
   type EffortLevel,
+  type PermissionRules,
   type ProviderName,
   type PromptSuggestionMode,
   type RecapMode,
   type SessionClearloopJob,
   type SessionCreationProvenance,
-  type SessionInboxVisibility,
   type SessionPendingRewind,
   type SessionRewindRecord,
-  type SessionSandboxLevel,
   type SlashCommand,
   type TranscriptDisplayObject,
   type UrlProjectId,
   findGoalCommand,
-  normalizeRecapAfterSeconds,
   readGoalDetails,
   sanitizeSessionTitle,
 } from "@yep-anywhere/shared";
 import { createCoalescingSaver } from "../lib/coalescingSaver.js";
 import { SessionCreationStore } from "../sessions/SessionCreationStore.js";
 import { SessionIdentityStore } from "../sessions/SessionIdentityStore.js";
-import type { BootInstructions } from "../sessions/session-boot-instructions.js";
 import {
   profileSessionRelationships,
   type SessionRelationshipWriter,
 } from "../sessions/SessionRelationshipWriter.js";
+import { sharesDatabaseFile } from "../storage/database-file.js";
 import type { SqliteDatabase } from "../storage/sqlite.js";
 import { publishOwnModelOnlyLookup } from "../supervisor/ownModelOnlySessions.js";
 import {
@@ -55,158 +57,27 @@ import {
   SessionMetadataRows,
 } from "./session-metadata-rows.js";
 
+import type {
+  EffectiveSessionLaunchSettingsValue,
+  ForkOrdinalClaim,
+  SessionMetadata,
+} from "./session-metadata-types.js";
+import {
+  applySessionMetadataUpdates,
+  type SessionMetadataUpdates,
+} from "./session-metadata-updates.js";
+import { savedSessionMetadata } from "./session-metadata-saved-fields.js";
 import { withRequestedSessionModel } from "./session-model-metadata.js";
 
 export type { EffectiveSessionLaunchSettings } from "@yep-anywhere/shared";
-
-export type EffectiveSessionLaunchSettingsValue = Omit<
-  EffectiveSessionLaunchSettings,
-  "schemaVersion" | "revision"
->;
-
-/** A fork number claimed from a lineage root's `forksCreated` count. */
-export interface ForkOrdinalClaim {
-  ordinal: number;
-  lineageRootId: string;
-}
-
-export interface SessionMetadata {
-  routerBinding?: AppSessionSummary["routerBinding"];
-  /** Client-declared UI that first created this YA-owned session. */
-  creationProvenance?: SessionCreationProvenance;
-  /**
-   * Limited user who started this session, when one did. Absent means the
-   * superuser started it (or it predates limited users). A limited user can
-   * always read their own sessions, even after a project grant is removed:
-   * topics/limited-users.md § Delivery v1 — Authorization.
-   */
-  createdByUser?: string;
-  /** API program that created the session; immutable once saved. */
-  apiClient?: string;
-  labels?: string[];
-  inboxVisibility?: SessionInboxVisibility;
-  /** Replacement user-level instructions; immutable once saved. */
-  bootInstructions?: BootInstructions;
-  /** Retain the acknowledged receipt so replay cannot raise it again. */
-  nonHumanUserTurn?: NonHumanUserTurn & { acknowledged?: boolean };
-  /** Senders of recent cross-session turns, oldest first; bounded on write. */
-  deliveredUserTurns?: NonHumanUserTurn[];
-  /** Custom title that overrides auto-generated title */
-  customTitle?: string;
-  /** Whether the session is archived (hidden from default list) */
-  isArchived?: boolean;
-  /** Whether the session is starred/favorited */
-  isStarred?: boolean;
-  /** User-named sidebar category this session is filed under. */
-  sidebarCategory?: string;
-  /** Interactive Mother session for a YA-owned `/btw` aside. */
-  parentSessionId?: string;
-  /** Explicit meaning of parentSessionId; absent on legacy records. */
-  parentSessionKind?: "btw-aside";
-  /** Source session whose provider transcript was cloned or forked. */
-  forkedFromSessionId?: string;
-  /**
-   * How many forks/clones have been created in this session's fork lineage, so
-   * each new one can be titled with its own ordinal instead of repeating
-   * "Fork: <source>". Only meaningful on a lineage root — a session whose own
-   * `forkLineageRootId` is absent. Counts forks created, never forks that still
-   * exist: deleting a fork does not release its number.
-   */
-  forksCreated?: number;
-  /**
-   * The lineage root whose `forksCreated` numbers this session's forks. Set on
-   * every fork target so forking a fork continues the original session's
-   * numbering instead of restarting at "Fork:".
-   */
-  forkLineageRootId?: string;
-  /** Saved viewer-only objects placed in the transcript. */
-  transcriptDisplayObjects?: TranscriptDisplayObject[];
-  /** Durable YA-owned recap rows merged into the transcript view only. */
-  recapMessages?: DurableRecapMessage[];
-  localCommandMessages?: DurableLocalCommandMessage[];
-  interruptSources?: Record<string, string>;
-  /** Same-session rewinds; the reader groups the rows they dropped. */
-  rewindRecords?: SessionRewindRecord[];
-  /** A rewind the next provider resume must apply. */
-  pendingRewind?: SessionPendingRewind;
-  /** The latest `/clearloop` job, running or terminal. */
-  clearloop?: SessionClearloopJob;
-  /** Last observed goal, independent of historical command receipts. */
-  goalCommand?: SlashCommand;
-  /** Pre-Claude name for the same record; still read, no longer written. */
-  codexGoalCommand?: SlashCommand;
-  /** Durable YA-only `/done` rows merged into the transcript view only. */
-  syntheticDoneMessages?: DurableSyntheticDoneMessage[];
-  /** Requested boundary awaiting the live provider turn's idle edge. */
-  pendingSyntheticDone?: {
-    message: DurableSyntheticDoneMessage;
-    userTurnVersion: number;
-  };
-  /** Provider usage evidence for warm/forked prefix cache hits and recomputes. */
-  cacheMissBillingEvents?: CacheMissBillingRecord[];
-  /**
-   * YA model id (launch alias, e.g. "opus"/"default") chosen when YA started
-   * this session. Persisted so per-model settings still key by the requested
-   * YA id after a server restart, instead of falling back to the reported model.
-   * Absent for sessions YA didn't start. See topics/provider-abstraction.md.
-   */
-  requestedModel?: string;
-  requestedEffort?: EffortLevel;
-  /** Last successfully applied per-session process launch settings. */
-  effectiveLaunchSettings?: EffectiveSessionLaunchSettings;
-  /** Private, null supersedes older restart snapshots after an explicit clear. */
-  permissionRules?: PermissionRules | null;
-  /** Provider used for this session (for backward compatibility with sessions that don't have provider in JSONL) */
-  provider?: ProviderName;
-  /** SSH host alias for remote execution (undefined = local) */
-  executor?: string;
-  /** Initial prompt text accepted by YA for new-session recovery/copy. */
-  initialPrompt?: string;
-  /** Per-session session-wake override; absent inherits the server default. */
-  wakeTurnsEnabled?: boolean;
-  /** Explicit Kill blocks YA-owned automatic resume without hiding history. */
-  autoResumeDisabled?: boolean;
-  /** The session's own model does all the work (own-model-only.ts). */
-  ownModelOnly?: boolean;
-  /** Per-session prompt-suggestion preference (off | native) */
-  promptSuggestionMode?: PromptSuggestionMode;
-  /** Browser-away duration before YA asks the live process for a recap. */
-  recapAfterSeconds?: number;
-  /** Explicit Stop/Terminate suppresses recaps until a fresh user turn. */
-  recapPausedUntilUserTurn?: boolean;
-  /** YA `/done` suppresses all automatic session turns until a real user turn. */
-  automationPausedUntilUserTurn?: boolean;
-  /** Settled YA host filesystem confinement for every launch of this session. */
-  sandboxLevel?: SessionSandboxLevel;
-  /** Private monotonic provenance; absent means earlier confinement is unknown. */
-  sandboxEverConfined?: boolean;
-  /** Public-only egress selection; absent means on for project-write. */
-  sandboxNetworkFirewall?: boolean;
-  /** Opaque key for the canonical project's private provider runtime state. */
-  sandboxStateKey?: string;
-  /** Effective host project path used to locate private provider transcripts. */
-  sandboxProjectPath?: string;
-  /**
-   * Per-session recap strategy (off | native | side-session | fork). Durable
-   * so a process-dead session still knows whether/how to recap — required to
-   * revive a cold fork-mode session on the away trigger. See
-   * topics/fork-recap.md.
-   */
-  recapMode?: RecapMode;
-  /** YA's effective project/working directory for this session. */
-  workingProjectId?: UrlProjectId;
-  /** Provider transcript project when it differs from the effective project. */
-  transcriptProjectId?: UrlProjectId;
-}
-
-export interface SessionMetadataState {
-  /** Map of sessionId -> metadata */
-  sessions: Record<string, SessionMetadata>;
-}
+export type {
+  EffectiveSessionLaunchSettingsValue,
+  ForkOrdinalClaim,
+  SessionMetadata,
+};
 
 const MAX_RECAP_MESSAGES_PER_SESSION = 200;
 const MAX_SYNTHETIC_DONE_MESSAGES_PER_SESSION = 200;
-const MAX_CACHE_MISS_BILLING_EVENTS_PER_SESSION = 100;
 
 export interface SessionMetadataServiceOptions {
   /** Data directory holding the legacy JSON file to import (defaults to ~/.yep-anywhere) */
@@ -234,7 +105,28 @@ export function goalCommandOf(
   return metadata?.goalCommand ?? metadata?.codexGoalCommand;
 }
 
+export function sessionMarkedDone(metadata?: SessionMetadata): boolean {
+  if (!metadata?.automationPausedUntilUserTurn) return false;
+  // Before the explicit flag, the boundary itself recorded the intent.
+  const boundary =
+    metadata.pendingSyntheticDone?.message ??
+    metadata.syntheticDoneMessages?.at(-1);
+  return metadata.sessionDoneUntilUserTurn ?? boundary?.content !== "/archive";
+}
+
 export class SessionMetadataService {
+  private readonly pauseListeners = new Set<
+    (sessionId: string, done: boolean | undefined) => void
+  >();
+
+  /** Includes both queued and immediately recorded synthetic boundaries. */
+  onAutomationPauseChanged(
+    listener: (sessionId: string, done: boolean | undefined) => void,
+  ): () => void {
+    this.pauseListeners.add(listener);
+    return () => this.pauseListeners.delete(listener);
+  }
+
   private identityStore?: SessionIdentityStore;
   private creationStore?: SessionCreationStore;
   private relationshipWriter?: SessionRelationshipWriter;
@@ -305,6 +197,7 @@ export class SessionMetadataService {
   private readonly database: SqliteDatabase;
   /** Column storage and indexed point queries (plan 189 step 6). */
   private readonly rows: SessionMetadataRows;
+  private readonly billingEvents: SessionBillingEvents;
   /** Pending mutations only; cleared after a successful synchronous commit. */
   private dirtySessionIds = new Set<string>();
   private unsavedGoalObservations = new Set<string>();
@@ -321,6 +214,7 @@ export class SessionMetadataService {
     this.legacyFilePath = path.join(this.dataDir, "session-metadata.json");
     this.database = options.database;
     this.rows = new SessionMetadataRows(this.database);
+    this.billingEvents = new SessionBillingEvents(this.database);
     this.workingSet = new MetadataWorkingSet(
       (id) => this.rows.read(id),
       this.dirtySessionIds,
@@ -337,6 +231,7 @@ export class SessionMetadataService {
       this.legacyFilePath,
       this.database,
       this.rows,
+      this.billingEvents,
     );
     let changed = false;
     for (const [sessionId, metadata] of this.rows.interruptedDisplays()) {
@@ -417,6 +312,11 @@ export class SessionMetadataService {
     return this.rows
       .sandboxedSessionIds(this.collectionState().pending)
       .flatMap((id) => this.getMetadata(id) ?? []);
+  }
+
+  /** Sessions with a saved place in a boss's roster, archived ones included. */
+  getProjectBossSessionIds(): string[] {
+    return this.rows.projectBossSessionIds(this.collectionState().pending);
   }
 
   /** Session, star and archive counts, for diagnostics. */
@@ -658,29 +558,17 @@ export class SessionMetadataService {
     if (safeLimit === 0) {
       return [];
     }
-    return this.rows
-      .featureRows("billing", this.workingSet.pending())
-      .flatMap(([, metadata]) => metadata.cacheMissBillingEvents ?? [])
-      .filter(
-        (event) =>
-          options.includeExpectedExpiry || event.expectedInputCost.freshEnough,
-      )
-      .sort((a, b) => b.timestamp.localeCompare(a.timestamp))
-      .slice(0, safeLimit);
+    return this.billingEvents.recent(
+      safeLimit,
+      options.includeExpectedExpiry === true,
+    );
   }
 
   async addCacheMissBillingEvent(
     sessionId: string,
     event: CacheMissBillingRecord,
   ): Promise<void> {
-    this.updateSessionMetadata(sessionId, (metadata) => ({
-      ...metadata,
-      cacheMissBillingEvents: [
-        ...(metadata.cacheMissBillingEvents ?? []),
-        event,
-      ].slice(-MAX_CACHE_MISS_BILLING_EVENTS_PER_SESSION),
-    }));
-    await this.save();
+    this.billingEvents.add(sessionId, event);
   }
 
   async addRecapMessage(
@@ -732,6 +620,7 @@ export class SessionMetadataService {
             ? undefined
             : metadata.pendingSyntheticDone,
         automationPausedUntilUserTurn: true,
+        sessionDoneUntilUserTurn: message.content !== "/archive",
         ...(options?.archived ? { isArchived: true } : {}),
       };
     });
@@ -745,7 +634,7 @@ export class SessionMetadataService {
     objects: TranscriptDisplayObject[];
   }> {
     return this.rows
-      .featureRows("display", this.workingSet.pending())
+      .displayRows(this.workingSet.pending())
       .flatMap(([sessionId, metadata]) =>
         metadata.transcriptDisplayObjects?.length
           ? [
@@ -872,21 +761,6 @@ export class SessionMetadataService {
     this.updateSessionMetadata(sessionId, (metadata) => ({
       ...metadata,
       provider: normalizedProvider,
-    }));
-    await this.save();
-  }
-
-  /**
-   * Set the executor (SSH host) for a session.
-   * Used to track which remote executor ran a session for resume.
-   */
-  async setExecutor(
-    sessionId: string,
-    executor: string | undefined,
-  ): Promise<void> {
-    this.updateSessionMetadata(sessionId, (metadata) => ({
-      ...metadata,
-      executor: executor || undefined,
     }));
     await this.save();
   }
@@ -1020,7 +894,7 @@ export class SessionMetadataService {
   ): Promise<void> {
     this.updateSessionMetadata(sessionId, (metadata) => ({
       ...metadata,
-      workingProjectId,
+      workingProjectId: workingProjectId ?? clearedWorkingProject(metadata),
       transcriptProjectId: workingProjectId ? transcriptProjectId : undefined,
     }));
     await this.save();
@@ -1031,14 +905,7 @@ export class SessionMetadataService {
    */
   async setSessionSandbox(
     sessionId: string,
-    sandbox: {
-      level: SessionSandboxLevel;
-      networkFirewall?: boolean;
-      stateKey?: string;
-      projectPath: string;
-      projectId: UrlProjectId;
-      provider?: ProviderName;
-    },
+    sandbox: PersistedSessionSandbox,
   ): Promise<void> {
     this.updateSessionMetadata(sessionId, (metadata) => ({
       ...metadata,
@@ -1055,7 +922,7 @@ export class SessionMetadataService {
           : undefined,
       sandboxStateKey: sandbox.stateKey,
       sandboxProjectPath: sandbox.projectPath,
-      workingProjectId: sandbox.projectId,
+      workingProjectId: sandboxRecordProject(metadata, sandbox),
     }));
     await this.save();
   }
@@ -1105,8 +972,7 @@ export class SessionMetadataService {
   }
 
   /**
-   * Get the executor for a session.
-   * Returns undefined if the session ran locally or executor is unknown.
+   * The retired SSH host a session ran on, or undefined for a local session.
    */
   getExecutor(sessionId: string): string | undefined {
     return this.getMetadata(sessionId)?.executor;
@@ -1182,128 +1048,11 @@ export class SessionMetadataService {
   /** Update a session's metadata; a null `routerBinding` removes the pin. */
   async updateMetadata(
     sessionId: string,
-    updates: {
-      routerBinding?: SessionMetadata["routerBinding"] | null;
-      title?: string;
-      archived?: boolean;
-      starred?: boolean;
-      sidebarCategory?: string | null;
-      labels?: string[] | null;
-      inboxVisibility?: SessionInboxVisibility | null;
-      parentSessionId?: string | null;
-      parentSessionKind?: "btw-aside" | null;
-      forkedFromSessionId?: string | null;
-      forkLineageRootId?: string | null;
-      wakeTurnsEnabled?: boolean | null;
-      autoResumeDisabled?: boolean;
-      ownModelOnly?: boolean;
-      promptSuggestionMode?: PromptSuggestionMode | null;
-      recapAfterSeconds?: number | null;
-      recapMode?: RecapMode | null;
-      recapPausedUntilUserTurn?: boolean;
-      automationPausedUntilUserTurn?: boolean;
-      pendingSyntheticDone?: SessionMetadata["pendingSyntheticDone"] | null;
-    },
+    updates: SessionMetadataUpdates,
   ): Promise<void> {
-    this.updateSessionMetadata(sessionId, (metadata) => {
-      const result = { ...metadata };
-      if (updates.routerBinding !== undefined)
-        result.routerBinding = updates.routerBinding ?? undefined;
-
-      if (updates.title !== undefined) {
-        const trimmedTitle = sanitizeSessionTitle(updates.title);
-        result.customTitle = trimmedTitle || undefined;
-      }
-
-      if (updates.archived !== undefined) {
-        result.isArchived = updates.archived || undefined;
-      }
-
-      if (updates.starred !== undefined) {
-        result.isStarred = updates.starred || undefined;
-      }
-
-      if (updates.sidebarCategory !== undefined) {
-        result.sidebarCategory = updates.sidebarCategory || undefined;
-      }
-      const { labels, inboxVisibility } = updates;
-      if (labels !== undefined) result.labels = labels ?? undefined;
-      if (inboxVisibility !== undefined)
-        result.inboxVisibility = inboxVisibility ?? undefined;
-
-      if (updates.parentSessionId !== undefined) {
-        result.parentSessionId = updates.parentSessionId?.trim() || undefined;
-        result.parentSessionKind = result.parentSessionId
-          ? (updates.parentSessionKind ?? "btw-aside")
-          : undefined;
-      } else if (updates.parentSessionKind !== undefined) {
-        result.parentSessionKind =
-          result.parentSessionId && updates.parentSessionKind === "btw-aside"
-            ? "btw-aside"
-            : undefined;
-      }
-
-      if (updates.forkedFromSessionId !== undefined) {
-        result.forkedFromSessionId =
-          updates.forkedFromSessionId?.trim() || undefined;
-      }
-
-      if (updates.forkLineageRootId !== undefined) {
-        const lineageRootId = updates.forkLineageRootId?.trim() || undefined;
-        // A session is never its own lineage root record: the root's count is
-        // found by the absence of this field.
-        result.forkLineageRootId =
-          lineageRootId === sessionId ? undefined : lineageRootId;
-      }
-
-      if (updates.wakeTurnsEnabled !== undefined) {
-        result.wakeTurnsEnabled = updates.wakeTurnsEnabled ?? undefined;
-      }
-
-      if (updates.autoResumeDisabled !== undefined) {
-        result.autoResumeDisabled = updates.autoResumeDisabled || undefined;
-      }
-
-      if (updates.ownModelOnly !== undefined) {
-        result.ownModelOnly = updates.ownModelOnly || undefined;
-      }
-
-      // null clears the preference (revert to default); "off"/"native" store
-      // as-is. "off" is a meaningful stored value — it must override the
-      // provider's native default on resume — so it is not collapsed away.
-      if (updates.promptSuggestionMode !== undefined) {
-        result.promptSuggestionMode = updates.promptSuggestionMode ?? undefined;
-      }
-
-      if (updates.recapAfterSeconds !== undefined) {
-        result.recapAfterSeconds =
-          updates.recapAfterSeconds === null
-            ? undefined
-            : normalizeRecapAfterSeconds(updates.recapAfterSeconds);
-      }
-
-      // null clears (revert to default); "off" is meaningful-stored — it must
-      // override the default on resume — so it is not collapsed away.
-      if (updates.recapMode !== undefined) {
-        result.recapMode = updates.recapMode ?? undefined;
-      }
-
-      if (updates.recapPausedUntilUserTurn !== undefined) {
-        result.recapPausedUntilUserTurn =
-          updates.recapPausedUntilUserTurn || undefined;
-      }
-
-      if (updates.automationPausedUntilUserTurn !== undefined) {
-        result.automationPausedUntilUserTurn =
-          updates.automationPausedUntilUserTurn || undefined;
-      }
-
-      if (updates.pendingSyntheticDone !== undefined) {
-        result.pendingSyntheticDone = updates.pendingSyntheticDone ?? undefined;
-      }
-
-      return result;
-    });
+    this.updateSessionMetadata(sessionId, (metadata) =>
+      applySessionMetadataUpdates(sessionId, metadata, updates),
+    );
     await this.save();
   }
 
@@ -1319,130 +1068,21 @@ export class SessionMetadataService {
     const updated = updater(existing);
     this.dirtySessionIds.add(resolvedSessionId);
 
-    // Remove undefined values and check if entry should be deleted
-    const cleaned: SessionMetadata = {};
-    if (updated.creationProvenance) {
-      cleaned.creationProvenance = updated.creationProvenance;
-    }
-    if (updated.createdByUser) cleaned.createdByUser = updated.createdByUser;
-    const apiClient = existing.apiClient ?? updated.apiClient;
-    if (apiClient) cleaned.apiClient = apiClient;
-    if (updated.labels?.length) cleaned.labels = updated.labels;
-    if (updated.inboxVisibility && updated.inboxVisibility !== "default")
-      cleaned.inboxVisibility = updated.inboxVisibility;
-    const boot = existing.bootInstructions ?? updated.bootInstructions;
-    if (boot) cleaned.bootInstructions = boot;
-    if (updated.nonHumanUserTurn)
-      cleaned.nonHumanUserTurn = updated.nonHumanUserTurn;
-    if (updated.deliveredUserTurns?.length)
-      cleaned.deliveredUserTurns = updated.deliveredUserTurns;
-    if (updated.customTitle) cleaned.customTitle = updated.customTitle;
-    if (updated.isArchived) cleaned.isArchived = updated.isArchived;
-    if (updated.isStarred) cleaned.isStarred = updated.isStarred;
-    if (updated.sidebarCategory)
-      cleaned.sidebarCategory = updated.sidebarCategory;
-    if (updated.parentSessionId)
-      cleaned.parentSessionId = updated.parentSessionId;
-    if (updated.parentSessionId && updated.parentSessionKind) {
-      cleaned.parentSessionKind = updated.parentSessionKind;
-    }
-    if (updated.forkedFromSessionId) {
-      cleaned.forkedFromSessionId = updated.forkedFromSessionId;
-    }
-    if (updated.forksCreated) cleaned.forksCreated = updated.forksCreated;
-    if (updated.forkLineageRootId) {
-      cleaned.forkLineageRootId = updated.forkLineageRootId;
-    }
-    if (updated.transcriptDisplayObjects?.length) {
-      cleaned.transcriptDisplayObjects = updated.transcriptDisplayObjects;
-    }
-    if (updated.recapMessages?.length)
-      cleaned.recapMessages = updated.recapMessages;
-    if (updated.localCommandMessages?.length)
-      cleaned.localCommandMessages = updated.localCommandMessages;
-    if (updated.interruptSources)
-      cleaned.interruptSources = updated.interruptSources;
-    if (updated.rewindRecords?.length)
-      cleaned.rewindRecords = updated.rewindRecords;
-    if (updated.pendingRewind) cleaned.pendingRewind = updated.pendingRewind;
-    if (updated.clearloop) cleaned.clearloop = updated.clearloop;
-    if (updated.goalCommand) cleaned.goalCommand = updated.goalCommand;
-    if (updated.codexGoalCommand) {
-      cleaned.codexGoalCommand = updated.codexGoalCommand;
-    }
-    if (updated.syntheticDoneMessages?.length) {
-      cleaned.syntheticDoneMessages = updated.syntheticDoneMessages;
-    }
-    if (updated.pendingSyntheticDone) {
-      cleaned.pendingSyntheticDone = updated.pendingSyntheticDone;
-    }
-    if (updated.cacheMissBillingEvents?.length) {
-      cleaned.cacheMissBillingEvents = updated.cacheMissBillingEvents;
-    }
-    if (updated.requestedModel) cleaned.requestedModel = updated.requestedModel;
-    if (updated.requestedEffort)
-      cleaned.requestedEffort = updated.requestedEffort;
-    if (updated.effectiveLaunchSettings) {
-      cleaned.effectiveLaunchSettings = updated.effectiveLaunchSettings;
-    }
-    if (updated.permissionRules !== undefined)
-      cleaned.permissionRules = updated.permissionRules;
-    if (updated.provider) cleaned.provider = updated.provider;
-    if (updated.routerBinding) cleaned.routerBinding = updated.routerBinding;
-    if (updated.executor) cleaned.executor = updated.executor;
-    if (updated.initialPrompt) cleaned.initialPrompt = updated.initialPrompt;
-    if (updated.wakeTurnsEnabled !== undefined) {
-      cleaned.wakeTurnsEnabled = updated.wakeTurnsEnabled;
-    }
-    if (updated.autoResumeDisabled) {
-      cleaned.autoResumeDisabled = updated.autoResumeDisabled;
-    }
-    if (updated.ownModelOnly) cleaned.ownModelOnly = updated.ownModelOnly;
-    if (updated.promptSuggestionMode) {
-      cleaned.promptSuggestionMode = updated.promptSuggestionMode;
-    }
-    if (updated.recapAfterSeconds !== undefined) {
-      cleaned.recapAfterSeconds = updated.recapAfterSeconds;
-    }
-    if (updated.recapMode) cleaned.recapMode = updated.recapMode;
-    if (updated.recapPausedUntilUserTurn) {
-      cleaned.recapPausedUntilUserTurn = updated.recapPausedUntilUserTurn;
-    }
-    if (updated.automationPausedUntilUserTurn) {
-      cleaned.automationPausedUntilUserTurn =
-        updated.automationPausedUntilUserTurn;
-    }
-    if (updated.sandboxLevel) cleaned.sandboxLevel = updated.sandboxLevel;
-    if (
-      existing.sandboxEverConfined === true ||
-      updated.sandboxEverConfined === true
-    )
-      cleaned.sandboxEverConfined = true;
-    else if (updated.sandboxEverConfined === false)
-      cleaned.sandboxEverConfined = false;
-    if (updated.sandboxNetworkFirewall !== undefined) {
-      cleaned.sandboxNetworkFirewall = updated.sandboxNetworkFirewall;
-    }
-    if (updated.sandboxStateKey) {
-      cleaned.sandboxStateKey = updated.sandboxStateKey;
-    }
-    if (updated.sandboxProjectPath) {
-      cleaned.sandboxProjectPath = updated.sandboxProjectPath;
-    }
-    if (updated.workingProjectId) {
-      cleaned.workingProjectId = updated.workingProjectId;
-    }
-    if (updated.transcriptProjectId) {
-      cleaned.transcriptProjectId = updated.transcriptProjectId;
-    }
-
-    if (Object.keys(cleaned).length === 0) {
-      // Remove the entry entirely if empty
-      this.workingSet.set(resolvedSessionId, undefined);
-    } else {
-      this.workingSet.set(resolvedSessionId, cleaned);
-    }
+    const saved = savedSessionMetadata(existing, updated);
+    this.workingSet.set(
+      resolvedSessionId,
+      Object.keys(saved).length === 0 ? undefined : saved,
+    );
     this.rows.pendingChanged(resolvedSessionId);
+    const done = sessionMarkedDone(saved);
+    const changed = sessionMarkedDone(existing) !== done;
+    if (
+      changed ||
+      !!existing.automationPausedUntilUserTurn !==
+        !!saved.automationPausedUntilUserTurn
+    )
+      for (const listener of this.pauseListeners)
+        listener(sessionId, changed ? done : undefined);
   }
 
   /**
@@ -1451,6 +1091,7 @@ export class SessionMetadataService {
    */
   async clearSession(sessionId: string): Promise<void> {
     const resolvedSessionId = sessionId;
+    this.billingEvents.remove(sessionId);
     if (this.getMetadata(resolvedSessionId)) {
       this.dirtySessionIds.add(resolvedSessionId);
       this.workingSet.set(resolvedSessionId, undefined);
@@ -1491,6 +1132,11 @@ export class SessionMetadataService {
     }
     this.dirtySessionIds.clear();
     this.workingSet.committed(sizes);
+  }
+
+  /** Whether this service's rows are in the file that `database` writes. */
+  sharesDatabaseFile(database: SqliteDatabase): boolean {
+    return sharesDatabaseFile(this.database, database);
   }
 
   /** Where session metadata is stored, for diagnostics. */

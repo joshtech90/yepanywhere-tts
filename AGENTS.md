@@ -27,6 +27,11 @@ an approach.
 For UI proposals or mockups, read [UI design](topics/ui-design.md) before
 choosing fixtures, rendering, or export commands.
 
+When adding or changing a setting, mark it `shared` if changing it reaches
+anyone or any device beyond this browser, and leave browser-local settings
+unmarked. See
+[making the nature visible](topics/settings-ui-placement.md#making-the-nature-visible).
+
 When `AGENT_ARTIFACT_VIEWER_ORIGIN` is set, this session can present images and
 documents to the user, so deliver every screenshot, mockup, or generated report
 through the repository's artifact capture facility. Writing a file and naming
@@ -36,6 +41,13 @@ silently skip presentation.
 
 The working tree may contain concurrent human or agent edits. Avoid reverting
 or tidying unrelated changes unless the task directly requires them.
+
+Tests may use the running local YA server on port 3400. Track temporary
+sessions and projects by ID and clean them up after the test, even on
+failure. Verify cleanup and report any leftovers. Preserve existing work.
+Use a separate port and profile for tests that need a different build,
+disrupt other sessions, or cannot reliably clean up. Leave restarts and
+reloads of the shared server to the user.
 
 When adding, reviewing, removing, or accelerating tests, read
 [test value and CI cost](docs/development/testing.md#test-value-and-ci-cost).
@@ -76,9 +88,10 @@ node scripts/check-no-agent-attribution.mjs --range HEAD~50..HEAD --any
 For existing and new UI features, verify real sequential typing under the
 feature's expected data volume and concurrent updates. Dropped user keystrokes
 are never acceptable; the responsiveness target is each keystroke appearing
-within 100 ms on a controlled host. Shared CI may use a documented ceiling
-derived from CI history while recording 100 ms target misses separately;
-character retention, focus and input identity remain mandatory. See
+within 100 ms on a controlled host. Shared CI, or a local host busy with other
+work, may use a documented ceiling derived from CI history while recording
+100 ms target misses separately; character retention, focus and input identity
+remain mandatory. See
 [sequential typing latency](topics/ui-testing.md#sequential-typing-latency).
 Whole-field replacement tests do not establish this. Keep input acknowledgement
 independent of navigation, filtering, scans, and result rendering; add a

@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import {
   DEFAULT_CACHE_MISS_BILLING_SETTINGS,
+  DEFAULT_CACHE_MISS_BILLING_PROVIDER_FRESH_WINDOW_MINUTES,
   type CacheMissBillingOutcome,
   type CacheMissBillingRecord,
   type CacheMissBillingSettings,
@@ -20,10 +21,38 @@ import type { EventBus } from "../watcher/EventBus.js";
 
 const CACHE_MISS_BILLING_PROVIDERS = new Set<ProviderName>(["claude", "codex"]);
 
+/**
+ * Retention estimates stay independent of operator-set billing thresholds.
+ * Keep this in step with harness upgrades and measured expiry in the monitor.
+ * Claude's launch default lives in env-filter.ts. Antigravity reports only
+ * context use, so its supported models get a provisional five minutes.
+ */
+function retentionMinutes(
+  provider: ProviderName,
+  model?: string,
+): number | undefined {
+  const defaults = DEFAULT_CACHE_MISS_BILLING_PROVIDER_FRESH_WINDOW_MINUTES;
+  switch (provider) {
+    case "claude":
+      if (process.env.DISABLE_PROMPT_CACHING === "1") return;
+      return (process.env.ENABLE_PROMPT_CACHING_1H ?? "1") === "1"
+        ? defaults.claude
+        : 5;
+    case "codex":
+      return defaults.codex;
+    case "antigravity":
+      return model && /^(gemini|claude|gpt)-/i.test(model) ? 5 : undefined;
+    default:
+      return;
+  }
+}
+
 interface ProcessUsageState {
   messageIndex: number;
   assistantUsageCount: number;
   lastExpectedWarmAtMs?: number;
+  warmModel?: string;
+  coldAtMs?: number;
   /** Kind of provider turn currently producing usage observations. */
   activeTurnKind?: "human" | "automatic";
   /** Provider-input time for the next usage-bearing human turn. */
@@ -195,6 +224,60 @@ export function extractCacheMissBillingObservation(
   };
 }
 
+/** Only a human turn's first usage can have waited on an expiring cache. */
+function elapsedForHumanTurn(
+  humanTurnStartedAtMs: number | undefined,
+  lastWarmAtMs: number,
+  firstUsageForHumanTurn: boolean,
+): number | undefined {
+  if (humanTurnStartedAtMs === undefined || lastWarmAtMs <= 0) return undefined;
+  return firstUsageForHumanTurn
+    ? Math.max(0, humanTurnStartedAtMs - lastWarmAtMs)
+    : 0;
+}
+
+/**
+ * A continuing turn is expected to pay for whatever was appended since the
+ * cached prefix — the user's message plus the previous assistant turn and
+ * its tool results. Total prompt growth measures that directly, in the
+ * provider's own tokens, with no tokenizer of our own. A fork's first turn
+ * appends nothing, so its expectation is zero; session boot has no
+ * previous turn to measure, so it has no expectation at all and can never
+ * be flagged.
+ */
+function measureWaste(
+  usage: CacheMissBillingUsage,
+  previousTotalContextTokens: number | undefined,
+  forkExpected: boolean,
+): { expectedNewContentTokens?: number; wastedInputTokens: number } {
+  if (!forkExpected && previousTotalContextTokens === undefined)
+    return { wastedInputTokens: 0 };
+  const expectedNewContentTokens = forkExpected
+    ? 0
+    : Math.max(0, usage.totalContextTokens - (previousTotalContextTokens ?? 0));
+  return {
+    expectedNewContentTokens,
+    wastedInputTokens: Math.max(
+      0,
+      usage.uncachedInputTokens - expectedNewContentTokens,
+    ),
+  };
+}
+
+function cacheMissBillingReason(
+  outcome: CacheMissBillingOutcome,
+  forkExpected: boolean,
+): CacheMissBillingRecord["reason"] {
+  if (forkExpected)
+    return outcome === "expected-cache-hit"
+      ? "fork-prefix-cache-hit"
+      : "fork-prefix-cache-miss";
+  if (outcome === "expected-cache-hit") return "warm-session-cache-hit";
+  return outcome === "expected-cache-expiry"
+    ? "warm-session-cache-expiry"
+    : "warm-session-cache-miss";
+}
+
 export class CacheMissBillingMonitor {
   private readonly processStates = new Map<string, ProcessUsageState>();
 
@@ -208,6 +291,32 @@ export class CacheMissBillingMonitor {
 
   forgetProcess(processId: string): void {
     this.processStates.delete(processId);
+  }
+
+  /** Providers without usage telemetry still have a finite shelf from settlement. */
+  idleCacheDeadline(process: Process, idleSinceMs: number): number | undefined {
+    const minutes = retentionMinutes(process.provider, process.resolvedModel);
+    if (!minutes) return;
+    return (
+      (this.promptCacheExpiresAt(process) ?? idleSinceMs + minutes * 60_000) +
+      60_000
+    );
+  }
+
+  /** No idle timestamps, UI activity or subagent output can extend this shelf. */
+  promptCacheExpiresAt(process: Process): number | undefined {
+    const state = this.processStates.get(process.id);
+    const refreshedAt = process.lastPromptCacheRefreshTime?.getTime();
+    const observedAt =
+      state?.warmModel === process.resolvedModel
+        ? state?.lastExpectedWarmAtMs
+        : undefined;
+    if (observedAt === undefined && refreshedAt === undefined) return;
+    const latest = Math.max(observedAt ?? 0, refreshedAt ?? 0);
+    if (state?.coldAtMs !== undefined && latest <= state.coldAtMs) return;
+    const minutes = retentionMinutes(process.provider, process.resolvedModel);
+    if (!minutes) return;
+    return latest + minutes * 60_000;
   }
 
   observeUserTurnStarted(process: Process, startedAtMs = Date.now()): void {
@@ -239,11 +348,13 @@ export class CacheMissBillingMonitor {
 
     if (isContextReplacementBoundary(message)) {
       state.lastExpectedWarmAtMs = undefined;
+      state.coldAtMs = Date.now();
       state.lastTotalContextTokens = undefined;
       return;
     }
 
-    if (!CACHE_MISS_BILLING_PROVIDERS.has(process.provider)) {
+    const billable = CACHE_MISS_BILLING_PROVIDERS.has(process.provider);
+    if (!billable && process.provider !== "antigravity") {
       return;
     }
 
@@ -276,6 +387,15 @@ export class CacheMissBillingMonitor {
       state.humanTurnUsageObserved !== true;
     state.assistantUsageCount += 1;
     state.lastExpectedWarmAtMs = nowMs;
+    state.warmModel = process.resolvedModel;
+    // Reading no cached input is fine if this request wrote a new prefix.
+    state.coldAtMs =
+      observation.usage.cacheCreationTokens === 0 &&
+      observation.usage.cacheReadTokens === 0
+        ? nowMs
+        : undefined;
+    // Antigravity's usage_update is a context reading, never a billing sample.
+    if (!billable) return;
     state.lastTotalContextTokens = observation.usage.totalContextTokens;
     if (humanTurnStartedAtMs !== undefined) {
       state.humanTurnUsageObserved = true;
@@ -314,12 +434,11 @@ export class CacheMissBillingMonitor {
       lastWarmAtMs > 0
         ? Math.max(0, cacheRequestStartedAtMs - lastWarmAtMs)
         : undefined;
-    const elapsedSinceExpectedCacheMs =
-      humanTurnStartedAtMs !== undefined && lastWarmAtMs > 0
-        ? firstUsageForHumanTurn
-          ? Math.max(0, humanTurnStartedAtMs - lastWarmAtMs)
-          : 0
-        : undefined;
+    const elapsedSinceExpectedCacheMs = elapsedForHumanTurn(
+      humanTurnStartedAtMs,
+      lastWarmAtMs,
+      firstUsageForHumanTurn,
+    );
     const warmExpected =
       elapsedSinceWarmObservationMs !== undefined &&
       elapsedSinceWarmObservationMs <= providerFreshWindowMinutes * 60_000;
@@ -341,30 +460,11 @@ export class CacheMissBillingMonitor {
     }
     const expectedCacheSource = forkExpected ? "fork" : "warm-session";
 
-    /**
-     * A continuing turn is expected to pay for whatever was appended since the
-     * cached prefix — the user's message plus the previous assistant turn and
-     * its tool results. Total prompt growth measures that directly, in the
-     * provider's own tokens, with no tokenizer of our own. A fork's first turn
-     * appends nothing, so its expectation is zero; session boot has no
-     * previous turn to measure, so it has no expectation at all and can never
-     * be flagged.
-     */
-    const expectedNewContentTokens = forkExpected
-      ? 0
-      : previousTotalContextTokens === undefined
-        ? undefined
-        : Math.max(
-            0,
-            observation.usage.totalContextTokens - previousTotalContextTokens,
-          );
-    const wastedInputTokens =
-      expectedNewContentTokens === undefined
-        ? 0
-        : Math.max(
-            0,
-            observation.usage.uncachedInputTokens - expectedNewContentTokens,
-          );
+    const { expectedNewContentTokens, wastedInputTokens } = measureWaste(
+      observation.usage,
+      previousTotalContextTokens,
+      forkExpected,
+    );
 
     const expectedInputCost: ExpectedInputCostState = {
       state: forkExpected ? "expected-free" : "expected-new-content",
@@ -412,15 +512,7 @@ export class CacheMissBillingMonitor {
       ...(metadata?.forkedFromSessionId
         ? { forkedFromSessionId: metadata.forkedFromSessionId }
         : {}),
-      reason: forkExpected
-        ? outcome === "expected-cache-hit"
-          ? "fork-prefix-cache-hit"
-          : "fork-prefix-cache-miss"
-        : outcome === "expected-cache-hit"
-          ? "warm-session-cache-hit"
-          : outcome === "expected-cache-expiry"
-            ? "warm-session-cache-expiry"
-            : "warm-session-cache-miss",
+      reason: cacheMissBillingReason(outcome, forkExpected),
       outcome,
       exception,
       ...(observation.messageId ? { messageId: observation.messageId } : {}),

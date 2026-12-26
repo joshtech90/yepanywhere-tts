@@ -1,3 +1,6 @@
+import { decodeCodeModeOutput } from "../code-mode-output.js";
+import { isRecord } from "../plain-record.js";
+
 export interface ParsedShellToolOutput {
   output: string;
   exitCode?: number;
@@ -5,9 +8,15 @@ export interface ParsedShellToolOutput {
   hasEnvelope: boolean;
 }
 
+/*
+ * These patterns run over whole outputs, on the server's event loop too. After
+ * a line start they skip only that line's own whitespace, because skipping
+ * newlines as well would rescan a run of blank lines from each of them.
+ */
+
 function extractExitCode(text: string): number | undefined {
   const match = text.match(
-    /(?:^|\n)\s*(?:Error:\s*)?(?:Process exited with code|Exit code:?)\s*(-?\d+)\b/i,
+    /(?:^|\n)[^\S\n]*(?:Error:\s*)?(?:Process exited with code|Exit code:?)\s*(-?\d+)\b/i,
   );
   if (!match?.[1]) {
     return undefined;
@@ -17,7 +26,9 @@ function extractExitCode(text: string): number | undefined {
 
 function extractWallTime(text: string): string | undefined {
   // Codex emits both "Wall time: 0.05 seconds" and "Wall time 30.0 seconds".
-  const match = text.match(/(?:^|\n)\s*Wall time:?\s+([^\n]+)\s*(?:\n|$)/i);
+  const match = text.match(
+    /(?:^|\n)[^\S\n]*Wall time:?\s+([^\n]+)\s*(?:\n|$)/i,
+  );
   if (!match?.[1]) {
     return undefined;
   }
@@ -27,7 +38,7 @@ function extractWallTime(text: string): string | undefined {
 /** A code-mode script that outlives its yield window detaches into a cell
  * ("Script running with cell ID N"); a later `wait` call polls that cell. */
 const DETACHED_CELL_ID_RE =
-  /(?:^|\n)\s*Script\s+running\s+with\s+cell\s+ID\s+(\w+)\b/i;
+  /(?:^|\n)[^\S\n]*Script\s+running\s+with\s+cell\s+ID\s+(\w+)\b/i;
 
 export function extractDetachedCellId(text: string): string | undefined {
   return DETACHED_CELL_ID_RE.exec(text)?.[1];
@@ -37,7 +48,7 @@ export function parseShellToolOutput(
   text: string,
   options: { bareExitCodeIsEnvelope?: boolean } = {},
 ): ParsedShellToolOutput {
-  const outputMatch = text.match(/(?:^|\n)\s*Output:\s*\n([\s\S]*)$/i);
+  const outputMatch = text.match(/(?:^|\n)[^\S\n]*Output:\s*\n([\s\S]*)$/i);
   const bareExitCodeMatch = options.bareExitCodeIsEnvelope
     ? text.match(
         /^\s*(?:Error:\s*)?(?:Process exited with code|Exit code:?)\s*(-?\d+)\b[^\n]*(?:\n|$)/i,
@@ -120,4 +131,35 @@ export function formatCommandDuration(seconds: number): string {
     return `${hours + 1}h`;
   }
   return minutes > 0 ? `${hours}h${minutes}m` : `${hours}h`;
+}
+
+/**
+ * Text a shell command or poll result displays: the decoded code-mode parts
+ * when the result is an execution envelope, otherwise the result's own
+ * command output. Combined stdout/stderr matters here because the wait
+ * timeout below arrives on stderr.
+ */
+export function shellResultText(result: unknown): string {
+  const decoded = decodeCodeModeOutput(result);
+  if (decoded)
+    return decoded.parts
+      .filter((part) => part.kind !== "script-status")
+      .map((part) => part.text)
+      .join("\n");
+  if (typeof result === "string") return result;
+
+  if (isRecord(result)) {
+    // Normalized command results carry the text under content/stdout+stderr;
+    // unified-exec chunk records carry it under output.
+    if (typeof result.content === "string") return result.content;
+    const stdout = typeof result.stdout === "string" ? result.stdout : "";
+    const stderr = typeof result.stderr === "string" ? result.stderr : "";
+    if (stdout || stderr) return [stdout, stderr].filter(Boolean).join("\n");
+    if (typeof result.output === "string") return result.output;
+  }
+
+  if (result === null || result === undefined) return "";
+  if (typeof result === "number" || typeof result === "boolean")
+    return String(result);
+  return JSON.stringify(result, null, 2);
 }

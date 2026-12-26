@@ -46,25 +46,14 @@ import { nativeStorageScope } from "./native-storage-scope.js";
 
 import { exec, execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { existsSync, readFileSync } from "node:fs";
-import { realpath } from "node:fs/promises";
+import { readFile, realpath } from "node:fs/promises";
 import { homedir } from "node:os";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import { promisify } from "node:util";
+import type { SessionNotification } from "@agentclientprotocol/sdk/unstable";
 import type {
-  RequestPermissionRequest,
-  RequestPermissionResponse,
-  SessionNotification,
-  SessionUpdate,
-  ToolCall,
-  ToolCallUpdate,
-  ToolKind,
-} from "@agentclientprotocol/sdk/unstable";
-import type {
-  EffortLevel,
   ModelCatalogStatus,
   ModelInfo,
-  SlashCommand,
   SubagentMaxDepth,
 } from "@yep-anywhere/shared";
 import {
@@ -79,15 +68,11 @@ import {
   liveModelCatalog,
   modelCatalogError,
 } from "./model-catalog-status.js";
-import { attachToolResultMediaCandidates } from "../../media/inlineImageData.js";
+import { pathExists } from "../../utils/pathExists.js";
 import { selectCommandLookupTarget } from "../cli-detection.js";
 import { whichCommand } from "../which-command.js";
 import { MessageQueue } from "../messageQueue.js";
-import type {
-  PermissionMode,
-  SDKMessage,
-  ToolApprovalResult,
-} from "../types.js";
+import type { SDKMessage } from "../types.js";
 import {
   ACPClient,
   acpErrorMessage,
@@ -98,17 +83,22 @@ import {
   createAgentctlSessionEnvBridge,
   type AgentctlSessionEnvBridge,
 } from "./agentctl-session-env.js";
+import { handlePermissionRequest } from "./grok-acp-approvals.js";
+import {
+  type GrokLiveToolState,
+  convertUpdateToSDKMessage,
+} from "./grok-acp-event-conversion.js";
+import { handleExtensionMethod } from "./grok-acp-extension-requests.js";
+import { LEGACY_GROK_MODELS, normalizeGrokModels } from "./grok-acp-models.js";
+import { extractTextFromMessage } from "./grok-acp-prompt-text.js";
+import {
+  type GrokCommandInventory,
+  updateCommandInventory,
+} from "./grok-acp-slash-commands.js";
+import { nonemptyString } from "./grok-acp-value-guards.js";
 import { grokInterjectAccepted } from "./grok-interject-text.js";
 import { grokEventUuid } from "./grok-message-identity.js";
-import {
-  type NormalizedGrokToolState,
-  buildGrokStructuredToolResult,
-  formatGrokToolResultContent,
-  grokToolResultMediaCandidate,
-  hasGrokToolUseMetadata,
-  isTerminalGrokToolUpdate,
-  normalizeGrokToolUpdate,
-} from "./grok-tool-normalization.js";
+import { STEER_TIMEOUT_MS, withSteerTimeout } from "./steer-timeout.js";
 import type {
   AgentProvider,
   AgentSession,
@@ -135,175 +125,6 @@ const execFileAsync = promisify(execFile);
  */
 const GROK_BILLING_ENV_DENYLIST = ["XAI_API_KEY", "GROK_CODE_XAI_API_KEY"];
 
-/**
- * Compatibility fallback for older installations whose model command/cache
- * cannot be read. Current installations are discovered dynamically.
- */
-const LEGACY_GROK_MODELS: ModelInfo[] = [
-  {
-    id: "grok-build",
-    name: "Grok Build",
-    description: "Best for advanced coding tasks",
-    contextWindow: 512000,
-    isDefault: true,
-  },
-];
-
-const GROK_EFFORT_LEVELS = new Set<EffortLevel>([
-  "low",
-  "medium",
-  "high",
-  "xhigh",
-  "max",
-]);
-
-function asRecordValue(value: unknown): Record<string, unknown> | undefined {
-  return value && typeof value === "object" && !Array.isArray(value)
-    ? (value as Record<string, unknown>)
-    : undefined;
-}
-
-function nonemptyString(value: unknown): string | undefined {
-  return typeof value === "string" && value.trim().length > 0
-    ? value.trim()
-    : undefined;
-}
-
-function effortLevel(value: unknown): EffortLevel | undefined {
-  const candidate = nonemptyString(value) as EffortLevel | undefined;
-  return candidate && GROK_EFFORT_LEVELS.has(candidate) ? candidate : undefined;
-}
-
-function parseGrokModelsOutput(output: string | undefined): {
-  defaultModelId?: string;
-  modelIds: string[];
-} {
-  const modelIds: string[] = [];
-  let defaultModelId: string | undefined;
-  for (const line of output?.split(/\r?\n/) ?? []) {
-    const declaredDefault = line.match(/^\s*Default model:\s*(\S+)\s*$/i);
-    if (declaredDefault) {
-      defaultModelId = declaredDefault[1];
-      continue;
-    }
-    const listed = line.match(/^\s*[-*]\s+(\S+)(?:\s+\(default\))?\s*$/i);
-    if (!listed) continue;
-    const listedId = listed[1];
-    if (!listedId) continue;
-    modelIds.push(listedId);
-    if (/\(default\)\s*$/i.test(line)) {
-      defaultModelId = listedId;
-    }
-  }
-  return { defaultModelId, modelIds };
-}
-
-/**
- * Normalize the object-keyed model cache shipped by current Grok versions.
- * `grok models` remains authoritative for visibility/order/default selection;
- * cache entries contribute richer names, descriptions, context, and efforts.
- */
-export function normalizeGrokModels(
-  rawCache: unknown,
-  modelsOutput?: string,
-): ModelInfo[] {
-  const root = asRecordValue(rawCache);
-  const rawModels = root?.models;
-  const cached = new Map<string, ModelInfo>();
-
-  const entries: Array<[string | undefined, unknown]> = Array.isArray(rawModels)
-    ? rawModels.map((value) => [undefined, value])
-    : Object.entries(asRecordValue(rawModels) ?? {});
-
-  for (const [cacheKey, value] of entries) {
-    const wrapper = asRecordValue(value);
-    const info = asRecordValue(wrapper?.info) ?? wrapper;
-    if (!info || info.hidden === true) continue;
-
-    const id =
-      nonemptyString(info.id) ??
-      nonemptyString(info.model) ??
-      nonemptyString(cacheKey);
-    if (!id) continue;
-
-    const reasoningEfforts = Array.isArray(info.reasoning_efforts)
-      ? info.reasoning_efforts
-          .map((value) => asRecordValue(value))
-          .filter(
-            (value): value is Record<string, unknown> => value !== undefined,
-          )
-      : [];
-    const supportedEffortLevels = reasoningEfforts
-      .map((value) => effortLevel(value.value ?? value.id))
-      .filter((value): value is EffortLevel => value !== undefined);
-    // Prefer the first advertised default. Grok 1.0.4's 4.6 marked both xhigh
-    // and high as default:true, and the CLI/ACP default was the first row;
-    // 1.0.60 marks only high. The cache's info.reasoning_effort can lag the
-    // rows.
-    const defaultEffortLevel =
-      reasoningEfforts
-        .filter((value) => value.default === true)
-        .map((value) => effortLevel(value.value ?? value.id))
-        .find((value): value is EffortLevel => value !== undefined) ??
-      effortLevel(info.reasoning_effort);
-    const contextWindow =
-      typeof info.context_window === "number" ? info.context_window : undefined;
-    const supportsEffort =
-      info.supports_reasoning_effort === true ||
-      supportedEffortLevels.length > 0;
-
-    cached.set(id, {
-      id,
-      name: nonemptyString(info.name) ?? id,
-      ...(nonemptyString(info.description)
-        ? { description: nonemptyString(info.description) }
-        : {}),
-      ...(contextWindow !== undefined ? { contextWindow } : {}),
-      ...(supportsEffort ? { supportsEffort: true } : {}),
-      ...(supportedEffortLevels.length > 0
-        ? {
-            supportedEffortLevels,
-            supportedReasoningEfforts: reasoningEfforts.flatMap((value) => {
-              const reasoningEffort = nonemptyString(value.value ?? value.id);
-              return reasoningEffort
-                ? [
-                    {
-                      reasoningEffort,
-                      ...(nonemptyString(value.description)
-                        ? { description: nonemptyString(value.description) }
-                        : {}),
-                    },
-                  ]
-                : [];
-            }),
-          }
-        : {}),
-      ...(defaultEffortLevel
-        ? {
-            defaultEffortLevel,
-            defaultReasoningEffort: defaultEffortLevel,
-          }
-        : {}),
-    });
-  }
-
-  const listing = parseGrokModelsOutput(modelsOutput);
-  const ids =
-    listing.modelIds.length > 0 ? listing.modelIds : Array.from(cached.keys());
-  const models = ids.map(
-    (id): ModelInfo =>
-      cached.get(id) ?? {
-        id,
-        name: id,
-      },
-  );
-  const defaultModelId = listing.defaultModelId ?? models[0]?.id;
-  return models.map((model) => ({
-    ...model,
-    ...(model.id === defaultModelId ? { isDefault: true } : {}),
-  }));
-}
-
 interface GrokAuthProfile {
   access_token?: unknown;
   refresh_token?: unknown;
@@ -325,14 +146,6 @@ interface GrokPromptRuntime {
   promptError: unknown;
 }
 
-type GrokLiveToolState = NormalizedGrokToolState & {
-  resultEmitted: boolean;
-};
-
-interface GrokCommandInventory {
-  commands: SlashCommand[];
-}
-
 /**
  * Configuration for Grok ACP provider (rarely needed; auto-detects preferred ~/.grok/bin/grok).
  */
@@ -342,7 +155,9 @@ export interface GrokACPProviderConfig {
   /** Test seam for deterministic ACP client injection. */
   createClient?: () => ACPClient;
   /** Test seam for deterministic install detection. */
-  pathExists?: (path: string) => boolean;
+  pathExists?: (path: string) => boolean | Promise<boolean>;
+  /** Test seam for the steer reply timeout. */
+  steerTimeoutMs?: number;
 }
 
 /**
@@ -374,7 +189,8 @@ export class GrokACPProvider implements AgentProvider {
 
   private readonly grokPath?: string;
   private readonly createClient: () => ACPClient;
-  private readonly pathExists: (path: string) => boolean;
+  private readonly pathExists: (path: string) => boolean | Promise<boolean>;
+  private readonly steerTimeoutMs: number;
   private ambientXaiApiKey: string | undefined;
   private useAmbientXaiApiKey = false;
   private modelCache: ModelInfo[] | undefined;
@@ -386,7 +202,8 @@ export class GrokACPProvider implements AgentProvider {
   constructor(config: GrokACPProviderConfig = {}) {
     this.grokPath = config.grokPath;
     this.createClient = config.createClient ?? (() => new ACPClient());
-    this.pathExists = config.pathExists ?? existsSync;
+    this.pathExists = config.pathExists ?? pathExists;
+    this.steerTimeoutMs = config.steerTimeoutMs ?? STEER_TIMEOUT_MS;
   }
 
   setAmbientXaiApiKey(apiKey: string | undefined): void {
@@ -443,16 +260,8 @@ export class GrokACPProvider implements AgentProvider {
     }
 
     const authPath = join(this.getGrokHome(), "auth.json");
-    if (!existsSync(authPath)) {
-      return {
-        installed: true,
-        authenticated: false,
-        enabled: false,
-      };
-    }
-
     try {
-      const rawAuth: unknown = JSON.parse(readFileSync(authPath, "utf-8"));
+      const rawAuth: unknown = JSON.parse(await readFile(authPath, "utf-8"));
       const profile = this.findAuthenticatedProfile(rawAuth);
       if (!profile) {
         return {
@@ -507,7 +316,7 @@ export class GrokACPProvider implements AgentProvider {
     let rawCache: unknown;
     try {
       rawCache = JSON.parse(
-        readFileSync(join(this.getGrokHome(), "models_cache.json"), "utf-8"),
+        await readFile(join(this.getGrokHome(), "models_cache.json"), "utf-8"),
       );
     } catch {
       rawCache = undefined;
@@ -568,7 +377,6 @@ export class GrokACPProvider implements AgentProvider {
       if (
         !options.resumeSessionId ||
         !source.filePath ||
-        options.executor ||
         options.sessionSandbox
       )
         throw new Error(
@@ -707,7 +515,7 @@ export class GrokACPProvider implements AgentProvider {
     const updateQueue: SessionNotification[] = [];
 
     client.setSessionUpdateCallback((update) => {
-      this.updateCommandInventory(update, commandInventory);
+      updateCommandInventory(update, commandInventory);
       updateQueue.push(update);
     });
 
@@ -717,10 +525,10 @@ export class GrokACPProvider implements AgentProvider {
     );
     client.setPermissionRequestCallback(async (request) => {
       this.log.debug({ request }, "Grok permission callback invoked");
-      return this.handlePermissionRequest(request, options, signal);
+      return handlePermissionRequest(request, options, signal, this.log);
     });
     client.setExtensionMethodCallback((method, params) =>
-      this.handleExtensionMethod(method, params, options, signal),
+      handleExtensionMethod(method, params, options, signal, this.log),
     );
 
     const input = queue[Symbol.asyncIterator]();
@@ -816,7 +624,7 @@ export class GrokACPProvider implements AgentProvider {
       for await (const message of messageGen) {
         if (signal.aborted) break;
 
-        let userText = this.extractTextFromMessage(message);
+        let userText = extractTextFromMessage(message);
         userText = canonicalizeSkillInvocations(
           userText,
           commandInventory.commands,
@@ -892,390 +700,6 @@ export class GrokACPProvider implements AgentProvider {
       await client.close();
       agentctlSessionEnvBridge.cleanup();
     }
-  }
-
-  private updateCommandInventory(
-    notification: SessionNotification,
-    inventory: GrokCommandInventory,
-  ): void {
-    const update = notification.update;
-    if (update.sessionUpdate !== "available_commands_update") {
-      return;
-    }
-    inventory.commands = this.grokSlashCommands(update.availableCommands);
-  }
-
-  private grokSlashCommands(value: unknown): SlashCommand[] {
-    if (!Array.isArray(value)) {
-      return [];
-    }
-
-    const commands: SlashCommand[] = [];
-    const seen = new Set<string>();
-    for (const item of value) {
-      const command = this.grokSlashCommand(item);
-      if (!command || seen.has(command.name)) {
-        continue;
-      }
-      seen.add(command.name);
-      commands.push(command);
-    }
-    return commands;
-  }
-
-  private grokSlashCommand(value: unknown): SlashCommand | null {
-    const command = this.asRecord(value);
-    const rawName = this.stringField(command, "name");
-    const name = rawName?.trim().replace(/^\/+/, "");
-    if (!name) {
-      return null;
-    }
-
-    const input = this.asRecord(command?.input);
-    const argumentHint = this.stringField(input, "hint");
-    const providerDetails = this.grokSlashCommandProviderDetails(
-      this.asRecord(command?._meta),
-    );
-    return {
-      name,
-      description: this.stringField(command, "description") ?? "",
-      ...(argumentHint ? { argumentHint } : {}),
-      providerDetails,
-      invocation: {
-        kind: providerDetails.grok?.source === "skill" ? "skill" : "native",
-        prefix: "/",
-        ...(providerDetails.grok?.source === "skill"
-          ? { inventoryState: "current" as const }
-          : {}),
-      },
-    };
-  }
-
-  private grokSlashCommandProviderDetails(
-    meta: Record<string, unknown> | undefined,
-  ): NonNullable<SlashCommand["providerDetails"]> {
-    const scope = this.stringField(meta, "scope");
-    const path = this.stringField(meta, "path");
-    return {
-      grok:
-        scope || path
-          ? {
-              source: "skill",
-              ...(scope ? { scope } : {}),
-              ...(path ? { path } : {}),
-            }
-          : { source: "builtin" },
-    };
-  }
-
-  /**
-   * Handle the two blocking xAI extension requests that correspond to YA's
-   * existing pending-input surfaces. Unknown methods remain protocol errors
-   * rather than receiving a success-shaped empty response.
-   */
-  private async handleExtensionMethod(
-    method: string,
-    params: Record<string, unknown>,
-    options: StartSessionOptions,
-    signal: AbortSignal,
-  ): Promise<Record<string, unknown>> {
-    switch (method) {
-      case "x.ai/ask_user_question":
-        return this.handleAskUserQuestion(params, options, signal);
-      case "x.ai/exit_plan_mode":
-        return this.handleExitPlanMode(params, options, signal);
-      default:
-        throw new Error(`Unsupported Grok ACP extension method: ${method}`);
-    }
-  }
-
-  private async handleAskUserQuestion(
-    params: Record<string, unknown>,
-    options: StartSessionOptions,
-    signal: AbortSignal,
-  ): Promise<Record<string, unknown>> {
-    const questions = this.grokQuestions(params.questions);
-    if (signal.aborted || !options.onToolApproval || questions.length === 0) {
-      return { outcome: "cancelled" };
-    }
-
-    try {
-      const result = await options.onToolApproval(
-        "AskUserQuestion",
-        { questions },
-        { signal },
-      );
-      if (result.behavior !== "allow") {
-        return { outcome: "cancelled" };
-      }
-      return this.grokQuestionResponse(questions, result.updatedInput);
-    } catch (error) {
-      this.log.warn(
-        { error },
-        "Grok AskUserQuestion handling failed; cancelling request",
-      );
-      return { outcome: "cancelled" };
-    }
-  }
-
-  private grokQuestions(value: unknown): Array<{
-    question: string;
-    header: string;
-    options: Array<{
-      label: string;
-      description: string;
-      preview?: string;
-    }>;
-    multiSelect: boolean;
-  }> {
-    if (!Array.isArray(value)) return [];
-    return value.flatMap((item, index) => {
-      const question = asRecordValue(item);
-      const text = nonemptyString(question?.question);
-      if (!text) return [];
-      const options = Array.isArray(question?.options)
-        ? question.options.flatMap((item) => {
-            const option = asRecordValue(item);
-            const label = nonemptyString(option?.label);
-            if (!label) return [];
-            const preview = nonemptyString(option?.preview);
-            return [
-              {
-                label,
-                description: nonemptyString(option?.description) ?? "",
-                ...(preview ? { preview } : {}),
-              },
-            ];
-          })
-        : [];
-      return [
-        {
-          question: text,
-          header: nonemptyString(question?.header) ?? `Question ${index + 1}`,
-          options,
-          multiSelect:
-            question?.multiSelect === true || question?.multi_select === true,
-        },
-      ];
-    });
-  }
-
-  private grokQuestionResponse(
-    questions: ReturnType<GrokACPProvider["grokQuestions"]>,
-    updatedInput: unknown,
-  ): Record<string, unknown> {
-    const answers = asRecordValue(asRecordValue(updatedInput)?.answers);
-    const accepted: Record<string, string[]> = {};
-    const annotations: Record<string, { notes?: string; preview?: string }> =
-      {};
-
-    for (const question of questions) {
-      const rawAnswer = answers?.[question.question];
-      const values = (
-        Array.isArray(rawAnswer) ? rawAnswer : [rawAnswer]
-      ).filter(
-        (value): value is string =>
-          typeof value === "string" && value.trim().length > 0,
-      );
-      if (values.length === 0) continue;
-
-      const optionLabels = new Set(
-        question.options.map((option) => option.label),
-      );
-      const selected = values.filter((value) => optionLabels.has(value));
-      const notes = values
-        .filter((value) => !optionLabels.has(value))
-        .map((value) => value.trim());
-      if (selected.length === 0 && notes.length > 0) {
-        selected.push("Other");
-      }
-      if (selected.length > 0) {
-        accepted[question.question] = selected;
-      }
-
-      const preview =
-        question.multiSelect || selected.length !== 1
-          ? undefined
-          : question.options.find((option) => option.label === selected[0])
-              ?.preview;
-      if (notes.length > 0 || preview) {
-        annotations[question.question] = {
-          ...(preview ? { preview } : {}),
-          ...(notes.length > 0 ? { notes: notes.join("\n") } : {}),
-        };
-      }
-    }
-
-    return {
-      outcome: "accepted",
-      answers: accepted,
-      ...(Object.keys(annotations).length > 0 ? { annotations } : {}),
-    };
-  }
-
-  private async handleExitPlanMode(
-    params: Record<string, unknown>,
-    options: StartSessionOptions,
-    signal: AbortSignal,
-  ): Promise<Record<string, unknown>> {
-    if (signal.aborted || !options.onToolApproval) {
-      return { outcome: "cancelled" };
-    }
-
-    try {
-      const result = await options.onToolApproval(
-        "ExitPlanMode",
-        { plan: nonemptyString(params.planContent) ?? "" },
-        { signal },
-      );
-      if (result.behavior === "allow") {
-        return { outcome: "approved" };
-      }
-      const feedback = result.message?.trim();
-      return {
-        outcome: "cancelled",
-        ...(feedback && feedback !== "User denied permission"
-          ? { feedback }
-          : {}),
-      };
-    } catch (error) {
-      this.log.warn(
-        { error },
-        "Grok ExitPlanMode handling failed; cancelling request",
-      );
-      return { outcome: "cancelled" };
-    }
-  }
-
-  /**
-   * Handle a Grok ACP permission request.
-   */
-  private async handlePermissionRequest(
-    request: RequestPermissionRequest,
-    options: StartSessionOptions,
-    signal: AbortSignal,
-  ): Promise<RequestPermissionResponse> {
-    const { onToolApproval, permissionMode } = options;
-    const toolCall = request.toolCall;
-    const kind = toolCall.kind ?? "other";
-
-    if (this.shouldAutoApprove(kind, permissionMode)) {
-      this.log.debug(
-        { kind, permissionMode },
-        "Auto-approving Grok ACP permission request",
-      );
-      const allowOnceOption = request.options.find(
-        (o) => o.kind === "allow_once",
-      );
-      return {
-        outcome: {
-          outcome: "selected",
-          optionId: allowOnceOption?.optionId ?? "proceed_once",
-        },
-      };
-    }
-
-    if (!onToolApproval) {
-      this.log.warn(
-        { kind, permissionMode },
-        "No Grok approval callback available; cancelling permission request",
-      );
-      return { outcome: { outcome: "cancelled" } };
-    }
-
-    const toolName = this.mapKindToToolName(kind, toolCall.title ?? undefined);
-
-    const toolInput = {
-      kind,
-      title: toolCall.title,
-      locations: toolCall.locations,
-      content: toolCall.content,
-      rawInput: toolCall.rawInput,
-    };
-
-    this.log.debug(
-      { toolName, toolInput },
-      "Requesting user approval for Grok ACP permission",
-    );
-
-    const result = await onToolApproval(toolName, toolInput, { signal });
-
-    return this.convertApprovalResultToACPResponse(result, request);
-  }
-
-  private shouldAutoApprove(
-    kind: ToolKind | null | undefined,
-    permissionMode?: PermissionMode,
-  ): boolean {
-    switch (permissionMode) {
-      case "bypassPermissions":
-        return true;
-      case "acceptEdits":
-        return kind === "edit" || kind === "read" || kind === "search";
-      case "plan":
-        return kind === "read" || kind === "search" || kind === "fetch";
-      default:
-        return false;
-    }
-  }
-
-  private mapKindToToolName(
-    kind: ToolKind | null | undefined,
-    title?: string,
-  ): string {
-    switch (kind) {
-      case "edit":
-        return "Write";
-      case "delete":
-        return "Delete";
-      case "move":
-        return "Move";
-      case "execute":
-        return "Bash";
-      case "read":
-        return "Read";
-      case "search":
-        return "Search";
-      case "fetch":
-        return "WebFetch";
-      case "think":
-        return "Think";
-      case "switch_mode":
-        return "SwitchMode";
-      default:
-        return title ?? "GrokTool";
-    }
-  }
-
-  private convertApprovalResultToACPResponse(
-    result: ToolApprovalResult,
-    request: RequestPermissionRequest,
-  ): RequestPermissionResponse {
-    if (result.behavior === "allow") {
-      const allowOnceOption = request.options.find(
-        (o) => o.kind === "allow_once",
-      );
-      const allowAlwaysOption = request.options.find(
-        (o) => o.kind === "allow_always",
-      );
-      const selectedOption = allowOnceOption ?? allowAlwaysOption;
-
-      if (selectedOption) {
-        return {
-          outcome: {
-            outcome: "selected",
-            optionId: selectedOption.optionId,
-          },
-        };
-      }
-      return {
-        outcome: {
-          outcome: "selected",
-          optionId: "proceed_once",
-        },
-      };
-    }
-    return { outcome: { outcome: "cancelled" } };
   }
 
   /**
@@ -1393,12 +817,13 @@ export class GrokACPProvider implements AgentProvider {
           assistantMessageId = null;
         }
 
-        const sdkMessage = this.convertUpdateToSDKMessage(
+        const sdkMessage = convertUpdateToSDKMessage(
           sessionUpdate,
           sessionId,
           toolStates,
           commandInventory,
           eventUuid,
+          this.log,
         );
         if (sdkMessage) {
           yield sdkMessage;
@@ -1430,19 +855,23 @@ export class GrokACPProvider implements AgentProvider {
       return false;
     }
 
-    const text = this.extractTextFromMessage(message).trim();
+    const text = extractTextFromMessage(message).trim();
     if (!text) {
       return true;
     }
 
     try {
-      const result = await client.extMethod("x.ai/interject", {
-        sessionId,
-        text,
-      });
+      const result = await withSteerTimeout(
+        client.extMethod("x.ai/interject", { sessionId, text }),
+        this.steerTimeoutMs,
+        "Grok x.ai/interject",
+      );
       return grokInterjectAccepted(result);
     } catch (error) {
-      this.log.warn({ error, sessionId }, "Grok x.ai/interject failed");
+      this.log.warn(
+        { error: acpErrorMessage(error), sessionId },
+        "Grok x.ai/interject failed; caller should queue message instead",
+      );
       return false;
     }
   }
@@ -1472,204 +901,6 @@ export class GrokACPProvider implements AgentProvider {
   }
 
   /**
-   * Convert ACP SessionUpdate to SDKMessage (Phase 1 normalization for Grok events).
-   * Handles: agent_thought_chunk (thinking), agent_message_chunk, tool_call/tool_call_update,
-   * plan. See the Grok 15-agent-mode.md table.
-   */
-  private convertUpdateToSDKMessage(
-    update: SessionUpdate,
-    sessionId: string,
-    toolStates: Map<string, GrokLiveToolState>,
-    commandInventory: GrokCommandInventory,
-    eventUuid?: string,
-  ): SDKMessage | null {
-    const updateType = update.sessionUpdate;
-
-    switch (updateType) {
-      case "agent_message_chunk": {
-        // Streaming text chunks are primarily buffered + emitted from yieldUpdates.
-        // This path is a fallback for non-buffered cases.
-        if ("content" in update) {
-          const contentBlock = update.content;
-          if (
-            contentBlock &&
-            typeof contentBlock === "object" &&
-            "type" in contentBlock &&
-            contentBlock.type === "text" &&
-            "text" in contentBlock
-          ) {
-            return {
-              type: "assistant",
-              uuid: eventUuid,
-              session_id: sessionId,
-              message: {
-                role: "assistant",
-                content: contentBlock.text as string,
-              },
-            } as SDKMessage;
-          }
-        }
-        return null;
-      }
-      case "agent_thought_chunk": {
-        // Streaming thoughts are accumulated in yieldUpdates (thinkingBuffer) to avoid
-        // emitting a brand-new tiny thinking block per token/chunk (the root cause of the
-        // repeated "Thinking ▸ <word>" symptom). We return null here so the buffered
-        // growing block is the only one the client sees.
-        return null;
-      }
-
-      case "tool_call": {
-        const toolUpdate = update as ToolCall & { sessionUpdate: "tool_call" };
-        return this.buildToolUseMessage(toolUpdate, sessionId, toolStates);
-      }
-
-      case "tool_call_update": {
-        const toolResultUpdate = update as ToolCallUpdate & {
-          sessionUpdate: "tool_call_update";
-          error?: string;
-        };
-        if (isTerminalGrokToolUpdate(toolResultUpdate)) {
-          const toolCallId = toolResultUpdate.toolCallId ?? "";
-          const previous = toolStates.get(toolCallId);
-          const normalized = normalizeGrokToolUpdate(
-            toolResultUpdate,
-            previous,
-          );
-          const state: GrokLiveToolState = {
-            ...normalized,
-            resultEmitted: previous?.resultEmitted ?? false,
-          };
-          toolStates.set(toolCallId, state);
-          if (state.resultEmitted) return null;
-          state.resultEmitted = true;
-
-          const message = {
-            type: "user",
-            uuid: toolCallId ? `${toolCallId}:result` : undefined,
-            session_id: sessionId,
-            toolUseResult: buildGrokStructuredToolResult(
-              toolResultUpdate,
-              state,
-            ),
-            message: {
-              role: "user",
-              content: [
-                {
-                  type: "tool_result",
-                  tool_use_id: toolCallId,
-                  is_error:
-                    toolResultUpdate.status === "failed" ||
-                    !!toolResultUpdate.error,
-                  content: formatGrokToolResultContent(toolResultUpdate, state),
-                },
-              ],
-            },
-          } as SDKMessage;
-          const mediaCandidate = grokToolResultMediaCandidate(toolResultUpdate);
-          if (mediaCandidate) {
-            attachToolResultMediaCandidates(message, [mediaCandidate]);
-          }
-          return message;
-        }
-        if (hasGrokToolUseMetadata(toolResultUpdate)) {
-          return this.buildToolUseMessage(
-            toolResultUpdate,
-            sessionId,
-            toolStates,
-          );
-        }
-        return null;
-      }
-
-      case "plan": {
-        const entries = update.entries ?? [];
-        if (entries.length > 0) {
-          return {
-            type: "assistant",
-            uuid: eventUuid,
-            session_id: sessionId,
-            message: {
-              role: "assistant",
-              content: [
-                {
-                  type: "thinking",
-                  thinking: entries
-                    .map((entry) => `${entry.status}: ${entry.content}`)
-                    .join("\n"),
-                },
-              ],
-            },
-          } as SDKMessage;
-        }
-        return null;
-      }
-
-      case "available_commands_update":
-        return {
-          type: "system",
-          subtype: "commands_changed",
-          session_id: sessionId,
-          slash_commands: commandInventory.commands.map(
-            (command) => command.name,
-          ),
-          slash_command_inventory: commandInventory.commands,
-        } as SDKMessage;
-
-      default:
-        this.log.trace(
-          { updateType, update },
-          "Unhandled Grok ACP update type (Phase 1 placeholder - extend in later phase)",
-        );
-        return null;
-    }
-  }
-
-  /**
-   * Extract text content from a user message.
-   */
-  private extractTextFromMessage(message: unknown): string {
-    if (!message || typeof message !== "object") {
-      return "";
-    }
-
-    const userMsg = message as { text?: string };
-    if (typeof userMsg.text === "string") {
-      return userMsg.text;
-    }
-
-    const sdkMsg = message as {
-      message?: { content?: string | unknown[] };
-    };
-    const content = sdkMsg.message?.content;
-
-    if (typeof content === "string") {
-      return content;
-    }
-
-    if (Array.isArray(content)) {
-      return content
-        .map((block: unknown) => {
-          if (typeof block === "string") return block;
-          if (
-            typeof block === "object" &&
-            block !== null &&
-            "type" in block &&
-            (block as { type: string }).type === "text" &&
-            "text" in block
-          ) {
-            return (block as { text: string }).text;
-          }
-          return "";
-        })
-        .filter(Boolean)
-        .join("\n");
-    }
-
-    return "";
-  }
-
-  /**
    * Resolve Grok's state directory. The released CLI documents GROK_HOME as
    * the override for binaries, auth, cache, docs, and sessions.
    */
@@ -1690,12 +921,12 @@ export class GrokACPProvider implements AgentProvider {
    */
   private async findGrokPath(): Promise<string | null> {
     if (this.grokPath) {
-      return this.pathExists(this.grokPath) ? this.grokPath : null;
+      return (await this.pathExists(this.grokPath)) ? this.grokPath : null;
     }
 
     const home = homedir();
     const preferred = join(this.getGrokHome(), "bin", "grok");
-    if (this.pathExists(preferred)) {
+    if (await this.pathExists(preferred)) {
       return preferred;
     }
 
@@ -1707,7 +938,7 @@ export class GrokACPProvider implements AgentProvider {
     ];
 
     for (const path of commonPaths) {
-      if (this.pathExists(path)) {
+      if (await this.pathExists(path)) {
         return path;
       }
     }
@@ -1716,7 +947,7 @@ export class GrokACPProvider implements AgentProvider {
       const { stdout } = await execAsync(whichCommand("grok"), {
         encoding: "utf-8",
       });
-      const result = selectCommandLookupTarget(
+      const result = await selectCommandLookupTarget(
         stdout,
         "direct",
         process.platform,
@@ -1799,51 +1030,6 @@ export class GrokACPProvider implements AgentProvider {
             .join(" ") || undefined;
 
     return email || name ? { email, name } : undefined;
-  }
-
-  private buildToolUseMessage(
-    toolUpdate: ToolCall | ToolCallUpdate,
-    sessionId: string,
-    toolStates: Map<string, GrokLiveToolState>,
-  ): SDKMessage {
-    const toolCallId = toolUpdate.toolCallId ?? randomUUID();
-    const previous = toolStates.get(toolCallId);
-    const normalized = normalizeGrokToolUpdate(toolUpdate, previous);
-    const state: GrokLiveToolState = {
-      ...normalized,
-      resultEmitted: previous?.resultEmitted ?? false,
-    };
-    toolStates.set(toolCallId, state);
-    return {
-      type: "assistant",
-      uuid: toolCallId,
-      session_id: sessionId,
-      message: {
-        role: "assistant",
-        content: [
-          {
-            type: "tool_use",
-            id: toolCallId,
-            name: state.name,
-            input: state.input,
-          },
-        ],
-      },
-    } as SDKMessage;
-  }
-
-  private asRecord(value: unknown): Record<string, unknown> | undefined {
-    return value && typeof value === "object" && !Array.isArray(value)
-      ? (value as Record<string, unknown>)
-      : undefined;
-  }
-
-  private stringField(
-    record: Record<string, unknown> | undefined,
-    field: string,
-  ): string | undefined {
-    const value = record?.[field];
-    return typeof value === "string" && value.length > 0 ? value : undefined;
   }
 }
 

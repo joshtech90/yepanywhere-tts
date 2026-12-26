@@ -255,7 +255,7 @@ export class AutoSessionTitleService {
   }
 
   private drain(): void {
-    if (this.stopped || this.activeWork) return;
+    if (this.stopped || this.activeWork !== undefined) return;
     const next = this.queue.shift();
     if (!next) return;
 
@@ -391,9 +391,7 @@ const SLASH_COMMAND_TITLE_RE = /^\/[\w:.-]+(?:\s|$)/u;
  * asked to name a session from `/effort` alone and answer with a question.
  * A command the assistant already answered (a skill invocation) is titled.
  */
-export function isCommandOnlyOpening(
-  context: AutoTitleSessionContext,
-): boolean {
+function isCommandOnlyOpening(context: AutoTitleSessionContext): boolean {
   const opening = context.fullTitle?.trim() ?? "";
   if (!opening || !SLASH_COMMAND_TITLE_RE.test(opening)) return false;
   return !context.lastAgentText?.trim();

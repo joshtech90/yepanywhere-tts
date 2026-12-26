@@ -19,7 +19,7 @@ import {
   SessionCreationConflict,
   type SavedSessionCreation,
 } from "../sessions/SessionCreationStore.js";
-import type { SessionLaunchOptions } from "../supervisor/Supervisor.js";
+import type { SessionLaunchOptions } from "../supervisor/session-launch-contract.js";
 import type { StartSessionBody } from "./session-launch-request.js";
 
 function requestCreationProvenance(
@@ -145,6 +145,7 @@ export function createSessionCreationRequests(
     });
     return {
       promise,
+      message: body.message,
       replay() {
         const saved = store.get(context.context.owner, body.requestId!);
         if (!saved) return undefined;

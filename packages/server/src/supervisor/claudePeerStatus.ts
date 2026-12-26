@@ -1,5 +1,6 @@
 import { execFile } from "node:child_process";
 import { readdir, readFile, stat } from "node:fs/promises";
+import { homedir } from "node:os";
 import path from "node:path";
 
 /**
@@ -53,6 +54,19 @@ function processStart(pid: number): Promise<string | null> {
 }
 
 const normalize = (value: string) => value.replace(/\s+/g, " ").trim();
+
+/**
+ * Claude keeps these files next to its config, not next to transcripts, so a
+ * test's transcript override reads none.
+ */
+export function claudePeerStatusFor(
+  projectsDirOverride: string | undefined,
+): ClaudePeerStatus | undefined {
+  if (projectsDirOverride) return undefined;
+  const configDir =
+    process.env.CLAUDE_CONFIG_DIR ?? path.join(homedir(), ".claude");
+  return new ClaudePeerStatus(path.join(configDir, "sessions"));
+}
 
 export class ClaudePeerStatus implements PeerStatusSource {
   private entries = new Map<string, PeerEntry[]>();

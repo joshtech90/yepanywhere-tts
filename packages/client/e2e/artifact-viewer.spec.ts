@@ -17,9 +17,9 @@ import { createApp } from "../../server/test/setup/create-app";
 import { createFrontendProxy } from "../../server/src/frontend/proxy";
 import { ScriptedClaudeProvider } from "../../server/test/support/scripted-provider.js";
 import { ServerSettingsService } from "../../server/src/services/ServerSettingsService";
+import { ProjectMetadataService } from "../../server/src/metadata/ProjectMetadataService";
 import { initFileAccess } from "../../server/src/middleware/file-access";
 import { recordUiCapture } from "./support/ui-capture";
-import { presentUiCaptures } from "./support/ui-capture";
 
 const clientRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const serverRequire = createRequire(join(clientRoot, "../server/package.json"));
@@ -58,6 +58,10 @@ test.beforeAll(async () => {
     dataDir: join(directory, "data"),
   });
   await settings.initialize();
+  const projectMetadataService = new ProjectMetadataService({
+    dataDir: join(directory, "data"),
+  });
+  await projectMetadataService.initialize();
   initFileAccess({
     uploadsDir: directory,
     homeDir: directory,
@@ -85,6 +89,7 @@ test.beforeAll(async () => {
     dataDir: join(directory, "data"),
     projectsDir: join(directory, "sessions"),
     serverSettingsService: settings,
+    projectMetadataService,
     frontendProxy: createFrontendProxy({
       vitePort: viteAddress.port,
       viteHost: "127.0.0.1",
@@ -117,7 +122,6 @@ test.afterEach(async ({ page }) => {
 });
 
 test.afterAll(async () => {
-  await presentUiCaptures();
   if (listener) {
     listener.closeAllConnections();
     await new Promise<void>((resolve, reject) =>
@@ -617,9 +621,14 @@ test("viewer icon modes toggle locally and open through Shift and middle clicks"
   ).toHaveAttribute("sandbox", "allow-same-origin");
 });
 
+// The full app at /file-view is unbundled here, so each load fetches every
+// module through Vite: 3 s alone, several times that on a busy host.
+const appLoadTimeoutMs = 30_000;
+
 test("finds within a running artifact frame only, from its own Ctrl+F", async ({
   page,
 }) => {
+  test.setTimeout(60_000);
   const htmlPath = join(directory, "bundle", "findable.html");
   await writeFile(
     htmlPath,
@@ -632,7 +641,7 @@ test("finds within a running artifact frame only, from its own Ctrl+F", async ({
   );
   const findBox = page.getByRole("searchbox", { name: "Find in this view" });
   // The agent announced itself, and a desktop header has room for the field.
-  await expect(findBox).toBeVisible();
+  await expect(findBox).toBeVisible({ timeout: appLoadTimeoutMs });
   const frame = page.frameLocator('iframe[title="findable.html"]');
   await frame.getByText("alpha beta").click();
   await page.keyboard.press("Control+f");
@@ -675,6 +684,7 @@ test("finds within a running artifact frame only, from its own Ctrl+F", async ({
 test("hands a framed PDF to a new tab through the viewer, never a popup", async ({
   page,
 }) => {
+  test.setTimeout(60_000);
   const htmlPath = join(directory, "bundle", "handoff.html");
   await writeFile(
     htmlPath,
@@ -689,6 +699,7 @@ test("hands a framed PDF to a new tab through the viewer, never a popup", async 
   await expect(element).toHaveAttribute(
     "sandbox",
     "allow-scripts allow-same-origin allow-downloads",
+    { timeout: appLoadTimeoutMs },
   );
   const frame = page.frameLocator('iframe[title="handoff.html"]');
   await frame.getByRole("link", { name: "Paper" }).click();
@@ -725,6 +736,7 @@ test("hands a framed PDF to a new tab through the viewer, never a popup", async 
 test("saves a file the framed artifact builds in the page", async ({
   page,
 }) => {
+  test.setTimeout(60_000);
   const htmlPath = join(directory, "bundle", "blob-download.html");
   await writeFile(
     htmlPath,
@@ -747,8 +759,10 @@ document.getElementById("save").addEventListener("click", () => {
     `${base}/file-view?mode=interactive&artifactUrl=${encodeURIComponent(grant.url)}`,
   );
   const frame = page.frameLocator('iframe[title="blob-download.html"]');
+  const save = frame.getByRole("button", { name: "Download" });
+  await expect(save).toBeVisible({ timeout: appLoadTimeoutMs });
   const downloaded = page.waitForEvent("download");
-  await frame.getByRole("button", { name: "Download" }).click();
+  await save.click();
   const download = await downloaded;
   expect(download.suggestedFilename()).toBe("notes.txt");
   const path = await download.path();
@@ -878,11 +892,14 @@ test("artifact Edit links open an authenticated editor tab and preserve the orig
   page,
   context,
 }) => {
+  test.setTimeout(90_000);
   const grant = await instance.artifactServer.createGrant(entry, "local");
   await page.goto(
     `${base}/file-view?mode=edit&artifactUrl=${encodeURIComponent(grant.url)}`,
   );
-  await page.getByRole("button", { name: "Exit edit mode" }).click();
+  const exitEdit = page.getByRole("button", { name: "Exit edit mode" });
+  await expect(exitEdit).toBeVisible({ timeout: appLoadTimeoutMs });
+  await exitEdit.click();
   const edit = page.getByRole("button", { name: "Edit mode", exact: true });
   for (const gesture of ["shift", "middle"]) {
     const opened = context.waitForEvent("page");
@@ -892,13 +909,127 @@ test("artifact Edit links open an authenticated editor tab and preserve the orig
     const tab = await opened;
     await expect(
       tab.getByRole("dialog", { name: "Edit source", exact: true }),
-    ).toBeVisible();
+    ).toBeVisible({ timeout: appLoadTimeoutMs });
     await expect(
       tab.getByRole("textbox", { name: "Source", exact: true }),
     ).toHaveValue(/<!doctype html>/i);
     await expect(edit).toHaveAttribute("aria-pressed", "false");
     await tab.close();
   }
+});
+
+test("copies public links for an artifact page and its source from the viewer", async ({
+  page,
+  context,
+}, testInfo) => {
+  test.setTimeout(60_000);
+  const project = join(directory, "talks");
+  const build = join(project, "talk", "_build");
+  await mkdir(build, { recursive: true });
+  await writeFile(join(project, "talk", "talk.md"), "# A talk\n");
+  const talk = join(build, "talk.html");
+  await writeFile(
+    talk,
+    "<!doctype html><title>A talk</title><style>body{font:28px Georgia;padding:48px}</style><h1>A talk</h1><p>Built from Markdown.</p>",
+  );
+  const added = await page.request.post(`${base}/api/projects`, {
+    headers: { "X-Yep-Anywhere": "true" },
+    data: { path: project },
+  });
+  expect(added.ok()).toBe(true);
+  // Minting a real share needs a relay; the status and the mint are stubbed.
+  await page.route("**/api/public-shares/status", (route) =>
+    route.fulfill({ json: { enabled: true, canCreate: true } }),
+  );
+  const shared: string[] = [];
+  await page.route("**/api/public-file-shares*", (route) => {
+    if (route.request().method() === "GET")
+      return route.fulfill({ json: { items: [] } });
+    const body = route.request().postDataJSON();
+    shared.push(body.path);
+    return route.fulfill({
+      json: {
+        url: `https://client.test/share/secret/file?${new URLSearchParams({
+          h: "host",
+          projectId: body.projectId,
+          path: body.path,
+        })}`,
+      },
+    });
+  });
+  const lookups: string[] = [];
+  page.on("request", (request) => {
+    if (new URL(request.url()).pathname === "/api/artifacts/files")
+      lookups.push(request.url());
+  });
+  await context.grantPermissions(["clipboard-read", "clipboard-write"], {
+    origin: base,
+  });
+  const clipboard = () => page.evaluate(() => navigator.clipboard.readText());
+
+  const grant = await instance.artifactServer.createGrant(talk, "local");
+  await page.setViewportSize({ width: 1000, height: 600 });
+  await page.goto(
+    `${base}/file-view?mode=interactive&artifactUrl=${encodeURIComponent(grant.url)}`,
+  );
+  const frame = page.frameLocator("iframe[title='talk.html']");
+  await expect(frame.getByRole("heading", { name: "A talk" })).toBeVisible({
+    timeout: appLoadTimeoutMs,
+  });
+  const trigger = page.getByRole("button", { name: "Share or open files" });
+  await expect(trigger).toBeVisible();
+  expect(lookups).toEqual([]);
+
+  await trigger.click();
+  const files = page.getByRole("dialog", { name: "Share or open files" });
+  const rows = files.getByRole("listitem");
+  await expect(rows).toHaveCount(2);
+  await expect(rows.nth(0)).toContainText("talk/_build/talk.html");
+  await expect(rows.nth(1)).toContainText("talk/talk.md");
+  await rows.nth(0).getByRole("button", { name: "Copy public link" }).click();
+  await expect(rows.nth(0).getByRole("button")).toHaveText("Copied!");
+  expect(await clipboard()).toContain("play.html");
+  await recordUiCapture(
+    page,
+    `${testInfo.project.name}-artifact-files-desktop`,
+  );
+
+  // Right-click on the source's viewer link copies its link in place.
+  await rows.nth(1).getByRole("link", { name: "talk.md" }).click({
+    button: "right",
+  });
+  await expect(
+    page.getByRole("menuitem", { name: "Copy public URL" }),
+  ).toBeVisible();
+  await recordUiCapture(
+    page,
+    `${testInfo.project.name}-artifact-files-menu-desktop`,
+  );
+  await page.getByRole("menuitem", { name: "Copy public URL" }).click();
+  await expect.poll(clipboard).toContain("talk.md");
+  expect(await clipboard()).not.toContain("play.html");
+  expect(shared).toEqual(["talk/_build/talk.html", "talk/talk.md"]);
+  await expect(files).toBeVisible();
+
+  // The frame swallows the press, so the popover watches for lost focus.
+  await frame
+    .getByRole("heading", { name: "A talk" })
+    .click({ position: { x: 5, y: 5 } });
+  await expect(files).toBeHidden();
+
+  // A click on a file link keeps this page and opens the viewer in a tab.
+  await page.setViewportSize({ width: 375, height: 812 });
+  await trigger.click();
+  await expect(rows).toHaveCount(2);
+  await recordUiCapture(page, `${testInfo.project.name}-artifact-files-phone`);
+  const opened = context.waitForEvent("page");
+  await rows.nth(1).getByRole("link", { name: "talk.md" }).click();
+  const tab = await opened;
+  await expect(tab.getByRole("heading", { name: "A talk" })).toBeVisible({
+    timeout: appLoadTimeoutMs,
+  });
+  await tab.close();
+  await expect(files).toBeVisible();
 });
 
 test("edits ordinary HTML without source maps", async ({ page }) => {
@@ -1159,6 +1290,7 @@ test("omits expiry controls and writes when older metadata lacks the field", asy
 test("edits OAuth email rows without losing sequential input during updates", async ({
   page,
 }) => {
+  test.setTimeout(60_000);
   await instance.artifactServer.configure({
     ...instance.artifactServer.config,
     publicOrigin: "https://files.example.net",

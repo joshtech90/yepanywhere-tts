@@ -10,7 +10,7 @@ import {
 import { useToolApprovalFeedbackDraft } from "../hooks/useDrafts";
 import { useI18n } from "../i18n";
 import { useClientSummarySourceKey } from "../lib/clientSummaryStore";
-import { draftLocalKey } from "../lib/draftSyncStorage";
+import { draftLocalKey } from "../lib/draftSyncAddress";
 import { DraftSyncNotice } from "./DraftSyncNotice";
 import {
   makeSecurityVisibleText,
@@ -31,6 +31,33 @@ const EDIT_TOOLS = ["Edit", "Write", "NotebookEdit"];
 // Check if this is an ExitPlanMode approval (needs custom UI)
 const isExitPlanMode = (toolName: string | undefined) =>
   toolName === "ExitPlanMode";
+
+type ApprovalChoice = "approve" | "accept-edits" | "deny";
+type ShortcutKey = Pick<ReactKeyboardEvent, "key" | "shiftKey">;
+
+/** ExitPlanMode: 1 or Enter=auto-accept, 2=manual, 3 or Escape=deny. */
+function planApprovalShortcut(
+  { key, shiftKey }: ShortcutKey,
+  offersAcceptEdits: boolean,
+): ApprovalChoice | null {
+  if (key === "2") return "approve";
+  if (key === "3" || key === "Escape") return "deny";
+  if (key === "1" || (key === "Enter" && !shiftKey)) {
+    return offersAcceptEdits ? "accept-edits" : null;
+  }
+  return null;
+}
+
+/** Other tools: 1 or Enter=yes, 2=yes+auto where offered, 2/3 or Escape=no. */
+function toolApprovalShortcut(
+  { key, shiftKey }: ShortcutKey,
+  offersAcceptEdits: boolean,
+): ApprovalChoice | null {
+  if (key === "1" || (key === "Enter" && !shiftKey)) return "approve";
+  if (key === "2") return offersAcceptEdits ? "accept-edits" : "deny";
+  if (key === "3" || key === "Escape") return "deny";
+  return null;
+}
 
 interface Props {
   request: InputRequest;
@@ -154,53 +181,19 @@ export function ToolApprovalPanel({
           clearFeedback();
         } else if (e.key === "Enter" && feedback.trim()) {
           e.preventDefault();
-          handleDenyWithFeedback();
+          void handleDenyWithFeedback();
         }
         return;
       }
 
-      const isPlanMode = isExitPlanMode(request.toolName);
-
-      if (isPlanMode) {
-        // ExitPlanMode: 1=auto-accept, 2=manual, 3=deny
-        if (e.key === "1" && onApproveAcceptEdits) {
-          e.preventDefault();
-          handleApproveAcceptEdits();
-        } else if (e.key === "2") {
-          e.preventDefault();
-          handleApprove();
-        } else if (e.key === "3") {
-          e.preventDefault();
-          handleDeny();
-        } else if (e.key === "Enter" && !e.shiftKey && onApproveAcceptEdits) {
-          e.preventDefault();
-          handleApproveAcceptEdits();
-        } else if (e.key === "Escape") {
-          e.preventDefault();
-          handleDeny();
-        }
-      } else {
-        // Standard tool approval: 1=yes, 2=yes+auto (edit tools), 2/3=no
-        if (e.key === "1") {
-          e.preventDefault();
-          handleApprove();
-        } else if (e.key === "2" && isEditTool && onApproveAcceptEdits) {
-          e.preventDefault();
-          handleApproveAcceptEdits();
-        } else if (
-          e.key === "3" ||
-          (e.key === "2" && (!isEditTool || !onApproveAcceptEdits))
-        ) {
-          e.preventDefault();
-          handleDeny();
-        } else if (e.key === "Enter" && !e.shiftKey) {
-          e.preventDefault();
-          handleApprove();
-        } else if (e.key === "Escape") {
-          e.preventDefault();
-          handleDeny();
-        }
-      }
+      const choice = isExitPlanMode(request.toolName)
+        ? planApprovalShortcut(e, Boolean(onApproveAcceptEdits))
+        : toolApprovalShortcut(e, Boolean(isEditTool && onApproveAcceptEdits));
+      if (!choice) return;
+      e.preventDefault();
+      if (choice === "approve") void handleApprove();
+      else if (choice === "accept-edits") void handleApproveAcceptEdits();
+      else void handleDeny();
     },
     [
       handleApprove,

@@ -5,6 +5,7 @@ import type {
 import type {
   SessionClearloopBadge,
   SessionInboxVisibility,
+  ProjectBossMembership,
 } from "@yep-anywhere/shared";
 import type {
   AgentActivity,
@@ -23,13 +24,13 @@ import type {
   ProviderRuntimeStatus,
   PromptSuggestionMode,
   SafeRestartChangedEvent,
-  SafeRestartState,
   SessionCatalogUpdatedEvent,
   SessionProviderPhase,
   RecentsChangedEvent,
   TranscriptDisplayObject,
   UrlProjectId,
 } from "@yep-anywhere/shared";
+import type { ProviderSubagentState } from "@yep-anywhere/shared/provider-child-status";
 import type { SessionStatus, SessionSummary } from "../types";
 import {
   createManagedStream,
@@ -46,7 +47,7 @@ declare global {
 }
 
 // Event types matching what the server emits
-export type FileChangeType = "create" | "modify" | "delete";
+type FileChangeType = "create" | "modify" | "delete";
 export type FileType =
   | "session"
   | "agent-session"
@@ -57,7 +58,7 @@ export type FileType =
 
 export interface FileChangeEvent {
   type: "file-change";
-  provider: "claude" | "gemini" | "codex";
+  provider: "claude" | "codex";
   path: string;
   relativePath: string;
   changeType: FileChangeType;
@@ -115,10 +116,12 @@ export interface SessionProviderPhaseEvent {
   sessionId: string;
   projectId: UrlProjectId;
   providerPhase: SessionProviderPhase | null;
+  /** Every child the process reports on. Absent from older servers. */
+  subagents?: ProviderSubagentState[];
   timestamp: string;
 }
 
-export interface ReviewResponseChangedEvent {
+interface ReviewResponseChangedEvent {
   type: "review-response-changed";
   projectId: UrlProjectId;
   submissionIds: string[];
@@ -151,6 +154,8 @@ export interface SessionMetadataChangedEvent {
   labels?: string[] | null;
   /** Inbox visibility after the change; null restores default. */
   inboxVisibility?: SessionInboxVisibility | null;
+  /** This session's part under a project's boss; null when it has none. */
+  projectBoss?: ProjectBossMembership | null;
   parentSessionId?: string | null;
   parentSessionKind?: "btw-aside" | null;
   forkedFromSessionId?: string | null;
@@ -220,14 +225,12 @@ export interface WorkerActivityEvent {
 }
 
 /** The server's listening sockets changed (Local Access). */
-export interface NetworkBindingChangedEvent {
+interface NetworkBindingChangedEvent {
   type: "network-binding-changed";
   localhostPort: number;
   network: { enabled: true; host: string | null; port: number | null } | null;
   timestamp: string;
 }
-
-export type { SafeRestartChangedEvent, SafeRestartState };
 
 export function getInterruptibleSessionCount(
   activity: Pick<
@@ -245,7 +248,7 @@ export function getInterruptibleSessionCount(
 }
 
 /** Event emitted when a browser tab connects to the activity stream */
-export interface BrowserTabConnectedEvent {
+interface BrowserTabConnectedEvent {
   type: "browser-tab-connected";
   browserProfileId: string;
   connectionId: number;
@@ -258,7 +261,7 @@ export interface BrowserTabConnectedEvent {
 }
 
 /** Event emitted when a browser tab disconnects from the activity stream */
-export interface BrowserTabDisconnectedEvent {
+interface BrowserTabDisconnectedEvent {
   type: "browser-tab-disconnected";
   browserProfileId: string;
   connectionId: number;
@@ -269,14 +272,14 @@ export interface BrowserTabDisconnectedEvent {
   timestamp: string;
 }
 
-export interface CacheMissBillingEvent {
+interface CacheMissBillingEvent {
   type: "cache-miss-billing" | "cache-miss-billing-expected-expiry";
   record: CacheMissBillingRecord;
   showToast: boolean;
   timestamp: string;
 }
 
-export interface SessionQueuePersistenceChangedEvent {
+interface SessionQueuePersistenceChangedEvent {
   type: "session-queue-persistence-changed";
   timestamp: string;
 }
@@ -324,7 +327,7 @@ type Listener<T> = (data: T) => void;
 type SourceKey = string;
 
 /** One entry of the trail {@link ActivityBus.getRecentEvents} keeps. */
-export interface RecentActivityEvent {
+interface RecentActivityEvent {
   /** `Date.now()` when the bus dispatched it. */
   atMs: number;
   /** Whether it arrived over the activity stream or was raised in this tab. */

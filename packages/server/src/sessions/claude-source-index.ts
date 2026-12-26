@@ -40,6 +40,7 @@ import {
   TranscriptAppendMismatchError,
   type TranscriptAppendFence,
   type TranscriptLineInfo,
+  type TranscriptRangeRead,
 } from "./transcript-ingestion.js";
 
 export class ClaudeProjectionChangedError extends Error {}
@@ -65,6 +66,16 @@ export interface ClaudeVisibleRef {
 function id(row: ClaudeSessionEntry): string | undefined {
   return (row as { uuid?: string }).uuid;
 }
+/**
+ * Every row UUID a row names as its parent. A compaction boundary's logical
+ * parent counts too: whether that row exists decides how `buildDag` walks on.
+ */
+export function claudeParentReferences(row: ClaudeSessionEntry): string[] {
+  return [
+    (row as { parentUuid?: unknown }).parentUuid,
+    getLogicalParentUuid(row),
+  ].filter((ref): ref is string => typeof ref === "string" && ref !== "");
+}
 function timestamp(row: ClaudeSessionEntry): string {
   return (row as { timestamp?: string }).timestamp ?? "";
 }
@@ -74,13 +85,53 @@ function compact(row: ClaudeSessionEntry) {
     (row as { subtype?: string }).subtype === "compact_boundary"
   );
 }
-function blocks(row: ClaudeSessionEntry): Record<string, unknown>[] {
-  const content = getMessageContent(row);
+/** Whether an enqueued input has anything to deliver. */
+function hasQueuedContent(content: unknown): boolean {
+  return typeof content === "string"
+    ? content.trim() !== ""
+    : Array.isArray(content) && content.length > 0;
+}
+/** A conversation row's content blocks, as saved or as `Message`. */
+export function claudeContentBlocks(
+  row: ClaudeSessionEntry | Message,
+): Record<string, unknown>[] {
+  const content: unknown =
+    row.type === "user" || row.type === "assistant"
+      ? row.message?.content
+      : undefined;
   return Array.isArray(content)
     ? content.filter(
         (b): b is Record<string, unknown> => !!b && typeof b === "object",
       )
     : [];
+}
+
+function taskSnapshotOf(value: unknown): unknown {
+  return value && typeof value === "object"
+    ? (value as Record<string, unknown>)._taskSnapshot
+    : undefined;
+}
+/** Task snapshots come from the whole branch, which one record cannot show. */
+function copyTaskSnapshots(message: Message, projected: Message) {
+  const targetBlocks = claudeContentBlocks(message);
+  for (const [i, source] of claudeContentBlocks(projected).entries()) {
+    const target = targetBlocks[i];
+    if (!target) continue;
+    if (source._taskSnapshot)
+      target._taskSnapshot = structuredClone(source._taskSnapshot);
+    const inputSnapshot =
+      source.type === "tool_use" ? taskSnapshotOf(source.input) : undefined;
+    if (inputSnapshot && target.input && typeof target.input === "object")
+      target.input = {
+        ...target.input,
+        _taskSnapshot: structuredClone(inputSnapshot),
+      };
+  }
+  for (const field of ["toolUseResult", "tool_use_result"]) {
+    const source = (projected as Record<string, unknown>)[field];
+    if (taskSnapshotOf(source))
+      (message as Record<string, unknown>)[field] = structuredClone(source);
+  }
 }
 
 /**
@@ -142,6 +193,12 @@ export class ClaudeSourceIndex {
   private toolOwners = new Map<string, string>();
   private taskIds = new Set<string>();
   private activeIds = new Set<string>();
+  /**
+   * Parents named by a row that no row has supplied yet. A row that arrives
+   * with one of these UUIDs changes branches behind the tip, so it is never a
+   * linear extension, even as the tip's child or as a progress row.
+   */
+  private absentParents = new Set<string>();
   private tip?: string;
   private tipTimestamp = "";
   private witnesses: CompactClaudeSummaryNode[] = [];
@@ -186,7 +243,7 @@ export class ClaudeSourceIndex {
         convertClaudeMessage(raw, 0, new Set()),
       ),
     };
-    const shape = raw as unknown as Record<string, unknown>;
+    const shape: Record<string, unknown> = raw;
     if (
       (shape.uuid != null && typeof shape.uuid !== "string") ||
       (shape.parentUuid != null && typeof shape.parentUuid !== "string") ||
@@ -204,7 +261,7 @@ export class ClaudeSourceIndex {
   }
 
   private skeleton(raw: ClaudeSessionEntry): ClaudeSessionEntry {
-    const r = raw as unknown as Record<string, unknown>;
+    const r: Record<string, unknown> = raw;
     const originalContent = getMessageContent(raw);
     const content = (Array.isArray(originalContent) ? originalContent : []).map(
       (value) => {
@@ -301,7 +358,14 @@ export class ClaudeSourceIndex {
           }
         : {}),
       ...(raw.type === "user" || raw.type === "assistant"
-        ? { message: { role: raw.type, content } }
+        ? {
+            message: {
+              role: raw.type,
+              content,
+              // Names the response, whose parts are kept together.
+              ...(raw.type === "assistant" ? { id: raw.message?.id } : {}),
+            },
+          }
         : {}),
     } as ClaudeSessionEntry;
   }
@@ -329,6 +393,7 @@ export class ClaudeSourceIndex {
         if (value) summaryNode[key] = Buffer.from(value).toString();
       }
     this.rows.push(record.raw);
+    const namedAsParent = this.noteParents(raw);
     this.estimatedBytes +=
       Buffer.byteLength(JSON.stringify(record.raw)) +
       (uuid
@@ -337,10 +402,10 @@ export class ClaudeSourceIndex {
           )
         : 0) +
       384;
-    for (const b of blocks(raw))
+    for (const b of claudeContentBlocks(raw))
       if (b.type === "tool_use" && typeof b.id === "string" && uuid)
         this.toolOwners.set(b.id, uuid);
-    for (const b of blocks(raw))
+    for (const b of claudeContentBlocks(raw))
       if (b.type === "tool_result" && typeof b.tool_use_id === "string")
         this.results.add(b.tool_use_id);
     if (this.dirty) return;
@@ -348,9 +413,13 @@ export class ClaudeSourceIndex {
       this.dirty = true;
       return;
     }
+    if (namedAsParent) {
+      this.dirty = true;
+      return;
+    }
     if (raw.type === "progress") return;
     if (
-      blocks(raw).some(
+      claudeContentBlocks(raw).some(
         (b) =>
           b.type === "tool_result" &&
           this.toolOwners.has(String(b.tool_use_id)) &&
@@ -377,7 +446,7 @@ export class ClaudeSourceIndex {
     const node = this.summaryState.nodeMap.get(uuid)!;
     this.witnesses = condenseClaudeSummary([...this.witnesses, node]);
     if (raw.type === "user" || raw.type === "assistant") this.branchCount++;
-    for (const b of blocks(raw)) {
+    for (const b of claudeContentBlocks(raw)) {
       if (
         b.type === "tool_use" &&
         typeof b.id === "string" &&
@@ -388,6 +457,21 @@ export class ClaudeSourceIndex {
         this.orphans.delete(b.tool_use_id);
     }
     this.appendVisible(record.raw);
+  }
+  /**
+   * Track which named parents are still absent, once `raw` is among the known
+   * rows. Returns whether an earlier row had named `raw` as its parent.
+   */
+  private noteParents(raw: ClaudeSessionEntry): boolean {
+    const uuid = id(raw);
+    const named = !!uuid && this.absentParents.delete(uuid);
+    for (const ref of claudeParentReferences(raw))
+      if (
+        !this.summaryState.nodeMap.has(ref) &&
+        !this.summaryState.progressUuids.has(ref)
+      )
+        this.absentParents.add(ref);
+    return named;
   }
   private appendVisible(raw: ClaudeSessionEntry) {
     const record = (raw as IndexedRow)[SOURCE];
@@ -405,16 +489,9 @@ export class ClaudeSourceIndex {
     )
       this.paginationTurns++;
     this.visible.push(ref);
-    if (
-      typeof (raw as { queueDeliveredAt?: unknown }).queueDeliveredAt ===
-      "string"
-    )
-      this.deliveredQueues.push({
-        time: Date.parse(
-          (raw as unknown as { queueDeliveredAt: string }).queueDeliveredAt,
-        ),
-        ref,
-      });
+    const { queueDeliveredAt } = raw as { queueDeliveredAt?: unknown };
+    if (typeof queueDeliveredAt === "string")
+      this.deliveredQueues.push({ time: Date.parse(queueDeliveredAt), ref });
     const group = (raw as { rewoundGroupId?: string }).rewoundGroupId;
     if (group && !this.groupStarts.has(group)) this.groupStarts.set(group, ref);
     this.remember(ref);
@@ -422,7 +499,7 @@ export class ClaudeSourceIndex {
       convertClaudeMessage(raw, ref.position, new Set()),
     );
     ref.projected = normalized;
-    const affected = blocks(raw)
+    const affected = claudeContentBlocks(raw)
       .filter((b) => b.type === "tool_result")
       .map((b) => this.pendingTaskRefs.get(String(b.tool_use_id)))
       .filter((r): r is ClaudeVisibleRef => !!r);
@@ -436,7 +513,7 @@ export class ClaudeSourceIndex {
     for (const r of affected) {
       charge(r);
     }
-    for (const b of blocks(raw)) {
+    for (const b of claudeContentBlocks(raw)) {
       if (
         b.type === "tool_use" &&
         (b.name === "TaskCreate" || b.name === "TaskUpdate")
@@ -456,15 +533,41 @@ export class ClaudeSourceIndex {
       );
     if (compact(ref.raw)) this.boundaries.push(ref.position);
   }
+  /** Makes room for a row delivered at `position`. */
+  private shiftVisibleFrom(position: number, addsRealTurn: boolean) {
+    for (let i = position; i < this.visible.length; i++) {
+      const old = this.visible[i]!;
+      if (old.raw.type === "queue-operation")
+        this.byId.delete(
+          `queue-operation-${old.position}-${timestamp(old.raw)}`,
+        );
+      old.position++;
+      if (addsRealTurn) {
+        old.turnPrefix++;
+        if (old.turn !== undefined) old.turn++;
+      }
+      if (old.raw.type === "queue-operation")
+        this.byId.set(
+          `queue-operation-${old.position}-${timestamp(old.raw)}`,
+          old,
+        );
+    }
+  }
+  private shiftBoundariesFrom(position: number) {
+    let lo = 0,
+      hi = this.boundaries.length;
+    while (lo < hi) {
+      const mid = (lo + hi) >>> 1;
+      if (this.boundaries[mid]! < position) lo = mid + 1;
+      else hi = mid;
+    }
+    for (let i = lo; i < this.boundaries.length; i++) this.boundaries[i]!++;
+  }
   private queue(record: ClaudeRecordRef) {
     const raw = record.raw;
     if (raw.type !== "queue-operation") return;
     if (raw.operation === "enqueue") {
-      const content = raw.content;
-      if (
-        (typeof content === "string" && content.trim()) ||
-        (Array.isArray(content) && content.length)
-      )
+      if (hasQueuedContent(raw.content))
         this.pendingQueues.push({ record, position: this.visible.length });
     } else if (
       (raw.operation === "remove" || raw.operation === "dequeue") &&
@@ -501,33 +604,10 @@ export class ClaudeSourceIndex {
         ref.turn = ref.turnPrefix;
         this.turnCount++;
       }
-      for (let i = position; i < this.visible.length; i++) {
-        const old = this.visible[i]!;
-        if (old.raw.type === "queue-operation")
-          this.byId.delete(
-            `queue-operation-${old.position}-${timestamp(old.raw)}`,
-          );
-        old.position++;
-        if (pending.record.realTurn) {
-          old.turnPrefix++;
-          if (old.turn !== undefined) old.turn++;
-        }
-        if (old.raw.type === "queue-operation")
-          this.byId.set(
-            `queue-operation-${old.position}-${timestamp(old.raw)}`,
-            old,
-          );
-      }
+      this.shiftVisibleFrom(position, pending.record.realTurn);
       this.visible.splice(position, 0, ref);
       this.remember(ref);
-      let lo = 0,
-        hi = this.boundaries.length;
-      while (lo < hi) {
-        const mid = (lo + hi) >>> 1;
-        if (this.boundaries[mid]! < position) lo = mid + 1;
-        else hi = mid;
-      }
-      for (let i = lo; i < this.boundaries.length; i++) this.boundaries[i]!++;
+      this.shiftBoundariesFrom(position);
       for (const queued of this.pendingQueues)
         if (
           queued.position !== undefined &&
@@ -583,11 +663,7 @@ export class ClaudeSourceIndex {
       if (row.type !== "queue-operation") continue;
       const record = (row as IndexedRow)[SOURCE]!;
       if (row.operation === "enqueue") {
-        const c = (row as { content?: unknown }).content;
-        if (
-          (typeof c === "string" && c.trim()) ||
-          (Array.isArray(c) && c.length)
-        )
+        if (hasQueuedContent((row as { content?: unknown }).content))
           this.pendingQueues.push({ record });
       } else if (row.operation === "remove" || row.operation === "dequeue") {
         takePendingClaudeQueue(
@@ -660,11 +736,29 @@ export class ClaudeSourceIndex {
   durableUnsupported() {
     return this.requiresCompleteProjection;
   }
-  *nodeFacts(): Generator<{ uuid: string; active: boolean }> {
+  *nodeFacts(): Generator<{ uuid: string } & ClaudeNodeFact> {
     for (const raw of this.rows) {
       const uuid = id(raw);
       if (uuid) yield { uuid, active: this.activeIds.has(uuid) };
     }
+    for (const uuid of this.absentParents)
+      yield { uuid, active: false, absent: true };
+  }
+  /**
+   * The tip `buildDag` selects over these rows, or null when it selects none.
+   * Undefined when this index cannot certify that they agree.
+   */
+  certifiedTip(): string | null | undefined {
+    if (this.requiresCompleteProjection) return undefined;
+    this.prepare();
+    return this.tip ?? null;
+  }
+  /** Whether a known row is on the current branch; undefined if unknown. */
+  isOnCurrentBranch(uuid: string): boolean | undefined {
+    return this.summaryState.nodeMap.has(uuid) ||
+      this.summaryState.progressUuids.has(uuid)
+      ? this.activeIds.has(uuid)
+      : undefined;
   }
   *toolFacts(): Generator<ClaudeToolFact> {
     for (const [tool, owner] of this.toolOwners)
@@ -730,7 +824,7 @@ export class ClaudeSourceIndex {
       if (uuid && record.raw.type === "progress")
         index.summaryState.progressUuids.add(uuid);
       if (node) index.summaryState.nodeMap.set(node.uuid, node);
-      for (const b of blocks(record.raw)) {
+      for (const b of claudeContentBlocks(record.raw)) {
         if (b.type === "tool_use" && typeof b.id === "string") {
           if (uuid) index.toolOwners.set(b.id, uuid);
           if (b.name === "TaskCreate" || b.name === "TaskUpdate")
@@ -739,6 +833,7 @@ export class ClaudeSourceIndex {
         if (b.type === "tool_result" && typeof b.tool_use_id === "string")
           index.results.add(b.tool_use_id);
       }
+      index.noteParents(record.raw);
     }
     index.sourceGeneration = index.rows.length;
     index.prepare();
@@ -758,6 +853,7 @@ export class ClaudeSourceIndex {
     copy.taskIds = new Set(this.taskIds);
     copy.results = new Set(this.results);
     copy.toolOwners = new Map(this.toolOwners);
+    copy.absentParents = new Set(this.absentParents);
     copy.estimatedBytes = this.estimatedBytes;
     copy.requiresCompleteProjection = this.requiresCompleteProjection;
     copy.capture(this.provisional.raw, this.provisional.offset, {
@@ -902,6 +998,61 @@ export class ClaudeSourceIndex {
     });
   }
 
+  private keepDecoded(keep: ReadonlySet<ClaudeRecordRef>) {
+    for (const key of this.decoded.keys())
+      if (!keep.has(key)) {
+        this.decodedBytes -= key.length;
+        this.decoded.delete(key);
+      }
+  }
+
+  /** Reads a record's row and message from the file and keeps them decoded. */
+  private async decodeRecord(
+    filePath: string,
+    record: ClaudeRecordRef,
+    position: number,
+    read: TranscriptRangeRead,
+  ): Promise<{ raw: ClaudeSessionEntry; message: Message }> {
+    const bytes = await read(filePath, record.offset, record.length);
+    if (bytes.length !== record.length)
+      throw new Error("Claude source changed during indexed hydration");
+    const raw = JSON.parse(bytes.toString("utf8").trim()) as ClaudeSessionEntry;
+    const message = convertClaudeMessage(raw, position, new Set());
+    if (!this.decoded.has(record)) this.decodedBytes += record.length;
+    this.decoded.set(record, { raw, message });
+    return { raw, message };
+  }
+
+  /** A copy of the message with what the visible projection knows of it. */
+  private presentVisible(ref: ClaudeVisibleRef, decoded: Message): Message {
+    const overlay: Record<string, unknown> = ref.raw;
+    const orphaned = claudeContentBlocks(ref.raw)
+      .filter((b) => b.type === "tool_use" && this.orphans.has(String(b.id)))
+      .map((b) => String(b.id));
+    const message = structuredClone(decoded);
+    delete message.orphanedToolUseIds;
+    if (orphaned.length) message.orphanedToolUseIds = orphaned;
+    if (ref.turn !== undefined) message.turnIndex = ref.turn;
+    for (const key of [
+      "queueDeliveredAt",
+      "queueDeliveredAfterId",
+      "queueDeliveredOrder",
+      "commandUuid",
+      "rewoundGroupId",
+      "rewoundParentGroupId",
+    ])
+      if (key in overlay)
+        (message as Record<string, unknown>)[key] = overlay[key];
+    // Queue IDs depend on their position in the complete visible sequence.
+    if (ref.raw.type === "queue-operation") {
+      message.id = `queue-operation-${ref.position}-${timestamp(ref.raw)}`;
+      const commandUuid = claudeQueueCommandUuid(ref.raw);
+      message.inputMessageIds = commandUuid ? [commandUuid] : undefined;
+    }
+    if (ref.projected) copyTaskSnapshots(message, ref.projected);
+    return message;
+  }
+
   /** Shared payload hydration for in-memory and SQL-selected logical windows. */
   async hydrateSelection(
     filePath: string,
@@ -949,107 +1100,22 @@ export class ClaudeSourceIndex {
         .map((ref) => ref.record)
         .filter((r): r is ClaudeRecordRef => !!r),
     );
-    for (const key of this.decoded.keys())
-      if (!keep.has(key)) {
-        this.decodedBytes -= key.length;
-        this.decoded.delete(key);
-      }
+    this.keepDecoded(keep);
     try {
       if (!(await valid()))
         throw new TranscriptAppendMismatchError(
           "Claude source changed before hydration",
         );
       for (const ref of selected) {
-        let raw = ref.raw;
-        let message: Message;
-        if (ref.record) {
-          keep.add(ref.record);
-          const known = this.decoded.get(ref.record);
-          if (known) {
-            message = known.message;
-            raw = known.raw;
-          } else {
-            const bytes = await read(
-              filePath,
-              ref.record.offset,
-              ref.record.length,
-            );
-            if (bytes.length !== ref.record.length)
-              throw new Error("Claude source changed during indexed hydration");
-            raw = JSON.parse(
-              bytes.toString("utf8").trim(),
-            ) as ClaudeSessionEntry;
-            message = convertClaudeMessage(raw, ref.position, new Set());
-            if (!this.decoded.has(ref.record))
-              this.decodedBytes += ref.record.length;
-            this.decoded.set(ref.record, { raw, message });
-          }
-        } else message = convertClaudeMessage(raw, ref.position, new Set());
-        const overlay = ref.raw as unknown as Record<string, unknown>;
-        const orphaned = blocks(ref.raw)
-          .filter(
-            (b) => b.type === "tool_use" && this.orphans.has(String(b.id)),
-          )
-          .map((b) => String(b.id));
-        message = structuredClone(message);
-        delete message.orphanedToolUseIds;
-        if (orphaned.length) message.orphanedToolUseIds = orphaned;
-        if (ref.turn !== undefined) message.turnIndex = ref.turn;
-        for (const key of [
-          "queueDeliveredAt",
-          "queueDeliveredAfterId",
-          "queueDeliveredOrder",
-          "commandUuid",
-          "rewoundGroupId",
-          "rewoundParentGroupId",
-        ])
-          if (key in overlay)
-            (message as Record<string, unknown>)[key] = overlay[key];
-        // Queue IDs depend on their position in the complete visible sequence.
-        if (ref.raw.type === "queue-operation") {
-          message.id = `queue-operation-${ref.position}-${timestamp(ref.raw)}`;
-          const commandUuid = claudeQueueCommandUuid(ref.raw);
-          message.inputMessageIds = commandUuid ? [commandUuid] : undefined;
-        }
-        if (ref.projected) {
-          const targetBlocks = blocks(message as unknown as ClaudeSessionEntry);
-          const originalBlocks = blocks(
-            ref.projected as unknown as ClaudeSessionEntry,
-          );
-          for (let i = 0; i < originalBlocks.length; i++) {
-            const source = originalBlocks[i]!,
-              target = targetBlocks[i];
-            if (!target) continue;
-            if (source._taskSnapshot)
-              target._taskSnapshot = structuredClone(source._taskSnapshot);
-            if (
-              source.type === "tool_use" &&
-              source.input &&
-              typeof source.input === "object" &&
-              (source.input as Record<string, unknown>)._taskSnapshot &&
-              target.input &&
-              typeof target.input === "object"
-            ) {
-              target.input = {
-                ...(target.input as object),
-                _taskSnapshot: structuredClone(
-                  (source.input as Record<string, unknown>)._taskSnapshot,
-                ),
-              };
-            }
-          }
-          for (const field of ["toolUseResult", "tool_use_result"]) {
-            const source = (ref.projected as Record<string, unknown>)[field];
-            if (
-              source &&
-              typeof source === "object" &&
-              (source as Record<string, unknown>)._taskSnapshot
-            )
-              (message as Record<string, unknown>)[field] =
-                structuredClone(source);
-          }
-        }
-        messages.push(message);
+        if (ref.record) keep.add(ref.record);
+        const { raw, message: decoded } = ref.record
+          ? (this.decoded.get(ref.record) ??
+            (await this.decodeRecord(filePath, ref.record, ref.position, read)))
+          : {
+              raw: ref.raw,
+              message: convertClaudeMessage(ref.raw, ref.position, new Set()),
+            };
+        messages.push(this.presentVisible(ref, decoded));
         entries.push(raw);
       }
       if (!(await valid()))
@@ -1070,11 +1136,7 @@ export class ClaudeSourceIndex {
     } finally {
       await handle.close();
     }
-    for (const key of this.decoded.keys())
-      if (!keep.has(key)) {
-        this.decodedBytes -= key.length;
-        this.decoded.delete(key);
-      }
+    this.keepDecoded(keep);
     return {
       messages,
       entries,
@@ -1111,6 +1173,11 @@ export interface ClaudeDurableState {
     realTurns: number;
     rewindsClosed?: boolean;
   };
+}
+export interface ClaudeNodeFact {
+  active: boolean;
+  /** Named as a parent by an earlier row; no row with this UUID exists yet. */
+  absent?: true;
 }
 export interface ClaudeToolFact {
   tool: string;

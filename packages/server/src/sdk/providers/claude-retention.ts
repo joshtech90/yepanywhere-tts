@@ -4,6 +4,7 @@ import {
   type ProviderWorkKind,
 } from "@yep-anywhere/shared";
 import type { ProviderRetentionSnapshot, SDKMessage } from "../types.js";
+import { ClaudeChildLifecycle } from "./claude-child-lifecycle.js";
 
 type StopHookLike = {
   hook_event_name?: unknown;
@@ -150,6 +151,9 @@ export class ClaudeProviderRetentionTracker {
   private stopHookTasks = new Map<string, StopHookTask>();
   private sessionCrons: ProviderWorkItem[] = [];
   private readonly foregroundTaskIds = new Set<string>();
+  private readonly childLifecycle = new ClaudeChildLifecycle((id) =>
+    this.backgroundTaskIds().has(id),
+  );
 
   constructor(
     private readonly onChange?: () => void,
@@ -179,10 +183,11 @@ export class ClaudeProviderRetentionTracker {
       lastUpdatedAt: this.lastUpdatedAt,
       backgroundWork: this.backgroundWork(),
       foregroundWaits: this.foregroundWaits(),
+      subagents: this.childLifecycle.snapshot(),
     };
   }
 
-  private backgroundWork(): ProviderWorkItem[] {
+  private backgroundTaskIds(): Set<string> {
     const ids = new Set<string>();
     for (const id of this.retainedTasks.keys()) {
       // Before the first level snapshot, edge-derived entries include
@@ -198,7 +203,11 @@ export class ClaudeProviderRetentionTracker {
     if (!this.backgroundTaskSnapshotSeen && this.stopBackgroundTaskCount > 0) {
       for (const id of this.stopHookTasks.keys()) ids.add(id);
     }
-    const items = [...ids].map((id) =>
+    return ids;
+  }
+
+  private backgroundWork(): ProviderWorkItem[] {
+    const items = [...this.backgroundTaskIds()].map((id) =>
       this.taskWorkItem(
         id,
         this.backgroundTaskSnapshotSeen
@@ -268,16 +277,35 @@ export class ClaudeProviderRetentionTracker {
     if (
       !this.backgroundTaskSnapshotSeen &&
       backgroundTasks !== null &&
-      sessionCrons !== null &&
-      backgroundTasks.length === 0 &&
-      sessionCrons.length === 0
+      sessionCrons !== null
     ) {
-      this.retainedTasks.clear();
+      // The hook lists every task that outlives the turn.
+      for (const id of this.retainedTasks.keys())
+        if (!this.stopHookTasks.has(id)) this.retainedTasks.delete(id);
     }
+    const childrenChanged =
+      backgroundTasks !== null &&
+      this.childLifecycle.observeStopHook(new Set(this.stopHookTasks.keys()));
     this.markUpdated(previous);
+    // Work changes publish themselves.
+    if (childrenChanged && this.snapshotKey() === previous) this.onChange?.();
   }
 
   observeMessage(message: SDKMessage): void {
+    // An earlier run's end must not touch the run that replaced it.
+    if (this.childLifecycle.isLate(message)) return;
+    // First, so a work change publishes the child's new state with it.
+    if (!this.childLifecycle.observe(message)) {
+      this.observeWork(message);
+      return;
+    }
+    const previous = this.snapshotKey();
+    this.observeWork(message);
+    // Work changes publish themselves.
+    if (this.snapshotKey() === previous) this.onChange?.();
+  }
+
+  private observeWork(message: SDKMessage): void {
     if (message.type === "result") {
       // A foreground task cannot outlive the turn that blocked on it.
       if (this.foregroundTaskIds.size > 0) {
@@ -463,7 +491,8 @@ export class ClaudeProviderRetentionTracker {
       if (info) info.isBackgrounded = true;
     }
     if (
-      patch.is_backgrounded === true ||
+      // With levels, the wait stands until the next one lists the task.
+      (patch.is_backgrounded === true && !this.backgroundTaskSnapshotSeen) ||
       (typeof patch.status === "string" &&
         TERMINAL_TASK_STATUSES.has(patch.status))
     ) {

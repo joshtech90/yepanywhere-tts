@@ -18,6 +18,36 @@ export interface CapabilityIdAllocation {
  * before the general 0.7.1 ID contract.
  */
 export const CAPABILITY_ID_ALLOCATIONS = {
+  artifactGrantCheck: {
+    id: 179,
+    direction: "server",
+    name: "artifact-grant-check",
+    introducedIn: "0.15.2",
+  },
+  taskBoundary: {
+    id: 178,
+    direction: "server",
+    name: "task-boundary",
+    introducedIn: "0.15.2",
+  },
+  projectBoss: {
+    id: 177,
+    direction: "server",
+    name: "project-boss",
+    introducedIn: "0.15.2",
+  },
+  artifactFiles: {
+    id: 176,
+    direction: "server",
+    name: "artifact-files",
+    introducedIn: "0.15.2",
+  },
+  condensedSessionDetail: {
+    id: 175,
+    direction: "server",
+    name: "condensed-session-detail",
+    introducedIn: "0.15.2",
+  },
   gatewayServiceApiKey: {
     id: 174,
     direction: "server",

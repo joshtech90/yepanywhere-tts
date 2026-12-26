@@ -18,6 +18,7 @@ import {
   ClaudeProjectionChangedError,
   deliveredFrom,
   type ClaudeDurableState,
+  type ClaudeNodeFact,
   type ClaudeStoredRecord,
   type ClaudeVisibleRef,
   type ClaudeTaskCheckpoint,
@@ -25,12 +26,27 @@ import {
 import { projectedClaudeSummary } from "./claude-index-summary.js";
 import { createParseState } from "./claude-summary.js";
 import {
+  changedSourceReason,
+  type ClaudeFullReadReason,
+} from "./full-read-fallback.js";
+import {
   readTranscriptFile,
+  TranscriptAppendMismatchError,
   type TranscriptAppendFence,
 } from "./transcript-ingestion.js";
 
 // Bump when skeleton, selector, converter, summary or task semantics change.
-const FORMAT = 3;
+const FORMAT = 5;
+/**
+ * Bump when appends need writer facts that saved generations lack. Those keep
+ * serving unchanged reads; the first changed one rebuilds their facts from the
+ * saved records. Version 2 added absent parents.
+ */
+const WRITER_VERSION = 2;
+/** `claude_transcript_nodes.active` for `ClaudeNodeFact.absent`. */
+const ABSENT_PARENT = -1;
+const nodeState = (fact: ClaudeNodeFact) =>
+  fact.absent ? ABSENT_PARENT : fact.active ? 1 : 0;
 const BUILD_LEASE_MS = 60_000;
 interface SourceVersion {
   dev: number;
@@ -80,6 +96,66 @@ export interface ClaudeDurableSourceInput {
   malformedLines: number;
   appendFence?: TranscriptAppendFence;
   hasProvisionalTail: boolean;
+}
+
+function visibleMessageId(ref: ClaudeVisibleRef): string | undefined {
+  const row: { uuid?: string; type: string; timestamp?: string } = ref.raw;
+  return (
+    row.uuid ??
+    (row.type === "queue-operation"
+      ? `queue-operation-${ref.position}-${row.timestamp ?? ""}`
+      : undefined)
+  );
+}
+const visibleRefBytes = (ref: ClaudeVisibleRef) =>
+  Buffer.byteLength(JSON.stringify(ref)) + (ref.record?.length ?? 0);
+const inPositionOrder = (refs: ReadonlyMap<number, ClaudeVisibleRef>) =>
+  [...refs.values()].sort((a, b) => a.position - b.position);
+
+/** Saved visible rows, superseded by those a provisional tail changed. */
+class OverlaidVisibleRows {
+  readonly byPosition: ReadonlyMap<number, ClaudeVisibleRef>;
+  private readonly byOffset: ReadonlyMap<number, ClaudeVisibleRef>;
+  private readonly byId: ReadonlyMap<string | undefined, ClaudeVisibleRef>;
+  constructor(readonly overlaid: readonly ClaudeVisibleRef[]) {
+    this.byPosition = new Map(overlaid.map((ref) => [ref.position, ref]));
+    this.byOffset = new Map(
+      overlaid
+        .filter((ref) => !!ref.record)
+        .map((ref) => [ref.record!.offset, ref]),
+    );
+    this.byId = new Map(overlaid.map((ref) => [visibleMessageId(ref), ref]));
+  }
+  changed(id: string): ClaudeVisibleRef | undefined {
+    return this.byId.get(id);
+  }
+  decode(row: { record: string } | undefined): ClaudeVisibleRef | undefined {
+    if (!row) return undefined;
+    const ref = JSON.parse(row.record) as ClaudeVisibleRef;
+    return ref.record
+      ? (this.byOffset.get(ref.record.offset) ?? ref)
+      : (this.byId.get(visibleMessageId(ref)) ?? ref);
+  }
+}
+/** One synchronous selection against a single accepted generation. */
+interface ClaudeWindowRead {
+  source: DurableClaudeSourceIndex;
+  rows: OverlaidVisibleRows;
+}
+/** Selected rows within the byte budget, in the order they are served. */
+class ClaudeWindowSelection {
+  readonly refs: ClaudeVisibleRef[] = [];
+  constructor(
+    readonly maxBytes: number,
+    private charge: number,
+  ) {}
+  /** False, leaving the row out, when it does not fit. */
+  add(ref: ClaudeVisibleRef): boolean {
+    this.charge += visibleRefBytes(ref);
+    if (this.charge > this.maxBytes) return false;
+    this.refs.push(ref);
+    return true;
+  }
 }
 
 /** Profile-owned rebuildable facts. No process-lifetime corpus or payload mirror. */
@@ -138,9 +214,14 @@ export class ClaudeDurableIndexStore {
       this.release();
     }
   }
+  /**
+   * `onRejected` hears why a saved index does not describe the file any more.
+   * Having none saved, or one in an older format, is not a rejection.
+   */
   async load(
     path: string,
     stats: Stats,
+    onRejected?: (reason: ClaudeFullReadReason) => void,
   ): Promise<DurableClaudeSourceIndex | undefined> {
     try {
       await this.recoverAbandoned(path);
@@ -153,8 +234,10 @@ export class ClaudeDurableIndexStore {
         old.size > stats.size ||
         (old.size === stats.size &&
           (old.mtimeMs !== stats.mtimeMs || old.ctimeMs !== stats.ctimeMs))
-      )
+      ) {
+        onRejected?.(changedSourceReason(old, stats));
         return;
+      }
       // Even unchanged metadata must validate persisted byte evidence after restart.
       await readTranscriptFile(
         path,
@@ -162,7 +245,11 @@ export class ClaudeDurableIndexStore {
         0,
         () => null,
         decodeFence(accepted.header),
-      );
+      ).catch((error) => {
+        if (error instanceof TranscriptAppendMismatchError)
+          onRejected?.(changedSourceReason(old, stats));
+        throw error;
+      });
       return new DurableClaudeSourceIndex(this, path, accepted);
     } finally {
       this.release();
@@ -254,7 +341,7 @@ export class ClaudeDurableIndexStore {
       const { accepted, path } = source,
         generation = accepted.generation;
       if (
-        accepted.header.writerVersion !== 1 ||
+        accepted.header.writerVersion !== WRITER_VERSION ||
         (!input.hasProvisionalTail && input.parsedBytes !== input.stats.size) ||
         !input.appendFence
       )
@@ -264,12 +351,7 @@ export class ClaudeDurableIndexStore {
         return row ? (JSON.parse(row.record) as ClaudeVisibleRef) : undefined;
       };
       const facts: ClaudeWriterFacts = {
-        node: (id) => {
-          const row = this.sql(
-            "SELECT active FROM claude_transcript_nodes WHERE generation=? AND uuid=?",
-          ).get<{ active: number }>(generation, JSON.stringify(id));
-          return row ? { active: !!row.active } : undefined;
-        },
+        node: (id) => this.nodeFact(generation, id),
         tool: (id) => {
           const row = this.sql(
             "SELECT owner_uuid,has_result,is_task FROM claude_transcript_tools WHERE generation=? AND tool_id=?",
@@ -404,10 +486,10 @@ export class ClaudeDurableIndexStore {
           this.sql(
             "INSERT OR REPLACE INTO claude_transcript_records(generation,ordinal,record) VALUES(?,?,?)",
           ).run(generation, row.ordinal, JSON.stringify(row));
-        for (const [uuid, active] of update.nodes)
+        for (const [uuid, fact] of update.nodes)
           this.sql(
             "INSERT OR REPLACE INTO claude_transcript_nodes(generation,uuid,active) VALUES(?,?,?)",
-          ).run(generation, JSON.stringify(uuid), active ? 1 : 0);
+          ).run(generation, JSON.stringify(uuid), nodeState(fact));
         for (const t of update.tools.values())
           this.sql(
             "INSERT OR REPLACE INTO claude_transcript_tools(generation,tool_id,owner_uuid,has_result,is_task) VALUES(?,?,?,?,?)",
@@ -446,7 +528,7 @@ export class ClaudeDurableIndexStore {
             "DELETE FROM claude_transcript_queues WHERE generation=? AND source_offset=?",
           ).run(generation, offset);
         for (const ref of update.visible) {
-          const raw = ref.raw as unknown as Record<string, unknown>;
+          const raw: Record<string, unknown> = ref.raw;
           this.sql(
             "INSERT OR REPLACE INTO claude_transcript_visible(generation,position,message_id,compact_ordinal,group_id,delivered_ms,record) VALUES(?,?,?,?,?,?,?)",
           ).run(
@@ -488,6 +570,37 @@ export class ClaudeDurableIndexStore {
       this.release();
     }
   }
+  private nodeFact(
+    generation: string,
+    uuid: string,
+  ): ClaudeNodeFact | undefined {
+    const row = this.sql(
+      "SELECT active FROM claude_transcript_nodes WHERE generation=? AND uuid=?",
+    ).get<{ active: number }>(generation, JSON.stringify(uuid));
+    if (!row) return undefined;
+    return row.active === ABSENT_PARENT
+      ? { active: false, absent: true }
+      : { active: row.active === 1 };
+  }
+  certifiedTip(source: DurableClaudeSourceIndex): string | null | undefined {
+    // Older writers could extend a tip past an absent parent.
+    return source.accepted.header.writerVersion === WRITER_VERSION
+      ? (source.sourceHeader.state.continuation?.tip ?? null)
+      : undefined;
+  }
+  isOnCurrentBranch(
+    source: DurableClaudeSourceIndex,
+    uuid: string,
+  ): boolean | undefined {
+    try {
+      const fact =
+        source.overlay?.update.nodes.get(uuid) ??
+        this.nodeFact(source.accepted.generation, uuid);
+      return fact && !fact.absent ? fact.active : undefined;
+    } finally {
+      this.release();
+    }
+  }
   /** Full selector results replace a complete generation. Only appendRows writes deltas. */
   async publish(
     path: string,
@@ -518,7 +631,7 @@ export class ClaudeDurableIndexStore {
         );
       if (
         previous &&
-        accepted?.header.writerVersion === 1 &&
+        accepted?.header.writerVersion === WRITER_VERSION &&
         previous.projection === index.projectionVersion &&
         previous.records === index.rows.length &&
         accepted.header.stats.size === input.stats.size &&
@@ -530,7 +643,7 @@ export class ClaudeDurableIndexStore {
         revision = (accepted?.revision ?? 0) + 1;
       const header: Header = {
         format: FORMAT,
-        writerVersion: 1,
+        writerVersion: WRITER_VERSION,
         state,
         stats: {
           dev: input.stats.dev,
@@ -590,7 +703,7 @@ export class ClaudeDurableIndexStore {
               batch(nodes, (n) =>
                 this.sql(
                   "INSERT OR REPLACE INTO claude_transcript_nodes(generation,uuid,active) VALUES(?,?,?)",
-                ).run(generation, JSON.stringify(n.uuid), n.active ? 1 : 0),
+                ).run(generation, JSON.stringify(n.uuid), nodeState(n)),
               ) || work;
             work =
               batch(tools, (t) =>
@@ -624,7 +737,7 @@ export class ClaudeDurableIndexStore {
             const offsets: Array<[number, number]> = [];
             work =
               batch(visible, (ref) => {
-                const raw = ref.raw as unknown as Record<string, unknown>;
+                const raw: Record<string, unknown> = ref.raw;
                 this.sql(
                   "INSERT OR REPLACE INTO claude_transcript_visible(generation,position,message_id,compact_ordinal,group_id,delivered_ms,record) VALUES(?,?,?,?,?,?,?)",
                 ).run(
@@ -782,15 +895,253 @@ export class ClaudeDurableIndexStore {
       },
     };
   }
+  private visibleById(
+    { source, rows }: ClaudeWindowRead,
+    id: string,
+  ): ClaudeVisibleRef | undefined {
+    const changed = rows.changed(id);
+    if (changed) return changed;
+    const saved = rows.decode(
+      this.sql(
+        "SELECT position,compact_ordinal,record FROM claude_transcript_visible WHERE generation=? AND message_id=? ORDER BY position DESC LIMIT 1",
+      ).get<VisibleRow>(source.accepted.generation, JSON.stringify(id)),
+    );
+    return saved && visibleMessageId(saved) === id ? saved : undefined;
+  }
+  private visibleAt(
+    { source, rows }: ClaudeWindowRead,
+    position: number,
+  ): ClaudeVisibleRef | undefined {
+    return (
+      rows.byPosition.get(position) ??
+      rows.decode(
+        this.sql(
+          "SELECT record FROM claude_transcript_visible WHERE generation=? AND position=?",
+        ).get<{ record: string }>(source.accepted.generation, position),
+      )
+    );
+  }
+  /** The ordinal of the last compaction before `end`, or 0. */
+  private boundaryBefore(
+    { source, rows }: ClaudeWindowRead,
+    end: number,
+  ): number {
+    const { accepted, overlay } = source;
+    // Only a recent suffix can move provisionally. At most256 old compacts
+    // can be displaced past an older-page boundary.
+    const candidates = this.sql(
+      "SELECT position,compact_ordinal,record FROM claude_transcript_visible WHERE generation=? AND compact_ordinal IS NOT NULL AND position<? ORDER BY position DESC LIMIT ?",
+    ).all<VisibleRow>(
+      accepted.generation,
+      end,
+      1 +
+        rows.overlaid.filter(
+          (ref) =>
+            ref.record &&
+            ref.record.offset < accepted.header.parsedBytes &&
+            ref.raw.type === "system" &&
+            (ref.raw as { subtype?: string }).subtype === "compact_boundary",
+        ).length,
+    );
+    let boundaryEnd = 0;
+    for (const row of candidates)
+      if (rows.decode(row)!.position < end) {
+        boundaryEnd = row.compact_ordinal ?? 0;
+        break;
+      }
+    for (const [position, ordinal] of overlay?.compactOrdinals ?? [])
+      if (position < end) boundaryEnd = Math.max(boundaryEnd, ordinal);
+    return boundaryEnd;
+  }
+  private boundaryAt(
+    { source, rows }: ClaudeWindowRead,
+    wanted: number,
+  ): ClaudeVisibleRef | undefined {
+    let boundary: ClaudeVisibleRef | undefined;
+    for (const [position, ordinal] of source.overlay?.compactOrdinals ?? [])
+      if (ordinal === wanted) boundary = rows.byPosition.get(position);
+    return (
+      boundary ??
+      rows.decode(
+        this.sql(
+          "SELECT position,compact_ordinal,record FROM claude_transcript_visible INDEXED BY claude_transcript_visible_compact WHERE generation=? AND compact_ordinal=?",
+        ).get<VisibleRow>(source.accepted.generation, wanted),
+      )
+    );
+  }
+  /** `start`, moved back so it does not split a rewound group. */
+  private rewoundGroupStart(read: ClaudeWindowRead, start: number): number {
+    let group = (
+      this.visibleAt(read, start)?.raw as
+        | { rewoundGroupId?: string }
+        | undefined
+    )?.rewoundGroupId;
+    const seen = new Set<string>();
+    while (group && !seen.has(group)) {
+      seen.add(group);
+      const first = read.rows.decode(
+        this.sql(
+          "SELECT position,compact_ordinal,record FROM claude_transcript_visible WHERE generation=? AND group_id=? ORDER BY position LIMIT 1",
+        ).get<VisibleRow>(
+          read.source.accepted.generation,
+          JSON.stringify(group),
+        ),
+      );
+      if (!first) break;
+      start = Math.min(start, first.position);
+      group = (first.raw as { rewoundParentGroupId?: string })
+        .rewoundParentGroupId;
+    }
+    return start;
+  }
+  /** Add rows before `anchor` delivered after it. False when over budget. */
+  private selectLateDeliveries(
+    { source, rows }: ClaudeWindowRead,
+    anchor: ClaudeVisibleRef,
+    selection: ClaudeWindowSelection,
+  ): boolean {
+    const stamp = Date.parse(
+      (anchor.raw as { timestamp?: string }).timestamp ?? "",
+    );
+    if (!Number.isFinite(stamp)) return true;
+    const late = new Map<number, ClaudeVisibleRef>();
+    let lateCharge = 0;
+    const stageLate = (ref: ClaudeVisibleRef) => {
+      if (!late.has(ref.position)) lateCharge += visibleRefBytes(ref);
+      if (source.retainedBytes + lateCharge > selection.maxBytes) return false;
+      late.set(ref.position, ref);
+      return true;
+    };
+    let from = -1;
+    while (true) {
+      const page = this.sql(
+        "SELECT position,record FROM claude_transcript_visible INDEXED BY claude_transcript_visible_delivery WHERE generation=? AND delivered_ms>? AND position>? AND position<? ORDER BY position LIMIT 256",
+      ).all<{ position: number; record: string }>(
+        source.accepted.generation,
+        stamp,
+        from,
+        anchor.position,
+      );
+      for (const row of page) {
+        const ref = rows.decode(row)!;
+        if (ref.position < anchor.position && !stageLate(ref)) return false;
+      }
+      if (page.length < 256) break;
+      from = page[page.length - 1]!.position;
+    }
+    for (const ref of rows.overlaid) {
+      const delivered = Date.parse(
+        (ref.raw as { queueDeliveredAt?: string }).queueDeliveredAt ?? "",
+      );
+      if (
+        ref.position < anchor.position &&
+        delivered > stamp &&
+        !stageLate(ref)
+      )
+        return false;
+    }
+    return inPositionOrder(late).every((ref) => selection.add(ref));
+  }
+  /** Add queued rows before `start` delivered from it on. */
+  private selectQueuedDeliveries(
+    read: ClaudeWindowRead,
+    start: number,
+    selection: ClaudeWindowSelection,
+  ): boolean {
+    const { source, rows } = read;
+    const late = deliveredFrom(
+      this.visibleAt(read, start),
+      (id) => this.visibleById(read, id)?.position,
+    );
+    const queued = new Map<number, ClaudeVisibleRef>();
+    const saved = this.sql(
+      "SELECT record FROM claude_transcript_visible INDEXED BY claude_transcript_visible_id WHERE generation=? AND message_id>=? AND message_id<? AND position<?",
+    ).all<{ record: string }>(
+      source.accepted.generation,
+      '"queue-operation-',
+      '"queue-operation.',
+      start,
+    );
+    for (const ref of [
+      ...saved.map((row) => rows.decode(row)!),
+      ...rows.overlaid,
+    ])
+      if (ref.position < start && ref.raw.type === "queue-operation")
+        queued.set(ref.position, ref);
+    return inPositionOrder(queued).every(
+      (ref) => !late(ref) || selection.add(ref),
+    );
+  }
+  private selectRange(
+    { source, rows }: ClaudeWindowRead,
+    start: number,
+    end: number,
+    selection: ClaudeWindowSelection,
+  ): boolean {
+    const { accepted, path } = source;
+    for (let from = start; from < end; from += 256) {
+      const through = Math.min(end, from + 256);
+      const saved = this.sql(
+        "SELECT position,record FROM claude_transcript_visible WHERE generation=? AND position>=? AND position<? ORDER BY position LIMIT 256",
+      ).all<{ position: number; record: string }>(
+        accepted.generation,
+        from,
+        through,
+      );
+      const page = new Map(
+        saved.map((row) => [
+          row.position,
+          JSON.parse(row.record) as ClaudeVisibleRef,
+        ]),
+      );
+      for (let position = from; position < through; position++) {
+        const ref = rows.byPosition.get(position) ?? page.get(position);
+        if (!ref) {
+          if (!this.current(path, accepted))
+            throw new ClaudeProjectionChangedError(
+              "Claude SQL generation retired during selection",
+            );
+          throw new Error("Incomplete Claude visible checkpoint");
+        }
+        if (!selection.add(ref)) return false;
+      }
+    }
+    return true;
+  }
+  private selectedOrphans(
+    { accepted, overlay }: DurableClaudeSourceIndex,
+    selected: readonly ClaudeVisibleRef[],
+  ): string[] {
+    const isOrphan = (id: string) =>
+      overlay?.update.orphans.has(id)
+        ? overlay.update.orphans.get(id)
+        : !!this.sql(
+            "SELECT tool_id FROM claude_transcript_orphans WHERE generation=? AND tool_id=?",
+          ).get(accepted.generation, JSON.stringify(id));
+    const orphaned: string[] = [];
+    for (const ref of selected) {
+      const blocks =
+        (ref.raw as { message?: { content?: unknown[] } }).message?.content ??
+        [];
+      for (const block of blocks)
+        if (
+          block &&
+          typeof block === "object" &&
+          (block as { type?: string }).type === "tool_use"
+        ) {
+          const id = (block as { id?: string }).id;
+          if (id && isOrphan(id)) orphaned.push(id);
+        }
+    }
+    return orphaned;
+  }
   async window(
     source: DurableClaudeSourceIndex,
     request: Parameters<ClaudeSourceIndex["window"]>[1],
   ) {
     try {
       const { accepted, path } = source,
-        generation = accepted.generation,
-        state = source.sourceHeader.state,
-        overlay = source.overlay;
+        state = source.sourceHeader.state;
       if (
         request.generation !== source.generation ||
         !this.current(path, accepted)
@@ -801,251 +1152,51 @@ export class ClaudeDurableIndexStore {
         JSON.stringify(state.rewindRecords)
       )
         return null;
-      const byPosition = new Map(
-        overlay?.update.visible.map((ref) => [ref.position, ref]),
-      );
-      const byOffset = new Map(
-        overlay?.update.visible
-          .filter((ref) => !!ref.record)
-          .map((ref) => [ref.record!.offset, ref]),
-      );
-      const messageId = (ref: ClaudeVisibleRef) => {
-        const row = ref.raw as unknown as {
-          uuid?: string;
-          type: string;
-          timestamp?: string;
-        };
-        return (
-          row.uuid ??
-          (row.type === "queue-operation"
-            ? `queue-operation-${ref.position}-${row.timestamp ?? ""}`
-            : undefined)
-        );
+      const read: ClaudeWindowRead = {
+        source,
+        rows: new OverlaidVisibleRows(source.overlay?.update.visible ?? []),
       };
-      const byId = new Map(
-        overlay?.update.visible.map((ref) => [messageId(ref), ref]),
-      );
-      const actual = (ref: ClaudeVisibleRef) =>
-        ref.record
-          ? (byOffset.get(ref.record.offset) ?? ref)
-          : (byId.get(messageId(ref)) ?? ref);
-      const decode = (row: { record: string } | undefined) =>
-        row ? actual(JSON.parse(row.record) as ClaudeVisibleRef) : undefined;
-      const lookup = (id: string) => {
-        const changed = byId.get(id);
-        if (changed) return changed;
-        const saved = decode(
-          this.sql(
-            "SELECT position,compact_ordinal,record FROM claude_transcript_visible WHERE generation=? AND message_id=? ORDER BY position DESC LIMIT 1",
-          ).get<VisibleRow>(generation, JSON.stringify(id)),
-        );
-        return saved && messageId(saved) === id ? saved : undefined;
-      };
-      const at = (position: number) =>
-        byPosition.get(position) ??
-        decode(
-          this.sql(
-            "SELECT record FROM claude_transcript_visible WHERE generation=? AND position=?",
-          ).get<{ record: string }>(generation, position),
-        );
       const anchor = request.afterMessageId
-        ? lookup(request.afterMessageId)
+        ? this.visibleById(read, request.afterMessageId)
         : undefined;
       const before = request.beforeMessageId
-        ? lookup(request.beforeMessageId)
+        ? this.visibleById(read, request.beforeMessageId)
         : undefined;
       const end = request.beforeMessageId
         ? (before?.position ?? 0)
         : state.visibleCount;
-      // Only a recent suffix can move provisionally. At most256 old compacts
-      // can be displaced past an older-page boundary.
-      const candidates = this.sql(
-        "SELECT position,compact_ordinal,record FROM claude_transcript_visible WHERE generation=? AND compact_ordinal IS NOT NULL AND position<? ORDER BY position DESC LIMIT ?",
-      ).all<VisibleRow>(
-        generation,
-        end,
-        1 +
-          (overlay?.update.visible.filter(
-            (ref) =>
-              ref.record &&
-              ref.record.offset < accepted.header.parsedBytes &&
-              ref.raw.type === "system" &&
-              (ref.raw as { subtype?: string }).subtype === "compact_boundary",
-          ).length ?? 0),
-      );
-      let boundaryEnd = 0;
-      for (const row of candidates)
-        if (decode(row)!.position < end) {
-          boundaryEnd = row.compact_ordinal ?? 0;
-          break;
-        }
-      for (const [position, ordinal] of overlay?.compactOrdinals ?? [])
-        if (position < end) boundaryEnd = Math.max(boundaryEnd, ordinal);
-      const wanted = boundaryEnd - request.compactions + 1;
-      let startBoundary: ClaudeVisibleRef | undefined;
-      for (const [position, ordinal] of overlay?.compactOrdinals ?? [])
-        if (ordinal === wanted) startBoundary = byPosition.get(position);
-      startBoundary ??= decode(
-        this.sql(
-          "SELECT position,compact_ordinal,record FROM claude_transcript_visible INDEXED BY claude_transcript_visible_compact WHERE generation=? AND compact_ordinal=?",
-        ).get<VisibleRow>(generation, wanted),
+      const boundaryEnd = this.boundaryBefore(read, end);
+      const startBoundary = this.boundaryAt(
+        read,
+        boundaryEnd - request.compactions + 1,
       );
       let start = startBoundary?.position ?? 0,
         omitted = !!startBoundary;
       if (request.afterMessageId) {
         start = anchor?.position ?? 0;
         omitted = start > 0;
-      } else {
-        let group = (at(start)?.raw as { rewoundGroupId?: string } | undefined)
-          ?.rewoundGroupId;
-        const seen = new Set<string>();
-        while (group && !seen.has(group)) {
-          seen.add(group);
-          const first = decode(
-            this.sql(
-              "SELECT position,compact_ordinal,record FROM claude_transcript_visible WHERE generation=? AND group_id=? ORDER BY position LIMIT 1",
-            ).get<VisibleRow>(generation, JSON.stringify(group)),
-          );
-          if (!first) break;
-          start = Math.min(start, first.position);
-          group = (first.raw as { rewoundParentGroupId?: string })
-            .rewoundParentGroupId;
-        }
-      }
-      const maxBytes = request.maxBytes ?? 192 * 1024 ** 2,
-        selected: ClaudeVisibleRef[] = [];
-      let charge = source.retainedBytes;
-      const collect = (ref: ClaudeVisibleRef) => {
-        charge +=
-          Buffer.byteLength(JSON.stringify(ref)) + (ref.record?.length ?? 0);
-        if (charge > maxBytes) return false;
-        selected.push(ref);
-        return true;
-      };
+      } else start = this.rewoundGroupStart(read, start);
+      const maxBytes = request.maxBytes ?? 192 * 1024 ** 2;
+      const selection = new ClaudeWindowSelection(
+        maxBytes,
+        source.retainedBytes,
+      );
       if (anchor) {
-        const stamp = Date.parse(
-          (anchor.raw as { timestamp?: string }).timestamp ?? "",
-        );
-        const late = new Map<number, ClaudeVisibleRef>();
-        let lateCharge = 0;
-        const stageLate = (ref: ClaudeVisibleRef) => {
-          if (!late.has(ref.position))
-            lateCharge +=
-              Buffer.byteLength(JSON.stringify(ref)) +
-              (ref.record?.length ?? 0);
-          if (source.retainedBytes + lateCharge > maxBytes) return false;
-          late.set(ref.position, ref);
-          return true;
-        };
-        if (Number.isFinite(stamp)) {
-          let from = -1;
-          while (true) {
-            const rows = this.sql(
-              "SELECT position,record FROM claude_transcript_visible INDEXED BY claude_transcript_visible_delivery WHERE generation=? AND delivered_ms>? AND position>? AND position<? ORDER BY position LIMIT 256",
-            ).all<{ position: number; record: string }>(
-              generation,
-              stamp,
-              from,
-              anchor.position,
-            );
-            for (const row of rows) {
-              const ref = decode(row)!;
-              if (ref.position < anchor.position && !stageLate(ref))
-                return null;
-            }
-            if (rows.length < 256) break;
-            from = rows[rows.length - 1]!.position;
-          }
-          for (const ref of overlay?.update.visible ?? []) {
-            const delivered = Date.parse(
-              (ref.raw as { queueDeliveredAt?: string }).queueDeliveredAt ?? "",
-            );
-            if (
-              ref.position < anchor.position &&
-              delivered > stamp &&
-              !stageLate(ref)
-            )
-              return null;
-          }
-          for (const ref of [...late.values()].sort(
-            (a, b) => a.position - b.position,
-          ))
-            if (!collect(ref)) return null;
-        }
-      } else if (request.includeLateDeliveries && !request.beforeMessageId) {
-        const late = deliveredFrom(at(start), (id) => lookup(id)?.position);
-        const queued = new Map<number, ClaudeVisibleRef>();
-        const rows = this.sql(
-          "SELECT record FROM claude_transcript_visible INDEXED BY claude_transcript_visible_id WHERE generation=? AND message_id>=? AND message_id<? AND position<?",
-        ).all<{ record: string }>(
-          generation,
-          '"queue-operation-',
-          '"queue-operation.',
-          start,
-        );
-        for (const ref of [
-          ...rows.map((row) => decode(row)!),
-          ...(overlay?.update.visible ?? []),
-        ])
-          if (ref.position < start && ref.raw.type === "queue-operation")
-            queued.set(ref.position, ref);
-        for (const ref of [...queued.values()].sort(
-          (a, b) => a.position - b.position,
-        ))
-          if (late(ref) && !collect(ref)) return null;
-      }
-      for (let from = start; from < end; from += 256) {
-        const through = Math.min(end, from + 256);
-        const rows = this.sql(
-          "SELECT position,record FROM claude_transcript_visible WHERE generation=? AND position>=? AND position<? ORDER BY position LIMIT 256",
-        ).all<{ position: number; record: string }>(generation, from, through);
-        const page = new Map(
-          rows.map((row) => [
-            row.position,
-            JSON.parse(row.record) as ClaudeVisibleRef,
-          ]),
-        );
-        for (let position = from; position < through; position++) {
-          const ref = byPosition.get(position) ?? page.get(position);
-          if (!ref) {
-            if (!this.current(path, accepted))
-              throw new ClaudeProjectionChangedError(
-                "Claude SQL generation retired during selection",
-              );
-            throw new Error("Incomplete Claude visible checkpoint");
-          }
-          if (!collect(ref)) return null;
-        }
-      }
-      const orphaned: string[] = [];
-      for (const ref of selected) {
-        const blocks =
-          (ref.raw as { message?: { content?: unknown[] } }).message?.content ??
-          [];
-        for (const block of blocks)
-          if (
-            block &&
-            typeof block === "object" &&
-            (block as { type?: string }).type === "tool_use"
-          ) {
-            const id = (block as { id?: string }).id;
-            if (
-              id &&
-              (overlay?.update.orphans.has(id)
-                ? overlay.update.orphans.get(id)
-                : !!this.sql(
-                    "SELECT tool_id FROM claude_transcript_orphans WHERE generation=? AND tool_id=?",
-                  ).get(generation, JSON.stringify(id)))
-            )
-              orphaned.push(id);
-          }
-      }
+        if (!this.selectLateDeliveries(read, anchor, selection)) return null;
+      } else if (
+        request.includeLateDeliveries &&
+        !request.beforeMessageId &&
+        !this.selectQueuedDeliveries(read, start, selection)
+      )
+        return null;
+      if (!this.selectRange(read, start, end, selection)) return null;
+      const orphaned = this.selectedOrphans(source, selection.refs);
       this.release();
       const hydration = new ClaudeSourceIndex();
       hydration.setOrphanTools(orphaned);
       const result = await hydration.hydrateSelection(
         path,
-        selected,
+        selection.refs,
         {
           messages: state.visibleCount,
           compactions: boundaryEnd,
@@ -1122,6 +1273,12 @@ export class DurableClaudeSourceIndex extends ClaudeSourceIndex {
     request: Parameters<ClaudeSourceIndex["window"]>[1],
   ) {
     return this.store.window(this, request);
+  }
+  override certifiedTip() {
+    return this.store.certifiedTip(this);
+  }
+  override isOnCurrentBranch(uuid: string) {
+    return this.store.isOnCurrentBranch(this, uuid);
   }
   get sourceHeader() {
     return this.overlay?.header ?? this.accepted.header;

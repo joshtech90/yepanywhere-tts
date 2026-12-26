@@ -51,6 +51,112 @@ describe("Process", () => {
   });
 
   describe("idle lifecycle", () => {
+    it("lets a viewer reconnect after expiry without exceeding the server grace", async () => {
+      vi.useFakeTimers();
+      try {
+        const controller = createControllableIterator();
+        const abortFn = vi.fn(() => controller.finish());
+        const process = new Process(controller.iterator, {
+          queue: new MessageQueue(),
+          projectPath: "/test",
+          projectId: "proj-1" as UrlProjectId,
+          sessionId: "sess-1",
+          provider: "claude",
+          initialState: "idle",
+          abortFn,
+        });
+        process.configureIdleReap("cache", (since) => since + 10, 500);
+        const leave = process.registerViewer();
+        await vi.advanceTimersByTimeAsync(1000);
+        leave();
+        await vi.advanceTimersByTimeAsync(50);
+        const disconnect = process.registerViewer();
+        await vi.advanceTimersByTimeAsync(1000);
+        disconnect();
+        await vi.advanceTimersByTimeAsync(499);
+        expect(abortFn).not.toHaveBeenCalled();
+        await vi.advanceTimersByTimeAsync(1);
+        expect(abortFn).toHaveBeenCalledOnce();
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it.each([
+      ["cache", 500, 50],
+      ["cache", 20, 20],
+      [0.08, 10, 80],
+      [0, -1, 0],
+    ] as const)(
+      "uses %s with a server grace of %i ms",
+      async (policy, server, expected) => {
+        vi.useFakeTimers();
+        try {
+          const controller = createControllableIterator();
+          const abortFn = vi.fn(() => controller.finish());
+          const process = new Process(controller.iterator, {
+            queue: new MessageQueue(),
+            projectPath: "/test",
+            projectId: "proj-1" as UrlProjectId,
+            sessionId: "sess-1",
+            provider: "claude",
+            initialState: "idle",
+            idleTimeoutMs: 1000,
+            abortFn,
+          });
+          process.configureIdleReap(policy, (since) => since + 50);
+          process.updateIdleTimeoutMs(server);
+          if (expected > 0) await vi.advanceTimersByTimeAsync(expected - 1);
+          expect(abortFn).not.toHaveBeenCalled();
+          await vi.advanceTimersByTimeAsync(1);
+          expect(abortFn).toHaveBeenCalledOnce();
+        } finally {
+          vi.useRealTimers();
+        }
+      },
+    );
+
+    it.each([0, "cache"] as const)(
+      "waits for both viewer and background job with %s",
+      async (policy) => {
+        vi.useFakeTimers();
+        try {
+          const controller = createControllableIterator();
+          const abortFn = vi.fn(() => controller.finish());
+          let retained = true;
+          const process = new Process(controller.iterator, {
+            queue: new MessageQueue(),
+            projectPath: "/test",
+            projectId: "proj-1" as UrlProjectId,
+            sessionId: "sess-1",
+            provider: "claude",
+            initialState: "idle",
+            abortFn,
+            getProviderRetentionFn: () => ({
+              retained,
+              reasons: retained ? ["background-task"] : [],
+            }),
+          });
+          process.configureIdleReap(policy, (since) => since + 50);
+          const leave = process.registerViewer();
+          await vi.advanceTimersByTimeAsync(100);
+          leave();
+          await vi.advanceTimersByTimeAsync(60_001);
+          expect(abortFn).not.toHaveBeenCalled();
+          retained = false;
+          process.handleProviderRetentionChanged();
+          if (policy === "cache") {
+            await vi.advanceTimersByTimeAsync(59_999);
+            expect(abortFn).not.toHaveBeenCalled();
+          }
+          await vi.advanceTimersByTimeAsync(1);
+          expect(abortFn).toHaveBeenCalledOnce();
+        } finally {
+          vi.useRealTimers();
+        }
+      },
+    );
+
     it("reaps a verified-idle process after the configured grace", async () => {
       vi.useFakeTimers();
       try {
@@ -86,12 +192,6 @@ describe("Process", () => {
 
     it("chunks deadlines above Node's maximum timer delay", async () => {
       vi.useFakeTimers();
-      // The Process bucket-swap interval is unrelated to idle reaping. Do not
-      // iterate it tens of thousands of times while crossing a multi-day
-      // synthetic deadline.
-      const setIntervalSpy = vi
-        .spyOn(globalThis, "setInterval")
-        .mockReturnValue({} as ReturnType<typeof setInterval>);
       const setTimeoutSpy = vi.spyOn(globalThis, "setTimeout");
       try {
         const maxTimerDelayMs = 2_147_483_647;
@@ -126,7 +226,6 @@ describe("Process", () => {
         expect(abortFn).toHaveBeenCalledOnce();
       } finally {
         setTimeoutSpy.mockRestore();
-        setIntervalSpy.mockRestore();
         vi.useRealTimers();
       }
     }, 10_000);

@@ -60,7 +60,6 @@ import {
   selectProjectQueueItemsByProject,
   selectProjectQueueProjectStatusesByProject,
   selectProjectQueueRecoveredSessionQueues,
-  selectOlderSessionRecords,
   selectRecentSessionRecords,
   selectSessionCollectionQueryRecords,
   selectSessionCollectionQueryState,
@@ -385,7 +384,7 @@ function useClientSummaryActivitySubscription(enabled = true): void {
   );
 }
 
-export function reportDraftSessionIdsSnapshot(
+function reportDraftSessionIdsSnapshot(
   sourceKey: ClientSummarySourceKey,
   draftSessionIds: ReadonlySet<string>,
   observedAt = Date.now(),
@@ -977,6 +976,18 @@ export function useStarredSessionRecords(
   );
 }
 
+/** What this client knows of the named sessions, from whichever list or event. */
+export function useSessionRecordsById(
+  ids: ReadonlyMap<string, unknown>,
+): SessionCollectionRecord[] {
+  const state = useClientSummaryState();
+  return useMemo(
+    () =>
+      [...ids.keys()].flatMap((id) => state.sessions.entities.get(id) ?? []),
+    [state, ids],
+  );
+}
+
 export function useCategorizedSessionRecords(
   query?: SessionCollectionQueryDescriptor,
 ): SessionCollectionRecord[] {
@@ -997,13 +1008,6 @@ export function useRecentSessionRecords(
 ): SessionCollectionRecord[] {
   const state = useClientSummaryState();
   return useMemo(() => selectRecentSessionRecords(state, now), [state, now]);
-}
-
-export function useOlderSessionRecords(
-  now?: number,
-): SessionCollectionRecord[] {
-  const state = useClientSummaryState();
-  return useMemo(() => selectOlderSessionRecords(state, now), [state, now]);
 }
 
 export function useSessionCollectionQueryRecords(

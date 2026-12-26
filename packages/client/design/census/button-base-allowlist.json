@@ -27,7 +27,7 @@
     "count": 1,
     "reason": "Image wrapper with loading/error content and an aspect-ratio-specific thumbnail; this is not a labelled action."
   },
-  "components/NewSessionForm.tsx": {
+  "components/NewSessionProjectChooser.tsx": {
     "count": 1,
     "reason": "Rich project summary disclosure contains project title, path and chooser state; keep the form row geometry."
   },
@@ -58,6 +58,10 @@
   "components/UserTurnNavigator.tsx": {
     "count": 3,
     "reason": "Two timeline markers encode search/current/trim state; the rich transcript preview has measured expanded/search geometry. None is an ordinary text-link or action card."
+  },
+  "components/blocks/AbsentBodyRow.tsx": {
+    "count": 1,
+    "reason": "Whole transcript row standing in for a tool call or thought while its body loads; it combines name, summary and state, keeps the geometry of the row that replaces it, and retries on activation after a failure."
   },
   "components/blocks/ExploredToolGroup.tsx": {
     "count": 3,

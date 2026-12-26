@@ -99,7 +99,12 @@ change the 100 ms responsiveness target or relax character-retention, focus
 or input-identity checks.
 
 The measured typing scenarios below use a 500 ms ceiling when `CI` is set
-unless the table specifies a different ceiling. Local runs use 100 ms.
+unless the table specifies a different ceiling. The same ceiling applies to a
+local run while the host is busy: when the one-minute load average is at least
+half the CPU count, read each time a scenario gates (2026-12-25). Other local
+runs use 100 ms. The load includes the test run itself, so a full parallel run
+may raise its own limit; judge responsiveness from a focused run on an idle
+host. Windows reports no load average and keeps 100 ms.
 The observations come from changing revisions.
 
 | Scenario | CI executions | Observed maximum |
@@ -119,6 +124,9 @@ The observations come from changing revisions.
 | Web citations and Codex directives during concurrent transcript updates (`web-citations.spec.ts`) | [December 17 CI run](https://github.com/kzahel/yepanywhere/actions/runs/50054213118/job/154308121520) | 105.4 ms |
 | CLI installation path, desktop/phone (`cli-installations.spec.ts`) | 87 per viewport, through [December 22](https://github.com/kzahel/yepanywhere/actions/runs/50995885960/job/157437145088) | 60.6 / 143.0 ms |
 | Settings search during a held Agent API reply (`agent-api-settings.spec.ts`) | 63 on `main`, December 12–22, with one miss on [December 22](https://github.com/kzahel/yepanywhere/actions/runs/51108201044/job/157821169680) | 160.0 ms (first frame) |
+| Dictation typing in the in-session and New Session boxes (`speech-caret-insertion.spec.ts`) | [December 25 CI run](https://github.com/kzahel/yepanywhere/actions/runs/51755899789/job/159999467113), New Session box | 112.9 ms |
+| All Sessions search while turn matches stream in (`searchTyping.browser.test.ts`, client Vitest suite) | None yet (added December 24); three local runs | 44.8 ms (local) |
+| Composer while the Inbox updates (`inbox-model-card.spec.ts`) | December 25 CI runs [51746648834](https://github.com/kzahel/yepanywhere/actions/runs/51746648834) and [51776052792](https://github.com/kzahel/yepanywhere/actions/runs/51776052792) | Over 110 ms (the next key arrived before the sample; exact time not recorded) |
 | iOS simulator composer under 20 Hz appends (250 ms ceiling, [README](../packages/ios/README.md)) | ~40 hosted arm64 runs, November 1–26 | 108 ms |
 
 The shared ceiling provides 1.5–3.8 times the observed maxima. The
@@ -126,13 +134,18 @@ The shared ceiling provides 1.5–3.8 times the observed maxima. The
 and browser timing evidence for settings search, creation, Antigravity,
 the native bridge, and the goal editor.
 Every measured window exceeding 100 ms records a `typing-target-miss`
-annotation, including passing CI cases.
+annotation with the host load, including passing cases, and prints the same
+line to the test output.
 The JSON diagnostics retain the original samples, target and active ceiling;
 `scripts/e2e-flake-report.mjs` counts annotated executions separately from
 retry passes and terminal failures. Older reports lack these annotations.
+`searchTyping.browser.test.ts` runs under Vitest, outside that report. It
+writes a `typing-target-miss` line to the job log instead, with every key's
+sample; a failed latency gate prints the same samples. It takes the shared
+ceiling provisionally; replace its local figure once CI runs exist.
 Other typing checks, including other scenarios in these files, keep their
-current gates. This bounded CI policy does not establish that the application
-meets its responsiveness target on CI.
+current gates. This bounded policy does not establish that the application
+meets its responsiveness target on CI or on a busy host.
 
 Playwright command/assertion round trips use the controller's clock and can
 include IPC or host scheduling delays after the browser has already rendered.
@@ -338,7 +351,9 @@ module is often still enough, and a `@playwright/test` case that owns its own
 browser is covered too. In a case under `packages/client/e2e/`, call
 `recordUiCapture` from `e2e/support/ui-capture.ts` instead of `page.screenshot`.
 It writes the PNG and records its viewport, and global teardown then presents
-the whole run through the same helper the capture command uses. Recording is
+the whole run through the same helper the capture command uses. Specs do not
+present captures themselves; a secondary Playwright config whose specs record
+them names `./e2e/global-teardown.ts` as its `globalTeardown`. Recording is
 opt-in through `YEP_E2E_UI_CAPTURE_DIR`, so an ordinary test run writes and
 presents nothing:
 

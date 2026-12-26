@@ -12,7 +12,7 @@ import {
   ClaudeProjectionChangedError,
 } from "../../src/sessions/claude-source-index.js";
 import { DurableClaudeSourceIndex } from "../../src/sessions/claude-durable-index.js";
-import { SessionReader } from "../../src/sessions/reader.js";
+import { ClaudeSessionReader } from "../../src/sessions/reader.js";
 import { normalizeSession } from "../../src/sessions/normalization.js";
 import { buildSummaryFromState } from "../../src/sessions/claude-summary.js";
 import { projectTaskListSnapshots } from "../../src/augments/task-list-augments.js";
@@ -219,6 +219,66 @@ it("pairs persisted pending queues on append and rebuilds format 1 caches", asyn
     );
   }
 });
+it("rebuilds format 4 caches that numbered a turn companion", async () => {
+  await writeFile(
+    file,
+    jsonl([
+      user("u1", null),
+      answer("a1", "u1"),
+      row("user", "companion", "a1", {
+        isMeta: true,
+        turnCompanion: true,
+        message: {
+          role: "user",
+          content: "<system-reminder>\nBash\n</system-reminder>",
+        },
+      }),
+      user("u2", "companion"),
+      answer("a2", "u2"),
+    ]),
+  );
+  const turns = ({ projected }: Awaited<ReturnType<typeof parity>>) =>
+    projected.messages
+      .filter((message) => message.type === "user")
+      .map((message) => [message.uuid, message.turnIndex]);
+  const header = () =>
+    JSON.parse(
+      db
+        .cached("SELECT header FROM claude_transcript_sources WHERE path=?")
+        .get<{ header: string }>(file)!.header,
+    );
+  // Format 4 writers did not know the flag, so they save what a row without it
+  // gives.
+  const capture = ClaudeSourceIndex.prototype.capture;
+  const old = vi
+    .spyOn(ClaudeSourceIndex.prototype, "capture")
+    .mockImplementation(function (this: ClaudeSourceIndex, raw, ...rest) {
+      const { turnCompanion: _, ...unflagged } = raw as typeof raw & {
+        turnCompanion?: boolean;
+      };
+      return capture.call(this, unflagged as typeof raw, ...rest);
+    });
+  await cache.loadIndexed(file);
+  old.mockRestore();
+  db.cached(
+    "UPDATE claude_transcript_sources SET header=json_set(header,'$.format',4) WHERE path=?",
+  ).run(file);
+  expect(header().state).toMatchObject({
+    userTurns: 3,
+    continuation: { realTurns: 3 },
+  });
+
+  await restart();
+  expect(turns(await parity())).toEqual([
+    ["u1", 1],
+    ["companion", undefined],
+    ["u2", 2],
+  ]);
+  expect(header().state).toMatchObject({
+    userTurns: 2,
+    continuation: { realTurns: 2 },
+  });
+});
 
 it("restores compact SQL facts on append, writes only changed rows, and preserves tasks", async () => {
   await writeFile(
@@ -371,7 +431,10 @@ it("uses bounded SQL history evidence with original row slots and retires it on 
   await writeFile(file, jsonl(rows));
   await parity();
   await restart();
-  const reader = new SessionReader({ sessionDir: dir, transcriptCache: cache });
+  const reader = new ClaudeSessionReader({
+    sessionDir: dir,
+    transcriptCache: cache,
+  });
   const loaded = (await reader.getSession("session", projectId, undefined, {
     tailCompactions: 2,
   }))!;
@@ -621,7 +684,10 @@ it("uses the durable cache in the production profile reader", async () => {
       answer("a3", "u3"),
     ]),
   );
-  let reader = new SessionReader({ sessionDir: dir, transcriptCache: cache });
+  let reader = new ClaudeSessionReader({
+    sessionDir: dir,
+    transcriptCache: cache,
+  });
   await reader.getSession("session", projectId, undefined, {
     tailCompactions: 2,
   });
@@ -630,7 +696,7 @@ it("uses the durable cache in the production profile reader", async () => {
   expect(q.get<{ n: number }>()!.n).toBe(1);
   q.finalize();
   await restart();
-  reader = new SessionReader({ sessionDir: dir, transcriptCache: cache });
+  reader = new ClaudeSessionReader({ sessionDir: dir, transcriptCache: cache });
   const capture = vi
     .spyOn(ClaudeSourceIndex.prototype, "capture")
     .mockImplementation(() => {

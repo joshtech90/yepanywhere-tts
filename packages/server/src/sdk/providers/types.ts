@@ -34,7 +34,7 @@ import type {
   ProviderActivitySnapshot,
   ProviderCommandResult,
   ProviderLivenessProbeResult,
-  ProviderRetentionSnapshot,
+  ProviderRetentionRead,
   SDKMessage,
   UserMessage,
 } from "../types.js";
@@ -166,7 +166,7 @@ export interface ProviderSessionOptions {
   promptSuggestions?: boolean;
 }
 
-export const DEFAULT_PROVIDER_SESSION_OPTIONS: Readonly<
+const DEFAULT_PROVIDER_SESSION_OPTIONS: Readonly<
   Required<ProviderSessionOptions>
 > = {
   automaticTitle: false,
@@ -182,14 +182,14 @@ export const PROVIDER_SESSION_OPTION_KEYS = [
   "promptSuggestions",
 ] as const satisfies readonly (keyof ProviderSessionOptions)[];
 
-export type ProviderSessionOptionStatus =
+type ProviderSessionOptionStatus =
   | "applied"
   | "inactive"
   | "restart-required"
   | "unsupported"
   | "unknown";
 
-export interface ProviderSessionOptionUpdate {
+interface ProviderSessionOptionUpdate {
   requested: boolean;
   status: ProviderSessionOptionStatus;
   detail?: string;
@@ -336,7 +336,7 @@ export interface StartSessionOptions {
     peerGrantId?: string;
   };
   /** Controller-owned catalog dispatcher, removed at the worker boundary. */
-  onAgentApiRead?: import("../../core-api/service.js").ApiReadPort;
+  onAgentApiRead?: import("../../core-api/read-port.js").ApiReadPort;
   /**
    * Worker-owned opaque v0 forwarder to the attached controller; undefined
    * while that controller only accepts legacy catalog reads.
@@ -356,8 +356,8 @@ export interface StartSessionOptions {
   agentEnvironment?: Record<string, string>;
   /**
    * This launch's operator API token (`AGENT_SERVER_TOKEN`), set only for an
-   * unsandboxed local launch. It enters the provider process environment and
-   * nothing else: never the Bash bridge file, a remote executor, or a log.
+   * unsandboxed launch. It enters the provider process environment and
+   * nothing else: never the Bash bridge file or a log.
    */
   agentServerEnvironment?: Record<string, string>;
   /** Working directory for the session */
@@ -443,15 +443,10 @@ export interface StartSessionOptions {
   claudeSteerBackgroundBash?: ClaudeSteerBackgroundBashSettings;
   /** Tool approval callback */
   onToolApproval?: CanUseTool;
-  /** Retired executor hint, retained so launch boundaries can refuse it. */
-  executor?: string;
   /** Legacy launch environment overrides, also consumed by local Pi. */
   remoteEnv?: Record<string, string>;
-  /** Session-scoped environment resolved for the canonical id and executor. */
-  getSessionChildEnv?: (
-    sessionId: string,
-    executor?: string,
-  ) => Record<string, string>;
+  /** Session-scoped environment resolved for the canonical id. */
+  getSessionChildEnv?: (sessionId: string) => Record<string, string>;
   /** Global instructions to append to system prompt (from server settings) */
   globalInstructions?: string;
   /**
@@ -495,6 +490,12 @@ export interface StartSessionOptions {
    * once no replay buffer of any backend can still hold it.
    */
   markOutputDelivery?: () => () => number | undefined;
+  /**
+   * Provider Host workers only: call as soon as this session's CLI is spawned,
+   * before awaiting anything. The CLI leads its own process group, so the host
+   * reaches it only by this pid if the worker dies during startup.
+   */
+  onProviderSpawned?: (pid: number | undefined) => void;
   /** Prepared YA host sandbox applied to every provider child for this session. */
   sessionSandbox?: SessionSandboxRuntime;
   /** Cloneable sandbox request used when a provider worker owns preparation. */
@@ -507,6 +508,8 @@ export interface StartSessionOptions {
  */
 export interface AgentSession {
   revokeAgentApiAccess?: () => void | Promise<void>;
+  /** Whether the launch's own API credential allows commands. */
+  agentApiManagement?: boolean;
   revokePeerAgentApiAccess?: (grantId?: string) => void | Promise<void>;
   setAgentApiControllerAttached?: (attached: boolean) => void;
   hydrateInstructionReadHistory?: (
@@ -552,7 +555,7 @@ export interface AgentSession {
   /** Passive raw provider/app-server event cadence, when available. */
   getProviderActivity?: () => ProviderActivitySnapshot;
   /** Provider-owned work that should retain an otherwise idle process. */
-  getProviderRetention?: () => ProviderRetentionSnapshot;
+  getProviderRetention?: ProviderRetentionRead;
   /**
    * Reading retention also checks the provider's native settlement evidence
    * and reports a change through `onProviderRetentionChange` (Antigravity).
@@ -681,7 +684,7 @@ export interface AgentSession {
 
 /**
  * Agent provider interface.
- * All providers (Claude, Codex, Gemini, local) implement this interface.
+ * All providers (Claude, Codex, Antigravity, local) implement this interface.
  */
 export interface AgentProvider {
   /** Registry-selected owner; independent/raw adapters default to local. */
@@ -812,6 +815,14 @@ export interface AgentProvider {
   ): Promise<ProviderSubscriptionUsage | null>;
 
   /**
+   * Bring an earlier reading up to date from local evidence, without asking
+   * the provider. Its presence makes reads rare: see the usage reader.
+   */
+  estimateSubscriptionUsage?(
+    observed: ProviderSubscriptionUsage,
+  ): Promise<ProviderSubscriptionUsage | null>;
+
+  /**
    * Server-maintained choices users may opt into separately from the primary
    * provider catalog. Absence means the provider has no such settings surface.
    */
@@ -883,15 +894,14 @@ export interface AgentProvider {
 }
 
 /**
- * The operator API token environment this launch may carry: none for a remote
- * executor or a YA session sandbox. A provider-runtime worker receives the
+ * The operator API token environment this launch may carry: none for a YA
+ * session sandbox. A provider-runtime worker receives the
  * sandbox only as `sessionSandboxOptions`, so both forms are checked.
  */
 export function agentServerEnvironmentFor(
   options: StartSessionOptions,
 ): Record<string, string> | undefined {
   if (
-    options.executor ||
     options.sessionSandbox ||
     options.sessionSandboxOptions?.level === "project-write"
   ) {
@@ -905,7 +915,6 @@ export function agentApiEnvironmentFor(
   options: StartSessionOptions,
 ): Record<string, string> | undefined {
   if (
-    options.executor ||
     options.sessionSandbox ||
     options.sessionSandboxOptions?.level === "project-write"
   )

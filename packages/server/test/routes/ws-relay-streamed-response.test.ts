@@ -12,16 +12,20 @@ import { Hono } from "hono";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { decryptBinaryEnvelopeRaw } from "../../src/crypto/index.js";
 import { getLogger } from "../../src/logging/logger.js";
+import type { ConnectionState } from "../../src/routes/ws-relay-connection-state.js";
 import {
-  type ConnectionState,
-  RELAY_BINARY_RESPONSE_MAX_BYTES,
   cleanupConnectionState,
   createConnectionState,
+} from "../../src/routes/ws-relay-connection-lifecycle.js";
+import {
   createSendFn,
   handleRequest,
+} from "../../src/routes/ws-relay-handlers.js";
+import { RELAY_BINARY_RESPONSE_MAX_BYTES } from "../../src/routes/ws-relay-response-payload.js";
+import {
   handleResponseStreamAck,
   handleResponseStreamCancel,
-} from "../../src/routes/ws-relay-handlers.js";
+} from "../../src/routes/ws-relay-response-stream.js";
 
 const REQUEST_ID = "3f1b2a4c-5d6e-4f70-8a9b-0c1d2e3f4a5b";
 const sessionKey = new Uint8Array(32).fill(7);

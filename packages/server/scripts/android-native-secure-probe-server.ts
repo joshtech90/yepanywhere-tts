@@ -59,13 +59,11 @@ if (
 const root = await mkdtemp(join(tmpdir(), "ya-android-native-probe-"));
 const projectsDir = join(root, "projects");
 const codexSessionsDir = join(root, "codex-sessions");
-const geminiSessionsDir = join(root, "gemini-sessions");
 const grokSessionsDir = join(root, "grok-sessions");
 const piSessionsDir = join(root, "pi-sessions");
 const dataDir = join(root, "data");
 await mkdir(projectsDir, { recursive: true });
 await mkdir(codexSessionsDir, { recursive: true });
-await mkdir(geminiSessionsDir, { recursive: true });
 await mkdir(grokSessionsDir, { recursive: true });
 await mkdir(piSessionsDir, { recursive: true });
 await mkdir(dataDir, { recursive: true });
@@ -181,7 +179,6 @@ const wss = new WebSocketServer({ noServer: true });
 const {
   app: yaApp,
   supervisor,
-  conversationSubscriptions,
   disposeSessionReaders,
   stopNotifications,
   focusedSessionWatchManager,
@@ -194,7 +191,6 @@ const {
   provider: new ScriptedClaudeProvider(),
   projectsDir,
   codexSessionsDir,
-  geminiSessionsDir,
   grokSessionsDir,
   piSessionsDir,
   eventBus,
@@ -306,7 +302,6 @@ const wsHandler = createWsRelayRoutes({
   remoteAccessService,
   remoteSessionService,
   securityClientService,
-  conversationSubscriptions,
   focusedSessionWatchManager,
   projectGlossarySubscriptionManager,
   attachmentStagingService,
@@ -387,7 +382,6 @@ if (relayUrl) {
     remoteAccessService,
     remoteSessionService,
     securityClientService,
-    conversationSubscriptions,
     focusedSessionWatchManager,
     projectGlossarySubscriptionManager,
     attachmentStagingService,

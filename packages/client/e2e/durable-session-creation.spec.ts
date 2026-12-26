@@ -22,7 +22,7 @@ import {
   restartYaServerProcess,
   disposeYaServerProcess,
 } from "./support/ya-server-process.js";
-import { presentUiCaptures, recordUiCapture } from "./support/ui-capture.js";
+import { recordUiCapture } from "./support/ui-capture.js";
 import {
   startTypingDiagnostics,
   typingAckLimitMs,
@@ -39,7 +39,6 @@ test.skip(
   !nativeCli || process.platform === "win32",
   "Requires the pinned native Claude CLI and a private Unix router socket",
 );
-test.afterAll(() => presentUiCaptures());
 
 async function fixture(
   missingExecutable: boolean,
@@ -635,7 +634,7 @@ test("background typing during delayed acceptance stays responsive with 200 save
     const maxMs = Math.max(...acks.map((ack) => ack.latency));
     await attachTypingDiagnostics(testInfo, "delayed-creation", acks, maxMs);
     expect(acks).toHaveLength(" newer draft".length);
-    expect(maxMs).toBeLessThanOrEqual(typingAckLimitMs);
+    expect(maxMs).toBeLessThanOrEqual(typingAckLimitMs());
     expect(acks[0]!.eventAt).toBeLessThan(acceptedAt);
     expect(acceptedAt).toBeLessThan(acks.at(-1)!.eventAt);
     release();

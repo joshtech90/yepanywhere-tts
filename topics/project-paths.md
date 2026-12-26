@@ -56,6 +56,18 @@ afterward.
 - **Saved history does not need the folder.** Opening a saved session reads
   its transcript whether or not the project folder, or a link to it, still
   exists. A missing folder never makes a saved session "not found".
+- **A deleted temporary folder leaves the lists.** When a project's folder was
+  under the system temporary directory and is gone, the project and its
+  sessions leave the lists as if the project had been removed, unless a
+  session is still running there. Probes and tests leave many of these. It
+  returns when the folder does, and nothing is saved about it. A folder
+  missing anywhere else stays listed, since it may have moved or be on an
+  unmounted drive.
+- **Records of vanished projects are forgotten.** After a complete project
+  read, a removed-project record or code name is dropped when its folder is
+  gone, no session names it, and it was not added by hand. So deleting the
+  transcripts of unwanted sessions clears everything else YA kept for their
+  projects. A removed project with a limited user as owner keeps its record.
 - **Detached workspaces are recreated at launch.** Starting or resuming
   in the shared No project workspace or a limited user's private workspace
   recreates that same temporary directory if it was deleted, including for
@@ -68,12 +80,44 @@ afterward.
   whose working folder was a worktree its transcript records for the saved
   project continues in the saved project, as Claude itself does
   ([Claude transcript relocation](session-identity.md#claude-transcript-relocation)).
+  A session [created in a worktree](session-identity.md#folder-a-resumed-session-runs-in)
+  is refused like any other when that worktree is gone, naming the worktree.
   A session whose process is still running keeps accepting input.
 - **A Claude session keeps its saved project when its link changes.** A
   session saved under a link is listed under that saved project even after
   the link is retargeted or removed, and no "could not be matched" warning is
   raised for it. See
   [session identity](session-identity.md#current-implementation).
+
+## Linked Git worktrees
+
+`packages/server/src/git/worktrees.ts` decides whether a folder is a linked
+worktree of a project, from the repository's files and without running `git`:
+
+- A folder's own `.git` file is only a claim. The repository's `worktrees/`
+  entry must name that exact file back. A copied, linked or handwritten `.git`
+  file makes no folder a worktree of someone else's repository, and neither
+  does a registered worktree when it, or its own `.git`, was replaced by a
+  link.
+- The registration and the repository must each have a valid `HEAD`, and the
+  repository its object and ref stores. Otherwise the folder counts as no
+  worktree; a detached `HEAD` only has no branch.
+- Only regular files of plausible size are read, so a pipe or a huge file under
+  one of git's names cannot stall a scan.
+- A worktree belongs to the same place in the main working tree: its root to
+  the repository root, and `packages/app` to `packages/app`, never to the root.
+- The project's folder is resolved on its own as well, and must be in the main
+  working tree of the same repository. A repository nested at the matching
+  place is independent on either side.
+- Neither path may follow a link or junction below its working tree's root, so
+  a link inside the checkout is not the folder it leads to. A link that leads
+  to the root, or from outside straight to the folder, is accepted.
+- Worktrees of a bare repository, submodules and repositories whose `.git` is
+  kept elsewhere have no main working tree to belong to and stay independent.
+  So do those of a repository whose `core.bare` cannot be told from its own
+  config: a value git would refuse, or an `[include]` that might set it.
+- Both paths are compared by the folder they name on macOS and Linux, and by
+  spelling on Windows, as everywhere in this contract.
 
 ## What a provider is told
 

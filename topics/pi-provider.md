@@ -649,7 +649,7 @@ in-process under Plan B.
 active-leaf→root path, and maps nodes to normalized YA messages (assistant
 thinking/text/toolCall, `toolResult`→`tool_result`). Wired as a cross-provider
 source in `provider-resolution.ts` (cwd filter is the membership test, like
-Grok), in `app.ts` `readerFactory` `case "pi"`, and as a fallback in the
+Grok), in `session-readers.ts` `readerFactory` `case "pi"`, and as a fallback in the
 sessions route's transcript-load chain. `UnifiedSession` gained a `pi` variant;
 `normalizeSession` passes pi messages through. Verified against a real session
 (reload of a restart-orphaned pi session now returns its full transcript, not
@@ -719,8 +719,9 @@ the native process home; scoped continuation refuses a changed `HOME` or
 agent-directory selection remains supported without changing that home.
 
 Pi 1.1.0's CLI restores cwd from the opened header. Scoped continuation therefore
-refuses a changed working-project overlay before launch; callers must select the
-original physical project. After `get_state`, both returned native id and actual
+refuses any other folder before launch. YA resumes a session filed under another
+project in the folder it
+[started in](session-identity.md#folder-a-resumed-session-runs-in). After `get_state`, both returned native id and actual
 file must match before any queued input or settings command is sent. A startup
 failure retains its real child handle until exit; spawn/pipe errors reject
 pending RPC requests. Process exit or abort releases an idle input wait, including

@@ -72,7 +72,7 @@ vi.mock("../hooks/useVersion", () => ({
   useVersion: () => ({ version: { voiceBackends: state.voiceBackends } }),
 }));
 
-vi.mock("../lib/speechProviders/YaServerProvider", () => ({
+vi.mock("../lib/speechProviders/yaServerSpeechTransport", () => ({
   transcribeSpeechAudio: state.transcribe,
 }));
 

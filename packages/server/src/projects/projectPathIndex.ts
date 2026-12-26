@@ -31,7 +31,7 @@ import {
   subtreeContains,
 } from "./projectPathTrieModel.js";
 
-export type { PathIndexIo, ProjectPathCacheStats, ProjectPathIndexStats };
+export type { PathIndexIo, ProjectPathCacheStats };
 import {
   getDirectoryWatchIdentity,
   getDirectoryWatchStallGeneration,
@@ -474,7 +474,7 @@ class SparseProjectPathIndex implements ProjectPathIndex {
     const absolutePath = join(parentAbsolutePath, name);
     const probeKey = `${registryActivityGeneration}\0${absolutePath}`;
     const inFlight = this.probes.get(probeKey);
-    if (inFlight) return inFlight;
+    if (inFlight !== undefined) return inFlight;
     const pending = this.runProbe(
       parentAbsolutePath,
       absolutePath,
@@ -743,7 +743,7 @@ class SparseProjectPathIndex implements ProjectPathIndex {
   ): Promise<DirectoryListing | null> {
     const listingKey = `${registryActivityGeneration}\0${absolutePath}`;
     const inFlight = this.listings.get(listingKey);
-    if (inFlight) return inFlight;
+    if (inFlight !== undefined) return inFlight;
     const pending = this.runListing(
       absolutePath,
       queriedNames,

@@ -85,10 +85,10 @@
       "import": "./dist/find/*.js",
       "types": "./dist/find/*.d.ts"
     },
-    "./experimental/*": {
-      "source": "./src/experimental/*.ts",
-      "import": "./dist/experimental/*.js",
-      "types": "./dist/experimental/*.d.ts"
+    "./conversation-snapshot": {
+      "source": "./src/conversation-snapshot.ts",
+      "import": "./dist/conversation-snapshot.js",
+      "types": "./dist/conversation-snapshot.d.ts"
     },
     "./collection-updates": {
       "source": "./src/collection-updates.ts",
@@ -109,6 +109,11 @@
       "source": "./src/pi-schema/index.ts",
       "import": "./dist/pi-schema/index.js",
       "types": "./dist/pi-schema/index.d.ts"
+    },
+    "./provider-child-status": {
+      "source": "./src/provider-child-status.ts",
+      "import": "./dist/provider-child-status.js",
+      "types": "./dist/provider-child-status.d.ts"
     },
     "./project-service": {
       "source": "./src/project-service.ts",

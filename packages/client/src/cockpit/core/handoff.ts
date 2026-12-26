@@ -94,7 +94,7 @@ export function buildCockpitResumeMessage(input: {
 }
 
 /** From this context use on the handoff is offered as a visible button. */
-export const COCKPIT_HANDOFF_FULL_PERCENT = 80;
+const COCKPIT_HANDOFF_FULL_PERCENT = 80;
 
 /**
  * When to offer "start fresh" outside the menu: the last turn failed for a

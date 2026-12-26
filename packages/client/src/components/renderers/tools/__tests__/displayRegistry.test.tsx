@@ -111,16 +111,19 @@ afterEach(() => {
 
 it("covers exactly the production registry and every declared variant", () => {
   expect(toolDefinitions.map((d) => d.tool).sort()).toEqual(
-    Object.keys(toolDisplayContracts).sort(),
+    Object.keys(toolDisplayContracts).sort((a, b) =>
+      a < b ? -1 : a > b ? 1 : 0,
+    ),
   );
-  expect(Object.keys(displayFixtures).sort()).toEqual(
-    toolDefinitions.map((d) => d.tool).sort(),
-  );
+  expect(
+    Object.keys(displayFixtures).sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)),
+  ).toEqual(toolDefinitions.map((d) => d.tool).sort());
   for (const [name, contract] of Object.entries(toolDisplayContracts)) {
     const fixture = Reflect.get(displayFixtures, name);
-    expect(Object.keys(fixture).sort(), name).toEqual(
-      [...contract.variants].sort(),
-    );
+    expect(
+      Object.keys(fixture).sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)),
+      name,
+    ).toEqual([...contract.variants].sort());
   }
 });
 
@@ -284,6 +287,14 @@ it("accounts for diagnostic schemas separately from display eligibility", () => 
     "Skill",
     "SendMessage",
     "spawn_agent",
+    "send_message",
+    "followup_task",
+    "wait_agent",
+    "interrupt_agent",
+    "stop_agent",
+    "close_agent",
+    "resume_agent",
+    "list_agents",
     "TaskCreate",
     "TaskUpdate",
     "WriteStdin",

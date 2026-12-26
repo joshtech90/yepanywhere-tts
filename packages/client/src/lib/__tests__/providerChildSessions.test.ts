@@ -1,8 +1,6 @@
 // @vitest-environment node
 import { describe, expect, it } from "vitest";
 import {
-  countRecentlyActiveProviderChildren,
-  firstDefinedProviderChildren,
   latestProviderChildUpdatedAt,
   providerChildActivityLevels,
   providerChildSessionHref,
@@ -24,17 +22,7 @@ describe("providerChildSessions helpers", () => {
     );
   });
 
-  it("prefers a defined live list over session metadata", () => {
-    expect(firstDefinedProviderChildren(undefined, [child])).toEqual([child]);
-    expect(firstDefinedProviderChildren([], [child])).toEqual([]);
-  });
-
-  it("counts recently active children only while the parent is in-turn", () => {
-    const now = Date.parse("2026-08-16T12:00:30.000Z");
-    expect(countRecentlyActiveProviderChildren([child], "in-turn", now)).toBe(
-      1,
-    );
-    expect(countRecentlyActiveProviderChildren([child], "idle", now)).toBe(0);
+  it("reads the newest activity and the best name", () => {
     expect(latestProviderChildUpdatedAt([child])).toBe(child.updatedAt);
     expect(providerChildTitle(child, "fallback")).toBe("Audit the API");
   });

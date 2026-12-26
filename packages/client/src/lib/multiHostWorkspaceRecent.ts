@@ -12,7 +12,7 @@
  * timer polling. Retention is reference counted per source, so the desktop
  * rail and mobile overlay share one feed.
  */
-import type { GlobalSessionsResponse } from "../api/client";
+import type { GlobalSessionsResponse } from "../api/globalSessions";
 import { activityBus } from "./activityBus";
 import { retainQueryRevalidation } from "./clientQueryRevalidation";
 import { createGlobalSessionsCollectionQueryDescriptor } from "./clientSummaryQueries";
@@ -21,9 +21,9 @@ import {
   type BackgroundInboxOptions,
   retainWhileBackground,
 } from "./multiHostWorkspaceInbox";
-import type { YaSourceRuntime } from "./sourceRuntime";
+import type { YaSourceRuntime } from "./sourceRuntimeTypes";
 
-export const MULTI_HOST_RECENT_FEED_LIMIT = 30;
+const MULTI_HOST_RECENT_FEED_LIMIT = 30;
 const MULTI_HOST_RECENT_DEBOUNCE_MS = 1000;
 const MULTI_HOST_RECENT_QUERY = createGlobalSessionsCollectionQueryDescriptor({
   limit: MULTI_HOST_RECENT_FEED_LIMIT,

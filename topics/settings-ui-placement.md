@@ -482,15 +482,29 @@ sensible one exists.
 
 ### Making the nature visible
 
-A user cannot be expected to infer that one row in a pane is shared with
-everyone while its neighbours are not. Group server-wide options under their
-own settings category rather than marking them individually: a category carries
-the explanation once, in its description, instead of repeating a badge per row
-and leaving unbadged rows ambiguous. `storage` is the existing precedent — it
-is already server-wide in fact (storage location, tool-result preservation; see
-[storage-settings](storage-settings.md)) — so the category should be the site
-where that fact is stated, and new server-wide options should join it or a
-sibling rather than being scattered by feature area.
+Saving in this browser is the ordinary case and is never announced. A setting
+whose change reaches other people or other devices is always marked, so nobody
+changes it without realizing (maintainer direction, 2026-12-23). The mark must
+be understandable to a first-time user without hovering, and must not cost
+extra space: a small two-person icon and the word **Shared** on the title's own
+line, with a tooltip saying who is affected.
+
+- `shared` on `SettingsItem` marks one server-wide row in a mixed pane.
+- `shared` on `SettingsSection` marks a wholly server-wide section once, at its
+  heading, and its rows only in search results, where they appear alone. Prefer
+  this when a section's settings are all shared, but do not move a row away
+  from related settings just to group it.
+- `shared="default"` (**Shared default**) means this browser keeps its own
+  choice, which also becomes the default for browsers that have not chosen:
+  toolbar placement and the voice-input settings.
+- Rows with custom `info` or `layout="custom"` render `SharedRowMark` in their
+  own title.
+
+Do not write "this browser only" in a description unless it carries a separate
+meaning, such as where a secret is stored. `sharedSettingMarks.test.ts` fails on
+a row that visibly writes server settings without a mark; it cannot see a write
+made inside a hook or child component, so check those by hand. Read-only values,
+restart buttons and lists of named devices or servers are not marked.
 
 Rows must still use the shared `SettingsItem`/`SettingsSection` layer so they
 stay findable by search ([settings-search](settings-search.md)); grouping is
@@ -632,7 +646,7 @@ change and should be documented when it lands.
 
 Server Connections is an owner-only, `peer-connections` capability-gated category
 beside Local/Remote Access. It owns server identity, direct/relay pairing,
-independent control directions and their audit. Supported-but-disabled profiles
-show enablement; absent support hides list/search and typed URLs show update
+independent control directions and their audit. The page has no enable
+switch; `YEP_PEER_API_ENABLED=false` disables routing and pairing. Absent support hides list/search and typed URLs show update
 guidance without mounting the pane. Remote Access retains the human login and
 links to Server Connections for separately revoking incoming server control.

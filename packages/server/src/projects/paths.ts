@@ -59,11 +59,12 @@
  */
 
 import { realpathSync } from "node:fs";
-import { mkdir, open, stat } from "node:fs/promises";
+import { type FileHandle, mkdir, open, stat } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
-import { basename, dirname, isAbsolute, join, sep } from "node:path";
+import { basename, dirname, isAbsolute, join, resolve, sep } from "node:path";
 import { StringDecoder } from "node:string_decoder";
 import type { UrlProjectId } from "@yep-anywhere/shared";
+import { readJsonlRecordStringField } from "../utils/jsonl-string-field.js";
 import { stripBom } from "../utils/jsonl.js";
 
 /** Check if a path is absolute (works for both Unix and Windows paths). */
@@ -81,7 +82,7 @@ export async function isProjectFolder(projectPath: string): Promise<boolean> {
 }
 
 /** The root directory where Claude stores project sessions */
-export const CLAUDE_DIR =
+const CLAUDE_DIR =
   process.env.CLAUDE_SESSIONS_DIR?.replace(
     new RegExp(`\\${sep}projects$`),
     "",
@@ -106,7 +107,7 @@ export const DETACHED_PROJECT_PATH = join(
   realTmpdir(),
   "yep-anywhere-no-project",
 );
-export const DETACHED_PROJECT_NAME = "No project";
+const DETACHED_PROJECT_NAME = "No project";
 
 /** Stable private workspace; never grants access to the shared detached root. */
 export function limitedDetachedProjectPath(username: string): string {
@@ -117,8 +118,8 @@ export function limitedDetachedProjectPath(username: string): string {
   );
 }
 
-/** Root for Grok Build sessions (persistent across restarts, similar to Gemini/Codex) */
-export const GROK_DIR =
+/** Root for Grok Build sessions (persistent across restarts, similar to Codex) */
+const GROK_DIR =
   process.env.GROK_SESSIONS_DIR?.replace(new RegExp(`\\${sep}sessions$`), "") ??
   join(homedir(), ".grok");
 export const GROK_SESSIONS_DIR =
@@ -143,7 +144,7 @@ export function grokSessionMediaRoots(
 }
 
 /** Root for pi sessions (append-only JSONL, persistent across restarts) */
-export const PI_DIR =
+const PI_DIR =
   process.env.PI_SESSIONS_DIR?.replace(new RegExp(`\\${sep}sessions$`), "") ??
   join(homedir(), ".pi", "agent");
 export const PI_SESSIONS_DIR =
@@ -170,6 +171,27 @@ export function encodeProjectId(path: string): UrlProjectId {
  */
 export function decodeProjectId(id: UrlProjectId): string {
   return Buffer.from(id, "base64url").toString("utf-8");
+}
+
+/** Whether a path is strictly inside a system temporary directory. */
+export function isTemporaryPath(path: string): boolean {
+  return [realTmpdir(), tmpdir(), ...(sep === "/" ? ["/tmp", "/var/tmp"] : [])]
+    .map((root) => (root.endsWith(sep) ? root : root + sep))
+    .some((root) => path.startsWith(root) && path.length > root.length);
+}
+
+/**
+ * Whether nothing is at this path. An unreadable or unreachable path is not
+ * known to be gone.
+ */
+export async function isPathGone(path: string): Promise<boolean> {
+  try {
+    await stat(path);
+    return false;
+  } catch (error) {
+    const { code } = error as NodeJS.ErrnoException;
+    return code === "ENOENT" || code === "ENOTDIR";
+  }
 }
 
 export function isDetachedProjectPath(projectPath: string): boolean {
@@ -249,6 +271,20 @@ export function getProjectIdentityKey(path: string): string {
 }
 
 /**
+ * Whether two paths spell one folder on this host. Unlike the identity key,
+ * this keeps a backslash in a macOS or Linux folder name apart from a `/`.
+ */
+export function isSameFolderPath(
+  left: string,
+  right: string,
+  platform: NodeJS.Platform = process.platform,
+): boolean {
+  return platform === "win32"
+    ? getProjectIdentityKey(left) === getProjectIdentityKey(right)
+    : resolve(left) === resolve(right);
+}
+
+/**
  * Normalize a project path for cross-machine deduplication.
  *
  * Strips OS-specific home directory prefixes so the same project
@@ -310,7 +346,9 @@ export function getSessionIdFromPath(filePath: string): string | null {
 }
 
 const CWD_SCAN_CHUNK_BYTES = 8192;
-const CWD_SCAN_MAX_BYTES = 256 * 1024;
+const CWD_SCAN_PREFIX_BYTES = 256 * 1024;
+/** Hard stop, about the largest request a user record can hold inline. */
+const CWD_SCAN_MAX_BYTES = 32 * 1024 * 1024;
 
 function extractCwdFromJsonLine(line: string): string | null {
   const trimmed = stripBom(line).trim();
@@ -334,8 +372,10 @@ function extractCwdFromJsonLine(line: string): string | null {
  *
  * The cwd is stored near the start of Claude JSONL files, but YA queue
  * bookkeeping can prepend long prompt lines before the first cwd-bearing entry.
- * Scan complete JSONL records up to a bounded prefix rather than assuming a
- * single fixed-size read reaches the field.
+ * Complete records are parsed within a bounded prefix. A record that runs past
+ * the prefix, such as a first prompt with inline images, is finished by a
+ * scan for its own cwd that never holds the record. One larger than the whole
+ * prefix also leaves the records after it a prefix of their own.
  *
  * @param sessionFilePath - Absolute path to the session .jsonl file
  * @returns The cwd field value, or null if not found
@@ -346,42 +386,75 @@ export async function readCwdFromSessionFile(
   let fd: Awaited<ReturnType<typeof open>> | null = null;
   try {
     fd = await open(sessionFilePath, "r");
-    const decoder = new StringDecoder("utf8");
-    let bytesScanned = 0;
-    let pending = "";
+    let recordStart = 0;
+    while (recordStart < CWD_SCAN_MAX_BYTES) {
+      const prefix = await readCwdFromPrefix(fd, recordStart);
+      if (prefix.cwd) return prefix.cwd;
+      if (prefix.unfinishedRecord === null) return null;
 
-    while (bytesScanned < CWD_SCAN_MAX_BYTES) {
-      const bytesToRead = Math.min(
-        CWD_SCAN_CHUNK_BYTES,
-        CWD_SCAN_MAX_BYTES - bytesScanned,
+      const record = await readJsonlRecordStringField(
+        fd,
+        prefix.unfinishedRecord,
+        CWD_SCAN_MAX_BYTES,
+        "cwd",
       );
-      const buf = Buffer.alloc(bytesToRead);
-      const { bytesRead } = await fd.read(buf, 0, bytesToRead, bytesScanned);
-      if (bytesRead === 0) {
-        break;
+      if (record.value) return record.value;
+      if (
+        record.nextRecord === null ||
+        record.nextRecord - prefix.unfinishedRecord <= CWD_SCAN_PREFIX_BYTES
+      ) {
+        return null;
       }
-
-      bytesScanned += bytesRead;
-      pending += decoder.write(buf.subarray(0, bytesRead));
-
-      const lines = pending.split("\n");
-      pending = lines.pop() ?? "";
-      for (const line of lines) {
-        const cwd = extractCwdFromJsonLine(line);
-        if (cwd) return cwd;
-      }
+      recordStart = record.nextRecord;
     }
-
-    pending += decoder.end();
-    const cwd = extractCwdFromJsonLine(pending);
-    if (cwd) return cwd;
-
     return null;
   } catch {
     return null;
   } finally {
     await fd?.close();
   }
+}
+
+/** Parse the complete records in one prefix, noting one left unfinished. */
+async function readCwdFromPrefix(
+  fd: FileHandle,
+  start: number,
+): Promise<{ cwd: string | null; unfinishedRecord: number | null }> {
+  const decoder = new StringDecoder("utf8");
+  const end = Math.min(start + CWD_SCAN_PREFIX_BYTES, CWD_SCAN_MAX_BYTES);
+  const buf = Buffer.allocUnsafe(CWD_SCAN_CHUNK_BYTES);
+  let offset = start;
+  let recordStart = start;
+  let pending = "";
+
+  while (offset < end) {
+    const { bytesRead } = await fd.read(
+      buf,
+      0,
+      Math.min(CWD_SCAN_CHUNK_BYTES, end - offset),
+      offset,
+    );
+    if (bytesRead === 0) {
+      const cwd = extractCwdFromJsonLine(pending + decoder.end());
+      return { cwd, unfinishedRecord: null };
+    }
+    const bytes = buf.subarray(0, bytesRead);
+    const newline = bytes.lastIndexOf(0x0a);
+    if (newline !== -1) recordStart = offset + newline + 1;
+    offset += bytesRead;
+    pending += decoder.write(bytes);
+
+    const lines = pending.split("\n");
+    pending = lines.pop() ?? "";
+    for (const line of lines) {
+      const cwd = extractCwdFromJsonLine(line);
+      if (cwd) return { cwd, unfinishedRecord: null };
+    }
+  }
+  return {
+    cwd: null,
+    unfinishedRecord: recordStart < end ? recordStart : null,
+  };
 }
 
 /**

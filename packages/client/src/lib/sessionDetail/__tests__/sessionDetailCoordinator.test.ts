@@ -28,7 +28,7 @@ import type {
   GetSessionResult,
   SourceSummaryRuntime,
   YaSourceRuntime,
-} from "../../sourceRuntime";
+} from "../../sourceRuntimeTypes";
 import { FakeSourceTransport } from "../../transport";
 
 function message(
@@ -102,7 +102,6 @@ function routeSnapshot(uuid: string): SessionRouteSnapshot {
       returnedMessageCount: 1,
       totalCompactions: 0,
     },
-    agentContent: {},
     toolUseToAgentEntries: [],
     lastMessageId: uuid,
     maxPersistedTimestampMs: Date.parse("2026-07-04T00:00:00.000Z"),
@@ -167,6 +166,7 @@ function runtime(): YaSourceRuntime {
     api: {
       getSession: vi.fn(),
       getSessionMetadata: vi.fn(),
+      hydrateSessionMessages: vi.fn(),
     },
     summary: summaryRuntime(sourceKey),
     sessionDetails: {
@@ -209,6 +209,16 @@ describe("SessionDetailCoordinator", () => {
     expect(aligned.readSelected(selectSessionDetailMessages)).toHaveLength(2);
   });
 
+  it("reads metadata of its own session on its own transport", async () => {
+    const detail = coordinator();
+    await detail.readMetadata();
+    expect(detail.runtime.api.getSessionMetadata).toHaveBeenCalledWith({
+      projectId: "proj-1",
+      sessionId: "sess-1",
+      transport: detail.runtime.transport,
+    });
+  });
+
   it("buffers stream messages until initial load completes", () => {
     const detail = coordinator();
     const initialLoad = detail.beginInitialLoad();
@@ -217,27 +227,19 @@ describe("SessionDetailCoordinator", () => {
       processMessage: (incoming, fromBufferedReplay = false) => {
         processed.push(`${incoming.uuid}:${fromBufferedReplay}`);
       },
-      processSubagentMessage: (incoming, agentId) => {
-        processed.push(`${agentId}:${incoming.uuid}`);
-      },
     };
 
     detail.handleStreamMessage(message("main-1"), processors.processMessage);
-    detail.handleStreamSubagentMessage(
-      message("sub-1"),
-      "agent-1",
-      processors.processSubagentMessage,
-    );
 
     expect(processed).toEqual([]);
 
     expect(initialLoad.completeReveal(processors)).toBe(true);
 
-    expect(processed).toEqual(["main-1:true", "agent-1:sub-1"]);
+    expect(processed).toEqual(["main-1:true"]);
 
     detail.handleStreamMessage(message("main-2"), processors.processMessage);
 
-    expect(processed).toEqual(["main-1:true", "agent-1:sub-1", "main-2:false"]);
+    expect(processed).toEqual(["main-1:true", "main-2:false"]);
   });
 
   it("beginInitialLoad clears buffered messages and closes the stream gate", () => {
@@ -247,9 +249,6 @@ describe("SessionDetailCoordinator", () => {
     const processors: SessionDetailStreamProcessors = {
       processMessage: (incoming, fromBufferedReplay = false) => {
         processed.push(`${incoming.uuid}:${fromBufferedReplay}`);
-      },
-      processSubagentMessage: (incoming, agentId) => {
-        processed.push(`${agentId}:${incoming.uuid}`);
       },
     };
 
@@ -277,9 +276,6 @@ describe("SessionDetailCoordinator", () => {
     const processors: SessionDetailStreamProcessors = {
       processMessage: (incoming, fromBufferedReplay = false) => {
         processed.push(`${incoming.uuid}:${fromBufferedReplay}`);
-      },
-      processSubagentMessage: (incoming, agentId) => {
-        processed.push(`${agentId}:${incoming.uuid}`);
       },
     };
 

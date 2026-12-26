@@ -67,6 +67,38 @@ it("preserves multibyte text split across Codex stdout and stderr chunks", async
   }
 });
 
+it("forgets a request that times out, and ignores its late answer", async () => {
+  const stdin = new PassThrough();
+  const stdout = new PassThrough();
+  const child = Object.assign(new EventEmitter(), {
+    stdin,
+    stdout,
+    stderr: new PassThrough(),
+  });
+  vi.mocked(spawn).mockReturnValueOnce(child as unknown as ChildProcess);
+  const client = new CodexAppServerClient("unused-codex", ".", {});
+  try {
+    const connecting = client.connect();
+    child.emit("spawn");
+    await connecting;
+    await expect(client.request("thread/read", {}, 5)).rejects.toThrow(
+      "Codex thread/read timed out",
+    );
+    expect(client).toHaveProperty("pendingRequests.size", 0);
+
+    const next = client.request("thread/read", {}, 5_000);
+    const [late, id] = String(stdin.read())
+      .trim()
+      .split("\n")
+      .map((line) => JSON.parse(line).id);
+    stdout.write(`${JSON.stringify({ id: late, result: "late" })}\n`);
+    stdout.write(`${JSON.stringify({ id, result: "answer" })}\n`);
+    expect(await next).toBe("answer");
+  } finally {
+    await client.close();
+  }
+});
+
 describe("credentials an endpoint repeats back", () => {
   const key = 'sk-one "quoted"';
   const escaped = JSON.stringify(key).slice(1, -1);
@@ -360,37 +392,6 @@ it.each([
   },
 );
 
-it("abandons an optional RPC and ignores its late response without disturbing the next request", async () => {
-  const stdout = new PassThrough();
-  const stderr = new PassThrough();
-  const stdin = new PassThrough();
-  const child = Object.assign(new EventEmitter(), { stdout, stderr, stdin });
-  vi.mocked(spawn).mockReturnValueOnce(child as unknown as ChildProcess);
-
-  const client = new CodexAppServerClient("unused-codex", ".", {});
-  try {
-    const connected = client.connect();
-    child.emit("spawn");
-    await connected;
-
-    const deadline = new AbortController();
-    const optional = client.request("config/read", {}, deadline.signal);
-    const rejected = expect(optional).rejects.toThrow("optional RPC deadline");
-    deadline.abort(new Error("optional RPC deadline"));
-    await rejected;
-
-    const next = client.request("thread/read");
-    stdout.write('{"jsonrpc":"2.0","id":1,"result":{"late":true}}\n');
-    stdout.write('{"jsonrpc":"2.0","id":2,"result":{"thread":"current"}}\n');
-    await expect(next).resolves.toEqual({ thread: "current" });
-  } finally {
-    stdout.destroy();
-    stderr.destroy();
-    stdin.destroy();
-    await client.close();
-  }
-});
-
 it("lets a cold resume proceed if the optional Cockpit opt-in is rejected", async () => {
   const request = vi.fn().mockRejectedValue(new Error("unsupported method"));
   const warn = vi.spyOn(log, "warn").mockImplementation(() => {});
@@ -416,20 +417,9 @@ it("lets a cold resume proceed if the optional Cockpit opt-in is rejected", asyn
 });
 
 it("refuses to resume if Codex times out applying the user's opt-out", async () => {
-  const deadline = new AbortController();
-  const timeout = vi
-    .spyOn(AbortSignal, "timeout")
-    .mockReturnValue(deadline.signal);
-  const request = vi.fn(
-    (_method, _params, signal: AbortSignal) =>
-      new Promise((_resolve, reject) => {
-        signal.addEventListener("abort", () => reject(signal.reason), {
-          once: true,
-        });
-      }),
-  );
-  try {
-    const resume = injectResumedCodexLaunchInstructions(
+  const request = vi.fn().mockRejectedValue(new Error("Timed out"));
+  await expect(
+    injectResumedCodexLaunchInstructions(
       { request } as unknown as CodexAppServerClient,
       {
         cwd: "/fixture",
@@ -439,14 +429,13 @@ it("refuses to resume if Codex times out applying the user's opt-out", async () 
         }),
       },
       "thread-1",
-    );
-    const refused = expect(resume).rejects.toThrow(
-      "Codex could not apply the disabled Cockpit visualization setting",
-    );
-    expect(timeout).toHaveBeenCalledWith(2000);
-    deadline.abort(new DOMException("Timed out", "TimeoutError"));
-    await refused;
-  } finally {
-    timeout.mockRestore();
-  }
+    ),
+  ).rejects.toThrow(
+    "Codex could not apply the disabled Cockpit visualization setting",
+  );
+  expect(request).toHaveBeenCalledWith(
+    "thread/inject_items",
+    expect.anything(),
+    2000,
+  );
 });

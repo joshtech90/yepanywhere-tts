@@ -141,11 +141,11 @@ export function useCockpitSessionDetail(
       latestTurn.settled ||
       openedAt === null
     )
-      return;
+      return undefined;
     const becomesActiveAt = openedAt - 60_000;
     if (current < becomesActiveAt) return becomesActiveAt;
     const expiresAt = openedAt + COCKPIT_FOREIGN_TOOL_MAX_AGE_MS;
-    if (current < expiresAt) return expiresAt;
+    return current < expiresAt ? expiresAt : undefined;
   });
   const workingElsewhere = isCockpitSessionWorkingElsewhere({
     owner,

@@ -1,4 +1,4 @@
-import type { PaginationInfo } from "../../api/client";
+import type { PaginationInfo } from "../../api/sessionApiTypes";
 import type { Message, SessionMetadata } from "../../types";
 import type {
   SessionRouteScrollSnapshot,
@@ -40,7 +40,6 @@ export function buildSessionDetailRevealSnapshot({
         messages: [],
         session: fallback.session,
         pagination: fallback.pagination,
-        agentContent: {},
         markdownAugments: {},
         toolUseToAgentEntries: [],
         lastMessageId: fallback.lastMessageId,
@@ -57,7 +56,6 @@ export function buildSessionDetailRevealSnapshot({
       messages: selectedMessages,
       session: selected.session,
       pagination: selected.pagination,
-      agentContent: selected.agentContent,
       markdownAugments: selected.markdownAugments,
       toolUseToAgentEntries: selected.toolUseToAgentEntries.map(
         ([toolUseId, agentId]) => [toolUseId, agentId],

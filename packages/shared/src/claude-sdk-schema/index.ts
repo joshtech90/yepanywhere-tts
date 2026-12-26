@@ -1,39 +1,10 @@
-import { z } from "zod";
-import { AttachmentEntrySchema } from "./entry/AttachmentEntrySchema.js";
-import {
-  type AssistantEntry,
-  AssistantEntrySchema,
-} from "./entry/AssistantEntrySchema.js";
-import { FileHistorySnapshotEntrySchema } from "./entry/FileHistorySnapshotEntrySchema.js";
-import { MetadataEntrySchema } from "./entry/MetadataEntrySchema.js";
-import { ProgressEntrySchema } from "./entry/ProgressEntrySchema.js";
-import { QueueOperationEntrySchema } from "./entry/QueueOperationEntrySchema.js";
-import { SummaryEntrySchema } from "./entry/SummaryEntrySchema.js";
-import {
-  type SystemEntry,
-  SystemEntrySchema,
-} from "./entry/SystemEntrySchema.js";
-import { type UserEntry, UserEntrySchema } from "./entry/UserEntrySchema.js";
-
-export const SessionEntrySchema = z.union([
-  UserEntrySchema,
-  AssistantEntrySchema,
-  AttachmentEntrySchema,
-  ProgressEntrySchema,
-  SummaryEntrySchema,
-  SystemEntrySchema,
-  FileHistorySnapshotEntrySchema,
-  QueueOperationEntrySchema,
-  MetadataEntrySchema,
-]);
-
-export type SessionEntry = z.infer<typeof SessionEntrySchema>;
-export type SidechainEntry = UserEntry | AssistantEntry | SystemEntry;
-
-// Aliases for clarity when working with Claude-specific session data
-export type ClaudeSessionEntry = SessionEntry;
-export const ClaudeSessionEntrySchema = SessionEntrySchema;
-export type ClaudeSidechainEntry = SidechainEntry;
+export {
+  type ClaudeSessionEntry,
+  type ClaudeSidechainEntry,
+  type SessionEntry,
+  SessionEntrySchema,
+  type SidechainEntry,
+} from "./entry/SessionEntrySchema.js";
 
 // Re-export all schemas and types for convenience
 export * from "./entry/AssistantEntrySchema.js";
@@ -41,7 +12,6 @@ export * from "./entry/AttachmentEntrySchema.js";
 export * from "./entry/BaseEntrySchema.js";
 export * from "./entry/FileHistorySnapshotEntrySchema.js";
 export * from "./entry/MetadataEntrySchema.js";
-export * from "./entry/normalizeQueueOperationContent.js";
 export * from "./entry/ProgressEntrySchema.js";
 export * from "./entry/QueueOperationEntrySchema.js";
 export * from "./entry/SummaryEntrySchema.js";
@@ -61,6 +31,5 @@ export * from "./content/ToolUseContentSchema.js";
 export * from "./tool/CommonToolSchema.js";
 export * from "./tool/StructuredPatchSchema.js";
 export * from "./tool/TodoSchema.js";
-export { ToolUseResultSchema } from "./tool/index.js";
 
 export * from "./guards.js";

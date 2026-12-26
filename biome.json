@@ -21,7 +21,6 @@
       "!**/tasks",
       "!**/docs/tasks",
       "!**/branding",
-      "!**/packages/desktop",
       "!**/packages/server/generated/codex-app-server",
       "!**/packages/server/src/sdk/providers/codex-protocol/generated",
       "!**/packages/client/src/cockpit/pocketclot/*.module.css"
@@ -116,7 +115,7 @@
           "style": {
             "noDescendingSpecificity": "error",
             "noExcessiveLinesPerFile": {
-              "level": "warn",
+              "level": "error",
               "options": { "maxLines": 600 }
             },
             "noValueAtRule": "error"
@@ -140,16 +139,24 @@
       "preset": "recommended",
       "suspicious": {
         "noArrayIndexKey": "off",
-        "noAssignInExpressions": "warn",
-        "noControlCharactersInRegex": "warn",
+        "noAssignInExpressions": "error",
+        "noConstantBinaryExpressions": "error",
+        "noControlCharactersInRegex": "error",
         "noDuplicateProperties": "off",
-        "noExplicitAny": "warn",
-        "useIterableCallbackReturn": "warn"
+        "noDuplicateTestHooks": "error",
+        "noExplicitAny": "error",
+        "noExportsInTest": "error",
+        "noFocusedTests": "error",
+        "noImportCycles": "error",
+        "noTsIgnore": "error",
+        "useArraySortCompare": "error",
+        "useIterableCallbackReturn": "error"
       },
       "correctness": {
-        "noInvalidUseBeforeDeclaration": "warn",
+        "noInvalidUseBeforeDeclaration": "error",
+        "noNestedComponentDefinitions": "error",
         "useExhaustiveDependencies": {
-          "level": "warn",
+          "level": "error",
           "options": {
             "hooks": [
               {
@@ -189,7 +196,17 @@
         }
       },
       "complexity": {
+        "noExcessiveNestedTestSuites": "error",
         "noImportantStyles": "off"
+      },
+      "nursery": {
+        "noFloatingPromises": "error",
+        "noMisusedPromises": "error",
+        "noPlaywrightEval": "error",
+        "noPlaywrightForceOption": "error",
+        "noPlaywrightNetworkidle": "error",
+        "noPlaywrightPagePause": "error",
+        "noSelfImport": "error"
       },
       "performance": {
         "noReExportAll": "error"
@@ -201,7 +218,7 @@
       },
       "a11y": {
         "noLabelWithoutControl": {
-          "level": "warn",
+          "level": "error",
           "options": {
             "inputComponents": [
               "TextInput",
@@ -212,12 +229,12 @@
             ]
           }
         },
-        "noStaticElementInteractions": "warn",
-        "useAriaPropsForRole": "warn",
-        "useAriaPropsSupportedByRole": "warn",
-        "useButtonType": "warn",
-        "useHtmlLang": "warn",
-        "useKeyWithClickEvents": "warn",
+        "noStaticElementInteractions": "error",
+        "useAriaPropsForRole": "error",
+        "useAriaPropsSupportedByRole": "error",
+        "useButtonType": "error",
+        "useHtmlLang": "error",
+        "useKeyWithClickEvents": "error",
         "useSemanticElements": "off"
       }
     }

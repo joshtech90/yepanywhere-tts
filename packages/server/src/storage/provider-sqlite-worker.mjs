@@ -1,5 +1,5 @@
 /**
- * Dedicated worker thread for read-only provider-owned SQLite databases
+ * Dedicated worker thread for reading provider-owned SQLite databases
  * (Antigravity summaries and conversation databases, Codex `state_5.sqlite` /
  * `thread_history_1.sqlite`, OpenCode `opencode.db`).
  *
@@ -9,6 +9,8 @@
  * network filesystem locks and scans off the server's main event loop while
  * preserving synchronous single-snapshot and scope-verification invariants
  * inside each request.
+ *
+ * The one write is `codex.seedThreadIndex`, into a boot home YA made.
  *
  * Plain JavaScript using only Node/Bun built-ins so it runs unchanged from
  * `src/` under Vitest/tsx and from `dist/` under Node, Bun, and Desktop
@@ -21,6 +23,7 @@ import { createRequire } from "node:module";
 import { basename, dirname, join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { parentPort } from "node:worker_threads";
+import { seedCodexThreadIndex } from "./codex-thread-index-seed.mjs";
 
 const MAX_OPEN_HANDLES = 16;
 const MAX_STATEMENTS_PER_HANDLE = 32;
@@ -63,6 +66,25 @@ function loadReadOnlyDriver() {
     cachedDriver = undefined;
   }
   return cachedDriver;
+}
+
+function openWritable(filePath) {
+  if (process.versions.bun) {
+    const { Database } = requireBuiltin("bun:sqlite");
+    return new Database(filePath, {
+      create: false,
+      strict: true,
+      readwrite: true,
+    });
+  }
+  const { DatabaseSync } = requireBuiltin("node:sqlite");
+  return new DatabaseSync(filePath);
+}
+
+function handleCodexSeedThreadIndex(req) {
+  const openReadOnly = loadReadOnlyDriver();
+  if (!openReadOnly) throw new Error("SQLite is unavailable");
+  return seedCodexThreadIndex(req, { openReadOnly, openWritable });
 }
 
 /** LRU map of physical path -> cached read-only handle + statement cache. */
@@ -252,8 +274,10 @@ function runBatchQuery(req) {
   let info;
   try {
     info = statSync(req.path);
-  } catch {
+  } catch (error) {
     closePath(req.path);
+    // Only an absent store is an ordinary answer; any other failure is one.
+    if (error?.code !== "ENOENT") throw error;
     return { unavailable: true };
   }
   if (!info.isFile()) {
@@ -261,13 +285,7 @@ function runBatchQuery(req) {
     return { unavailable: true };
   }
   const stamp = statStamp(info);
-  let opened;
-  try {
-    opened = openEntry(req.path, req.path, stamp, keepOpen);
-  } catch {
-    return { unavailable: true };
-  }
-  const { entry, ephemeral } = opened;
+  const { entry, ephemeral } = openEntry(req.path, req.path, stamp, keepOpen);
   try {
     const results = [];
     const runSteps = () => {
@@ -430,6 +448,194 @@ function planUsesParentIndex(entry, childrenSql, parents, limit) {
   }
 }
 
+/** Rows one bounded traversal admits, and the first bound that cut it. */
+function createRelationshipVisit(limits) {
+  const maxRows = limits.maxRows ?? ANTIGRAVITY_RELATIONSHIP_MAX_ROWS;
+  const limitOf = {
+    seeds: limits.maxSeeds ?? ANTIGRAVITY_RELATIONSHIP_MAX_SEEDS,
+    depth: limits.maxDepth ?? ANTIGRAVITY_RELATIONSHIP_MAX_DEPTH,
+    rows: maxRows,
+    scan_rows:
+      limits.maxScanRows ??
+      Math.max(maxRows * 2, ANTIGRAVITY_RELATIONSHIP_MAX_SCAN_ROWS),
+  };
+  const visited = new Map();
+  const visit = {
+    limitOf,
+    visited,
+    // The first bound to leave something out; later ones follow from it.
+    truncatedBy: undefined,
+    truncate(bound) {
+      visit.truncatedBy ??= { bound, limit: limitOf[bound] };
+    },
+    addRows(batch) {
+      const added = [];
+      for (const row of batch) {
+        if (typeof row.conversation_id !== "string" || !row.conversation_id)
+          continue;
+        if (visited.has(row.conversation_id)) continue;
+        if (visited.size >= maxRows) {
+          visit.truncate("rows");
+          break;
+        }
+        visited.set(row.conversation_id, row);
+        added.push(row.conversation_id);
+      }
+      return added;
+    },
+  };
+  return visit;
+}
+
+function antigravityRelationshipSql(columns) {
+  const selectCols = selectAntigravityColumns(columns);
+  return {
+    byIds: `SELECT ${selectCols} FROM conversation_summaries WHERE conversation_id IN (SELECT value FROM json_each(?)) LIMIT ?`,
+    children: `SELECT ${selectCols} FROM conversation_summaries WHERE parent_conversation_id IN (SELECT value FROM json_each(?)) AND conversation_id NOT IN (SELECT value FROM json_each(?)) LIMIT ?`,
+    allChildren: `WITH bounded AS MATERIALIZED (
+      SELECT ${selectCols} FROM conversation_summaries LIMIT ?
+    )
+    SELECT conversation_id, workspace_uris, title, agent_name, parent_conversation_id, is_child, nesting_depth, status, not_fully_idle, killed, last_modified_time, 0 AS _overflow
+    FROM bounded WHERE is_child = 1
+    UNION ALL
+    SELECT NULL, NULL, NULL, NULL, NULL, 0, NULL, NULL, NULL, NULL, NULL, 1 AS _overflow
+    WHERE (SELECT count(*) FROM bounded) > ?`,
+  };
+}
+
+/** The ids of `frontier` not expanded before, now marked as expanded. */
+function takeUnexpanded(frontier, expandedParents) {
+  const toExpand = frontier.filter((id) => !expandedParents.has(id));
+  for (const id of toExpand) expandedParents.add(id);
+  return toExpand;
+}
+
+function addIndexedDescendants(visit, childrenStmt, parents) {
+  const { limitOf, visited } = visit;
+  let frontier = [...parents];
+  const expandedParents = new Set();
+  for (let depth = 0; frontier.length > 0 && !visit.truncatedBy; depth++) {
+    const toExpand = takeUnexpanded(frontier, expandedParents);
+    if (!toExpand.length) break;
+    const remaining = limitOf.rows - visited.size;
+    const probeLimit = depth >= limitOf.depth ? 1 : remaining + 1;
+    const batch = childrenStmt.all(
+      JSON.stringify(toExpand),
+      JSON.stringify([...visited.keys()]),
+      probeLimit,
+    );
+    if (depth >= limitOf.depth) {
+      if (batch.length > 0) visit.truncate("depth");
+      break;
+    }
+    if (batch.length > remaining) visit.truncate("rows");
+    frontier = visit.addRows(batch);
+  }
+}
+
+function groupScannedChildren(visit, scanned) {
+  const byParent = new Map();
+  for (const { _overflow, ...row } of scanned) {
+    if (_overflow === 1) {
+      visit.truncate("scan_rows");
+      continue;
+    }
+    if (
+      typeof row.parent_conversation_id !== "string" ||
+      !row.parent_conversation_id
+    )
+      continue;
+    let list = byParent.get(row.parent_conversation_id);
+    if (!list) {
+      list = [];
+      byParent.set(row.parent_conversation_id, list);
+    }
+    list.push(row);
+  }
+  return byParent;
+}
+
+function addScannedDescendants(visit, byParent, parents) {
+  const { limitOf, visited } = visit;
+  let frontier = [...parents];
+  const expandedParents = new Set();
+  for (let depth = 0; frontier.length > 0; depth++) {
+    const toExpand = takeUnexpanded(frontier, expandedParents);
+    if (!toExpand.length) break;
+    const nextBatch = toExpand
+      .flatMap((parentId) => byParent.get(parentId) ?? [])
+      .filter(
+        (child) =>
+          typeof child.conversation_id === "string" &&
+          !visited.has(child.conversation_id),
+      );
+    if (depth >= limitOf.depth) {
+      if (nextBatch.length > 0) visit.truncate("depth");
+      break;
+    }
+    frontier = visit.addRows(nextBatch);
+    if (visited.size >= limitOf.rows && nextBatch.length > frontier.length) {
+      visit.truncate("rows");
+      break;
+    }
+  }
+}
+
+function addRelatedRows(visit, byIdsStmt, relatedIds) {
+  const { limitOf, visited } = visit;
+  const missing = relatedIds.filter((id) => !visited.has(id));
+  if (missing.length > limitOf.seeds) visit.truncate("seeds");
+  const bounded = missing.slice(0, limitOf.seeds);
+  if (bounded.length === 0 || visited.size >= limitOf.rows) return;
+  const remaining = limitOf.rows - visited.size;
+  const related = byIdsStmt.all(JSON.stringify(bounded), remaining + 1);
+  if (related.length > remaining) visit.truncate("rows");
+  visit.addRows(related);
+}
+
+/** Parents that `rows` name and the traversal has not admitted. */
+function unvisitedParents(visited, rows) {
+  const parents = new Set();
+  for (const row of rows) {
+    if (
+      typeof row.parent_conversation_id === "string" &&
+      row.parent_conversation_id &&
+      !visited.has(row.parent_conversation_id)
+    ) {
+      parents.add(row.parent_conversation_id);
+    }
+  }
+  return parents;
+}
+
+function addAncestors(visit, byIdsStmt) {
+  const { limitOf, visited } = visit;
+  if (visited.size >= limitOf.rows) return;
+  let pendingParents = unvisitedParents(visited, visited.values());
+  for (let depth = 0; pendingParents.size > 0; depth++) {
+    const remaining = limitOf.rows - visited.size;
+    if (remaining <= 0) {
+      visit.truncate("rows");
+      break;
+    }
+    const probeLimit = depth >= limitOf.depth ? 1 : remaining + 1;
+    const batch = byIdsStmt.all(
+      JSON.stringify([...pendingParents]),
+      probeLimit,
+    );
+    if (depth >= limitOf.depth) {
+      if (batch.length > 0) visit.truncate("depth");
+      break;
+    }
+    if (batch.length > remaining) visit.truncate("rows");
+    const added = visit.addRows(batch);
+    pendingParents = unvisitedParents(
+      visited,
+      added.map((id) => visited.get(id)),
+    );
+  }
+}
+
 function traverseAntigravityRelationships(
   entry,
   parentIds,
@@ -440,191 +646,52 @@ function traverseAntigravityRelationships(
   if (!columns.has("conversation_id") || !columns.has("workspace_uris")) {
     throw new Error("Antigravity native relationship schema unavailable");
   }
-  const maxSeeds = limits.maxSeeds ?? ANTIGRAVITY_RELATIONSHIP_MAX_SEEDS;
-  const maxDepth = limits.maxDepth ?? ANTIGRAVITY_RELATIONSHIP_MAX_DEPTH;
-  const maxRows = limits.maxRows ?? ANTIGRAVITY_RELATIONSHIP_MAX_ROWS;
-  const maxScanRows =
-    limits.maxScanRows ??
-    Math.max(maxRows * 2, ANTIGRAVITY_RELATIONSHIP_MAX_SCAN_ROWS);
+  const visit = createRelationshipVisit(limits);
+  const { limitOf, visited } = visit;
   const uniqueParents = [...new Set(parentIds)];
-  const uniqueRelated = [...new Set(relatedIds)];
-  let truncated = uniqueParents.length > maxSeeds;
-  const boundedParents = uniqueParents.slice(0, maxSeeds);
+  if (uniqueParents.length > limitOf.seeds) visit.truncate("seeds");
+  const boundedParents = uniqueParents.slice(0, limitOf.seeds);
   const hasParentIds = columns.has("parent_conversation_id");
-  const selectCols = selectAntigravityColumns(columns);
-  const byIdsSql = `SELECT ${selectCols} FROM conversation_summaries WHERE conversation_id IN (SELECT value FROM json_each(?)) LIMIT ?`;
-  const childrenSql = `SELECT ${selectCols} FROM conversation_summaries WHERE parent_conversation_id IN (SELECT value FROM json_each(?)) AND conversation_id NOT IN (SELECT value FROM json_each(?)) LIMIT ?`;
-  const allChildrenSql = `WITH bounded AS MATERIALIZED (
-      SELECT ${selectCols} FROM conversation_summaries LIMIT ?
-    )
-    SELECT conversation_id, workspace_uris, title, agent_name, parent_conversation_id, is_child, nesting_depth, status, not_fully_idle, killed, last_modified_time, 0 AS _overflow
-    FROM bounded WHERE is_child = 1
-    UNION ALL
-    SELECT NULL, NULL, NULL, NULL, NULL, 0, NULL, NULL, NULL, NULL, NULL, 1 AS _overflow
-    WHERE (SELECT count(*) FROM bounded) > ?`;
+  const sql = antigravityRelationshipSql(columns);
 
-  const visited = new Map();
-  const addRows = (batch) => {
-    const added = [];
-    for (const row of batch) {
-      if (typeof row.conversation_id !== "string" || !row.conversation_id)
-        continue;
-      if (visited.has(row.conversation_id)) continue;
-      if (visited.size >= maxRows) {
-        truncated = true;
-        break;
-      }
-      visited.set(row.conversation_id, row);
-      added.push(row.conversation_id);
-    }
-    return added;
-  };
-
-  const byIdsStmt = getStatement(entry, byIdsSql);
+  const byIdsStmt = getStatement(entry, sql.byIds);
   if (boundedParents.length > 0) {
-    const parents = byIdsStmt.all(JSON.stringify(boundedParents), maxRows + 1);
-    if (parents.length > maxRows) truncated = true;
-    addRows(parents);
+    const parents = byIdsStmt.all(
+      JSON.stringify(boundedParents),
+      limitOf.rows + 1,
+    );
+    if (parents.length > limitOf.rows) visit.truncate("rows");
+    visit.addRows(parents);
   }
 
   if (hasParentIds && boundedParents.length > 0) {
-    const hasParentIndex = planUsesParentIndex(
-      entry,
-      childrenSql,
-      boundedParents,
-      maxRows + 1,
-    );
-    if (hasParentIndex) {
-      const childrenStmt = getStatement(entry, childrenSql);
-      let frontier = [...boundedParents];
-      const expandedParents = new Set();
-      for (let depth = 0; frontier.length > 0 && !truncated; depth++) {
-        const toExpand = frontier.filter((id) => !expandedParents.has(id));
-        if (!toExpand.length) break;
-        for (const id of toExpand) expandedParents.add(id);
-        const remaining = maxRows - visited.size;
-        const probeLimit = depth >= maxDepth ? 1 : remaining + 1;
-        const batch = childrenStmt.all(
-          JSON.stringify(toExpand),
-          JSON.stringify([...visited.keys()]),
-          probeLimit,
-        );
-        if (depth >= maxDepth) {
-          if (batch.length > 0) truncated = true;
-          break;
-        }
-        if (batch.length > remaining) truncated = true;
-        frontier = addRows(batch);
-      }
+    if (
+      planUsesParentIndex(entry, sql.children, boundedParents, limitOf.rows + 1)
+    ) {
+      const childrenStmt = getStatement(entry, sql.children);
+      addIndexedDescendants(visit, childrenStmt, boundedParents);
     } else {
-      const allChildrenStmt = getStatement(entry, allChildrenSql);
-      const scanned = allChildrenStmt.all(maxScanRows + 1, maxScanRows);
-      const byParent = new Map();
-      for (const { _overflow, ...row } of scanned) {
-        if (_overflow === 1) {
-          truncated = true;
-          continue;
-        }
-        if (
-          typeof row.parent_conversation_id !== "string" ||
-          !row.parent_conversation_id
-        )
-          continue;
-        let list = byParent.get(row.parent_conversation_id);
-        if (!list) {
-          list = [];
-          byParent.set(row.parent_conversation_id, list);
-        }
-        list.push(row);
-      }
-      let frontier = [...boundedParents];
-      const expandedParents = new Set();
-      for (let depth = 0; frontier.length > 0; depth++) {
-        const toExpand = frontier.filter((id) => !expandedParents.has(id));
-        if (!toExpand.length) break;
-        for (const id of toExpand) expandedParents.add(id);
-        const nextBatch = [];
-        for (const parentId of toExpand) {
-          for (const child of byParent.get(parentId) ?? []) {
-            if (
-              typeof child.conversation_id === "string" &&
-              !visited.has(child.conversation_id)
-            ) {
-              nextBatch.push(child);
-            }
-          }
-        }
-        if (depth >= maxDepth) {
-          if (nextBatch.length > 0) truncated = true;
-          break;
-        }
-        frontier = addRows(nextBatch);
-        if (visited.size >= maxRows && nextBatch.length > frontier.length) {
-          truncated = true;
-          break;
-        }
-      }
+      const scanned = getStatement(entry, sql.allChildren).all(
+        limitOf.scan_rows + 1,
+        limitOf.scan_rows,
+      );
+      const byParent = groupScannedChildren(visit, scanned);
+      addScannedDescendants(visit, byParent, boundedParents);
     }
   }
 
-  const missingRelated = uniqueRelated.filter((id) => !visited.has(id));
-  if (missingRelated.length > maxSeeds) truncated = true;
-  const boundedMissingRelated = missingRelated.slice(0, maxSeeds);
-  if (boundedMissingRelated.length > 0 && visited.size < maxRows) {
-    const remaining = maxRows - visited.size;
-    const related = byIdsStmt.all(
-      JSON.stringify(boundedMissingRelated),
-      remaining + 1,
-    );
-    if (related.length > remaining) truncated = true;
-    addRows(related);
-  }
-
-  if (hasParentIds && visited.size < maxRows) {
-    let pendingParents = new Set();
-    for (const row of visited.values()) {
-      if (
-        typeof row.parent_conversation_id === "string" &&
-        row.parent_conversation_id &&
-        !visited.has(row.parent_conversation_id)
-      ) {
-        pendingParents.add(row.parent_conversation_id);
-      }
-    }
-    for (let depth = 0; pendingParents.size > 0; depth++) {
-      const ids = [...pendingParents];
-      pendingParents = new Set();
-      const remaining = maxRows - visited.size;
-      if (remaining <= 0) {
-        truncated = true;
-        break;
-      }
-      const probeLimit = depth >= maxDepth ? 1 : remaining + 1;
-      const batch = byIdsStmt.all(JSON.stringify(ids), probeLimit);
-      if (depth >= maxDepth) {
-        if (batch.length > 0) truncated = true;
-        break;
-      }
-      if (batch.length > remaining) truncated = true;
-      const added = addRows(batch);
-      for (const id of added) {
-        const row = visited.get(id);
-        if (
-          row &&
-          typeof row.parent_conversation_id === "string" &&
-          row.parent_conversation_id &&
-          !visited.has(row.parent_conversation_id)
-        ) {
-          pendingParents.add(row.parent_conversation_id);
-        }
-      }
-    }
-  }
+  addRelatedRows(visit, byIdsStmt, [...new Set(relatedIds)]);
+  if (hasParentIds) addAncestors(visit, byIdsStmt);
 
   const rows = [...visited.values()].sort((a, b) =>
     String(a.conversation_id).localeCompare(String(b.conversation_id)),
   );
-  return { hasParentIds, rows, truncated };
+  return {
+    hasParentIds,
+    rows,
+    truncated: visit.truncatedBy !== undefined,
+    truncatedBy: visit.truncatedBy,
+  };
 }
 
 function handleAntigravityReadRow(req) {
@@ -1257,6 +1324,8 @@ function handleRequest(req) {
       return runSingleQuery(req);
     case "batchQuery":
       return runBatchQuery(req);
+    case "codex.seedThreadIndex":
+      return handleCodexSeedThreadIndex(req);
     case "antigravity.errorRanges":
     case "antigravity.latestError":
       return readAntigravityErrors(req);

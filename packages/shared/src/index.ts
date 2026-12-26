@@ -13,6 +13,16 @@ export {
   parseSessionLabels,
   type SessionInboxVisibility,
 } from "./session-labels.js";
+export type {
+  ArtifactVhost,
+  ArtifactVhostLinkedFiles,
+  ArtifactVhostSite,
+  ArtifactVhostSiteView,
+  ArtifactViewerConfig,
+  ArtifactViewerStatus,
+  ArtifactViewerGrant,
+  ArtifactTabRequest,
+} from "./artifact-viewer.js";
 export {
   redundantVhostEmail,
   vhostEmailMatches,
@@ -30,14 +40,6 @@ export {
   type NewSessionBootstrapPart,
 } from "./new-session-bootstrap.js";
 export {
-  type ArtifactVhost,
-  type ArtifactVhostLinkedFiles,
-  type ArtifactVhostSite,
-  type ArtifactVhostSiteView,
-  type ArtifactViewerConfig,
-  type ArtifactViewerStatus,
-  type ArtifactViewerGrant,
-  type ArtifactTabRequest,
   ARTIFACT_SANDBOX,
   MANAGED_ARTIFACT_MAX_FILE_BYTES,
   MANAGED_ARTIFACT_MAX_VIEWER_BYTES,
@@ -146,6 +148,53 @@ export {
   MAX_SIDEBAR_CATEGORY_LENGTH,
   normalizeSidebarCategory,
 } from "./sidebar-categories.js";
+export {
+  DEFAULT_PROJECT_BOSS_ASK_MINUTES,
+  DEFAULT_PROJECT_BOSS_DONE_MINUTES,
+  DEFAULT_PROJECT_BOSS_MESSAGE_PREFIX,
+  DEFAULT_PROJECT_BOSS_NEWS_MINUTES,
+  DEFAULT_PROJECT_BOSS_PROMPTS,
+  DEFAULT_PROJECT_BOSS_SETTINGS,
+  isAutomaticBossMessage,
+  MAX_PROJECT_BOSS_MESSAGE_PREFIX_LENGTH,
+  MAX_PROJECT_BOSS_PROMPT_LENGTH,
+  MAX_PROJECT_BOSS_WAIT_MINUTES,
+  PROJECT_BOSS_COMMAND,
+  PROJECT_BOSS_JOINED_TEXT,
+  PROJECT_BOSS_NEWS_TEXT,
+  PROJECT_BOSS_START_TEXT,
+  PROJECT_BOSS_PROMPT_KEYS,
+  type ProjectBossEntry,
+  type ProjectBossMember,
+  type ProjectBossMembership,
+  type ProjectBossPending,
+  type ProjectBossTold,
+  type ProjectBossPromptKey,
+  type ProjectBossReport,
+  type ProjectBossRole,
+  type ProjectBossRoster,
+  type ProjectBossSettings,
+  splitProjectBossNote,
+  wrapProjectBossNote,
+} from "./projectBoss.js";
+export {
+  attentionInputType,
+  openBlockingAsks,
+  parseYaAskBlocks,
+  type YaAskBlock,
+  type YaAskMode,
+  yaAskKey,
+} from "./transcript/yaAskBlocks.js";
+export {
+  latestOpenDone,
+  parseYaDoneBlocks,
+  type SessionDonePreview,
+  YA_DONE_MARKER,
+  type YaDoneBlock,
+  type YaDoneScope,
+  yaDoneBlocksInContent,
+  yaDoneKey,
+} from "./transcript/yaDoneBlocks.js";
 export {
   DEFAULT_PROJECT_TEMPLATE_SOURCE,
   DEFAULT_PROJECT_TEMPLATE_SOURCES,
@@ -324,12 +373,12 @@ export {
   type SecurityEventType,
 } from "./security-clients.js";
 
+export type { AgentContextHints } from "./agent-context.js";
 export {
   AGENT_API_BOOTSTRAP_ENV,
   agentApiBootstrapInstructions,
 } from "./agent-api-bootstrap.js";
 export {
-  type AgentContextHints,
   buildEffectiveAgentContext,
   LATEX_MATH_RENDERING_CLIENT_CAPABILITY,
 } from "./agent-context.js";
@@ -352,33 +401,6 @@ export {
   type ClaudeAdditionalModelOrigin,
   type ClaudeAdditionalModelSelection,
 } from "./claude-additional-models.js";
-
-export {
-  AUTO_SESSION_TITLE_LANGUAGES,
-  AUTO_SESSION_TITLE_MAX_DELAY_SECONDS,
-  AUTO_SESSION_TITLE_MAX_LENGTH,
-  AUTO_SESSION_TITLE_MAX_TRIGGER_MESSAGES,
-  AUTO_SESSION_TITLE_MIN_DELAY_SECONDS,
-  AUTO_SESSION_TITLE_MIN_LENGTH,
-  AUTO_SESSION_TITLE_MIN_TRIGGER_MESSAGES,
-  DEFAULT_AUTO_SESSION_TITLE_DELAY_SECONDS,
-  DEFAULT_AUTO_SESSION_TITLE_MAX_LENGTH,
-  DEFAULT_AUTO_SESSION_TITLE_SETTINGS,
-  DEFAULT_AUTO_SESSION_TITLE_TRIGGER_MESSAGES,
-  isAutoSessionTitleLanguage,
-  normalizeAutoSessionTitleSettings,
-  normalizeGeneratedSessionTitle,
-  type AutoSessionTitleLanguage,
-  type AutoSessionTitleSettings,
-} from "./auto-session-title.js";
-
-export {
-  MAX_COCKPIT_PROJECT_FAVORITE_LABEL_LENGTH,
-  MAX_COCKPIT_PROJECT_FAVORITE_PATH_LENGTH,
-  MAX_COCKPIT_PROJECT_FAVORITES,
-  normalizeCockpitProjectFavorites,
-  type CockpitProjectFavorite,
-} from "./cockpit-project-favorites.js";
 
 export {
   DEFAULT_GATEWAY_AUTO_STOP_SECONDS,
@@ -508,8 +530,8 @@ export {
   type ReviewSubmissionResponseOutcome,
 } from "./review-comments.js";
 
+export type { HostIdentity } from "./host-identity.js";
 export {
-  type HostIdentity,
   MAX_HOST_IDENTITY_ICON_CODE_UNITS,
   normalizeHostIdentityIcon,
 } from "./host-identity.js";
@@ -520,9 +542,8 @@ export type {
 } from "./host-agent-processes.js";
 
 // File path detection (shared between server and client)
+export type { DetectedFilePath, TextSegment } from "./filePathDetection.js";
 export {
-  type DetectedFilePath,
-  type TextSegment,
   isLikelyFilePath,
   parseLineColumn,
   detectFilePaths,
@@ -530,19 +551,22 @@ export {
   transformFilePathsToHtml,
 } from "./filePathDetection.js";
 
+export type { MarkdownAugment } from "./markdown-augment.js";
 export {
   isMarkdownLikeFile,
   isQuartoMarkdownFile,
   MARKDOWN_LIKE_FILE_EXTENSIONS,
 } from "./markdown-files.js";
 
+export type {
+  LocalResourceAttributes,
+  LocalResourceKind,
+  LocalResourceMediaType,
+  LocalResourceRef,
+  ParseLocalResourceOptions,
+  ProjectFileViewerTarget,
+} from "./local-resource.js";
 export {
-  type LocalResourceAttributes,
-  type LocalResourceKind,
-  type LocalResourceMediaType,
-  type LocalResourceRef,
-  type ParseLocalResourceOptions,
-  type ProjectFileViewerTarget,
   buildProjectFileViewerHref,
   normalizeWindowsDrivePathname,
   parseLocalResourceAttributes,
@@ -617,6 +641,7 @@ export type {
   SessionSandboxBlocker,
   SessionSandboxHostPackage,
   ProviderSessionDefaults,
+  LaunchModelNames,
   NewSessionDefaults,
   BusyComposerDefaultAction,
   RendezDelivery,
@@ -641,7 +666,6 @@ export type {
   FolderListingResponse,
   PatchHunk,
   EditAugment,
-  MarkdownAugment,
   PermissionRules,
 } from "./types.js";
 export {
@@ -714,6 +738,58 @@ export {
 } from "./types.js";
 
 export type {
+  GitBlameLine,
+  GitBlameResult,
+  GitCommitDetail,
+  GitCommitListResult,
+  GitCommitSearchManifest,
+  GitCommitSearchRecord,
+  GitCommitSearchRecordsResult,
+  GitFileListResult,
+  GitSearchResult,
+  GitDiffPreviewSkipped,
+  GitDiffPreviewSkippedReason,
+  GitDiffResult,
+  GitFileEditor,
+  GitFileChange,
+  GitFileDiffMode,
+  GitFileProjectionManifest,
+  GitFileRevision,
+  GitFileRevisionCommit,
+  GitIncomingCommitListResult,
+  GitInclusiveRevisionComparison,
+  GitWorkingTreeChange,
+  GitWorkingTreeFile,
+  GitWorkingTreeFileListResult,
+  GitWorkingTreePathKind,
+  GitWorktreeCoverage,
+  GitWorktreeDeltaEvent,
+  GitWorktreeDirectory,
+  LocalSourceRoot,
+  GitWorktreeDirectoryChange,
+  GitWorktreeGeneration,
+  GitWorktreePathChange,
+  GitWorktreePathChangeType,
+  GitWorktreeSnapshotEvent,
+  GitWorktreeSubscriptionEvent,
+  GitIntegrationOptionReason,
+  GitIntegrationOptionsResult,
+  GitIntegrationOptionsStatus,
+  GitPullResult,
+  GitPullStatus,
+  GitPushResult,
+  GitPushStatus,
+  GitRecentCommit,
+  GitRevisionComparison,
+  GitRemoteCheckResult,
+  GitRemoteCheckStatus,
+  GitStatusInfo,
+  GitUntrackedFileListResult,
+  GitUntrackedFolderInfo,
+  GitUntrackedFolderSummary,
+} from "./git-status.js";
+
+export type {
   SafeRestartBlocker,
   SafeRestartBlockerType,
   SafeRestartChangedEvent,
@@ -723,55 +799,6 @@ export type {
   SafeRestartStatus,
 } from "./safe-restart.js";
 export {
-  type GitBlameLine,
-  type GitBlameResult,
-  type GitCommitDetail,
-  type GitCommitListResult,
-  type GitCommitSearchManifest,
-  type GitCommitSearchRecord,
-  type GitCommitSearchRecordsResult,
-  type GitFileListResult,
-  type GitSearchResult,
-  type GitDiffPreviewSkipped,
-  type GitDiffPreviewSkippedReason,
-  type GitDiffResult,
-  type GitFileEditor,
-  type GitFileChange,
-  type GitFileDiffMode,
-  type GitFileProjectionManifest,
-  type GitFileRevision,
-  type GitFileRevisionCommit,
-  type GitIncomingCommitListResult,
-  type GitInclusiveRevisionComparison,
-  type GitWorkingTreeChange,
-  type GitWorkingTreeFile,
-  type GitWorkingTreeFileListResult,
-  type GitWorkingTreePathKind,
-  type GitWorktreeCoverage,
-  type GitWorktreeDeltaEvent,
-  type GitWorktreeDirectory,
-  type LocalSourceRoot,
-  type GitWorktreeDirectoryChange,
-  type GitWorktreeGeneration,
-  type GitWorktreePathChange,
-  type GitWorktreePathChangeType,
-  type GitWorktreeSnapshotEvent,
-  type GitWorktreeSubscriptionEvent,
-  type GitIntegrationOptionReason,
-  type GitIntegrationOptionsResult,
-  type GitIntegrationOptionsStatus,
-  type GitPullResult,
-  type GitPullStatus,
-  type GitPushResult,
-  type GitPushStatus,
-  type GitRecentCommit,
-  type GitRevisionComparison,
-  type GitRemoteCheckResult,
-  type GitRemoteCheckStatus,
-  type GitStatusInfo,
-  type GitUntrackedFileListResult,
-  type GitUntrackedFolderInfo,
-  type GitUntrackedFolderSummary,
   GIT_DIRTY_FILE_EDITOR_CAPABILITY,
   GIT_FILE_REVISION_CAPABILITY,
   GIT_INCLUSIVE_TO_HEAD_CAPABILITY,
@@ -806,13 +833,15 @@ export {
   isSessionUnreadEvent,
 } from "./session-seen.js";
 
+export type {
+  UserMessageCompositionMetadata,
+  NonHumanUserTurn,
+  PatientQueueSource,
+  UserMessageDeliveryIntent,
+  UserMessageMetadata,
+  UserMessageSpeechMetadata,
+} from "./user-message-metadata.js";
 export {
-  type UserMessageCompositionMetadata,
-  type NonHumanUserTurn,
-  type PatientQueueSource,
-  type UserMessageDeliveryIntent,
-  type UserMessageMetadata,
-  type UserMessageSpeechMetadata,
   DEFAULT_PATIENT_QUEUE_PATIENCE_SECONDS,
   MAX_PATIENT_QUEUE_PATIENCE_SECONDS,
   PATIENT_QUEUE_PREFIX,
@@ -850,6 +879,7 @@ export {
 } from "./ya-client-url.js";
 
 export type { FileOwnerProject, FileOwnerResponse } from "./file-owner.js";
+export type { ArtifactFile, ArtifactFilesResponse } from "./artifact-files.js";
 
 export {
   type UrlProjectId,
@@ -862,32 +892,34 @@ export {
   asDirProjectId,
 } from "./projectId.js";
 
+export type {
+  CreateProjectQueueItemRequest,
+  ProjectQueueChangedEvent,
+  ProjectQueueClientSource,
+  ProjectQueueCreatedFrom,
+  ProjectQueueDispatchPauseReason,
+  ProjectQueueDispatchState,
+  ProjectQueueItem,
+  ProjectQueueItemStatus,
+  ProjectQueueItemSummary,
+  ProjectQueueListResponse,
+  ProjectQueueMessage,
+  ProjectQueueProjectState,
+  ProjectQueueProjectStatus,
+  ProjectQueuePromoteNowRequest,
+  ProjectQueuePromoteNowResponse,
+  ProjectQueuePromoteNowResult,
+  ProjectQueueRecoveredSessionQueueSummary,
+  ProjectQueueResponse,
+  ProjectQueueStagedAttachments,
+  ProjectQueueTarget,
+  UpdateProjectQueueItemRequest,
+} from "./project-queue.js";
 export {
   type ProjectQueueReadinessCommand,
   isProjectQueueReadinessCommand,
 } from "./project-queue-readiness.js";
 export {
-  type CreateProjectQueueItemRequest,
-  type ProjectQueueChangedEvent,
-  type ProjectQueueClientSource,
-  type ProjectQueueCreatedFrom,
-  type ProjectQueueDispatchPauseReason,
-  type ProjectQueueDispatchState,
-  type ProjectQueueItem,
-  type ProjectQueueItemStatus,
-  type ProjectQueueItemSummary,
-  type ProjectQueueListResponse,
-  type ProjectQueueMessage,
-  type ProjectQueueProjectState,
-  type ProjectQueueProjectStatus,
-  type ProjectQueuePromoteNowRequest,
-  type ProjectQueuePromoteNowResponse,
-  type ProjectQueuePromoteNowResult,
-  type ProjectQueueRecoveredSessionQueueSummary,
-  type ProjectQueueResponse,
-  type ProjectQueueStagedAttachments,
-  type ProjectQueueTarget,
-  type UpdateProjectQueueItemRequest,
   DEFAULT_PROJECT_QUEUE_QUIET_SECONDS,
   MAX_PROJECT_QUEUE_QUIET_SECONDS,
   PROJECT_QUEUE_NAMED_BLOCKER_COUNT,
@@ -933,6 +965,9 @@ export {
   clampClearloopInactivitySeconds,
   formatDurationSeconds,
   isRewindSlashCommand,
+  hasTaskBoundary,
+  parseTaskBoundary,
+  type TaskBoundary,
   parseClearloopArguments,
   parseDurationSeconds,
   parseTurnIndexArgument,
@@ -1271,9 +1306,11 @@ export type {
   CodexWebRunPage,
   CodexWebRunResult,
 } from "./codex-web-run.js";
+export type {
+  CodexToolCorrelationMetadata,
+  CodexToolCorrelationOrigin,
+} from "./codex-tool-correlation.js";
 export {
-  type CodexToolCorrelationMetadata,
-  type CodexToolCorrelationOrigin,
   CODEX_TOOL_CORRELATION_FIELD,
   createCodexToolCorrelation,
   getCodexResponseItemTurnId,
@@ -1301,9 +1338,12 @@ export {
   SESSION_TITLE_MAX_LENGTH,
   sanitizeSessionTitle,
   truncateSessionTitle,
-  type UnifiedSession,
-  type ClaudeSessionFile,
-  type CodexSessionContent,
+} from "./session/index.js";
+
+export type {
+  UnifiedSession,
+  ClaudeSessionFile,
+  CodexSessionContent,
 } from "./session/index.js";
 
 export {
@@ -1318,6 +1358,11 @@ export {
   PUBLIC_SHARE_SESSION_COMPRESSED_MAX_BYTES,
   PUBLIC_SHARE_SESSION_DECOMPRESSED_MAX_BYTES,
   PUBLIC_SHARE_SESSION_MAX_CHUNK_COUNT,
+  PUBLIC_SHARE_MAX_SUBAGENTS,
+  PUBLIC_SHARE_MAX_WORKERS,
+  PUBLIC_SHARE_ROOT_MEMBER_KEY,
+  isPublicShareDelegation,
+  isPublicShareHistory,
   isPublicShareSessionChunksMetadata,
   isPublicShareSessionTransferSizeWithinLimits,
   isPublicSessionShareMetadata,
@@ -1338,19 +1383,21 @@ export {
   findHtmlRootAssetReferences,
   PUBLIC_SHARE_MEDIA_ASSET_EXTENSIONS,
   resolveHtmlRootAssetPath,
-  type HtmlRootAssetReference,
 } from "./html-root-assets.js";
+export type { HtmlRootAssetReference } from "./html-root-assets.js";
 export {
   findLinkedReferences,
   LINKED_SITE_LIMITS,
   linkedDocumentKind,
   resolveLinkedReference,
   walkLinkedSite,
-  type LinkedDocumentKind,
-  type LinkedSite,
-  type LinkedSiteFile,
-  type LinkedSiteInspector,
-  type LinkedSiteLimits,
+} from "./linked-site.js";
+export type {
+  LinkedDocumentKind,
+  LinkedSite,
+  LinkedSiteFile,
+  LinkedSiteInspector,
+  LinkedSiteLimits,
 } from "./linked-site.js";
 
 export type {
@@ -1363,7 +1410,13 @@ export type {
   PublicFileShareListResponse,
   PublicFileShareManagementItem,
   PublicSessionShareMetadata,
+  PublicShareDelegation,
+  PublicShareDelegationMember,
+  PublicShareHistory,
   PublicShareLinkedFileMode,
+  PublicShareMemberState,
+  PublicShareSession,
+  PublicShareViewFields,
   PublicShareSessionChunksMetadata,
   PublicShareManagementItem,
   PublicShareManagementListResponse,
@@ -1437,21 +1490,6 @@ export {
   normalizeCodexAsyncUserInputQuestions,
   parseCodexSessionEntry,
 } from "./codex-schema/session.js";
-
-// Gemini session file types (for reading ~/.gemini/tmp/<hash>/chats/)
-export {
-  type GeminiFunctionResponse,
-  type GeminiToolCallResult,
-  type GeminiToolCall,
-  type GeminiThought,
-  type GeminiTokens,
-  type GeminiUserMessage,
-  type GeminiAssistantMessage,
-  type GeminiSessionMessage,
-  type GeminiSessionFile,
-  getGeminiUserMessageText,
-  parseGeminiSessionFile,
-} from "./gemini-schema/session.js";
 
 // OpenCode SDK schema types (for opencode serve SSE events and session storage)
 export type {
@@ -1689,18 +1727,21 @@ export {
   isValidRelayUsername,
 } from "./relay-protocol.js";
 
+export type {
+  RelayMuxReady,
+  RelayMuxOpen,
+  RelayMuxOpened,
+  RelayMuxErrorReason,
+  RelayMuxError,
+  RelayMuxClose,
+  RelayMuxClosedReason,
+  RelayMuxClosed,
+  RelayMuxClientControl,
+  RelayMuxServerControl,
+  RelayMuxDataFrame,
+} from "./relay-mux.js";
+
 export {
-  type RelayMuxReady,
-  type RelayMuxOpen,
-  type RelayMuxOpened,
-  type RelayMuxErrorReason,
-  type RelayMuxError,
-  type RelayMuxClose,
-  type RelayMuxClosedReason,
-  type RelayMuxClosed,
-  type RelayMuxClientControl,
-  type RelayMuxServerControl,
-  type RelayMuxDataFrame,
   RELAY_CLIENT_MUX_V1_CAPABILITY,
   RELAY_MUX_PROTOCOL_VERSION,
   RELAY_MUX_HEADER_BYTES,
@@ -1767,9 +1808,11 @@ export {
   type SpeechBackendSetupStatus,
   unionSpeechVoiceBackends,
 } from "./speech-backend-setup.js";
+export type {
+  SpeechVocabularyOccurrence,
+  VocabularyCaseForms,
+} from "./speech-vocabulary.js";
 export {
-  type SpeechVocabularyOccurrence,
-  type VocabularyCaseForms,
   parseVocabularyBaseline,
   rankVocabulary,
   VOCABULARY_BASELINE_URL,
@@ -1903,3 +1946,20 @@ export type {
   SessionRelationshipProof,
   SessionRelationshipPage,
 } from "./session-relationships.js";
+
+// Fork (Cockpit) exports, kept at the end so upstream changes merge cleanly.
+export {
+  AUTO_SESSION_TITLE_LANGUAGES,
+  AUTO_SESSION_TITLE_MAX_LENGTH,
+  AUTO_SESSION_TITLE_MIN_LENGTH,
+  DEFAULT_AUTO_SESSION_TITLE_MAX_LENGTH,
+  DEFAULT_AUTO_SESSION_TITLE_SETTINGS,
+  normalizeAutoSessionTitleSettings,
+  normalizeGeneratedSessionTitle,
+  type AutoSessionTitleLanguage,
+  type AutoSessionTitleSettings,
+} from "./auto-session-title.js";
+export {
+  normalizeCockpitProjectFavorites,
+  type CockpitProjectFavorite,
+} from "./cockpit-project-favorites.js";

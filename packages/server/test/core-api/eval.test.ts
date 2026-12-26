@@ -173,7 +173,9 @@ it("grades all matching sessions over real pagination and measures repeated docu
       );
       cursor = body.nextCursor;
     } while (cursor);
-    expect(ids.sort()).toEqual([...REVIEW_IDS].sort());
+    expect(ids.sort((a, b) => (a < b ? -1 : a > b ? 1 : 0))).toEqual(
+      [...REVIEW_IDS].sort(),
+    );
     const answer = { ...empty, sessionIds: ids };
     expect(grade("pagination", answer, fixture.trace)).toBe(true);
     expect(
@@ -371,7 +373,9 @@ it("discovers, creates and verifies a routed worker through the private HTTP ada
     // Keep discovery below that observed baseline, including the new index.
     // Raised from 15,884 for v0 Schedules (2026-12-14, maintainer-approved):
     // 9 index rows and a compact guardrail section measured 18,015 bytes.
-    expect(Buffer.byteLength(help.body)).toBeLessThan(18200);
+    // Raised from 18,200 for sessionScope (2026-12-25): one index row and a
+    // sentence saying when to use it measured 18,403 bytes.
+    expect(Buffer.byteLength(help.body)).toBeLessThan(18450);
     const focused = await read(
       fixture.environment,
       "/v0/schema?operation=createSession",

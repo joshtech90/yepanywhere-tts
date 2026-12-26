@@ -86,7 +86,6 @@ describe("Projects Routes", () => {
     const scanner = new ProjectScanner({
       projectsDir: join(dataDir, "no-transcripts"),
       enableCodex: false,
-      enableGemini: false,
       projectMetadataService: metadata,
     });
     const discover = vi
@@ -123,6 +122,53 @@ describe("Projects Routes", () => {
       await scanner.dispose();
       await rm(dataDir, { recursive: true });
     }
+  });
+
+  it("shows known projects while card counts are slow, then announces them", async () => {
+    const project = {
+      ...createProject(),
+      id: toUrlProjectId("/tmp/project"),
+      sessionCount: 1,
+    };
+    const eventBus = new EventBus();
+    const events: string[][] = [];
+    eventBus.subscribe((event) => {
+      if (event.type === "projects-changed") events.push(event.projectIds);
+    });
+    const waiting: Array<() => void> = [];
+    const group = {
+      provider: "claude" as const,
+      updatedAt: "2026-12-24T08:00:00.000Z",
+      sessionCount: 7,
+      sessionCountsByProvider: { claude: 7 },
+    };
+    const routes = createProjectsRoutes({
+      scanner: {
+        readRetainedProjects: async () => ({
+          projects: [project],
+          complete: true,
+          refreshing: false,
+        }),
+      } as unknown as ProjectScanner,
+      readerFactory: vi.fn(),
+      eventBus,
+      readProjectCardGroups: () =>
+        new Promise((resolve) => {
+          waiting.push(() => resolve(new Map([[project.id, group]])));
+        }),
+    });
+    const count = async () =>
+      (await (await routes.request("/?summaryMode=retained")).json())
+        .projects[0].sessionCount;
+    expect(await count()).toBe(1);
+    expect(events).toEqual([]);
+    waiting.shift()!();
+    await vi.waitFor(() => expect(events).toEqual([[project.id]]));
+    // The refetch is as slow, but the counts are known now and did not change.
+    expect(await count()).toBe(7);
+    waiting.shift()!();
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(events).toHaveLength(1);
   });
 
   it("uses content rather than housekeeping recency for project unread state", async () => {
@@ -249,6 +295,8 @@ describe("Projects Routes", () => {
           changedProjectIds: [],
         })),
         getProjectCaptionOverride: () => undefined,
+        refreshVanishedTemporaryProjects: async () => [],
+        isHiddenProjectPath: () => false,
       } as unknown as ProjectMetadataService,
     });
 
@@ -354,7 +402,6 @@ describe("Projects Routes", () => {
       const scanner = new ProjectScanner({
         projectsDir: join(dataDir, "no-claude-projects"),
         enableCodex: false,
-        enableGemini: false,
         projectMetadataService: metadata,
       });
       const routes = createProjectsRoutes({
@@ -393,7 +440,6 @@ describe("Projects Routes", () => {
         scanner: new ProjectScanner({
           projectsDir: join(dir, "no-claude-projects"),
           enableCodex: false,
-          enableGemini: false,
         }),
         readerFactory: vi.fn(),
       });
@@ -434,7 +480,6 @@ describe("Projects Routes", () => {
             projectsDir: join(dataDir, "claude-projects"),
             projectMetadataService: metadata,
             enableCodex: false,
-            enableGemini: false,
           }),
           readerFactory: vi.fn(),
           projectMetadataService: metadata,
@@ -476,7 +521,6 @@ describe("Projects Routes", () => {
         projectsDir: join(dataDir, "claude-projects"),
         projectMetadataService: metadata,
         enableCodex: false,
-        enableGemini: false,
       });
       const emit = vi.fn();
       const routes = createProjectsRoutes({
@@ -583,6 +627,8 @@ describe("Projects Routes", () => {
           changedProjectIds: [alpha.id, alpine.id],
         })),
         getProjectCaptionOverride: () => undefined,
+        refreshVanishedTemporaryProjects: async () => [],
+        isHiddenProjectPath: () => false,
       } as unknown as ProjectMetadataService,
       eventBus: { emit } as unknown as NonNullable<
         Parameters<typeof createProjectsRoutes>[0]["eventBus"]
@@ -604,14 +650,14 @@ describe("Projects Routes", () => {
       await metadata.initialize();
       const alpha = {
         ...createProject(),
-        id: toUrlProjectId("/tmp/alpha"),
-        path: "/tmp/alpha",
+        id: toUrlProjectId("/work/alpha"),
+        path: "/work/alpha",
         name: "Alpha",
       };
       const alpine = {
         ...createProject(),
-        id: toUrlProjectId("/tmp/alpine"),
-        path: "/tmp/alpine",
+        id: toUrlProjectId("/work/alpine"),
+        path: "/work/alpine",
         name: "Alpine",
       };
       let visibleProjects = [alpha];
@@ -649,6 +695,61 @@ describe("Projects Routes", () => {
           expect.objectContaining({ id: alpine.id, codeName: "alpi" }),
         ]),
       });
+    } finally {
+      await rm(dataDir, { recursive: true, force: true });
+    }
+  });
+
+  it("leaves out a deleted temporary project unless a session runs there", async () => {
+    const dataDir = await mkdtemp(join(tmpdir(), "ya-vanished-route-"));
+    try {
+      const metadata = new ProjectMetadataService({ dataDir });
+      await metadata.initialize();
+      const at = (name: string) => ({
+        ...createProject(),
+        id: toUrlProjectId(join(dataDir, name)),
+        path: join(dataDir, name),
+        name,
+      });
+      const probe = at("probe");
+      const running = at("running");
+      const invalidateCache = vi.fn();
+      const emit = vi.fn();
+      const routes = createProjectsRoutes({
+        scanner: {
+          listProjects: async () => [probe, running],
+          invalidateCache,
+        } as unknown as ProjectScanner,
+        readerFactory: vi.fn(),
+        projectMetadataService: metadata,
+        supervisor: {
+          getAllProcesses: () => [createProcess(running.id)],
+          getQueueInfo: () => [],
+        } as unknown as Parameters<
+          typeof createProjectsRoutes
+        >[0]["supervisor"],
+        eventBus: { emit } as unknown as NonNullable<
+          Parameters<typeof createProjectsRoutes>[0]["eventBus"]
+        >,
+      });
+      const names = async () => {
+        const body = (await (await routes.request("/")).json()) as {
+          projects: Project[];
+        };
+        return body.projects.map((project) => project.name);
+      };
+
+      expect(await names()).toEqual(["running"]);
+      expect(emit).toHaveBeenCalledWith(
+        expect.objectContaining({
+          type: "projects-changed",
+          projectIds: [probe.id],
+        }),
+      );
+      expect(await names()).toEqual(["running"]);
+      expect(invalidateCache).toHaveBeenCalledTimes(1);
+      await mkdir(probe.path);
+      expect(await names()).toEqual(["probe", "running"]);
     } finally {
       await rm(dataDir, { recursive: true, force: true });
     }
@@ -828,6 +929,8 @@ describe("Projects Routes", () => {
         })),
         setProjectCodeName,
         getProjectCaptionOverride: () => undefined,
+        refreshVanishedTemporaryProjects: async () => [],
+        isHiddenProjectPath: () => false,
       } as unknown as ProjectMetadataService,
       eventBus: { emit } as unknown as NonNullable<
         Parameters<typeof createProjectsRoutes>[0]["eventBus"]
@@ -873,4 +976,24 @@ describe("Projects Routes", () => {
     );
     expect(response.status).toBe(404);
   });
+
+  it.each(["", "/sessions"])(
+    "returns 404 for GET /:projectId%s on an unknown project",
+    async (suffix) => {
+      const routes = createProjectsRoutes({
+        scanner: {
+          getProject: vi.fn(async () => null),
+          getOrCreateProject: vi.fn(async () => null),
+        } as unknown as ProjectScanner,
+        readerFactory: vi.fn(),
+      });
+
+      const response = await routes.request(
+        `/${toUrlProjectId("/tmp/missing")}${suffix}`,
+      );
+
+      expect(response.status).toBe(404);
+      expect(await response.json()).toEqual({ error: "Project not found" });
+    },
+  );
 });

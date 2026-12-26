@@ -20,7 +20,7 @@ interface ProbeCacheEntry {
 const probeCache = new Map<string, ProbeCacheEntry>();
 const probeInFlight = new Map<string, Promise<boolean>>();
 
-export function resolveFfmpegCommand(): string {
+function resolveFfmpegCommand(): string {
   return process.env.YEP_FFMPEG_PATH?.trim() || "ffmpeg";
 }
 
@@ -57,7 +57,7 @@ export async function detectFfmpeg(options?: {
     if (cached && now < cached.expiresAt) return cached.available;
   }
   const existing = probeInFlight.get(command);
-  if (existing) return existing;
+  if (existing !== undefined) return existing;
   const probe = runFfmpegProbe(command)
     .then((available) => {
       probeCache.set(command, {

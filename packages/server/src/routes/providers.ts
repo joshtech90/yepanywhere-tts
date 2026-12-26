@@ -16,13 +16,12 @@ import type {
   ProviderLoginLaunch,
 } from "../sdk/providers/types.js";
 import type { ModelInfoService } from "../services/ModelInfoService.js";
+import { readProviderSubscriptionUsage } from "../services/provider-subscription-usage-reader.js";
 import { getProviderImageSizing } from "../services/image-preparation.mjs";
 import {
   ProviderLoginError,
   ProviderLoginService,
 } from "../services/ProviderLoginService.js";
-
-const PROVIDER_USAGE_CACHE_TTL_MS = 60_000;
 
 interface ProviderRouteDeps {
   modelInfoService?: Pick<ModelInfoService, "ingestModels">;
@@ -99,18 +98,6 @@ export function createProvidersRoutes(deps: ProviderRouteDeps = {}): Hono {
     }
     return pending;
   };
-  const usageCache = new Map<
-    ProviderName,
-    {
-      expiresAt: number;
-      value: ProviderSubscriptionUsage | null;
-    }
-  >();
-  const usageRequests = new Map<
-    ProviderName,
-    Promise<ProviderSubscriptionUsage | null>
-  >();
-  const usageCacheTtlMs = deps.usageCacheTtlMs ?? PROVIDER_USAGE_CACHE_TTL_MS;
   const getExposedProviders = (): AgentProvider[] => {
     const providers = deps.providers ?? getAllProviders();
     if (!deps.enabledProviders || deps.enabledProviders.length === 0) {
@@ -193,6 +180,55 @@ export function createProvidersRoutes(deps: ProviderRouteDeps = {}): Hono {
     };
   };
 
+  /** The retained row for the provider's current configuration, if any. */
+  const acceptedRow = (
+    providerName: ProviderName,
+    catalogCacheKey: string | undefined,
+  ): ProviderInfoCacheValue | undefined => {
+    const row = providerInfoOwner.getAccepted(providerName)?.value;
+    return row?.catalogCacheKey === catalogCacheKey ? row : undefined;
+  };
+
+  /**
+   * What a retained row still answers, or undefined once its missing CLI turns
+   * out to be installed and the provider must be discovered again.
+   */
+  const retainedInfo = async (
+    provider: AgentProvider,
+    row: ProviderInfoCacheValue,
+    installRecheck: "await" | "background",
+  ): Promise<ProviderInfo | undefined> => {
+    if (row.info.installed) return row.info;
+    if (installRecheck === "background") {
+      // The list must not wait on one missing CLI; a later read
+      // sees what this recheck finds.
+      void getProviderInfo(provider, false).catch(() => {});
+      return row.info;
+    }
+    return (await isInstalledNow(provider)) ? undefined : row.info;
+  };
+
+  /** Start the generation later callers join, synchronously with the lookup. */
+  const admitGeneration = (
+    admission: ProviderInfoGeneration,
+    providerName: ProviderName,
+    catalogCacheKey: string | undefined,
+    forced: boolean,
+  ): NonNullable<ProviderInfoGeneration["current"]> => {
+    if (forced) {
+      providerInfoOwner.invalidate(providerName);
+    }
+    const generationNumber = ++admission.nextGeneration;
+    const generation = {
+      sourceVersion: `${generationNumber}\0${catalogCacheKey ?? ""}`,
+      catalogCacheKey,
+      forced,
+      inFlight: true,
+    };
+    admission.current = generation;
+    return generation;
+  };
+
   const getProviderInfo = async (
     provider: AgentProvider,
     forceRefresh: boolean,
@@ -215,17 +251,10 @@ export function createProvidersRoutes(deps: ProviderRouteDeps = {}): Hono {
 
       if (!canJoinCurrent) {
         if (!requireForce) {
-          const accepted = providerInfoOwner.getAccepted(providerName);
-          if (accepted && accepted.value.catalogCacheKey === catalogCacheKey) {
-            const row = accepted.value;
-            if (row.info.installed) return row.info;
-            if (installRecheck === "background") {
-              // The list must not wait on one missing CLI; a later read
-              // sees what this recheck finds.
-              void getProviderInfo(provider, false).catch(() => {});
-              return row.info;
-            }
-            if (!(await isInstalledNow(provider))) return row.info;
+          const row = acceptedRow(providerName, catalogCacheKey);
+          if (row) {
+            const info = await retainedInfo(provider, row, installRecheck);
+            if (info) return info;
             // Rediscover, unless another caller replaced the row meanwhile.
             requireForce =
               providerInfoOwner.getAccepted(providerName)?.value === row;
@@ -233,17 +262,12 @@ export function createProvidersRoutes(deps: ProviderRouteDeps = {}): Hono {
           }
         }
 
-        if (requireForce) {
-          providerInfoOwner.invalidate(providerName);
-        }
-        const generationNumber = ++admission.nextGeneration;
-        generation = {
-          sourceVersion: `${generationNumber}\0${catalogCacheKey ?? ""}`,
+        generation = admitGeneration(
+          admission,
+          providerName,
           catalogCacheKey,
-          forced: requireForce,
-          inFlight: true,
-        };
-        admission.current = generation;
+          requireForce,
+        );
       }
       if (!generation) {
         throw new Error(
@@ -270,15 +294,13 @@ export function createProvidersRoutes(deps: ProviderRouteDeps = {}): Hono {
         if (admission.current?.sourceVersion === sourceVersion) {
           admission.current.inFlight = false;
         }
-        if (result.status !== "stale") {
-          if (result.status === "computed") {
-            deps.modelInfoService?.ingestModels(
-              providerName,
-              result.value.info.models ?? [],
-            );
-          }
-          return result.value.info;
+        if (result.status === "computed") {
+          deps.modelInfoService?.ingestModels(
+            providerName,
+            result.value.info.models ?? [],
+          );
         }
+        if (result.status !== "stale") return result.value.info;
       } catch (error) {
         if (admission.current?.sourceVersion === sourceVersion) {
           admission.current.inFlight = false;
@@ -297,48 +319,18 @@ export function createProvidersRoutes(deps: ProviderRouteDeps = {}): Hono {
     c.req.query("refresh") === "1" ||
     c.req.header("cache-control")?.toLowerCase().includes("no-cache") === true;
 
-  const getSubscriptionUsage = async (
+  const getSubscriptionUsage = (
     provider: AgentProvider,
     forceRefresh: boolean,
-  ): Promise<ProviderSubscriptionUsage | null> => {
-    const readSubscriptionUsage = provider.getSubscriptionUsage;
-    if (!readSubscriptionUsage) return null;
-    const providerName = provider.name as ProviderName;
-    const cached = usageCache.get(providerName);
-    if (!forceRefresh && cached && cached.expiresAt > Date.now()) {
-      return cached.value;
-    }
-    const pending = usageRequests.get(providerName);
-    if (!forceRefresh && pending) return pending;
-
-    const request = (async () => {
-      const providerInfo = await getProviderInfo(provider, false);
-      if (!providerInfo.authenticated) return null;
-      try {
-        return await readSubscriptionUsage.call(
-          provider,
-          providerInfo.models ?? [],
-        );
-      } catch {
-        return null;
-      }
-    })();
-    usageRequests.set(providerName, request);
-    try {
-      const value = await request;
-      if (usageRequests.get(providerName) === request) {
-        usageCache.set(providerName, {
-          value,
-          expiresAt: Date.now() + usageCacheTtlMs,
-        });
-      }
-      return value;
-    } finally {
-      if (usageRequests.get(providerName) === request) {
-        usageRequests.delete(providerName);
-      }
-    }
-  };
+  ): Promise<ProviderSubscriptionUsage | null> =>
+    readProviderSubscriptionUsage(provider, {
+      forceRefresh,
+      ttlMs: deps.usageCacheTtlMs,
+      loadModels: async () => {
+        const info = await getProviderInfo(provider, false);
+        return info.authenticated ? (info.models ?? []) : null;
+      },
+    });
 
   // Choosing an account is the owner's; limitedLaunchPolicy refuses it.
   const visibleTo = (c: Context, info: ProviderInfo): ProviderInfo => {

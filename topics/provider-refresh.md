@@ -235,7 +235,30 @@ Root compatibility is recorded through Pi 0.84.2.
 
 ## Codex
 
-Recheck, 2026-12-22: the installed CLI and npm `latest` are still
+Recheck, 2026-12-25: `codex update` reinstalled 0.180.0, still npm's latest
+stable release. The protocol subset is unchanged, and a no-turn `model/list`
+returns the same 13 models as the audit below.
+
+On 2026-12-23 the installed CLI and npm `latest` are 0.180.0. The
+regenerated subset adds `fileEnvironment` on `agentMessage` items (the
+working directory and workspace roots for that message's file links, sent
+only when the environment is remote), and `kind` (`toolResult`, `delegation` or `automation`) and
+`isSteer` on tool outputs. `daybreakProgramPropagationEnrolled` is now
+ignored on `thread/start`. YA reads only `fileEnvironment`, to avoid opening
+local files for a remote message's relative links
+([relative filenames](relative-filenames.md#normal-markdown-text-assistant-messages)).
+
+Eligible `workspace-write` sessions now default to automatic approval
+review. YA is unaffected: `buildThreadPermissionParams` sets
+`approvalsReviewer: "user"` on every supervised thread, and the helper
+threads that set no reviewer are read-only.
+
+A no-turn `model/list` with hidden models returns the same 13 (two
+hidden), GPT-6.3 Astra default at medium, every visible id already in
+`PREFERRED_MODEL_ORDER`. The Codex and Codex OSS native scenarios (32)
+pass on Linux with scripted model responses; no model turn ran.
+
+Recheck, 2026-12-22: the installed CLI and npm `latest` were still
 0.179.0, so the protocol is unchanged. A no-turn `model/list` with hidden
 models returns the same 13 models (two hidden), GPT-6.3 Astra default at
 medium, every visible id already in `PREFERRED_MODEL_ORDER`.
@@ -1479,7 +1502,19 @@ protocol files had changed.
 
 ## Claude
 
-On 2026-12-21 the exact agent SDK moves to 0.3.354 (npm `latest` and
+On 2026-12-23 the exact agent SDK moves to 0.3.357 (npm `latest`,
+bundling Claude Code 2.1.357) and `@anthropic-ai/sdk` to 1.25.0. No-op:
+all eight SDK typings files are byte-identical to 0.3.354, and with
+`settingSources: []` and no inherited `ANTHROPIC_*`/`CLAUDE_*`
+environment the no-turn handshake returns the same models, efforts and
+commands. The changelog lists only bug fixes for 2.1.355 through 2.1.357.
+API SDK 1.25.0 adds beta resumption, server timeouts and a
+`stop_details` union, which YA does not use. Workspace typecheck, server
+provider tests (1178) and the Claude native scenarios (17) pass. No model
+turn ran, and no 2.1.355+ transcript existed locally to validate.
+Existing provider-host workers must restart to load the SDK.
+
+The previous refresh, 2026-12-21, moved the exact agent SDK to 0.3.354 (npm `latest` and
 `next`, bundling Claude Code 2.1.354) and `@anthropic-ai/sdk` to 1.24.0.
 This is the Opus 5.6 / Sonnet 5.6 release: with `settingSources: []` and
 no inherited `ANTHROPIC_*`/`CLAUDE_*` environment, the no-turn handshake
@@ -1588,7 +1623,8 @@ Primary sources:
   `@anthropic-ai/claude-agent-sdk`;
 - root `package.json` `yepAnywhere.claudeCode.compatibleThroughVersion` and
   `yepAnywhere.claudeCode.claudeAgentSdkVersion`;
-- SDK `query()` control methods used in `packages/server/src/sdk/providers/claude.ts`;
+- SDK `query()` control methods used in `claude.ts` and `claude-session.ts` under
+  `packages/server/src/sdk/providers/`;
 - live `supportedModels()` and `supportedCommands()` from the SDK handshake;
 - `CLAUDE_MODELS_FALLBACK`, `mergeClaudeModels()`, and `/goal` alias logic;
 - `packages/shared/src/claude-sdk-schema/`;
@@ -2514,7 +2550,8 @@ Primary sources:
 - first-party `xai-org/grok-build` source, including its package version and
   root `SOURCE_REV`;
 - root `package.json` `yepAnywhere.grokCli.compatibleThroughVersion`;
-- `packages/server/src/sdk/providers/grok-acp.ts`;
+- `packages/server/src/sdk/providers/grok-acp.ts` and its `grok-acp-*.ts`
+  siblings (models, slash commands, approvals, extension requests, events);
 - `packages/server/src/sdk/providers/grok-tool-normalization.ts`;
 - `packages/server/src/sessions/grok-reader.ts`;
 - ACP SDK dependency `@agentclientprotocol/sdk`;
@@ -2858,9 +2895,9 @@ The server package currently pins provider-adjacent packages as follows:
 
 | package | current/wanted | latest observed | role |
 |---|---:|---:|---|
-| `@anthropic-ai/claude-agent-sdk` | `0.3.354` | `latest`/`next` 0.3.354 | Claude Code 2.1.354 |
-| `@anthropic-ai/sdk` | `1.24.0` | `1.24.0` | Claude SDK peer |
+| `@anthropic-ai/claude-agent-sdk` | `0.3.357` | `latest` 0.3.357 | Claude Code 2.1.357 |
+| `@anthropic-ai/sdk` | `1.25.0` | `1.25.0` | Claude SDK peer |
 | `@modelcontextprotocol/sdk` | `1.32.2` | `1.32.2` | MCP |
 | `@agentclientprotocol/sdk` | `2.13.2` | `2.15.0` | ACP client for Grok/Gemini (not refreshed) |
 
-Claude rows checked 2026-12-21; the others 2026-12-15.
+Claude rows checked 2026-12-23; the others 2026-12-15.

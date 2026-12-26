@@ -4,12 +4,13 @@ import { createPortal } from "react-dom";
 import { useArtifactTabHandoff } from "../hooks/useArtifactTabHandoff";
 import { useViewerFind } from "../hooks/useViewerFind";
 import { useI18n } from "../i18n";
-import type { SessionViewerControllerState } from "../lib/sessionViewerController";
+import type { SessionViewerControllerState } from "../lib/sessionViewerTypes";
 import {
   useModalBackGesture,
   useModalBackspace,
   useModalLayer,
 } from "./ui/Modal";
+import { ArtifactFilesAction } from "./ArtifactFilesAction";
 import { Banner } from "./ui/Banner";
 import styles from "./ArtifactLinkViewer.module.css";
 import headerStyles from "./ViewerHeader.module.css";
@@ -103,6 +104,12 @@ export function ArtifactLinkViewer({
           onMinimize={controller.minimize}
           onClose={controller.close}
           closeRef={closeRef}
+          afterCopyLink={
+            <ArtifactFilesAction
+              artifactUrl={controller.url}
+              opensInNewTab={standalone}
+            />
+          }
         />
       </header>
       {blocked ? (

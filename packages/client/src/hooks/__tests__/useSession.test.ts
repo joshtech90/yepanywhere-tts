@@ -15,17 +15,19 @@ import type {
 } from "../../lib/activityBus";
 import { sessionModelPick } from "../../lib/sessionPickStorage";
 import { getSessionActivityUiState } from "../../lib/sessionActivityUi";
+import { nextInstant } from "../../lib/receivedAt";
+import type { OnSessionRead } from "../../lib/sessionDetail/reportedReads";
 import type { RenderItem } from "@yep-anywhere/shared/transcript/items";
 import type { SessionStatus } from "../../types";
 import { PENDING_SEND_RECONCILE_MS } from "../../lib/deliveryState";
-import { __resetAwayRecapTimersForTest, useSession } from "../useSession";
+import { __resetAwayRecapTimersForTest } from "../useAwayRecap";
+import { useSession } from "../useSession";
 import type { SessionLoadResult } from "../useSessionMessages";
 import { DEFAULT_STREAM_DISPATCH_MIN_GAP_MS } from "../../lib/streamDispatchCoalescer";
 import type { SessionWatchChangeEvent } from "../useSessionWatchStream";
 
 const apiMocks = vi.hoisted(() => ({
   getAgentMappings: vi.fn(),
-  getAgentSession: vi.fn(),
   getSessionMetadata: vi.fn(),
   requestRecap: vi.fn(),
   requestSessionRecap: vi.fn(),
@@ -46,13 +48,11 @@ const sessionMessagesMock = vi.hoisted(() => ({
 const fetchNewMessages = vi.fn(async () => {});
 const fetchSessionMetadata = vi.fn(async () => {});
 const registerToolUseAgent = vi.fn();
-const handleStreamSubagentMessage = vi.fn();
-const mergeLoadedAgentContent = vi.fn();
-const updateAgentContextUsage = vi.fn();
-const clearAgentStreamingPlaceholders = vi.fn();
 const clearStreamingPlaceholders = vi.fn();
 const applyFinalMarkdownAugment = vi.fn();
 const updateSession = vi.fn();
+const handleStreamEvent = vi.fn(() => false);
+const handleStreamMessageEvent = vi.fn();
 
 let fileActivityOptions:
   | {
@@ -87,20 +87,12 @@ function settleStreamDispatch() {
   vi.advanceTimersByTime(DEFAULT_STREAM_DISPATCH_MIN_GAP_MS);
 }
 
-let streamingContentOptions:
-  | {
-      onAgentContextUsage?: (
-        agentId: string,
-        usage: { inputTokens: number; percentage: number },
-      ) => void;
-    }
-  | undefined;
-
 let sessionMessagesOptions:
   | {
       onLoadComplete?: (result: SessionLoadResult) => void;
       onLoadError?: (error: Error) => void;
       onTranscriptReconciled?: (updatedAt: string) => void;
+      onSessionRead?: OnSessionRead;
     }
   | undefined;
 
@@ -191,7 +183,6 @@ vi.mock("../useSessionMessages", () => ({
     }, [options.onTranscriptReconciled, reconciledAt]);
     return {
       messages: sessionMessagesMock.messages,
-      agentContent: {},
       toolUseToAgent: new Map(),
       markdownAugments: {},
       applyFinalMarkdownAugment,
@@ -212,13 +203,9 @@ vi.mock("../useSessionMessages", () => ({
       },
       updateSession,
       handleStreamingUpdate: vi.fn(),
-      handleStreamMessageEvent: vi.fn(),
+      handleStreamMessageEvent,
       flushPendingStreamMessage: vi.fn(),
-      handleStreamSubagentMessage,
       registerToolUseAgent,
-      mergeLoadedAgentContent,
-      updateAgentContextUsage,
-      clearAgentStreamingPlaceholders,
       clearStreamingPlaceholders,
       fetchNewMessages,
       fetchSessionMetadata,
@@ -232,6 +219,11 @@ vi.mock("../useSessionMessages", () => ({
 
 vi.mock("../../api/client", () => ({
   api: apiMocks,
+}));
+
+// Session metadata reads name their transport, which builds its own client.
+vi.mock("../../api/sessionClient", () => ({
+  createSessionApi: () => apiMocks,
 }));
 
 vi.mock("../useFileActivity", () => ({
@@ -258,10 +250,9 @@ vi.mock("../useSessionWatchStream", () => ({
 }));
 
 vi.mock("../useStreamingContent", () => ({
-  useStreamingContent: vi.fn((options) => {
-    streamingContentOptions = options;
+  useStreamingContent: vi.fn(() => {
     return {
-      handleStreamEvent: vi.fn(() => false),
+      handleStreamEvent,
       clearStreaming: vi.fn(),
       cleanup: vi.fn(),
     };
@@ -276,11 +267,6 @@ describe("useSession completion reconciliation", () => {
     vi.clearAllMocks();
     apiMocks.getAgentMappings.mockReset();
     apiMocks.getAgentMappings.mockResolvedValue({ mappings: [] });
-    apiMocks.getAgentSession.mockReset();
-    apiMocks.getAgentSession.mockResolvedValue({
-      messages: [],
-      status: "completed",
-    });
     apiMocks.getSessionMetadata.mockReset();
     apiMocks.requestRecap.mockReset();
     apiMocks.requestRecap.mockResolvedValue({ supported: true });
@@ -299,7 +285,6 @@ describe("useSession completion reconciliation", () => {
     sessionStreamHandler = null;
     sessionStreamSessionId = undefined;
     sessionStreamErrorHandler = null;
-    streamingContentOptions = undefined;
     sessionMessagesMock.messages = [];
     sessionMessagesMock.loading = false;
     sessionMessagesMock.provider = "codex";
@@ -721,11 +706,6 @@ describe("useSession completion reconciliation", () => {
         },
       ],
     });
-    const agentContent = {
-      messages: [{ id: "agent-msg-1", type: "assistant", content: "done" }],
-      status: "completed",
-    };
-    apiMocks.getAgentSession.mockResolvedValue(agentContent);
 
     renderHook(() =>
       useSession(PROJECT_ID, "sess-1", {
@@ -742,10 +722,6 @@ describe("useSession completion reconciliation", () => {
     expect(registerToolUseAgent).toHaveBeenCalledWith(
       "toolu-pending-1",
       "agent-1",
-    );
-    expect(mergeLoadedAgentContent).toHaveBeenCalledWith(
-      "agent-1",
-      agentContent,
     );
   });
 
@@ -818,73 +794,90 @@ describe("useSession completion reconciliation", () => {
     expect(sessionStreamSessionId).toBe("sess-1");
   });
 
-  it("routes agent context usage through the action wrapper", () => {
+  it("keeps every subagent frame out of the parent transcript", () => {
     renderHook(() =>
       useSession(PROJECT_ID, "sess-1", {
         owner: "self",
         processId: "proc-1",
       }),
     );
-
-    const usage = { inputTokens: 2400, percentage: 48 };
-    act(() => {
-      streamingContentOptions?.onAgentContextUsage?.("agent-1", usage);
-    });
-
-    expect(updateAgentContextUsage).toHaveBeenCalledWith("agent-1", usage);
-  });
-
-  it("routes subagent placeholder cleanup through the action wrapper", () => {
-    renderHook(() =>
-      useSession(PROJECT_ID, "sess-1", {
-        owner: "self",
-        processId: "proc-1",
-      }),
-    );
+    const child = { isSubagent: true, agentId: "provider-child-1" };
 
     act(() => {
       sessionStreamHandler?.({
+        ...child,
         eventType: "message",
-        type: "assistant",
-        id: "assistant-1",
-        isSubagent: true,
-        parentToolUseId: "toolu-subagent-1",
-        content: "done",
+        type: "stream_event",
+        event: { type: "message_start", message: { id: "msg-child" } },
       });
-    });
-
-    expect(clearAgentStreamingPlaceholders).toHaveBeenCalledWith(
-      "toolu-subagent-1",
-    );
-  });
-
-  it("routes current Claude child messages by provider agent ID", () => {
-    renderHook(() =>
-      useSession(PROJECT_ID, "sess-1", {
-        owner: "self",
-        processId: "proc-1",
-      }),
-    );
-
-    act(() => {
+      for (const type of ["user", "assistant", "system", "result"]) {
+        sessionStreamHandler?.({
+          ...child,
+          eventType: "message",
+          type,
+          id: `child-${type}`,
+          content: "child text",
+        });
+      }
+      // An older server does not mark the frame.
       sessionStreamHandler?.({
         eventType: "message",
         type: "assistant",
-        id: "assistant-current-child",
-        isSubagent: true,
-        agentId: "provider-child-1",
-        content: "done",
+        id: "child-legacy",
+        parent_tool_use_id: "toolu-parent",
+        content: "child text",
       });
+      sessionStreamHandler?.({
+        eventType: "message",
+        type: "user",
+        id: "parent-user",
+        content: "parent text",
+      });
+      // Frames of one burst are delivered together after a short gap.
+      settleStreamDispatch();
     });
 
-    expect(clearAgentStreamingPlaceholders).toHaveBeenCalledWith(
-      "provider-child-1",
-    );
-    expect(handleStreamSubagentMessage).toHaveBeenCalledWith(
-      expect.objectContaining({ id: "assistant-current-child" }),
-      "provider-child-1",
-    );
+    expect(handleStreamEvent).not.toHaveBeenCalled();
+    expect(
+      handleStreamMessageEvent.mock.calls.map(([message]) => message.id),
+    ).toEqual(["parent-user"]);
+    // A parent reply that streams meanwhile keeps its own rows.
+    expect(clearStreamingPlaceholders).not.toHaveBeenCalled();
     expect(registerToolUseAgent).not.toHaveBeenCalled();
+  });
+
+  it("learns the child of a launch call from a frame that names both", () => {
+    renderHook(() =>
+      useSession(PROJECT_ID, "sess-1", {
+        owner: "self",
+        processId: "proc-1",
+      }),
+    );
+
+    act(() => {
+      sessionStreamHandler?.({
+        eventType: "message",
+        type: "assistant",
+        id: "child-1",
+        isSubagent: true,
+        parentToolUseId: "toolu-parent",
+        content: "older SDK, no child id",
+      });
+      sessionStreamHandler?.({
+        eventType: "message",
+        type: "assistant",
+        id: "child-2",
+        isSubagent: true,
+        parentToolUseId: "toolu-parent",
+        agentId: "provider-child-1",
+        content: "current SDK",
+      });
+      settleStreamDispatch();
+    });
+
+    expect(registerToolUseAgent.mock.calls).toEqual([
+      ["toolu-parent", "provider-child-1"],
+    ]);
   });
 
   it("routes main placeholder cleanup through the action wrapper", () => {
@@ -905,7 +898,6 @@ describe("useSession completion reconciliation", () => {
     });
 
     expect(clearStreamingPlaceholders).toHaveBeenCalledTimes(1);
-    expect(clearAgentStreamingPlaceholders).not.toHaveBeenCalled();
   });
 
   it("routes session metadata events through the action wrapper", () => {
@@ -1193,6 +1185,341 @@ describe("useSession completion reconciliation", () => {
       processId: "proc-1",
     });
     expect(result.current.processState).toBe("in-turn");
+  });
+
+  it("doubts, but does not deny, the process of a restarting server", async () => {
+    const { result } = renderHook(() =>
+      useSession(PROJECT_ID, "sess-1", { owner: "self", processId: "proc-1" }),
+    );
+    const doubted = { owner: "none", unconfirmed: true };
+    // The server hands the process to its provider host and says so twice.
+    act(() => {
+      sessionStreamHandler?.({
+        eventType: "complete",
+        sessionId: "sess-1",
+        ownership: doubted,
+      });
+      settleStreamDispatch();
+    });
+    expect(result.current.status).toEqual(doubted);
+    expect(result.current.processState).toBe("idle");
+    act(() => {
+      fileActivityOptions?.onSessionStatusChange?.({
+        type: "session-status-changed",
+        sessionId: "sess-1",
+        projectId: PROJECT_ID,
+        ownership: doubted as never,
+        timestamp: "2026-12-23T16:00:10.000Z",
+      });
+    });
+    // While it stops and starts it refuses every read, or does not answer.
+    for (const error of [
+      Object.assign(new Error("restarting"), { status: 503 }),
+      new TypeError("Failed to fetch"),
+    ]) {
+      apiMocks.getSessionMetadata.mockRejectedValueOnce(error);
+      await act(async () => {
+        await fileActivityOptions?.onReconnect?.();
+      });
+      expect(result.current.status).toEqual(doubted);
+    }
+
+    // It is back: one answer names the new process and its children.
+    const providerChildren = [{ id: "a1", status: "running" }];
+    apiMocks.getSessionMetadata.mockResolvedValueOnce({
+      session: { providerChildren },
+      ownership: { owner: "self", processId: "proc-2" },
+      processState: "in-turn",
+    });
+    updateSession.mockClear();
+    await act(async () => {
+      await fileActivityOptions?.onReconnect?.();
+    });
+    expect(result.current.status).toMatchObject({ processId: "proc-2" });
+    expect(result.current.processState).toBe("in-turn");
+    expect(updateSession.mock.lastCall?.[0]({ id: "sess-1" })).toMatchObject({
+      providerChildren,
+    });
+  });
+
+  it.each([
+    ["does not answer", undefined, { owner: "none", unconfirmed: true }],
+    ["is still starting", 503, { owner: "none", unconfirmed: true }],
+    ["fails by itself", 500, { owner: "none", unconfirmed: true }],
+    ["no longer knows the session", 404, { owner: "none" }],
+  ])("reads a broken stream whose server %s", async (_, status, ownership) => {
+    apiMocks.getSessionMetadata.mockRejectedValue(
+      Object.assign(new Error("failed"), { status }),
+    );
+    const { result } = renderHook(() =>
+      useSession(PROJECT_ID, "sess-1", {
+        owner: "self",
+        processId: "proc-1",
+      }),
+    );
+    await act(async () => {
+      await sessionStreamErrorHandler?.();
+    });
+    expect(result.current.status).toEqual(ownership);
+    // A process known to have ended is not doubted again.
+    act(() => {
+      sessionStreamHandler?.({ eventType: "complete" });
+      settleStreamDispatch();
+    });
+    expect(result.current.status).toEqual({ owner: "none" });
+    await act(async () => {
+      await sessionStreamErrorHandler?.();
+    });
+    expect(result.current.status).toEqual({ owner: "none" });
+  });
+
+  describe("after a restart left the process in doubt", () => {
+    const doubted = { owner: "none", unconfirmed: true } as const;
+    const child = (status?: string) => [{ id: "a1", status }];
+    /** What the next transcript reads answer; a missing answer fails. */
+    let transcript: Array<Parameters<OnSessionRead>[0] | undefined>;
+
+    beforeEach(() => {
+      transcript = [];
+      updateSession.mockClear();
+      fetchNewMessages.mockImplementation(async () => {
+        const askedAt = nextInstant();
+        const answer = transcript.shift();
+        await Promise.resolve();
+        if (answer) sessionMessagesOptions?.onSessionRead?.(answer, askedAt);
+      });
+    });
+    afterEach(() => {
+      fetchNewMessages.mockImplementation(async () => {});
+    });
+
+    const doubt = () => {
+      sessionStreamHandler?.({ eventType: "complete", ownership: doubted });
+      settleStreamDispatch();
+    };
+    async function restarted(options?: { backgroundEffectsPaused?: boolean }) {
+      const view = renderHook(
+        (props: { backgroundEffectsPaused?: boolean }) =>
+          useSession(
+            PROJECT_ID,
+            "sess-1",
+            { owner: "self", processId: "proc-1" },
+            undefined,
+            props as never,
+          ),
+        { initialProps: options ?? {} },
+      );
+      // The server refuses the read that the end of the stream asks for.
+      transcript = [undefined];
+      await act(async () => doubt());
+      await act(async () => vi.advanceTimersByTime(1_000));
+      expect(view.result.current.status).toEqual(doubted);
+      return view;
+    }
+
+    it.each([
+      ["a dead worker", { owner: "none" }, undefined],
+      ["a live worker", { owner: "self", processId: "proc-2" }, "running"],
+    ] as const)(
+      "recovers from one failed reconnect read with %s",
+      async (_, ownership, status) => {
+        const { result } = await restarted();
+        apiMocks.getSessionMetadata.mockRejectedValue(new Error("reset"));
+        const session = { providerChildren: child(status) } as never;
+        // The reconnect's own transcript read fails as well.
+        transcript = [undefined, { ownership, session }];
+        await act(async () => {
+          await fileActivityOptions?.onReconnect?.();
+        });
+        expect(result.current.status).toEqual(ownership);
+        expect(result.current.processState).toBe("idle");
+        // The children come with the owner, not after it.
+        expect(
+          updateSession.mock.lastCall?.[0]({ id: "sess-1" }),
+        ).toMatchObject(session);
+        expect(sessionStreamSessionId).toBe(
+          ownership.owner === "self" ? "sess-1" : null,
+        );
+      },
+    );
+
+    it("settles a page that missed the reconnect on its next read", async () => {
+      const { result, rerender } = await restarted();
+      rerender({ backgroundEffectsPaused: true });
+      expect(fileActivityOptions?.enabled).toBe(false);
+      expect(sessionWatchTarget).toBeNull();
+      // The server came back meanwhile. The returning page only opens its watch.
+      rerender({ backgroundEffectsPaused: false });
+      expect(sessionWatchTarget).toMatchObject({ sessionId: "sess-1" });
+      transcript = [{ ownership: { owner: "none" } }];
+      await act(async () => sessionWatchOptions?.onOpen?.());
+      expect(result.current.status).toEqual({ owner: "none" });
+      expect(apiMocks.getSessionMetadata).not.toHaveBeenCalled();
+    });
+
+    it("ignores a read that was asked before the restart", async () => {
+      const { result } = await restarted();
+      const stale = { owner: "self", processId: "proc-1" } as const;
+      act(() =>
+        sessionMessagesOptions?.onSessionRead?.(
+          { ownership: stale },
+          nextInstant() - 60_000,
+        ),
+      );
+      expect(result.current.status).toEqual(doubted);
+      const load = () =>
+        act(() =>
+          sessionMessagesOptions?.onLoadComplete?.({
+            session: {} as never,
+            status: stale,
+          }),
+        );
+      load();
+      expect(result.current.status).toEqual(doubted);
+      // Nor does it revive a process that a newer read called gone.
+      act(() =>
+        sessionMessagesOptions?.onSessionRead?.(
+          { ownership: { owner: "none" } },
+          nextInstant(),
+        ),
+      );
+      load();
+      expect(result.current.status).toEqual({ owner: "none" });
+    });
+
+    it("keeps live evidence over a read, once nothing is in doubt", async () => {
+      const { result } = await restarted();
+      const askedAt = nextInstant();
+      act(() =>
+        fileActivityOptions?.onSessionStatusChange?.({
+          type: "session-status-changed",
+          sessionId: "sess-1",
+          projectId: PROJECT_ID,
+          ownership: { owner: "none" },
+          timestamp: "2026-12-23T16:00:10.000Z",
+        }),
+      );
+      act(() =>
+        sessionMessagesOptions?.onSessionRead?.(
+          { ownership: { owner: "self", processId: "proc-2" } },
+          askedAt,
+        ),
+      );
+      expect(result.current.status).toEqual({ owner: "none" });
+    });
+
+    const answer = (ownership: SessionStatus, askedAt: number) =>
+      sessionMessagesOptions?.onSessionRead?.({ ownership }, askedAt);
+    const none = { owner: "none" } as const;
+    const resumed = { owner: "self", processId: "proc-2" } as const;
+    const question = { id: "ask", toolName: "Bash" };
+
+    it.each([
+      ["in order", [0, 1], false],
+      ["out of order", [1, 0], false],
+      ["in order within one tick", [0, 1], true],
+      ["out of order within one tick", [1, 0], true],
+    ] as const)(
+      "follows the read asked last when answers come %s",
+      async (_, order, together) => {
+        const { result } = await restarted();
+        // The worker resumes between the two reads.
+        const reads = [none, resumed].map(
+          (ownership) => [ownership, nextInstant()] as const,
+        );
+        if (together)
+          act(() => {
+            for (const i of order) answer(...reads[i]!);
+          });
+        else for (const i of order) act(() => answer(...reads[i]!));
+        expect(result.current.status).toEqual(resumed);
+        expect(sessionStreamSessionId).toBe("sess-1");
+      },
+    );
+
+    it("does not let an outdated runtime snapshot settle anything", async () => {
+      const { result } = await restarted();
+      let reply: ((data: unknown) => void) | undefined;
+      apiMocks.getSessionMetadata.mockImplementationOnce(
+        () => new Promise((resolve) => (reply = resolve)),
+      );
+      let reconnect: void | Promise<void>;
+      act(() => {
+        reconnect = fileActivityOptions?.onReconnect?.();
+      });
+      // The resumed worker asks a question before the older answer arrives.
+      act(() => result.current.setProcessState("waiting-input"));
+      act(() => result.current.setPendingInputRequest(question as never));
+      await act(async () => {
+        reply?.({ session: {}, ownership: none });
+        await reconnect;
+      });
+      expect(result.current.status).toEqual(doubted);
+      expect(result.current.processState).toBe("waiting-input");
+      expect(result.current.pendingInputRequest).toEqual(question);
+      act(() => answer(resumed, nextInstant()));
+      expect(result.current.status).toEqual(resumed);
+    });
+
+    it("keeps the composer of a worker that a rejected `none` predates", async () => {
+      const { result } = await restarted();
+      const early = nextInstant();
+      // In one tick, so that no render lies between the event and the answer.
+      act(() => {
+        result.current.setStatus(resumed);
+        result.current.setProcessState("waiting-input");
+        result.current.setPendingInputRequest(question as never);
+        answer(none, early);
+      });
+      expect(result.current.status).toEqual(resumed);
+      expect(result.current.processState).toBe("waiting-input");
+      expect(result.current.pendingInputRequest).toEqual(question);
+    });
+  });
+
+  it("attaches a running session whose process spoke during the first load", () => {
+    const { result } = renderHook(() => useSession(PROJECT_ID, "sess-1"));
+    const running = { owner: "self", processId: "proc-1" } as const;
+    const askedAt = nextInstant();
+    act(() => {
+      void fileActivityOptions?.onProcessStateChange?.({
+        type: "process-state-changed",
+        sessionId: "sess-1",
+        projectId: PROJECT_ID,
+        activity: "in-turn",
+        timestamp: "2026-12-23T16:00:10.000Z",
+      });
+    });
+    act(() => {
+      sessionMessagesOptions?.onSessionRead?.({ ownership: running }, askedAt);
+      sessionMessagesOptions?.onLoadComplete?.({
+        session: {} as never,
+        status: running,
+      });
+    });
+    expect(result.current.status).toEqual(running);
+    expect(sessionStreamSessionId).toBe("sess-1");
+  });
+
+  it("doubts a broken stream whose read a failed reconnect read overtook", async () => {
+    let rejectFirst: ((error: Error) => void) | undefined;
+    apiMocks.getSessionMetadata
+      .mockImplementationOnce(
+        () =>
+          new Promise((_resolve, reject) => {
+            rejectFirst = reject;
+          }),
+      )
+      .mockRejectedValueOnce(new Error("reset"));
+    const { result } = renderHook(() =>
+      useSession(PROJECT_ID, "sess-1", { owner: "self", processId: "proc-1" }),
+    );
+    await act(async () => {
+      void sessionStreamErrorHandler?.();
+      await fileActivityOptions?.onReconnect?.();
+      rejectFirst?.(new Error("reset"));
+    });
+    expect(result.current.status).toEqual({ owner: "none", unconfirmed: true });
   });
 
   it("clears a failed read after transcript recovery", () => {

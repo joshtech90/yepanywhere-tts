@@ -6,10 +6,7 @@ import type { AuthorizeSessionCreation } from "../sessions/session-creation-auth
 import type { CreationAttemptFence } from "../sessions/SessionCreationStore.js";
 import type { EventBus } from "../watcher/EventBus.js";
 import type { Process } from "./Process.js";
-import type {
-  ModelSettings,
-  SessionActivationCoordinator,
-} from "./SessionActivationCoordinator.js";
+import type { SessionActivationCoordinator } from "./SessionActivationCoordinator.js";
 import { encodeProjectId } from "./types.js";
 import {
   isQueueFullError,
@@ -19,6 +16,7 @@ import {
   type QueueFullError,
   type WorkerQueue,
 } from "./WorkerQueue.js";
+import type { ModelSettings } from "./model-settings.js";
 
 type StartWorker = (
   projectPath: string,
@@ -34,7 +32,7 @@ type StartWorker = (
 ) => Promise<Process>;
 
 export class RetryableSessionLaunchError extends Error {
-  readonly cause: unknown;
+  override readonly cause: unknown;
 
   constructor(cause: unknown) {
     const detail = cause instanceof Error ? cause.message : String(cause);
@@ -164,6 +162,9 @@ export async function resumeColdWorker(
 ): Promise<Process | QueuedResponse | QueueFullError> {
   // Check if there's already a queued request for this session
   const existingQueued = deps.queue.findBySessionId(sessionId);
+  const mustWait = () => deps.isAtCapacity() && !deps.findPreemptableWorker();
+  if (launchOptions?.neverQueue && (existingQueued || mustWait()))
+    throw new Error("Every worker is busy");
   if (existingQueued) {
     if (launchOptions?.authorizeResume) throw new ResumeSessionConflictError();
     const position = deps.queue.getPosition(existingQueued.id);
@@ -191,7 +192,7 @@ export async function resumeColdWorker(
     );
   }
 
-  if (deps.isAtCapacity() && !deps.findPreemptableWorker()) {
+  if (mustWait()) {
     const result = deps.queue.enqueue({
       type: "resume-session",
       ...request,

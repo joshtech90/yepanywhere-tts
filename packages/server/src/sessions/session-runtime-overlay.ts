@@ -5,7 +5,7 @@ import type {
   SessionOwnership,
 } from "@yep-anywhere/shared";
 import type { NotificationService } from "../notifications/index.js";
-import type { ProviderRetentionSnapshot } from "../sdk/types.js";
+import type { ProviderRetentionRead } from "../sdk/types.js";
 import { hasUnreadProviderContent } from "./recap-overlays.js";
 
 /** The live-process state a session row reads, and nothing else. */
@@ -19,7 +19,7 @@ export interface SessionRuntimeProcess {
   isRetainingProviderWork(): boolean;
   getPendingInputRequest(): { type: string } | null;
   /** Recorded provider work; rows without it show no provider phase. */
-  getProviderRetentionSnapshot?(): ProviderRetentionSnapshot;
+  getProviderRetentionSnapshot?: ProviderRetentionRead;
 }
 
 /** Who controls the session: this server's process, an external program, or nobody. */
@@ -49,8 +49,17 @@ export function sessionOwnershipFromProcess(
   return options.fallback ?? { owner: "none" };
 }
 
+/** The ownership that this server reports once it let go of a process. */
+export function sessionOwnershipAfterProcess(process: {
+  isDetachingForServerReload?: boolean;
+}): SessionOwnership {
+  return process.isDetachingForServerReload
+    ? { owner: "none", unconfirmed: true }
+    : { owner: "none" };
+}
+
 /** Which kind of answer a waiting session needs: a tool approval or a user question. */
-export function pendingInputTypeFromProcess(
+function pendingInputTypeFromProcess(
   process: SessionRuntimeProcess | undefined,
 ): PendingInputType | undefined {
   const request = process?.getPendingInputRequest();

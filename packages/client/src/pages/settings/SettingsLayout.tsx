@@ -378,9 +378,9 @@ export function SettingsLayout() {
 
   const navigateToSettingsRoot = () => {
     if (shouldPopSettingsDetailBack(location.state)) {
-      navigate(-1);
+      void navigate(-1);
     } else {
-      navigate(`${basePath}/settings`, {
+      void navigate(`${basePath}/settings`, {
         replace: !!category,
         state: hostRouteState,
       });
@@ -394,7 +394,10 @@ export function SettingsLayout() {
       return;
     }
 
-    navigate(`${basePath}/settings`, { replace: true, state: hostRouteState });
+    void navigate(`${basePath}/settings`, {
+      replace: true,
+      state: hostRouteState,
+    });
     scrollSettingsToTop();
   };
 
@@ -409,7 +412,7 @@ export function SettingsLayout() {
       const pageState = jumpToItemId
         ? { ...navigationState, settingsJumpTarget: jumpToItemId }
         : navigationState;
-      navigate(`${basePath}/settings/${categoryId}`, {
+      void navigate(`${basePath}/settings/${categoryId}`, {
         replace: shouldReplaceSettingsCategoryNavigation({
           currentCategory: category,
           useTwoColumnSettings,
@@ -611,7 +614,11 @@ export function SettingsLayout() {
       />
       <main
         ref={useTwoColumnSettings ? undefined : setSettingsScrollContainerRef}
-        className={pageStyles.pageScrollContainer}
+        className={
+          useTwoColumnSettings
+            ? `${pageStyles.pageScrollContainer} ${layoutStyles.wideScroll}`
+            : pageStyles.pageScrollContainer
+        }
         data-page-scroll-container
       >
         <div

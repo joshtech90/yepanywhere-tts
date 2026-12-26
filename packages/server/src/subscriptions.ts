@@ -22,6 +22,7 @@ import {
   type ProjectPathIndex,
   tryClaimProjectPathIndex,
 } from "./projects/projectPathIndex.js";
+import { sessionOwnershipAfterProcess } from "./sessions/session-runtime-overlay.js";
 import type { Process } from "./supervisor/Process.js";
 import type { ProcessEvent } from "./supervisor/types.js";
 import type { BusEvent, EventBus } from "./watcher/index.js";
@@ -519,6 +520,7 @@ export function createSessionSubscription(
             sessionId: process.sessionId,
             timestamp: new Date().toISOString(),
             providerRuntimeStatus: process.getProviderRuntimeStatus(),
+            ownership: sessionOwnershipAfterProcess(process),
           });
           completed = true;
           clearQueuedFinalizations("session_complete");

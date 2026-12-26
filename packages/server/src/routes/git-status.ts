@@ -1,9 +1,7 @@
 import { spawn } from "node:child_process";
-import { readFile, stat } from "node:fs/promises";
+import { stat } from "node:fs/promises";
 import { resolve } from "node:path";
 import {
-  type GitDiffPreviewSkipped,
-  type GitDiffResult,
   type GitFileChange,
   type GitIntegrationOptionReason,
   type GitIntegrationOptionsResult,
@@ -13,7 +11,6 @@ import {
   type GitRecentCommit,
   type GitStatusInfo,
   type GitUntrackedFolderInfo,
-  type ReviewSourceProjection,
   isUrlProjectId,
 } from "@yep-anywhere/shared";
 import type { Context } from "hono";
@@ -22,8 +19,6 @@ import { getLogger } from "../logging/logger.js";
 import type { ProjectScanner } from "../projects/scanner.js";
 import type { DirtyFileEditorService } from "../services/DirtyFileEditorService.js";
 import {
-  GIT_DIFF_PREVIEW_MAX_LINE_CHARS,
-  GIT_DIFF_PREVIEW_MAX_TOTAL_BYTES,
   skippedBinaryGitDiffResult,
   skippedGitDiffResult,
 } from "../git/diffPreviewGuards.js";
@@ -31,11 +26,23 @@ import { gitDiffReportsBinary } from "../git/binaryDiff.js";
 import { buildGitDiffResultFromBytes } from "../git/diffResult.js";
 import {
   GIT_DECODE_PATHS_ARGS,
+  GIT_NO_EXTERNAL_DIFF_ARGS,
   buildGitArgs,
   hostGitDirectory,
   runGit,
-  runGitBytes,
 } from "../git/gitExec.js";
+import {
+  getFileVersions,
+  getHeadCommit,
+  fileTooLargeSkip,
+  refuseSpecialWorktreeFile,
+  workingTreeDiffArgs,
+  workingTreeReviewProjections,
+} from "../git/workingTreeDiff.js";
+import { isLimitedRequest } from "../auth/principal.js";
+import { HttpError } from "../middleware/error-handler.js";
+import { FileTooLargeError } from "../utils/regularFile.js";
+import { repositoryRelativePath } from "../review/repositoryPath.js";
 
 export interface GitStatusDeps {
   scanner: ProjectScanner;
@@ -178,6 +185,19 @@ export function createGitStatusRoutes(deps: GitStatusDeps): Hono {
     gitOperationsByProjectPath.delete(projectPath);
     forgetSharedStatus(projectPath);
   };
+
+  // Fetch, pull and push run outside any sandbox with the server account's
+  // credentials and the repository's own remote configuration
+  // (topics/limited-users.md § Delivery v1 — Authorization).
+  for (const operation of ["check-remote", "pull", "push"]) {
+    routes.use(`/:projectId/git/${operation}`, async (c, next) => {
+      if (isLimitedRequest(c)) {
+        return c.json({ error: "Not permitted for this user" }, 403);
+      }
+      await next();
+      return;
+    });
+  }
 
   routes.get("/:projectId/git", async (c) => {
     const projectId = c.req.param("projectId");
@@ -430,6 +450,7 @@ export function createGitStatusRoutes(deps: GitStatusDeps): Hono {
       await runGit(project.path, ["pull", "--ff-only"], {
         timeout: 60_000,
         disableTerminalPrompt: true,
+        allowRepoHooks: true,
       });
       const commitsAdvanced = await countHeadAdvance(
         project.path,
@@ -516,6 +537,7 @@ export function createGitStatusRoutes(deps: GitStatusDeps): Hono {
       const pushResult = await runGit(project.path, pushArgs, {
         timeout: 60_000,
         disableTerminalPrompt: true,
+        allowRepoHooks: true,
       });
       const pushStatus: GitPushResult["status"] = status.upstream
         ? isPushAlreadyUpToDateOutput(pushResult)
@@ -604,7 +626,12 @@ export function createGitStatusRoutes(deps: GitStatusDeps): Hono {
       fullContext,
       ignoreWhitespace,
     } = body;
-    if (!path || typeof staged !== "boolean" || !status) {
+    if (
+      typeof path !== "string" ||
+      !path ||
+      typeof staged !== "boolean" ||
+      !status
+    ) {
       return c.json(
         { error: "Missing required fields: path, staged, status" },
         400,
@@ -622,23 +649,19 @@ export function createGitStatusRoutes(deps: GitStatusDeps): Hono {
         400,
       );
     }
+    try {
+      repositoryRelativePath(path);
+      if (origPath !== undefined) repositoryRelativePath(origPath);
+    } catch (err) {
+      return c.json({ error: (err as Error).message }, 400);
+    }
 
     try {
       const preflightStartedAt = performance.now();
-      const untrackedSizeSkip =
-        status === "?"
-          ? await getUntrackedDiffPreviewSizeSkip(project.path, path)
-          : null;
-      timings.preflight = performance.now() - preflightStartedAt;
-      if (untrackedSizeSkip) {
-        recordGitDiffRequestTiming(c, {
-          startedAt,
-          projectId,
-          path,
-          timings,
-        });
-        return c.json(skippedGitDiffResult(untrackedSizeSkip));
+      if (status !== "D" && (againstHead || !staged)) {
+        await refuseSpecialWorktreeFile(project.path, path);
       }
+      timings.preflight = performance.now() - preflightStartedAt;
 
       // The comment-anchor projections only read `HEAD`, so they depend on
       // nothing this request computes and need not sit on the critical path.
@@ -720,170 +743,19 @@ export function createGitStatusRoutes(deps: GitStatusDeps): Hono {
         path,
         timings,
       });
+      if (err instanceof FileTooLargeError) {
+        return c.json(skippedGitDiffResult(fileTooLargeSkip(err)));
+      }
       const message =
         err instanceof Error ? err.message : "Failed to compute diff";
-      return c.json({ error: message }, 500);
+      return c.json(
+        { error: message },
+        err instanceof HttpError ? err.status : 500,
+      );
     }
   });
 
   return routes;
-}
-
-async function workingTreeReviewProjections(
-  cwd: string,
-  path: string,
-  staged: boolean,
-  status: string,
-  againstHead: boolean | undefined,
-  origPath: string | undefined,
-): Promise<NonNullable<GitDiffResult["reviewProjections"]>> {
-  const projections: NonNullable<GitDiffResult["reviewProjections"]> = {
-    new: {
-      kind: staged && !againstHead ? "index" : "worktree",
-      path,
-      side: "new",
-    },
-  };
-  if (!againstHead && !staged) {
-    projections.old = { kind: "index", path, side: "old" };
-    return projections;
-  }
-
-  const head = await getHeadCommit(cwd);
-  if (head) {
-    const oldPath =
-      (status === "R" || status === "C") && origPath ? origPath : path;
-    projections.old = revisionProjection(head, oldPath, "old");
-  }
-  return projections;
-}
-
-function revisionProjection(
-  revision: string,
-  path: string,
-  side: "old" | "new",
-): ReviewSourceProjection {
-  return { kind: "revision", revision, path, side };
-}
-
-function workingTreeDiffArgs(
-  staged: boolean,
-  againstHead: boolean | undefined,
-): string[] {
-  if (againstHead) {
-    return ["diff", "HEAD"];
-  }
-  return staged ? ["diff", "--cached"] : ["diff"];
-}
-
-/** Reject an untracked file before reading only when it exceeds the source ceiling. */
-async function getUntrackedDiffPreviewSizeSkip(
-  cwd: string,
-  path: string,
-): Promise<GitDiffPreviewSkipped | null> {
-  const stats = await stat(resolve(cwd, path));
-  if (!stats.isFile() || stats.size <= GIT_DIFF_PREVIEW_MAX_TOTAL_BYTES) {
-    return null;
-  }
-
-  return {
-    reason: "content-too-large",
-    totalBytes: stats.size,
-    maxTotalBytes: GIT_DIFF_PREVIEW_MAX_TOTAL_BYTES,
-    maxLineCharsLimit: GIT_DIFF_PREVIEW_MAX_LINE_CHARS,
-  };
-}
-
-/**
- * Get old and new file content for computing a diff.
- * Handles all git status codes (M, A, D, ?, R, etc.).
- */
-/** `git show HEAD:path` can exceed runGit's 1 MB default for large files. */
-const AGAINST_HEAD_SHOW_MAX_BUFFER = 16 * 1024 * 1024;
-
-async function getFileVersions(
-  cwd: string,
-  path: string,
-  staged: boolean,
-  status: string,
-  againstHead = false,
-  origPath?: string,
-): Promise<{ oldContent: Uint8Array; newContent: Uint8Array }> {
-  if (againstHead) {
-    const oldPath =
-      (status === "R" || status === "C") && origPath ? origPath : path;
-    const [oldContent, newContent] = await Promise.all([
-      status === "?" || status === "A"
-        ? Promise.resolve(Buffer.alloc(0))
-        : runGitBytes(cwd, ["show", `HEAD:${oldPath}`], {
-            maxBuffer: AGAINST_HEAD_SHOW_MAX_BUFFER,
-          }).then(
-            (result) => result.stdout,
-            (error) => {
-              // Only "absent at HEAD" (file added since) may read as empty.
-              // A too-big HEAD version must fail loudly — an empty fallback
-              // would render the file as fully added instead of hitting the
-              // preview-size skip.
-              if (
-                (error as NodeJS.ErrnoException).code ===
-                "ERR_CHILD_PROCESS_STDIO_MAXBUFFER"
-              ) {
-                throw error;
-              }
-              return Buffer.alloc(0);
-            },
-          ),
-      readFile(resolve(cwd, path)).catch(() => Buffer.alloc(0)),
-    ]);
-    return { oldContent, newContent };
-  }
-
-  // Untracked: entire file is new
-  if (status === "?") {
-    const content = await readFile(resolve(cwd, path));
-    return { oldContent: Buffer.alloc(0), newContent: content };
-  }
-
-  // Added (staged): new file in index
-  if (status === "A") {
-    if (staged) {
-      const { stdout } = await runGitBytes(cwd, ["show", `:${path}`]);
-      return { oldContent: Buffer.alloc(0), newContent: stdout };
-    }
-    // Unstaged add shouldn't normally happen, but handle it
-    const content = await readFile(resolve(cwd, path));
-    return { oldContent: Buffer.alloc(0), newContent: content };
-  }
-
-  // Deleted
-  if (status === "D") {
-    const ref = staged ? `HEAD:${path}` : `:${path}`;
-    const { stdout } = await runGitBytes(cwd, ["show", ref]);
-    return { oldContent: stdout, newContent: Buffer.alloc(0) };
-  }
-
-  // Modified or other statuses
-  if (staged) {
-    // Staged: compare HEAD to index
-    const [oldResult, newResult] = await Promise.all([
-      runGitBytes(cwd, ["show", `HEAD:${path}`]).catch(() => ({
-        stdout: Buffer.alloc(0),
-        stderr: Buffer.alloc(0),
-      })),
-      runGitBytes(cwd, ["show", `:${path}`]),
-    ]);
-    return { oldContent: oldResult.stdout, newContent: newResult.stdout };
-  }
-
-  // Unstaged: compare index to working tree
-  const [oldResult, newContent] = await Promise.all([
-    runGitBytes(cwd, ["show", `:${path}`]).catch(() => ({
-      stdout: Buffer.alloc(0),
-      stderr: Buffer.alloc(0),
-    })),
-    readFile(resolve(cwd, path)).catch(() => Buffer.alloc(0)),
-  ]);
-  return { oldContent: oldResult.stdout, newContent };
 }
 
 async function getCheckedRemoteAt(projectPath: string): Promise<string | null> {
@@ -1063,19 +935,6 @@ async function hasGitRemote(
     return true;
   } catch {
     return false;
-  }
-}
-
-async function getHeadCommit(projectPath: string): Promise<string | null> {
-  try {
-    const { stdout } = await runGit(projectPath, [
-      "rev-parse",
-      "--verify",
-      "HEAD^{commit}",
-    ]);
-    return stdout.trim() || null;
-  } catch {
-    return null;
   }
 }
 
@@ -1299,60 +1158,48 @@ function statusChar(xy: string | undefined, index: 0 | 1): string | null {
   return ch && ch !== "." ? ch : null;
 }
 
-export async function getGitStatus(
-  projectPath: string,
-  checkedRemoteAt: string | null,
-  includeUntracked = true,
-): Promise<GitStatusInfo> {
-  // Run local read-only commands in parallel.
-  const [statusResult, numstatUnstaged, numstatStaged, logResult] =
-    await Promise.all([
-      runGit(projectPath, [
-        ...GIT_DECODE_PATHS_ARGS,
-        "status",
-        "--porcelain=v2",
-        "--branch",
-        ...(includeUntracked ? [] : ["--untracked-files=no"]),
-      ]),
-      runGit(projectPath, [
-        ...GIT_DECODE_PATHS_ARGS,
-        "diff",
-        "--numstat",
-      ]).catch(() => ({
-        stdout: "",
-        stderr: "",
-      })),
-      runGit(projectPath, [
-        ...GIT_DECODE_PATHS_ARGS,
-        "diff",
-        "--cached",
-        "--numstat",
-      ]).catch(() => ({
-        stdout: "",
-        stderr: "",
-      })),
-      runGit(projectPath, [
-        "log",
-        "-n",
-        "5",
-        "--format=%H%x1f%h%x1f%an%x1f%aI%x1f%s%x1e",
-      ]).catch(() => ({
-        stdout: "",
-        stderr: "",
-      })),
-    ]);
+/** `git diff --numstat` counts for each side of the index. */
+interface NumstatBySide {
+  staged: ReturnType<typeof parseNumstat>;
+  unstaged: ReturnType<typeof parseNumstat>;
+}
 
-  const unstagedStats = parseNumstat(numstatUnstaged.stdout);
-  const stagedStats = parseNumstat(numstatStaged.stdout);
-  const recentCommits = parseRecentCommits(logResult.stdout);
+/** One row per side of the index on which a tracked path changed. */
+function trackedFileChanges(
+  xy: string | undefined,
+  path: string,
+  stats: NumstatBySide,
+  rename: Pick<GitFileChange, "origPath"> = {},
+): GitFileChange[] {
+  const changes: GitFileChange[] = [];
+  for (const staged of [true, false]) {
+    const status = statusChar(xy, staged ? 0 : 1);
+    if (!status) continue;
+    const counts = (staged ? stats.staged : stats.unstaged).get(path);
+    changes.push({
+      path,
+      status,
+      staged,
+      linesAdded: counts?.added ?? null,
+      linesDeleted: counts?.deleted ?? null,
+      ...rename,
+    });
+  }
+  return changes;
+}
 
+/** Read `git status --porcelain=v2 --branch` output. */
+function parsePorcelainStatus(
+  stdout: string,
+  stats: NumstatBySide,
+): Pick<GitStatusInfo, "branch" | "upstream" | "ahead" | "behind" | "files"> {
   let branch: string | null = null;
   let upstream: string | null = null;
   let ahead = 0;
   let behind = 0;
   const files: GitFileChange[] = [];
 
-  for (const line of statusResult.stdout.split("\n")) {
+  for (const line of stdout.split("\n")) {
     if (!line) continue;
 
     // Branch headers
@@ -1373,30 +1220,7 @@ export async function getGitStatus(
       const parts = line.split(" ");
       const xy = parts[1];
       const path = parts.slice(8).join(" ");
-
-      const stagedStatus = statusChar(xy, 0);
-      const unstagedStatus = statusChar(xy, 1);
-
-      if (stagedStatus) {
-        const stats = stagedStats.get(path);
-        files.push({
-          path,
-          status: stagedStatus,
-          staged: true,
-          linesAdded: stats?.added ?? null,
-          linesDeleted: stats?.deleted ?? null,
-        });
-      }
-      if (unstagedStatus) {
-        const stats = unstagedStats.get(path);
-        files.push({
-          path,
-          status: unstagedStatus,
-          staged: false,
-          linesAdded: stats?.added ?? null,
-          linesDeleted: stats?.deleted ?? null,
-        });
-      }
+      files.push(...trackedFileChanges(xy, path, stats));
     }
     // Renamed/copied entry: "2 XY sub mH mI mW hH hI X score path\torigPath"
     else if (line.startsWith("2 ")) {
@@ -1406,32 +1230,7 @@ export async function getGitStatus(
       const tabIdx = pathAndOrig.indexOf("\t");
       const path = tabIdx >= 0 ? pathAndOrig.slice(0, tabIdx) : pathAndOrig;
       const origPath = tabIdx >= 0 ? pathAndOrig.slice(tabIdx + 1) : undefined;
-
-      const stagedStatus = statusChar(xy, 0);
-      const unstagedStatus = statusChar(xy, 1);
-
-      if (stagedStatus) {
-        const stats = stagedStats.get(path);
-        files.push({
-          path,
-          status: stagedStatus,
-          staged: true,
-          linesAdded: stats?.added ?? null,
-          linesDeleted: stats?.deleted ?? null,
-          origPath,
-        });
-      }
-      if (unstagedStatus) {
-        const stats = unstagedStats.get(path);
-        files.push({
-          path,
-          status: unstagedStatus,
-          staged: false,
-          linesAdded: stats?.added ?? null,
-          linesDeleted: stats?.deleted ?? null,
-          origPath,
-        });
-      }
+      files.push(...trackedFileChanges(xy, path, stats, { origPath }));
     }
     // Untracked: "? path". Git reports a whole untracked directory as
     // "path/" until the caller explicitly asks for --untracked-files=all.
@@ -1458,6 +1257,63 @@ export async function getGitStatus(
       });
     }
   }
+
+  return { branch, upstream, ahead, behind, files };
+}
+
+export async function getGitStatus(
+  projectPath: string,
+  checkedRemoteAt: string | null,
+  includeUntracked = true,
+): Promise<GitStatusInfo> {
+  // Run local read-only commands in parallel.
+  const [statusResult, numstatUnstaged, numstatStaged, logResult] =
+    await Promise.all([
+      runGit(projectPath, [
+        ...GIT_DECODE_PATHS_ARGS,
+        "status",
+        "--porcelain=v2",
+        "--branch",
+        ...(includeUntracked ? [] : ["--untracked-files=no"]),
+      ]),
+      runGit(projectPath, [
+        ...GIT_DECODE_PATHS_ARGS,
+        "diff",
+        ...GIT_NO_EXTERNAL_DIFF_ARGS,
+        "--numstat",
+      ]).catch(() => ({
+        stdout: "",
+        stderr: "",
+      })),
+      runGit(projectPath, [
+        ...GIT_DECODE_PATHS_ARGS,
+        "diff",
+        ...GIT_NO_EXTERNAL_DIFF_ARGS,
+        "--cached",
+        "--numstat",
+      ]).catch(() => ({
+        stdout: "",
+        stderr: "",
+      })),
+      runGit(projectPath, [
+        "log",
+        "-n",
+        "5",
+        "--format=%H%x1f%h%x1f%an%x1f%aI%x1f%s%x1e",
+      ]).catch(() => ({
+        stdout: "",
+        stderr: "",
+      })),
+    ]);
+
+  const unstagedStats = parseNumstat(numstatUnstaged.stdout);
+  const stagedStats = parseNumstat(numstatStaged.stdout);
+  const recentCommits = parseRecentCommits(logResult.stdout);
+
+  const { branch, upstream, ahead, behind, files } = parsePorcelainStatus(
+    statusResult.stdout,
+    { staged: stagedStats, unstaged: unstagedStats },
+  );
 
   return {
     isGitRepo: true,

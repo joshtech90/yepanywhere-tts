@@ -1,5 +1,10 @@
 import type { HttpBindings } from "@hono/node-server";
-import type { AppSession, UrlProjectId } from "@yep-anywhere/shared";
+import type {
+  AppSession,
+  PublicShareMemberState,
+  PublicShareSession,
+  UrlProjectId,
+} from "@yep-anywhere/shared";
 import type { Hono } from "hono";
 import { join } from "node:path";
 import { WS_INTERNAL_AUTHENTICATED } from "../middleware/internal-auth.js";
@@ -15,6 +20,14 @@ import {
 } from "../services/PublicShareService.js";
 import type { RelayClientService } from "../services/RelayClientService.js";
 import type { ServerSettingsService } from "../services/ServerSettingsService.js";
+import type { PaginationInfo } from "../sessions/pagination.js";
+import type { ProjectBossService } from "../services/ProjectBossService.js";
+import type { SessionMetadataService } from "../metadata/SessionMetadataService.js";
+import { deliveredTurnSenderIds } from "../sessions/delivered-turn-senders.js";
+import type { VerifiedSubagents } from "../sessions/verified-subagents.js";
+import type { ExternalSessionTracker } from "../supervisor/ExternalSessionTracker.js";
+import type { Supervisor } from "../supervisor/Supervisor.js";
+import type { Message } from "../supervisor/types.js";
 import { canonicalizeManagedAttachmentPath } from "../uploads/attachmentAccess.js";
 import { createFilesRoutes } from "./files.js";
 import type { createLocalResourcePathPolicy } from "./local-resource-policy.js";
@@ -32,14 +45,31 @@ export interface PublicShareMountOptions {
   remoteAccessService?: RemoteAccessService;
   relayClientService?: RelayClientService;
   serverSettingsService?: ServerSettingsService;
+  sessionMetadataService?: SessionMetadataService;
 }
 
 /** createApp locals the public-share loaders close over. */
 export interface PublicShareMountDeps {
+  supervisor: Pick<Supervisor, "getProcessForSession">;
+  externalTracker?: Pick<ExternalSessionTracker, "isExternal">;
+  projectBosses?: Pick<ProjectBossService, "roster">;
   scanner: ProjectScanner;
   projectDisplayName: ProjectDisplayNameResolver;
   effectiveDataDir: string;
   localResourcePathPolicy: ReturnType<typeof createLocalResourcePathPolicy>;
+}
+
+/** Says that a session waits for its owner, and never for what. */
+function publicShareSessionState(
+  supervisor: PublicShareMountDeps["supervisor"],
+  externalTracker: PublicShareMountDeps["externalTracker"],
+  sessionId: string,
+): PublicShareMemberState {
+  const state = supervisor.getProcessForSession(sessionId)?.state.type;
+  if (state === "in-turn") return "working";
+  if (state === "waiting-input") return "waiting";
+  if (state === "idle") return "idle";
+  return externalTracker?.isExternal(sessionId) ? "unknown" : "stopped";
 }
 
 /**
@@ -56,6 +86,9 @@ export function mountPublicShareRoutes(
     projectDisplayName,
     effectiveDataDir,
     localResourcePathPolicy,
+    supervisor,
+    externalTracker,
+    projectBosses,
   }: PublicShareMountDeps,
 ): void {
   // Public read-only session shares. Creation is authenticated under /api;
@@ -63,7 +96,8 @@ export function mountPublicShareRoutes(
   if (options.publicShareService) {
     type PublicShareSessionDetailEnvelope = {
       messages?: AppSession["messages"];
-      pagination?: unknown;
+      pagination?: PaginationInfo;
+      publicShareReplace?: boolean;
       publicShareCapture?: { completedMessageCount?: unknown };
       session?: AppSession;
       transcriptComplete?: unknown;
@@ -72,7 +106,7 @@ export function mountPublicShareRoutes(
     const parsePublicShareSessionDetail = (
       body: PublicShareSessionDetailEnvelope,
       requireCompleteHistory: boolean,
-    ): AppSession | null => {
+    ): PublicShareSession | null => {
       if (!body.session || typeof body.session !== "object") return null;
       if (requireCompleteHistory) {
         const completedMessageCount =
@@ -102,8 +136,17 @@ export function mountPublicShareRoutes(
           messages: body.messages.slice(0, completedMessageCount as number),
         };
       }
+      const page = body.pagination;
+      const history = {
+        ...(page?.hasOlderMessages && page.truncatedBeforeMessageId
+          ? { olderCursor: page.truncatedBeforeMessageId }
+          : {}),
+        ...(page ? { total: page.totalMessageCount } : {}),
+        ...(body.publicShareReplace ? { replace: true } : {}),
+      };
       return {
         ...body.session,
+        history,
         messages: Array.isArray(body.session.messages)
           ? body.session.messages
           : (body.messages ?? []),
@@ -115,12 +158,16 @@ export function mountPublicShareRoutes(
       sessionId: string,
       options: {
         afterMessageId?: string;
+        beforeMessageId?: string;
         requireCompleteHistory?: boolean;
       } = {},
     ): Promise<AppSession | null> => {
       const searchParams = new URLSearchParams({ publicShare: "1" });
       if (options.afterMessageId) {
         searchParams.set("afterMessageId", options.afterMessageId);
+      }
+      if (options.beforeMessageId) {
+        searchParams.set("beforeMessageId", options.beforeMessageId);
       }
       if (options.requireCompleteHistory) {
         searchParams.set("fullHistory", "1");
@@ -163,7 +210,7 @@ export function mountPublicShareRoutes(
     const loadPublicShareSession = (
       projectId: UrlProjectId,
       sessionId: string,
-      options?: { afterMessageId?: string },
+      options?: { afterMessageId?: string; beforeMessageId?: string },
     ): Promise<AppSession | null> =>
       fetchPublicShareSession(projectId, sessionId, options);
 
@@ -174,6 +221,21 @@ export function mountPublicShareRoutes(
       fetchPublicShareSession(projectId, sessionId, {
         requireCompleteHistory: true,
       });
+
+    const readSubagents = async <T>(
+      projectId: UrlProjectId,
+      sessionId: string,
+      suffix: string,
+    ): Promise<T | null> => {
+      const response = await app.fetch(
+        new Request(
+          `http://127.0.0.1/api/projects/${projectId}/sessions/${encodeURIComponent(sessionId)}/agents${suffix}`,
+          { headers: { "X-Yep-Anywhere": "true" } },
+        ),
+        { [WS_INTERNAL_AUTHENTICATED]: true },
+      );
+      return response.ok ? ((await response.json()) as T) : null;
+    };
 
     const loadPublicShareSessionUpdatedAt = async (
       projectId: UrlProjectId,
@@ -269,7 +331,8 @@ export function mountPublicShareRoutes(
       const shareFiles = createFilesRoutes({
         scanner: {
           getProject: async () => ({ path: projectRoot }),
-        } as unknown as ProjectScanner,
+          listProjects: async () => [],
+        },
         ...(attachmentPath
           ? {
               allowedPaths: () => [
@@ -290,6 +353,37 @@ export function mountPublicShareRoutes(
       loadSession: loadPublicShareSession,
       loadCompleteSession: loadCompletePublicShareSession,
       projectDisplayName,
+      loadSubagents: (
+        projectId: UrlProjectId,
+        sessionId: string,
+        { fresh }: { fresh?: boolean } = {},
+      ) =>
+        readSubagents<VerifiedSubagents>(
+          projectId,
+          sessionId,
+          `?publicShare=1${fresh ? "&fresh=1" : ""}`,
+        ),
+      loadSubagentMessages: async (
+        projectId: UrlProjectId,
+        sessionId: string,
+        nativeId: string,
+      ) =>
+        (
+          await readSubagents<{ messages: Message[] }>(
+            projectId,
+            sessionId,
+            `/${encodeURIComponent(nativeId)}?publicShare=1`,
+          )
+        )?.messages ?? null,
+      getTurnSenders: (sessionId: string) =>
+        options.sessionMetadataService
+          ? deliveredTurnSenderIds(sessionId, options.sessionMetadataService)
+          : new Map(),
+      getSessionState: (sessionId: string) =>
+        publicShareSessionState(supervisor, externalTracker, sessionId),
+      ...(projectBosses
+        ? { loadBossRoster: () => projectBosses.roster() }
+        : {}),
       loadSessionUpdatedAt: loadPublicShareSessionUpdatedAt,
       loadSessionSummary: loadPublicShareSessionSummary,
       fetchProjectFile: fetchPublicShareProjectFile,

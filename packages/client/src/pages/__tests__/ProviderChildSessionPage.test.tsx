@@ -108,7 +108,7 @@ function renderPage({
       </ToastProvider>
     </I18nProvider>
   );
-  render(
+  const page = () => (
     <Providers>
       <MemoryRouter initialEntries={[url]}>
         <Routes>
@@ -124,13 +124,21 @@ function renderPage({
           </Route>
         </Routes>
       </MemoryRouter>
-    </Providers>,
+    </Providers>
   );
-  return navigation;
+  const view = render(page());
+  return { ...navigation, rerender: () => view.rerender(page()) };
 }
 
-function emitChildFileChange(path = "/native/sess-1/subagents/child-1.jsonl") {
-  act(() => {
+/**
+ * Emits a change and settles the read it causes, through the passive effects
+ * of the resulting commit. `findBy` alone resolves on the commit, when the page
+ * may not yet have dropped the subscriptions a settled child no longer needs.
+ */
+async function emitChildFileChange(
+  path = "/native/sess-1/subagents/child-1.jsonl",
+) {
+  await act(async () => {
     activityBus.emitLocal("file-change", {
       type: "file-change",
       provider: "claude",
@@ -216,6 +224,7 @@ describe("ProviderChildSessionPage", () => {
       "/projects/proj-1/sessions/sess-1",
     );
     expect(screen.getByText("Read-only")).toBeTruthy();
+    expect(screen.getByText("Completed")).toBeTruthy();
     expect(screen.queryByText("Running")).toBeNull();
 
     const footer = screen.getByRole("contentinfo");
@@ -288,17 +297,17 @@ describe("ProviderChildSessionPage", () => {
     expect(getAgentSession).toHaveBeenCalledTimes(1);
 
     // Another child's file does not concern this page.
-    emitChildFileChange("/native/sess-1/subagents/child-2.jsonl");
+    await emitChildFileChange("/native/sess-1/subagents/child-2.jsonl");
     expect(getAgentSession).toHaveBeenCalledTimes(1);
 
     const second = deferred<AgentSession>();
     getAgentSession.mockReturnValueOnce(second.promise);
-    emitChildFileChange();
+    await emitChildFileChange();
     await waitFor(() => expect(getAgentSession).toHaveBeenCalledTimes(2));
 
     // A burst while that read is in flight becomes exactly one follow-up.
-    emitChildFileChange();
-    emitChildFileChange();
+    await emitChildFileChange();
+    await emitChildFileChange();
     act(() => {
       activityBus.emitLocal("process-state-changed", {
         type: "process-state-changed",
@@ -326,7 +335,163 @@ describe("ProviderChildSessionPage", () => {
     expect(screen.queryByText("Running")).toBeNull();
 
     // Settled children stop listening.
-    emitChildFileChange();
+    await emitChildFileChange();
     expect(getAgentSession).toHaveBeenCalledTimes(3);
+  });
+
+  it("settles without a final transcript row, then reads once more", async () => {
+    vi.useFakeTimers();
+    try {
+      const tick = (ms: number) =>
+        act(async () => {
+          await vi.advanceTimersByTimeAsync(ms);
+        });
+      getAgentSession.mockResolvedValueOnce(
+        childSession({ status: "running", messages: [] }),
+      );
+      renderPage();
+      await tick(0);
+      expect(screen.getByText("Running")).toBeTruthy();
+
+      // The provider reports the child's end; its file never changes.
+      getAgentSession.mockResolvedValueOnce(
+        childSession({ status: "failed", messages: [] }),
+      );
+      act(() => {
+        activityBus.emitLocal("session-provider-phase-changed", {
+          type: "session-provider-phase-changed",
+          sessionId: "sess-1",
+          projectId: "proj-1",
+          providerPhase: { phase: "generating" },
+          timestamp: new Date().toISOString(),
+        } as never);
+      });
+      await tick(0);
+      expect(screen.queryByText("Running")).toBeNull();
+      expect(screen.getByText("Failed")).toBeTruthy();
+      expect(getAgentSession).toHaveBeenCalledTimes(2);
+
+      // A last row that trailed the report, with no event to announce it.
+      getAgentSession.mockResolvedValue(
+        childSession({
+          status: "failed",
+          messages: [assistantMessage("last", "Ran out of budget")],
+        }),
+      );
+      await tick(5_000);
+      expect(screen.getByText("Ran out of budget")).toBeTruthy();
+      await tick(60 * 60_000);
+      expect(getAgentSession).toHaveBeenCalledTimes(3);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("rereads after a change that lands during the first read", async () => {
+    const first = deferred<AgentSession>();
+    getAgentSession.mockReturnValueOnce(first.promise);
+    renderPage();
+    await emitChildFileChange();
+    getAgentSession.mockResolvedValueOnce(childSession());
+    await act(async () => {
+      first.resolve(childSession({ status: "running", messages: [] }));
+    });
+    expect(
+      await screen.findByText("Found three callers in the client"),
+    ).toBeTruthy();
+    expect(getAgentSession).toHaveBeenCalledTimes(2);
+  });
+
+  it("follows a settled child again when it gets another turn", async () => {
+    getAgentSession.mockResolvedValue(childSession());
+    const { rerender } = renderPage();
+    expect(await screen.findByText("Completed")).toBeTruthy();
+    const summarize = (fields: Record<string, unknown>) => {
+      const [child] = parentRecord.current!.providerChildren as object[];
+      parentRecord.current = {
+        ...parentRecord.current,
+        providerChildren: [{ ...child, ...fields }],
+      };
+      rerender();
+    };
+    const reads = () => getAgentSession.mock.calls.length;
+    expect(reads()).toBe(1);
+
+    // A report on the run that already ended changes nothing.
+    summarize({ status: "completed" });
+    expect(reads()).toBe(1);
+
+    getAgentSession.mockResolvedValue(
+      childSession({ status: "running", messages: [] }),
+    );
+    summarize({ status: "running" });
+    expect(await screen.findByText("Running")).toBeTruthy();
+    expect(reads()).toBe(2);
+
+    // Ordinary watching is back until the new run ends.
+    getAgentSession.mockResolvedValue(childSession({ status: "failed" }));
+    await emitChildFileChange();
+    expect(await screen.findByText("Failed")).toBeTruthy();
+    expect(reads()).toBe(3);
+    await emitChildFileChange();
+    expect(reads()).toBe(3);
+
+    // Without a live report, newer activity is what shows the next run.
+    summarize({ status: undefined, updatedAt: "2026-12-18T10:20:00Z" });
+    await waitFor(() => expect(reads()).toBe(4));
+    summarize({ updatedAt: "2026-12-18T10:20:00Z" });
+    expect(reads()).toBe(4);
+  });
+
+  it("keeps following a new turn whose first read failed", async () => {
+    getAgentSession.mockResolvedValue(childSession());
+    const { rerender } = renderPage();
+    expect(await screen.findByText("Completed")).toBeTruthy();
+    const reads = () => getAgentSession.mock.calls.length;
+
+    getAgentSession.mockRejectedValueOnce(new Error("offline"));
+    const [child] = parentRecord.current!.providerChildren as object[];
+    parentRecord.current = {
+      ...parentRecord.current,
+      providerChildren: [{ ...child, status: "running" }],
+    };
+    rerender();
+    await waitFor(() => expect(reads()).toBe(2));
+    // The old transcript stays, and nothing retries by itself.
+    await act(async () => {});
+    expect(screen.getByText("Completed")).toBeTruthy();
+    expect(reads()).toBe(2);
+
+    getAgentSession.mockResolvedValue(
+      childSession({ status: "running", messages: [] }),
+    );
+    await emitChildFileChange();
+    expect(await screen.findByText("Running")).toBeTruthy();
+    getAgentSession.mockResolvedValue(childSession({ status: "failed" }));
+    await emitChildFileChange();
+    expect(await screen.findByText("Failed")).toBeTruthy();
+    expect(reads()).toBe(4);
+    await emitChildFileChange();
+    expect(reads()).toBe(4);
+  });
+
+  it("rechecks a quiet running child once, not on a loop", async () => {
+    vi.useFakeTimers();
+    try {
+      const tick = (ms: number) =>
+        act(async () => {
+          await vi.advanceTimersByTimeAsync(ms);
+        });
+      getAgentSession.mockResolvedValue(
+        childSession({ status: "running", messages: [] }),
+      );
+      renderPage();
+      await tick(3 * 60_000);
+      expect(getAgentSession).toHaveBeenCalledTimes(1);
+      await tick(60 * 60_000);
+      expect(getAgentSession).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

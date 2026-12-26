@@ -14,7 +14,6 @@ import {
   type CodexCyberAccessProgram,
   type CodexPlanToolMode,
   type CodexReasoningSummary,
-  type GatewayService,
   type SubagentMaxDepth,
 } from "@yep-anywhere/shared";
 import {
@@ -23,76 +22,48 @@ import {
   startHostedProviderSession,
 } from "./provider-runtime-host.js";
 // Types
+import type { ProviderRuntimeSnapshot } from "./provider-host-types.js";
 import type { AgentProvider, ProviderName } from "./types.js";
 import { setMachineControlDefault } from "./machine-control.js";
 import { withInstructionRestoration } from "./instruction-restoration.js";
 export type {
   AgentProvider,
-  AgentSession,
-  AuthStatus,
   ProviderName,
-  StartSessionOptions,
 } from "./types.js";
+export type { ProviderRuntimeSnapshot } from "./provider-host-types.js";
 
 // Claude provider (uses @anthropic-ai/claude-agent-sdk)
 import { claudeProvider } from "./claude.js";
-export { ClaudeProvider, claudeProvider } from "./claude.js";
+export { claudeProvider } from "./claude.js";
 
 // Claude Gateway provider (Claude SDK with a per-launch gateway overlay)
 import {
   ClaudeGatewayProvider,
   claudeGatewayProvider,
 } from "./claude-gateway.js";
-export {
-  ClaudeGatewayProvider,
-  claudeGatewayProvider,
-} from "./claude-gateway.js";
 
 // Codex provider (uses codex CLI)
 import { codexProvider } from "./codex.js";
-export {
-  CodexProvider,
-  codexProvider,
-  type CodexProviderConfig,
-} from "./codex.js";
+export { codexProvider } from "./codex.js";
 
 import { antigravityProvider } from "./antigravity.js";
 import { hostedAntigravityOwnerLink } from "./antigravity-owners.js";
 // Grok Build ACP provider (uses `grok agent stdio`)
 // Phase 1 isolated addition per topics/grok.md. Gated by ENABLED_PROVIDERS=grok.
 import { grokACPProvider } from "./grok-acp.js";
-export {
-  GrokACPProvider,
-  grokACPProvider,
-  type GrokACPProviderConfig,
-} from "./grok-acp.js";
 
 // CodexOSS provider (uses codex CLI with --oss for local models)
 import { codexOSSProvider } from "./codex-oss.js";
-export {
-  CodexOSSProvider,
-  codexOSSProvider,
-  type CodexOSSProviderConfig,
-} from "./codex-oss.js";
+export { codexOSSProvider } from "./codex-oss.js";
 
 // Claude + Ollama provider (uses Claude SDK with Ollama backend)
 import { claudeOllamaProvider } from "./claude-ollama.js";
-export {
-  ClaudeOllamaProvider,
-  claudeOllamaProvider,
-} from "./claude-ollama.js";
 
 // OpenCode provider (uses opencode serve for multi-provider agent)
 import { opencodeProvider } from "./opencode.js";
-export {
-  OpenCodeProvider,
-  opencodeProvider,
-  type OpenCodeProviderConfig,
-} from "./opencode.js";
 
 // pi provider (uses `pi --mode rpc`; see topics/pi-provider.md, Plan A)
 import { piProvider } from "./pi.js";
-export { PiProvider, piProvider, type PiProviderConfig } from "./pi.js";
 
 export interface ProviderRuntimeConfig {
   /** Explicit Codex CLI path supplied by an embedding runtime such as desktop. */
@@ -105,38 +76,6 @@ export interface ProviderRuntimeConfig {
   isClaudeOllamaVisible?: () => boolean;
   /** Cloneable process-scoped settings supplied to a provider worker. */
   getProviderRuntimeSnapshot?: () => ProviderRuntimeSnapshot;
-}
-
-export interface ProviderRuntimeSnapshot {
-  cliInstallationDataDir?: string;
-  cliInstallations?: import("@yep-anywhere/shared/provider-cli-installations").CliInstallationSelections;
-  steeringModes?: import("@yep-anywhere/shared").SteeringModeSettings;
-  codexCliPath?: string;
-  codexPlanToolMode?: CodexPlanToolMode;
-  codexCyberAccessProgram?: CodexCyberAccessProgram;
-  codexReasoningSummary?: CodexReasoningSummary;
-  /** Host MCP App views: declare the UI extension and serve view requests. */
-  mcpAppViews?: boolean;
-  claudeAdditionalModels?: readonly ClaudeAdditionalModelSelection[];
-  claudeGatewayUrl?: string;
-  claudeGatewayStartCommand?: string;
-  claudeGatewayDisableAgent?: boolean;
-  claudeGatewayDisablePlanMode?: boolean;
-  /** Configured model-serving endpoints; the legacy keys mirror the default. */
-  gatewayServices?: readonly GatewayService[];
-  defaultGatewayServiceId?: string;
-  /** Whether endpoints may be asked which thinking efforts they accept. */
-  gatewayServiceEffortDetection?: boolean;
-  subagentMaxDepth?: SubagentMaxDepth;
-  ollamaUrl?: string;
-  ollamaSystemPrompt?: string;
-  ollamaUseFullSystemPrompt?: boolean;
-  ambientXaiApiKey?: string;
-  grokBuildUseXaiApiKey?: boolean;
-  /** The operator's default advertisement of installed Machine Control. */
-  machineControlEnabled?: boolean;
-  /** Dedicated profile directory for AAR-routed Antigravity sessions. */
-  antigravityRoutedHomeDir?: string;
 }
 
 let isClaudeOllamaVisible = () => false;
@@ -267,27 +206,38 @@ function hostedProvider(rawProvider: AgentProvider): AgentProvider {
 
 export { isProviderRuntimeHostAvailable };
 
+/** Kept so that state keyed by provider instance survives between lookups. */
+const localProviderProxies = new WeakMap<AgentProvider, AgentProvider>();
+
+function localProvider(rawProvider: AgentProvider): AgentProvider {
+  const existing = localProviderProxies.get(rawProvider);
+  if (existing) return existing;
+  const proxy = new Proxy(rawProvider, {
+    get(target, property) {
+      if (property === "runtimeOwner") return "local";
+      if (property === "startSession")
+        return async (
+          options: Parameters<AgentProvider["startSession"]>[0],
+        ) => {
+          await assertAndroidWorkspaceAvailable(options.cwd);
+          await ensureDetachedProjectDirectory(options.cwd);
+          return withInstructionRestoration(
+            await target.startSession(options),
+            options,
+          );
+        };
+      const value = Reflect.get(target, property, target) as unknown;
+      return typeof value === "function" ? value.bind(target) : value;
+    },
+  });
+  localProviderProxies.set(rawProvider, proxy);
+  return proxy;
+}
+
 function runtimeProvider(rawProvider: AgentProvider): AgentProvider {
-  if (!isProviderRuntimeHostAvailable())
-    return new Proxy(rawProvider, {
-      get(target, property) {
-        if (property === "runtimeOwner") return "local";
-        if (property === "startSession")
-          return async (
-            options: Parameters<AgentProvider["startSession"]>[0],
-          ) => {
-            await assertAndroidWorkspaceAvailable(options.cwd);
-            await ensureDetachedProjectDirectory(options.cwd);
-            return withInstructionRestoration(
-              await target.startSession(options),
-              options,
-            );
-          };
-        const value = Reflect.get(target, property, target) as unknown;
-        return typeof value === "function" ? value.bind(target) : value;
-      },
-    });
-  return hostedProvider(rawProvider);
+  return isProviderRuntimeHostAvailable()
+    ? hostedProvider(rawProvider)
+    : localProvider(rawProvider);
 }
 
 /**

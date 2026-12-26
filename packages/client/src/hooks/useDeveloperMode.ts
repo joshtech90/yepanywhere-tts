@@ -10,6 +10,12 @@ interface DeveloperModeSettings {
   /** Show connection status bars (green/orange/red) */
   showConnectionBars: boolean;
   retainRejectedSrpSessions: boolean;
+  /**
+   * Load session detail without the bodies Conversation View hides. Stored
+   * under its own key: a settings backup restored in another browser must not
+   * turn the experiment on there.
+   */
+  trimmedConversationLoadingEnabled: boolean;
 }
 
 const DEFAULT_SETTINGS: DeveloperModeSettings = {
@@ -17,6 +23,7 @@ const DEFAULT_SETTINGS: DeveloperModeSettings = {
   remoteLogCollectionEnabled: false,
   showConnectionBars: false,
   retainRejectedSrpSessions: false,
+  trimmedConversationLoadingEnabled: false,
 };
 
 function getBrowserLocalStorage(): Storage | null {
@@ -35,6 +42,7 @@ function normalizeSettings(raw: unknown): DeveloperModeSettings {
   const parsed = raw as Partial<DeveloperModeSettings>;
   return {
     retainRejectedSrpSessions: parsed.retainRejectedSrpSessions === true,
+    trimmedConversationLoadingEnabled: false,
     relayDebugEnabled:
       parsed.relayDebugEnabled ?? DEFAULT_SETTINGS.relayDebugEnabled,
     remoteLogCollectionEnabled:
@@ -49,6 +57,13 @@ function loadSettings(): DeveloperModeSettings {
   const storage = getBrowserLocalStorage();
   if (!storage || typeof storage.getItem !== "function")
     return DEFAULT_SETTINGS;
+  const settings = loadPortableSettings(storage);
+  return storage.getItem(UI_KEYS.trimmedConversationLoading) === "true"
+    ? { ...settings, trimmedConversationLoadingEnabled: true }
+    : settings;
+}
+
+function loadPortableSettings(storage: Storage): DeveloperModeSettings {
   const stored = storage.getItem(UI_KEYS.developerMode);
   if (!stored) return DEFAULT_SETTINGS;
   try {
@@ -61,7 +76,13 @@ function loadSettings(): DeveloperModeSettings {
 function saveSettings(settings: DeveloperModeSettings) {
   const storage = getBrowserLocalStorage();
   if (!storage || typeof storage.setItem !== "function") return;
-  storage.setItem(UI_KEYS.developerMode, JSON.stringify(settings));
+  storage.setItem(
+    UI_KEYS.developerMode,
+    JSON.stringify({
+      ...settings,
+      trimmedConversationLoadingEnabled: undefined,
+    }),
+  );
 }
 
 // Simple external store for cross-component sync
@@ -93,7 +114,12 @@ function updateSettings(newSettings: DeveloperModeSettings) {
 // A stale tab must not re-enable retention when changing an unrelated setting.
 if (typeof window !== "undefined") {
   window.addEventListener("storage", (event) => {
-    if (event.key !== UI_KEYS.developerMode && event.key !== null) return;
+    if (
+      event.key !== UI_KEYS.developerMode &&
+      event.key !== UI_KEYS.trimmedConversationLoading &&
+      event.key !== null
+    )
+      return;
     currentSettings = loadSettings();
     for (const listener of listeners) listener();
   });
@@ -108,6 +134,7 @@ export function __resetDeveloperModeForTest(): void {
   const storage = getBrowserLocalStorage();
   if (storage && typeof storage.removeItem === "function") {
     storage.removeItem(UI_KEYS.developerMode);
+    storage.removeItem(UI_KEYS.trimmedConversationLoading);
   }
   for (const listener of listeners) {
     listener();
@@ -141,7 +168,24 @@ export function useDeveloperMode() {
     });
   }, []);
 
+  const setTrimmedConversationLoadingEnabled = useCallback(
+    (enabled: boolean) => {
+      getBrowserLocalStorage()?.setItem(
+        UI_KEYS.trimmedConversationLoading,
+        String(enabled),
+      );
+      updateSettings({
+        ...currentSettings,
+        trimmedConversationLoadingEnabled: enabled,
+      });
+    },
+    [],
+  );
+
   return {
+    trimmedConversationLoadingEnabled:
+      settings.trimmedConversationLoadingEnabled,
+    setTrimmedConversationLoadingEnabled,
     relayDebugEnabled: settings.relayDebugEnabled,
     setRelayDebugEnabled,
     remoteLogCollectionEnabled: settings.remoteLogCollectionEnabled,
@@ -167,6 +211,11 @@ export function getRelayDebugEnabled(): boolean {
  */
 export function getRemoteLogCollectionEnabled(): boolean {
   return currentSettings.remoteLogCollectionEnabled;
+}
+
+/** Read at request time by the session-detail loading layer. */
+export function getTrimmedConversationLoadingEnabled(): boolean {
+  return currentSettings.trimmedConversationLoadingEnabled;
 }
 
 /**

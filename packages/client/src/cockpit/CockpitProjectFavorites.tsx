@@ -25,7 +25,7 @@ import styles from "./CockpitProjectFavorites.module.css";
 import { useCockpitLongPress } from "./useCockpitLongPress";
 
 /** One change to the list, applied to the list as the server has it. */
-export type CockpitProjectFavoritesChange = (
+type CockpitProjectFavoritesChange = (
   current: CockpitProjectFavorite[],
 ) => CockpitProjectFavorite[];
 

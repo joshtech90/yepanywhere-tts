@@ -1,6 +1,7 @@
 import { realpath } from "node:fs/promises";
 
 import {
+  type AgentStatus,
   nativeSessionRef,
   parseNativeSessionId,
   type NativeSessionId,
@@ -16,13 +17,20 @@ import {
 } from "../sdk/providers/antigravity-runtime.js";
 import { MergedSessionReader } from "./merged-reader.js";
 import {
-  type AntigravityLogBoundary,
   antigravitySessionOwned,
   takeAntigravityOwnerView,
 } from "../sdk/providers/antigravity-owners.js";
+import { readAntigravityAskQuestions } from "./antigravity-ask-questions.js";
+import type { AntigravityLogBoundary } from "../sdk/providers/antigravity-log-boundary.js";
 import { physicalProjectPath } from "../projects/launch-project.js";
-import { getProjectIdentityKey, isAbsolutePath } from "../projects/paths.js";
+import {
+  getProjectIdentityKey,
+  isAbsolutePath,
+  isSameFolderPath,
+} from "../projects/paths.js";
+import { SharedReads } from "../lib/sharedReads.js";
 import { getLogger } from "../logging/logger.js";
+import { WarningThrottle } from "../logging/warning-throttle.js";
 import { AntigravityChildSourceOwner } from "./antigravity-child-source.js";
 import {
   antigravityLogRequest,
@@ -49,13 +57,17 @@ import {
 import { scanAgentExcerpt, toolExcerpt } from "./agent-excerpt.js";
 import {
   ANTIGRAVITY_SESSION_ID,
+  ANTIGRAVITY_SUMMARY_BULK_LIMIT,
   isAntigravityModelProbeCwd,
   readAntigravityMetadata,
 } from "./antigravity-metadata.js";
 import {
-  type AntigravitySubagentCall,
+  collectAntigravitySpawnCalls,
+  mapAntigravityLaunches,
+  mapEmbeddedAntigravityCalls,
+} from "./antigravity-agent-mappings.js";
+import {
   correlateAntigravitySubagentCalls,
-  parseSpawnAgentResultId,
   readAntigravitySubagentLaunches,
 } from "./antigravity-subagent-links.js";
 import {
@@ -82,6 +94,21 @@ import type {
  * saying so. No background watcher or polling: bounded reads are owned by
  * explicit interest.
  */
+const MAX_PENDING_READS = 8;
+const readWarnings = new WarningThrottle();
+/** Fields already warned about: a handful per `agy` release at most. */
+const warnedNewFields = new Set<string>();
+
+function warnOfNewFields(conversationId: string, fields: string[] = []): void {
+  const unseen = fields.filter((field) => !warnedNewFields.has(field));
+  if (!unseen.length || warnedNewFields.size > 100) return;
+  for (const field of unseen) warnedNewFields.add(field);
+  getLogger().warn(
+    { conversationId, fields: unseen },
+    "Antigravity's log has fields YA does not know; their records are shown without them",
+  );
+}
+
 export class AntigravitySessionReader implements ISessionReader {
   /** Create a single reader or a merged reader across direct + routed stores. */
   static create(options: {
@@ -104,7 +131,7 @@ export class AntigravitySessionReader implements ISessionReader {
   private readonly directory: string;
   private readonly projectPath: string;
   // At most eight active detail reads per cached reader.
-  private details = new Map<string, Promise<LoadedSession | null>>();
+  private readonly details = new SharedReads<LoadedSession | null>();
   private readonly retireListeners = new Set<() => void>();
   private readonly nativeStorageScope?: string;
   private readonly childSourceOwner: AntigravityChildSourceOwner;
@@ -112,10 +139,10 @@ export class AntigravitySessionReader implements ISessionReader {
     scope: string;
     reader: AntigravitySummariesReader;
   };
-  private agentReads = new Map<
-    string,
-    Promise<{ messages: Message[]; status: string } | null>
-  >();
+  private readonly agentReads = new SharedReads<{
+    messages: Message[];
+    status: AgentStatus;
+  } | null>();
   private closed = false;
 
   private readonly catalogRows?: () => Promise<
@@ -149,17 +176,37 @@ export class AntigravitySessionReader implements ISessionReader {
     });
   }
 
-  private async metadata(id: string) {
+  private async metadata(id: string, summaryBulkLimit?: number) {
     try {
-      const metadata = await readAntigravityMetadata(this.directory, id);
+      const metadata = await readAntigravityMetadata(this.directory, id, {
+        summaryBulkLimit,
+      });
       return metadata &&
-        !isAntigravityModelProbeCwd(metadata.cwd) &&
-        (await realpath(metadata.cwd)) === (await realpath(this.projectPath))
+        !(await isAntigravityModelProbeCwd(metadata.cwd)) &&
+        (await this.ranInProject(metadata.cwd))
         ? metadata
         : null;
     } catch {
       return null;
     }
+  }
+
+  /**
+   * Whether `cwd` names this project's folder. A deleted folder, such as a
+   * removed worktree, keeps its history under the path it was recorded with.
+   */
+  private async ranInProject(cwd: string): Promise<boolean> {
+    const [ran, project] = await Promise.all(
+      [cwd, this.projectPath].map((path) =>
+        realpath(path).catch((error: NodeJS.ErrnoException) => {
+          if (error.code === "ENOENT" || error.code === "ENOTDIR") return null;
+          throw error;
+        }),
+      ),
+    );
+    if (ran && project) return isSameFolderPath(ran, project);
+    // A folder that exists is not the one that is gone.
+    return !ran && !project && isSameFolderPath(cwd, this.projectPath);
   }
 
   async listSessions(projectId: UrlProjectId): Promise<SessionSummary[]> {
@@ -216,9 +263,21 @@ export class AntigravitySessionReader implements ISessionReader {
     id: string,
     projectId: UrlProjectId,
   ): Promise<SessionSummary | null> {
-    const metadata = await this.metadata(id);
+    // Listing calls this for each of its rows.
+    const metadata = await this.metadata(id, ANTIGRAVITY_SUMMARY_BULK_LIMIT);
     if (!metadata || metadata.isChild) return null;
-    return this.summaryFromMetadata(id, projectId, metadata);
+    return this.withQuestions(
+      this.summaryFromMetadata(id, projectId, metadata),
+      metadata.scope,
+    );
+  }
+
+  private async withQuestions(
+    summary: SessionSummary,
+    scope: string,
+  ): Promise<SessionSummary> {
+    const asyncQuestions = await readAntigravityAskQuestions(scope, summary.id);
+    return asyncQuestions ? { ...summary, asyncQuestions } : summary;
   }
 
   /**
@@ -248,11 +307,21 @@ export class AntigravitySessionReader implements ISessionReader {
         summary.fullTitle = prompt;
       }
     }
-    return summary;
+    return this.withQuestions(summary, metadata.scope);
   }
 
   private assertReadCapacity(): void {
-    if (this.details.size + this.agentReads.size >= 8) {
+    const pendingReads = this.details.size + this.agentReads.size;
+    if (pendingReads >= MAX_PENDING_READS) {
+      readWarnings.warn(
+        "capacity",
+        {
+          event: "antigravity_read_capacity_rejected",
+          pendingReads,
+          limit: MAX_PENDING_READS,
+        },
+        "ANTIGRAVITY_READER: refused a history read at capacity",
+      );
       throw new Error("Too many Antigravity history reads");
     }
   }
@@ -265,17 +334,13 @@ export class AntigravitySessionReader implements ISessionReader {
   ): Promise<LoadedSession | null> {
     const request = antigravityLogRequest(afterMessageId, options);
     const key = `${projectId}:${id}:${JSON.stringify(request)}`;
-    let pending = this.details.get(key);
-    if (!pending) {
-      this.assertReadCapacity();
-      pending = this.readSession(id, projectId, request);
-      this.details.set(key, pending);
-      void pending.finally(() => this.details.delete(key)).catch(() => {});
-    }
+    if (!this.details.has(key)) this.assertReadCapacity();
     // An `afterMessageId` read includes the anchor: the detail route slices
     // after it, and a list without it reads as an anchor miss, which the
     // client applies as a replacement window.
-    return pending;
+    return this.details.run(key, () =>
+      this.readSession(id, projectId, request),
+    );
   }
 
   /**
@@ -317,6 +382,7 @@ export class AntigravitySessionReader implements ISessionReader {
         { conversationId: id, steps: window.unreadable },
         "Antigravity log has unreadable records; shown in place",
       );
+    if (window.status === "known") warnOfNewFields(id, window.newFields);
     if (!ownerLive && window.status === "known") {
       window = await spliceAntigravityDbErrors({
         scope,
@@ -356,7 +422,7 @@ export class AntigravitySessionReader implements ISessionReader {
     if (this.summariesReader?.scope === scope) {
       return this.summariesReader.reader;
     }
-    this.summariesReader?.reader.close();
+    void this.summariesReader?.reader.close();
     const reader = new AntigravitySummariesReader(
       antigravitySummariesPath(scope),
     );
@@ -737,123 +803,24 @@ export class AntigravitySessionReader implements ISessionReader {
     )?.messages;
     if (!entries || entries.length === 0) return [];
 
-    const calls: AntigravitySubagentCall[] = [];
-    const embeddedByCall = new Map<string, string>();
-    const failedCalls = new Set<string>();
-    for (const entry of entries) {
-      const blocks = Array.isArray(entry.message?.content)
-        ? entry.message.content
-        : [];
-      for (const block of blocks) {
-        if (!block || typeof block !== "object") continue;
-        if (
-          block.type === "tool_use" &&
-          block.name === "spawn_agent" &&
-          typeof block.id === "string"
-        ) {
-          const input =
-            block.input && typeof block.input === "object"
-              ? (block.input as Record<string, unknown>)
-              : {};
-          calls.push({
-            toolUseId: block.id,
-            ...(typeof input.description === "string"
-              ? { role: input.description }
-              : {}),
-            ...(typeof input.subagent_type === "string"
-              ? { typeName: input.subagent_type }
-              : typeof input.role === "string"
-                ? { typeName: input.role }
-                : {}),
-            ...(typeof input.prompt === "string"
-              ? { prompt: input.prompt }
-              : {}),
-          });
-        } else if (
-          block.type === "tool_result" &&
-          typeof block.tool_use_id === "string"
-        ) {
-          if (block.is_error === true) {
-            failedCalls.add(block.tool_use_id);
-            embeddedByCall.delete(block.tool_use_id);
-          } else if (!failedCalls.has(block.tool_use_id)) {
-            const childId = parseSpawnAgentResultId(block.content);
-            if (childId && directChildren.has(childId)) {
-              embeddedByCall.set(block.tool_use_id, childId);
-            }
-          }
-        }
-      }
-    }
-    if (calls.length === 0) return [];
+    const spawned = collectAntigravitySpawnCalls(entries, directChildren);
+    if (spawned.calls.length === 0) return [];
 
-    const mappings: AgentMapping[] = [];
-    const unresolved: AntigravitySubagentCall[] = [];
-    const claimed = new Set<string>();
-    for (const call of calls) {
-      if (failedCalls.has(call.toolUseId)) continue;
-      const embedded = embeddedByCall.get(call.toolUseId);
-      if (embedded) {
-        claimed.add(embedded);
-        const row = directChildren.get(embedded);
-        mappings.push({
-          toolUseId: call.toolUseId,
-          agentId: embedded,
-          ...(row?.agentName
-            ? { agentType: row.agentName }
-            : call.typeName
-              ? { agentType: call.typeName }
-              : {}),
-          ...(call.role
-            ? { description: call.role }
-            : row?.title
-              ? { description: row.title }
-              : {}),
-          ...(row?.nestingDepth !== undefined && row.nestingDepth > 0
-            ? { spawnDepth: row.nestingDepth }
-            : {}),
-        });
-      } else {
-        unresolved.push(call);
-      }
-    }
-
-    if (unresolved.length > 0) {
-      const remainingIds = new Set<string>();
-      for (const id of directChildren.keys()) {
-        if (!claimed.has(id)) remainingIds.add(id);
-      }
-      if (remainingIds.size > 0) {
-        const launches = await readAntigravitySubagentLaunches(
-          metadata.scope,
-          parentSessionId,
-        );
-        const correlated = correlateAntigravitySubagentCalls(
-          unresolved,
-          launches,
-          remainingIds,
-        );
-        for (const [toolUseId, launch] of correlated) {
-          const row = directChildren.get(launch.childId);
-          mappings.push({
-            toolUseId,
-            agentId: launch.childId,
-            ...(row?.agentName
-              ? { agentType: row.agentName }
-              : launch.typeName
-                ? { agentType: launch.typeName }
-                : {}),
-            ...(launch.role
-              ? { description: launch.role }
-              : row?.title
-                ? { description: row.title }
-                : {}),
-            ...(row?.nestingDepth !== undefined && row.nestingDepth > 0
-              ? { spawnDepth: row.nestingDepth }
-              : {}),
-          });
-        }
-      }
+    const { mappings, unresolved, remainingIds } = mapEmbeddedAntigravityCalls(
+      spawned,
+      directChildren,
+    );
+    if (unresolved.length > 0 && remainingIds.size > 0) {
+      const launches = await readAntigravitySubagentLaunches(
+        metadata.scope,
+        parentSessionId,
+      );
+      const correlated = correlateAntigravitySubagentCalls(
+        unresolved,
+        launches,
+        remainingIds,
+      );
+      mappings.push(...mapAntigravityLaunches(correlated, directChildren));
     }
     return mappings;
   }
@@ -863,7 +830,7 @@ export class AntigravitySessionReader implements ISessionReader {
     parentSessionId?: string,
   ): Promise<{
     messages: Message[];
-    status: string;
+    status: AgentStatus;
     agentType?: string;
     description?: string;
     spawnDepth?: number;
@@ -877,14 +844,10 @@ export class AntigravitySessionReader implements ISessionReader {
       return null;
     }
     const key = `${parentSessionId}:${agentId}`;
-    let pending = this.agentReads.get(key);
-    if (!pending) {
-      this.assertReadCapacity();
-      pending = this.readAgentSession(agentId, parentSessionId);
-      this.agentReads.set(key, pending);
-      void pending.finally(() => this.agentReads.delete(key)).catch(() => {});
-    }
-    return pending;
+    if (!this.agentReads.has(key)) this.assertReadCapacity();
+    return this.agentReads.run(key, () =>
+      this.readAgentSession(agentId, parentSessionId),
+    );
   }
 
   private async readAgentSession(
@@ -892,7 +855,7 @@ export class AntigravitySessionReader implements ISessionReader {
     parentSessionId: string,
   ): Promise<{
     messages: Message[];
-    status: string;
+    status: AgentStatus;
     agentType?: string;
     description?: string;
     spawnDepth?: number;
@@ -909,7 +872,7 @@ export class AntigravitySessionReader implements ISessionReader {
       this.authorizeDescendant(scope, parentSessionId, agentId);
     const status = (row: AntigravitySummaryRow) =>
       row.killed
-        ? "failed"
+        ? "interrupted"
         : isAntigravityChildRunning(row)
           ? "running"
           : "completed";
@@ -1014,8 +977,8 @@ export class AntigravitySessionReader implements ISessionReader {
     this.closed = true;
     for (const listener of this.retireListeners) listener();
     this.retireListeners.clear();
-    this.childSourceOwner.close();
-    this.summariesReader?.reader.close();
+    const summaries = this.summariesReader?.reader;
     this.summariesReader = undefined;
+    await Promise.all([this.childSourceOwner.close(), summaries?.close()]);
   }
 }

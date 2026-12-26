@@ -1,3 +1,4 @@
+import { SharedRowMark } from "./SharedSettingMark";
 import rowLayoutStyles from "./SettingsRows.module.css";
 import rowsStyles from "./SettingsRows.module.css";
 import speechStyles from "./SpeechSettings.module.css";
@@ -50,7 +51,7 @@ import {
   resolveParakeetModelBackend,
   requestedParakeetModel,
 } from "../../lib/speechProviders/parakeetModels";
-import { prewarmYaServerSpeechBackend } from "../../lib/speechProviders/YaServerProvider";
+import { prewarmYaServerSpeechBackend } from "../../lib/speechProviders/yaServerSpeechTransport";
 import { SettingsItem } from "./SettingsItem";
 import { useSettingsPaneTitle } from "./SettingsPaneTitleContext";
 import { SettingsSection } from "./SettingsSection";
@@ -335,6 +336,7 @@ export function SpeechSettings() {
       <div className={rowsStyles.group} data-settings-group>
         {canAdministerHost && (
           <SettingsItem
+            shared
             id="speech-vocabulary"
             label={t("speechVocabularyTitle")}
             description={t("speechVocabularyDescription")}
@@ -372,11 +374,15 @@ export function SpeechSettings() {
           </SettingsItem>
         )}
         <SettingsItem
+          shared="default"
           label={t("speechSettingsVoiceInputTitle")}
           description={t("speechSettingsVoiceInputDescription")}
           info={
             <>
-              <strong>{t("speechSettingsVoiceInputTitle")}</strong>
+              <strong>
+                {t("speechSettingsVoiceInputTitle")}
+                <SharedRowMark sharing="default" />
+              </strong>
               <p>{t("speechSettingsVoiceInputDescription")}</p>
               {!serverVoiceEnabled && (
                 <p className={rowsStyles.hint}>
@@ -396,6 +402,7 @@ export function SpeechSettings() {
 
         {showParakeetModelControls && (
           <SettingsItem
+            shared="default"
             label={t("speechSettingsParakeetModelTitle")}
             description={t("speechSettingsParakeetModelDescription")}
             className={rowLayoutStyles.modelItem}
@@ -478,6 +485,7 @@ export function SpeechSettings() {
         )}
 
         <SettingsItem
+          shared="default"
           label={t("speechSettingsBackendTitle")}
           description={t("speechSettingsBackendDescription")}
           valueText={selectedBackendLabel}
@@ -597,6 +605,7 @@ export function SpeechSettings() {
         </SettingsItem>
 
         <SettingsItem
+          shared="default"
           label={t("speechSettingsSmartTurnTitle")}
           description={t("speechSettingsSmartTurnDescription", {
             backend: selectedBackendLabel,

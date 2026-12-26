@@ -220,6 +220,15 @@ The `-c` form is deliberate: a CLI without the feature ignores an unknown
 
 ### Shared steering contract
 
+A steer request the provider leaves unanswered for 30 seconds counts as
+refused, whether YA talks to the provider directly or through a hosted worker.
+YA logs a warning and the message becomes the next turn. A provider that was
+only slow may still have taken it, so the message can then arrive twice; YA
+prefers that to holding it indefinitely. For Codex the 30 seconds cover the
+whole steer: the skill lookup before a steer that names one, the request, and
+a retry after a turn-id mismatch. A steer whose lookup used them up is never
+sent.
+
 Provider discovery describes gentle/immediate modes and whether selection is
 per message or at launch. The UI renders those facts without knowing native
 Claude priorities or Codex flags. Claude translation happens at its queue
@@ -240,8 +249,16 @@ generation and correction. Both immediate modes interrupted generation while
 gentle modes finished the numbered response first. Correction requests still
 reported cache hits. Aborted-generation accounting was incomplete, so this
 does not establish zero wasted output, lower cost or universal cache behavior.
-[Plan 174](../docs/tactical/174-shared-steering-and-native-urgency.md) records
-timings, token observations, test boundaries and the other-provider audit.
+
+With one trial per cell, correction to idle took 10.1 s gentle and 0.8 s
+immediate on Claude, and 21.6 s and 3.8 s on Codex. That shows the mechanism,
+not a latency distribution, and did not test stopping a running tool. Claude
+reported zero usage for the aborted generation despite visible text; Codex
+repeated its previous usage before reporting the correction. Neither means the
+discarded output was free, and these samples do not justify changing a default.
+
+Pi's `set_steering_mode` (all or one at a time) only changes batching at the
+tool boundary; it is not an urgency control.
 
 Asymmetry worth knowing: Codex exposes steering in the protocol but
 queueing only as client-side holding; Claude exposes all three native
@@ -353,6 +370,23 @@ waited on the same task with `TaskOutput`, emitted `FINAL`, and never launched
 the deliberately requested follow-on Bash. This proves process preservation and
 prompt re-entry for the tested Bash path, not atomic multi-message steering.
 
+From 2026-11-03 to 2026-12-23 this never ran: the message queue began copying
+each steer to set its priority, while the wait for the steer to reach the SDK
+compared objects. It now matches by uuid. Probes through YA's Claude provider
+(SDK 0.3.354, steers sent 5 and 15 seconds into a Bash call that had started)
+backgrounded the command within about two seconds in the `now` lane, answered,
+and let the command finish. Sent alone, the SDK's `now` lane also
+rejects every tool call that has not started, including one waiting behind a
+running command: Claude reads "Command aborted before execution" or "The user
+doesn't want to take this action right now. STOP what you are doing". YA
+therefore uses `now` only while no main-turn tool call is outstanding, where it
+cuts the reply short. A call is outstanding from the moment Claude starts
+writing it (the streamed `tool_use` block start), so a steer neither discards a
+half-written command nor cancels it in the gap before launch. Otherwise the steer goes as `next` with the same
+backgrounding, which was as prompt in the probes and cancelled nothing
+(maintainer direction 2026-12-23: steering must not interrupt Claude's
+commands).
+
 The server setting `claudeSteerBackgroundBash` owns the concurrency policy for
 new Claude processes. Both expressions match the whole raw
 `Bash.input.command`, case-sensitively and with dot matching newlines. The
@@ -383,9 +417,8 @@ turn, patient only adds its quiet window. But "end of turn" and "agent is
 really done unless we say something" differ exactly when turns chain
 without user input: Claude background tasks settle and inject
 `task-notification` commands at priority `next` (waking a new turn),
-cron/loop prompts fire at `later`, and YA heartbeat turns start turns on
-idle sessions. The unattended-for-hours scenario is the one where
-chaining is common, so the patient lane is the only "wait for true
+and cron/loop prompts fire at `later`. The unattended-for-hours scenario is
+the one where chaining is common, so the patient lane is the only "wait for true
 quiet" option. Keep: queue = end of turn (default), patient = optional
 quiet window in seconds.
 
@@ -446,9 +479,8 @@ Caveats — "idle" is not literally "forever":
   turn end and inject `task-notification` commands at priority `next`,
   waking a new turn with no user input. Scheduled cron/loop prompts
   (priority `later`) likewise start turns.
-- YA's own heartbeat turns intentionally start new turns on idle sessions.
 
 This is why YA's patient queue gates on `verified-idle` plus a per-item
 quiet window (`patienceSeconds`) rather than trusting one idle edge: the
-quiet window absorbs turn-chaining (background-task wakeups, heartbeats)
+quiet window absorbs turn-chaining (background-task wakeups)
 that a bare end-of-turn signal misses.

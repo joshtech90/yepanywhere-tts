@@ -500,7 +500,8 @@ vocabulary even though their authorization routes remain distinct:
   Ctrl+S steps forward, Shift+Enter or Ctrl+R back, and Escape clears the
   highlights and returns focus to the content. Matches are painted with the
   CSS Custom Highlight API, so the searched document is never modified. One
-  engine, `packages/shared/src/find/documentFind.ts`, serves every host; the
+  engine, `packages/shared/src/find/documentFind.ts`, serves every host, and
+  its matcher also marks the turn a transcript search lands on; the
   agent is generated from it (`pnpm find-agent:generate`, checked by a shared
   test).
 - Authenticated ordinary file and artifact viewers offer
@@ -665,7 +666,7 @@ with Markdown image references without flattening those two roles.
   provisional or forked session id differs from the viewed session. Legacy
   `.attachments` and central-upload paths retain path-based fallback routing
   when no current session context exists. Rendered from `MessageInput.tsx`,
-  `MessageList.tsx`, `NewSessionForm.tsx`, and `blocks/UserPromptBlock.tsx`.
+  `ComposerTailRows.tsx`, `NewSessionForm.tsx`, and `blocks/UserPromptBlock.tsx`.
   Relay-safe.
 - **Anchored full-size hover preview** — after a brief linger
   (`HOVER_PREVIEW_LINGER_MS = 450`), an image chip shows the full image

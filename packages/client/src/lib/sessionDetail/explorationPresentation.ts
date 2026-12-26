@@ -1,4 +1,5 @@
-import { canonicalizeToolName, getExplorationKind } from "../toolNames";
+import { canonicalizeToolName } from "@yep-anywhere/shared/transcript/toolNames";
+import { getExplorationKind } from "../toolNames";
 import type {
   ExplorationEntry,
   ExplorationParent,
@@ -39,7 +40,7 @@ export function getExplorationEntryDisplayLabel(
   return entry.kind === "list" ? "List" : "Read";
 }
 
-export function getExplorationEntryRangeText(entry: ExplorationEntry): string {
+function getExplorationEntryRangeText(entry: ExplorationEntry): string {
   if (entry.startLine === undefined) return "";
   return entry.endLine !== undefined && entry.endLine !== entry.startLine
     ? `lines ${entry.startLine}-${entry.endLine}`

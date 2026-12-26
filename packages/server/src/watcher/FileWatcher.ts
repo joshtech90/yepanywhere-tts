@@ -1,6 +1,7 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { getLogger } from "../logging/logger.js";
+import { boundedErrorMetadata } from "../logging/stall-recording.js";
 import { isCodexRolloutFileName } from "../utils/codexRolloutFiles.js";
 import {
   DirectoryWatchClosedError,
@@ -23,6 +24,11 @@ export interface FileWatcherOptions {
   eventBus: EventBus;
   /** Debounce delay in ms (default: 200) */
   debounceMs?: number;
+  /**
+   * Longest a path that keeps changing goes unpublished, in ms (default: 1000,
+   * and never below `debounceMs`).
+   */
+  maxDebounceMs?: number;
   /** Fixed native metadata subtrees/files. Excluded trees are never scanned. */
   includePaths?: readonly string[];
   /** Native recursion and baseline traversal share the same explicit bound. */
@@ -72,7 +78,7 @@ export interface FileWatcherChangeHints {
 }
 
 export type FileWatcherRescanReason = "fallback" | "periodic";
-export type FileWatcherBackoffReason =
+type FileWatcherBackoffReason =
   | "disabled"
   | "overlap"
   | "recovered"
@@ -139,6 +145,9 @@ export type FileWatcherBaselineState =
   | "failed"
   | "stopped";
 
+const DEFAULT_MAX_DEBOUNCE_MS = 1000;
+/** Bounds a fallback rescan's wait; looser than one path's, as it walks the tree. */
+const MAX_RESCAN_WAIT_MS = 5000;
 const WATCH_RECOVERY_BASE_MS = 250;
 const MAX_WATCH_RECOVERY_ATTEMPTS = 5;
 const WATCH_RECOVERY_STABILITY_MS = 30_000;
@@ -163,12 +172,14 @@ const PERIODIC_RESCAN_DEFAULT_MAX_BACKOFF_MS = 60 * 60 * 1000;
 let lastObservationEpoch = 0;
 
 export class FileWatcher {
+  /** An error code: messages quote the watched path, and this is published. */
   private observationError: string | null = null;
   private observationEpoch = 0;
   private watchDir: string;
   private provider: WatchProvider;
   private eventBus: EventBus;
   private debounceMs: number;
+  private readonly maxDebounceMs: number;
   private readonly includePaths?: readonly string[];
   private readonly recursive: boolean;
   private readonly watchFiles: readonly string[];
@@ -201,12 +212,22 @@ export class FileWatcher {
   private watchAttachedAt: number | undefined;
   private recoveryAttempts = 0;
   private recoveryTimer: NodeJS.Timeout | undefined;
-  private debounceTimers: Map<string, NodeJS.Timeout> = new Map();
+  /** Paths with an unpublished change; `deadline` is set by the first of them. */
+  private debounceTimers = new Map<
+    string,
+    { timer: NodeJS.Timeout; deadline: number }
+  >();
   private rescanTimer: NodeJS.Timeout | null = null;
+  private rescanDeadline = 0;
   private rescanInProgress = false;
   private rescanPromise: Promise<void> | null = null;
   private periodicRescanTimer: NodeJS.Timeout | null = null;
   private knownFileFingerprints: Map<string, FileFingerprint> = new Map();
+  /**
+   * Directories among them, known from events. A tree walk otherwise lists only
+   * files, so it carries these over while it still finds them.
+   */
+  private readonly knownDirectories = new Set<string>();
   private lastRescanMetrics: FileWatcherRescanMetrics | null = null;
   private rescanOverlapSkipsSinceLast = 0;
   private rescanOverlapSkipsTotal = 0;
@@ -225,6 +246,10 @@ export class FileWatcher {
     this.provider = options.provider;
     this.eventBus = options.eventBus;
     this.debounceMs = options.debounceMs ?? 200;
+    this.maxDebounceMs = Math.max(
+      this.debounceMs,
+      options.maxDebounceMs ?? DEFAULT_MAX_DEBOUNCE_MS,
+    );
     this.includePaths = options.includePaths;
     this.recursive = options.recursive ?? true;
     this.watchFiles = options.watchFiles ?? [];
@@ -318,6 +343,9 @@ export class FileWatcher {
             ),
           );
       });
+      watcher.on("observation-gap", () => {
+        if (this.watcher === watcher) this.scheduleRescan();
+      });
       this.refreshFileWatches();
       if (!this.watcher) return;
       if (this.companionWatchDir) {
@@ -348,6 +376,9 @@ export class FileWatcher {
         companionWatcher.on("error", (error) => {
           if (this.companionWatcher === companionWatcher)
             this.failObservation(error);
+        });
+        companionWatcher.on("observation-gap", () => {
+          if (this.companionWatcher === companionWatcher) this.scheduleRescan();
         });
         companionWatcher.on("close", () => {
           if (this.companionWatcher === companionWatcher)
@@ -410,8 +441,7 @@ export class FileWatcher {
     ) {
       this.recoveryAttempts = 0;
     }
-    this.observationError =
-      error instanceof Error ? error.message : String(error);
+    this.observationError = boundedErrorMetadata(error).errorCode;
     this.detachWatch();
     this.initialBaselineState = "failed";
     console.error(logMessage, error);
@@ -446,6 +476,7 @@ export class FileWatcher {
     this.recoveryAttempts = 0;
     this.detachWatch();
     this.knownFileFingerprints.clear();
+    this.knownDirectories.clear();
     this.initialBaselineState = "stopped";
     getLogger().info("[FileWatcher] Stopped");
   }
@@ -462,7 +493,7 @@ export class FileWatcher {
     this.releaseFixedFiles();
 
     // Clear all debounce timers
-    for (const timer of this.debounceTimers.values()) {
+    for (const { timer } of this.debounceTimers.values()) {
       clearTimeout(timer);
     }
     this.debounceTimers.clear();
@@ -531,7 +562,7 @@ export class FileWatcher {
   }
 
   async waitForInitialBaseline(): Promise<FileWatcherBaselineMetrics | null> {
-    return this.initialBaselinePromise
+    return this.initialBaselinePromise !== null
       ? await this.initialBaselinePromise
       : this.getInitialBaselineMetrics();
   }
@@ -571,6 +602,7 @@ export class FileWatcher {
       touchedPathsPreserved: 0,
     };
     const baseline = new Map<string, FileFingerprint>();
+    const seenDirectories = new Set<string>();
 
     try {
       const completed = await this.scanDirAsync(
@@ -578,6 +610,7 @@ export class FileWatcher {
         baseline,
         metrics,
         lifecycleGeneration,
+        seenDirectories,
       );
       if (!completed || !this.isCurrentLifecycle(lifecycleGeneration)) {
         return null;
@@ -590,13 +623,17 @@ export class FileWatcher {
       }
 
       for (const filePath of baseline.keys()) {
-        if (this.wasTouchedDuringBaseline(filePath)) {
+        if (this.wasTouched(filePath, this.initialBaselineTouchedPaths)) {
           metrics.touchedPathsPreserved += 1;
           baseline.delete(filePath);
         }
       }
       for (const [filePath, fingerprint] of this.knownFileFingerprints) {
-        if (!recovering || this.wasTouchedDuringBaseline(filePath)) {
+        if (
+          !recovering ||
+          this.wasTouched(filePath, this.initialBaselineTouchedPaths) ||
+          this.isDirectoryStillThere(filePath, seenDirectories)
+        ) {
           baseline.set(filePath, fingerprint);
         }
       }
@@ -637,7 +674,7 @@ export class FileWatcher {
           this.rescanRequestedDuringBaseline = false;
           setImmediate(() => {
             if (this.isCurrentLifecycle(lifecycleGeneration)) {
-              this.runRescan("fallback");
+              void this.runRescan("fallback");
             }
           });
         }
@@ -681,6 +718,8 @@ export class FileWatcher {
     index: Map<string, FileFingerprint>,
     metrics: FileTreeScanMetrics,
     lifecycleGeneration: number | null,
+    /** Collects directories: `index` holds only what the walk could stat. */
+    seenDirectories: Set<string>,
   ): Promise<boolean> {
     const pendingDirectories = [root];
     const statBatchSize = 64;
@@ -709,6 +748,7 @@ export class FileWatcher {
         if (!this.includesPath(fullPath)) continue;
         if (entry.isDirectory()) {
           if (this.recursive) pendingDirectories.push(fullPath);
+          seenDirectories.add(fullPath);
         } else files.push(fullPath);
       }
 
@@ -739,14 +779,31 @@ export class FileWatcher {
     return true;
   }
 
+  /**
+   * Whether a published directory keeps its fingerprint across a tree walk,
+   * which has none for it. Judged by what the walk saw, after it: the
+   * directory may be published while the walk runs, and a file may since
+   * have taken its name.
+   */
+  private isDirectoryStillThere(
+    filePath: string,
+    seenDirectories: ReadonlySet<string>,
+  ): boolean {
+    return this.knownDirectories.has(filePath) && seenDirectories.has(filePath);
+  }
+
   private isCurrentLifecycle(lifecycleGeneration: number): boolean {
     return (
       lifecycleGeneration === this.lifecycleGeneration && this.watcher !== null
     );
   }
 
-  private wasTouchedDuringBaseline(filePath: string): boolean {
-    for (const touchedPath of this.initialBaselineTouchedPaths) {
+  /** Whether an event named the path, or a directory above it, meanwhile. */
+  private wasTouched(
+    filePath: string,
+    touchedPaths: ReadonlySet<string>,
+  ): boolean {
+    for (const touchedPath of touchedPaths) {
       if (
         filePath === touchedPath ||
         filePath.startsWith(`${touchedPath}${path.sep}`)
@@ -784,18 +841,21 @@ export class FileWatcher {
       `[FileWatcher] Raw event provider=${this.provider} type=${eventType} companion=${isCompanion} path=${fullPath}`,
     );
 
-    // Debounce per-file
-    const existingTimer = this.debounceTimers.get(fullPath);
-    if (existingTimer) {
-      clearTimeout(existingTimer);
-    }
-
-    const timer = setTimeout(() => {
-      this.debounceTimers.delete(fullPath);
-      this.emitEvent(fullPath, eventType, duringInitialBaseline);
-    }, this.debounceMs);
-
-    this.debounceTimers.set(fullPath, timer);
+    // Debounce per-file, up to the first unpublished change's deadline. An
+    // event after that publication starts a new wait, so the last write is
+    // always published too.
+    const now = performance.now();
+    const pending = this.debounceTimers.get(fullPath);
+    clearTimeout(pending?.timer);
+    const deadline = pending?.deadline ?? now + this.maxDebounceMs;
+    const timer = setTimeout(
+      () => {
+        this.debounceTimers.delete(fullPath);
+        this.emitEvent(fullPath, eventType, duringInitialBaseline);
+      },
+      Math.max(0, Math.min(this.debounceMs, deadline - now)),
+    );
+    this.debounceTimers.set(fullPath, { timer, deadline });
   }
 
   private emitEvent(
@@ -806,12 +866,18 @@ export class FileWatcher {
     // Determine change type
     let changeType: FileChangeType;
     let fingerprint: FileFingerprint | undefined;
-    const fileExists = fs.existsSync(fullPath);
+    let stats: fs.Stats | undefined;
+    try {
+      stats = fs.statSync(fullPath);
+    } catch {
+      // An unreadable path is a missing one.
+    }
 
-    if (!fileExists) {
+    if (!stats) {
       if (this.knownFileFingerprints.has(fullPath)) {
         changeType = "delete";
         this.knownFileFingerprints.delete(fullPath);
+        this.knownDirectories.delete(fullPath);
       } else if (duringInitialBaseline) {
         changeType = "delete";
       } else {
@@ -819,13 +885,9 @@ export class FileWatcher {
         return;
       }
     } else {
-      try {
-        const stats = fs.statSync(fullPath);
-        fingerprint = { mtimeMs: stats.mtimeMs, size: stats.size };
-      } catch {
-        // File disappeared between existsSync and statSync
-        return;
-      }
+      fingerprint = { mtimeMs: stats.mtimeMs, size: stats.size };
+      if (stats.isDirectory()) this.knownDirectories.add(fullPath);
+      else this.knownDirectories.delete(fullPath);
 
       if (this.knownFileFingerprints.has(fullPath)) {
         const previousFingerprint = this.knownFileFingerprints.get(fullPath);
@@ -902,12 +964,16 @@ export class FileWatcher {
   }
 
   /**
-   * When fs.watch provides no filename (common on macOS under load),
-   * rescan the tree and synthesize events from fingerprint/delete deltas.
+   * When fs.watch provides no filename (common on macOS under load) or may
+   * have missed a write, rescan the tree and synthesize events from
+   * fingerprint/delete deltas.
    */
   private scheduleRescan(): void {
+    const now = performance.now();
     if (this.rescanTimer) {
       clearTimeout(this.rescanTimer);
+    } else {
+      this.rescanDeadline = now + MAX_RESCAN_WAIT_MS;
     }
 
     getLogger().debug(
@@ -919,7 +985,10 @@ export class FileWatcher {
         this.rescanTimer = null;
         void this.runRescan("fallback");
       },
-      Math.max(this.debounceMs * 2, 400),
+      Math.max(
+        0,
+        Math.min(Math.max(this.debounceMs * 2, 400), this.rescanDeadline - now),
+      ),
     );
   }
 
@@ -1032,12 +1101,14 @@ export class FileWatcher {
         `[FileWatcher] Running ${reason} rescan provider=${this.provider}`,
       );
       const current = new Map<string, FileFingerprint>();
+      const seenDirectories = new Set<string>();
       metrics.knownFilesBefore = this.knownFileFingerprints.size;
       completed = await this.scanDirAsync(
         this.watchDir,
         current,
         metrics,
         lifecycleGeneration,
+        seenDirectories,
       );
       if (completed) {
         completed = await this.statCompanionFiles(current, lifecycleGeneration);
@@ -1051,12 +1122,15 @@ export class FileWatcher {
       if (!completed) return;
 
       for (const filePath of current.keys()) {
-        if (this.wasTouchedDuringRescan(filePath)) {
+        if (this.wasTouched(filePath, this.rescanTouchedPaths)) {
           current.delete(filePath);
         }
       }
       for (const [filePath, fingerprint] of this.knownFileFingerprints) {
-        if (this.wasTouchedDuringRescan(filePath)) {
+        if (
+          this.wasTouched(filePath, this.rescanTouchedPaths) ||
+          this.isDirectoryStillThere(filePath, seenDirectories)
+        ) {
           current.set(filePath, fingerprint);
         }
       }
@@ -1121,23 +1195,12 @@ export class FileWatcher {
 
     for (const fullPath of this.knownFileFingerprints.keys()) {
       if (!current.has(fullPath)) {
+        this.knownDirectories.delete(fullPath);
         this.emitFileChangeEvent(fullPath, "delete", metrics);
         if (generation !== this.lifecycleGeneration) return false;
       }
     }
     return true;
-  }
-
-  private wasTouchedDuringRescan(filePath: string): boolean {
-    for (const touchedPath of this.rescanTouchedPaths) {
-      if (
-        filePath === touchedPath ||
-        filePath.startsWith(`${touchedPath}${path.sep}`)
-      ) {
-        return true;
-      }
-    }
-    return false;
   }
 
   private areFingerprintsEqual(
@@ -1247,8 +1310,6 @@ export class FileWatcher {
         return "agent-session";
       case "claude":
         return this.parseClaudeFileType(relativePath);
-      case "gemini":
-        return this.parseGeminiFileType(relativePath);
       case "codex":
         return this.parseCodexFileType(relativePath);
       case "pi":
@@ -1389,21 +1450,6 @@ export class FileWatcher {
       return "agent-session";
     }
     if (relativePath.endsWith(".jsonl")) {
-      return "session";
-    }
-    return "other";
-  }
-
-  private parseGeminiFileType(
-    relativePath: string,
-  ): FileChangeEvent["fileType"] {
-    // Watching ~/.gemini/tmp - relativePath is {hash}/chats/session-*.json
-    // On Windows, path.relative() returns backslashes
-    if (
-      (relativePath.includes("/chats/") ||
-        relativePath.includes("\\chats\\")) &&
-      relativePath.endsWith(".json")
-    ) {
       return "session";
     }
     return "other";

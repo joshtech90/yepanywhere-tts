@@ -12,7 +12,7 @@ import { iterateJsonlLineRecords, readFirstLine } from "../utils/jsonl.js";
 
 const CODEX_META_READ_MAX_BYTES = 1024 * 1024;
 
-export interface CodexRolloutLineageSegment {
+interface CodexRolloutLineageSegment {
   rolloutId: string;
   filePath: string;
   startOrdinal: number;
@@ -42,7 +42,7 @@ export type ResolveCodexRolloutPath = (
   rolloutId: string,
 ) => Promise<string | null>;
 
-export class CodexRolloutLineageError extends Error {
+class CodexRolloutLineageError extends Error {
   constructor(sessionId: string, detail: string) {
     super(`Invalid Codex rollout lineage for ${sessionId}: ${detail}`);
     this.name = "CodexRolloutLineageError";
@@ -87,34 +87,6 @@ export async function readCodexSessionMeta(
     throw new Error(`Codex rollout has no readable session_meta: ${filePath}`);
   }
   return entry;
-}
-
-export function codexGatewayProviderKey(value: unknown): string | undefined {
-  return typeof value === "string" && value.toLowerCase().startsWith("ya_")
-    ? value
-    : undefined;
-}
-
-export function codexRolloutProvider(
-  meta: CodexSessionMetaEntry,
-  model?: string,
-): "codex" | "codex-oss" {
-  if (codexGatewayProviderKey(meta.payload.model_provider)) return "codex-oss";
-  const provider = meta.payload.model_provider?.toLowerCase();
-  if (provider === "ollama" || provider === "lmstudio" || provider === "local")
-    return "codex-oss";
-  if (provider === "openai" || provider === "azure") return "codex";
-
-  const name = model?.toLowerCase();
-  if (
-    name &&
-    !name.startsWith("gpt-") &&
-    !name.startsWith("o1-") &&
-    /llama|mistral|qwen|gemma|deepseek|phi/.test(name)
-  ) {
-    return "codex-oss";
-  }
-  return "codex";
 }
 
 /**
@@ -249,6 +221,84 @@ function entryOrdinal(entry: CodexSessionEntry): number | null {
     : null;
 }
 
+/** Rejects a line that a descendant's frozen cutoff does not end cleanly on. */
+function assertLineWithinCutoff(
+  requestedSessionId: string,
+  { rolloutId, end }: CodexRolloutLineageSegment,
+  terminated: boolean,
+  lineEndByteOffset: number,
+): void {
+  if (!end) return;
+  if (!terminated) {
+    throw new CodexRolloutLineageError(
+      requestedSessionId,
+      `cutoff for rollout ${rolloutId} reaches an incomplete JSONL record`,
+    );
+  }
+  if (lineEndByteOffset > end.end_byte_offset) {
+    throw new CodexRolloutLineageError(
+      requestedSessionId,
+      `cutoff for rollout ${rolloutId} splits a JSONL record`,
+    );
+  }
+}
+
+/** The entry's ordinal, which must directly follow the previous entry's. */
+function nextContiguousOrdinal(
+  requestedSessionId: string,
+  rolloutId: string,
+  entry: CodexSessionEntry,
+  previousOrdinal: number | null,
+): number {
+  const ordinal = entryOrdinal(entry);
+  if (ordinal === null) {
+    throw new CodexRolloutLineageError(
+      requestedSessionId,
+      `rollout ${rolloutId} has an entry without a safe ordinal`,
+    );
+  }
+  if (previousOrdinal !== null && ordinal !== previousOrdinal + 1) {
+    throw new CodexRolloutLineageError(
+      requestedSessionId,
+      `rollout ${rolloutId} has a non-contiguous ordinal`,
+    );
+  }
+  return ordinal;
+}
+
+/** Whether the entry belongs to the segment's own delta. */
+function isSegmentDelta(
+  { startOrdinal, end }: CodexRolloutLineageSegment,
+  entry: CodexSessionEntry,
+  ordinal: number,
+): boolean {
+  return (
+    entry.type !== "session_meta" &&
+    ordinal >= startOrdinal &&
+    (!end || ordinal < end.end_ordinal_exclusive)
+  );
+}
+
+function assertSegmentComplete(
+  requestedSessionId: string,
+  { rolloutId, end }: CodexRolloutLineageSegment,
+  reachedCutoff: boolean,
+  lastOrdinal: number | null,
+): void {
+  if (!reachedCutoff) {
+    throw new CodexRolloutLineageError(
+      requestedSessionId,
+      `cutoff byte offset is past rollout ${rolloutId}`,
+    );
+  }
+  if (end && lastOrdinal !== end.end_ordinal_exclusive - 1) {
+    throw new CodexRolloutLineageError(
+      requestedSessionId,
+      `cutoff ordinal does not match rollout ${rolloutId}`,
+    );
+  }
+}
+
 /**
  * Iterate one logical reference-backed transcript. The selected child's
  * metadata is emitted once; every physical segment contributes only its local
@@ -284,18 +334,12 @@ export async function* iterateCodexRolloutLineageEntries(
       if (metrics) {
         metrics.bytesRead += lineEndByteOffset - byteOffset;
       }
-      if (segment.end && !terminated) {
-        throw new CodexRolloutLineageError(
-          lineage.requestedSessionId,
-          `cutoff for rollout ${segment.rolloutId} reaches an incomplete JSONL record`,
-        );
-      }
-      if (segment.end && lineEndByteOffset > segment.end.end_byte_offset) {
-        throw new CodexRolloutLineageError(
-          lineage.requestedSessionId,
-          `cutoff for rollout ${segment.rolloutId} splits a JSONL record`,
-        );
-      }
+      assertLineWithinCutoff(
+        lineage.requestedSessionId,
+        segment,
+        terminated,
+        lineEndByteOffset,
+      );
 
       const parseStartedAt = Date.now();
       const entry = line.trim() ? parseCodexSessionEntry(line) : null;
@@ -303,28 +347,15 @@ export async function* iterateCodexRolloutLineageEntries(
         metrics.parseMs += Date.now() - parseStartedAt;
       }
       if (entry) {
-        const ordinal = entryOrdinal(entry);
-        if (ordinal === null) {
-          throw new CodexRolloutLineageError(
-            lineage.requestedSessionId,
-            `rollout ${segment.rolloutId} has an entry without a safe ordinal`,
-          );
-        }
-        if (previousOrdinal !== null && ordinal !== previousOrdinal + 1) {
-          throw new CodexRolloutLineageError(
-            lineage.requestedSessionId,
-            `rollout ${segment.rolloutId} has a non-contiguous ordinal`,
-          );
-        }
+        const ordinal = nextContiguousOrdinal(
+          lineage.requestedSessionId,
+          segment.rolloutId,
+          entry,
+          previousOrdinal,
+        );
         previousOrdinal = ordinal;
 
-        const beforeEnd =
-          !segment.end || ordinal < segment.end.end_ordinal_exclusive;
-        if (
-          entry.type !== "session_meta" &&
-          ordinal >= segment.startOrdinal &&
-          beforeEnd
-        ) {
+        if (isSegmentDelta(segment, entry, ordinal)) {
           if (metrics) {
             metrics.parsedEntries += 1;
           }
@@ -350,21 +381,12 @@ export async function* iterateCodexRolloutLineageEntries(
       }
     }
 
-    if (!reachedCutoff) {
-      throw new CodexRolloutLineageError(
-        lineage.requestedSessionId,
-        `cutoff byte offset is past rollout ${segment.rolloutId}`,
-      );
-    }
-    if (
-      segment.end &&
-      previousOrdinal !== segment.end.end_ordinal_exclusive - 1
-    ) {
-      throw new CodexRolloutLineageError(
-        lineage.requestedSessionId,
-        `cutoff ordinal does not match rollout ${segment.rolloutId}`,
-      );
-    }
+    assertSegmentComplete(
+      lineage.requestedSessionId,
+      segment,
+      reachedCutoff,
+      previousOrdinal,
+    );
   }
 }
 

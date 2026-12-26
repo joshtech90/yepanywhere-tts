@@ -70,9 +70,7 @@ export async function configureCodexLaunchInstructions(
       }>(
         "config/read",
         { cwd: options.cwd, includeLayers: false },
-        required
-          ? undefined
-          : AbortSignal.timeout(OPTIONAL_VISUALIZATION_RPC_MS),
+        required ? undefined : OPTIONAL_VISUALIZATION_RPC_MS,
       )
       .catch((error) => {
         if (required) throw error;
@@ -118,7 +116,7 @@ export async function injectResumedCodexLaunchInstructions(
           },
         ],
       },
-      required ? undefined : AbortSignal.timeout(OPTIONAL_VISUALIZATION_RPC_MS),
+      required ? undefined : OPTIONAL_VISUALIZATION_RPC_MS,
     )
     .catch((error) => {
       if (hint === COCKPIT_VISUALIZATION_DISABLED)

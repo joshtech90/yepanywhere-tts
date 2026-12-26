@@ -3,12 +3,12 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { nativeSessionRef, parseNativeSessionId } from "@yep-anywhere/shared";
 import { describe, expect, it } from "vitest";
-import {
-  SessionRelationshipStore,
-  type RelationshipFact,
-  type RelationshipObservation,
-  type RelationshipResource,
-} from "../../src/sessions/SessionRelationshipStore.js";
+import { SessionRelationshipStore } from "../../src/sessions/SessionRelationshipStore.js";
+import type {
+  RelationshipFact,
+  RelationshipObservation,
+  RelationshipResource,
+} from "../../src/sessions/session-relationship-records.js";
 import {
   discoveryMigrationPrefix,
   migrateDiscoveryDatabase,
@@ -161,7 +161,7 @@ describe("durable structural relationship evidence", () => {
       f.store
         .evidence(two.id, { history: true })
         .map((e) => e.state)
-        .sort(),
+        .sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)),
     ).toEqual(["active", "superseded"]);
     expect(
       f.store.checkpoint("codex-child", "parent-rollout")?.sourceVersion,

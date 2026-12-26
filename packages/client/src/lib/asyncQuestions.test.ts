@@ -2,13 +2,148 @@
 import { describe, expect, it } from "vitest";
 import type { RenderItem } from "@yep-anywhere/shared/transcript/items";
 import {
+  askFingerprint,
+  parseYaAskBlocks,
+  proseWithoutYaAsks,
+} from "@yep-anywhere/shared/transcript/yaAskBlocks";
+import { buildSessionDetailRenderItems } from "./sessionDetail/renderItems";
+import { parseSessionNavigationState } from "./sessionNavigationState";
+import {
   collectAsyncQuestions,
+  findQuestionTarget,
   getQuestionElapsedMs,
   getQuestionReminderStage,
   QUESTION_REMINDER_MAX_AGE_MS,
 } from "./asyncQuestions";
 
 describe("async question reminders", () => {
+  it("counts a manual answer alongside a boss note but ignores automation and peer input", () => {
+    const messages = [
+      {
+        type: "assistant",
+        uuid: "ask",
+        content:
+          "[YA-ASK mode=async]\nQ: Color?\n[/YA-ASK]\n[YA-ASK mode=blocking]\nQ: Size?\n[/YA-ASK]",
+      },
+      {
+        type: "assistant",
+        uuid: "done",
+        content: "[YA-DONE scope=all]\nSummary: Complete.\n[/YA-DONE]",
+      },
+      {
+        type: "user",
+        uuid: "wake",
+        content: "Job completed",
+        messageMetadata: { origin: "automation" },
+      },
+      {
+        type: "user",
+        uuid: "peer",
+        content: "Progress",
+        deliveredBySession: { sessionId: "worker" },
+      },
+      {
+        type: "user",
+        uuid: "boss",
+        content:
+          "(5s ago)\n\n<ya-boss>\nReport\n</ya-boss>\n\nNews of the sessions under you.",
+      },
+    ];
+    const before = collectAsyncQuestions(
+      buildSessionDetailRenderItems({ messages }),
+    );
+    expect(before.map((q) => [q.age, q.answer])).toEqual([
+      [0, undefined],
+      [0, undefined],
+    ]);
+    const after = collectAsyncQuestions(
+      buildSessionDetailRenderItems({
+        messages: [
+          ...messages,
+          {
+            type: "user",
+            uuid: "reply",
+            content: "<ya-boss>\nNews\n</ya-boss>\n\n> Size?\n\nLarge",
+          },
+        ],
+      }),
+    );
+    expect(after.map((q) => [q.age, q.answer])).toEqual([
+      [1, undefined],
+      [1, "Large"],
+    ]);
+  });
+
+  it.each(["async", "blocking"])(
+    "opens a %s Antigravity log preview on the live reply",
+    (mode) => {
+      const title = "Which layout?";
+      const content = `Ready.\n[YA-ASK mode=${mode}]\nQ: ${title}\nOptions: Phone | Desktop\n[/YA-ASK]`;
+      const askedAtMs = Date.parse("2026-12-25T22:20:34Z");
+      const target = parseSessionNavigationState({
+        asyncQuestion: {
+          messageId: "agy:step-506:text",
+          index: 0,
+          title,
+          askedAtMs,
+          askFingerprint: askFingerprint(parseYaAskBlocks(content)[0]!),
+        },
+      }).asyncQuestion!;
+      const project = (body: string) =>
+        collectAsyncQuestions(
+          buildSessionDetailRenderItems({
+            provider: "antigravity",
+            messages: [-410000, 5162].map((offset, i) => ({
+              type: "assistant",
+              uuid: `agy:turn-${i}:8`,
+              timestamp: new Date(askedAtMs + offset).toISOString(),
+              message: { role: "assistant", content: body },
+            })),
+          }),
+        );
+      expect(project(content.slice(0, -1))).toHaveLength(0);
+      const questions = project(content);
+      const merged = project(
+        content.replace(title, "First pass?") + "\n" + content,
+      );
+      expect(
+        findQuestionTarget(merged, { ...target, askedAtMs: askedAtMs + 12000 }),
+      ).toMatchObject({ index: 1, title });
+      expect(
+        findQuestionTarget(project(content.replace("Phone", "Tablet")), target),
+      ).toBeUndefined();
+      expect(findQuestionTarget(questions, target)).toMatchObject({
+        mode,
+        renderId: "agy:turn-1:8",
+        options: ["Phone", "Desktop"],
+      });
+      expect(
+        findQuestionTarget(questions, {
+          ...target,
+          messageId: "other:step-506:text",
+        }),
+      ).toBeUndefined();
+      const ambiguous = [
+        ...questions,
+        { ...questions[1]!, messageId: "agy:another:1" },
+      ];
+      expect(findQuestionTarget(ambiguous, target)).toBeUndefined();
+      expect(
+        findQuestionTarget(ambiguous, { ...target, messageId: "agy:turn-1:8" }),
+      ).toBe(questions[1]);
+    },
+  );
+
+  it("removes only complete question cards from the surrounding prose", () => {
+    const ask = "[YA-ASK mode=blocking]\nQ: Ready?\n[/YA-ASK]";
+    const example = `~~~\n${ask}\n~~~`;
+    const partial = ask.slice(0, -1);
+    expect(proseWithoutYaAsks(ask)).toBe("");
+    expect(
+      proseWithoutYaAsks([example, ask, "Next", ask, partial].join("\r\n")),
+    ).toBe([example, "Next", partial].join("\n"));
+  });
+
   it("counts questions separately and ages them by subsequent user prompts", () => {
     const items: RenderItem[] = [
       {
@@ -174,5 +309,67 @@ describe("async question reminders", () => {
         now,
       ),
     ).toBe(day);
+  });
+
+  it("extracts [YA-ASK] blocks from non-Codex text and resolves blocking on any next turn", () => {
+    const text =
+      "Done.\n\n[YA-ASK mode=async]\nQ: Include metrics.json?\nOptions: Yes | No\n[/YA-ASK]\n\n[YA-ASK mode=blocking]\nQ: Drop legacy_mode?\nOptions: Clean break | Dual-write\n[/YA-ASK]";
+    const items: RenderItem[] = [
+      {
+        type: "text",
+        sourceBlockIndex: 0,
+        id: "claude-turn-1",
+        text,
+        sourceMessages: [
+          {
+            type: "assistant",
+            uuid: "claude-msg-1",
+            timestamp: "2026-12-25T18:00:00.000Z",
+            message: { role: "assistant", content: [{ type: "text", text }] },
+          },
+        ],
+      },
+    ];
+    expect(
+      collectAsyncQuestions(items).map(({ title, mode, options, answer }) => ({
+        title,
+        mode,
+        options,
+        answer,
+      })),
+    ).toEqual([
+      {
+        title: "Include metrics.json?",
+        mode: "async",
+        options: ["Yes", "No"],
+        answer: undefined,
+      },
+      {
+        title: "Drop legacy_mode?",
+        mode: "blocking",
+        options: ["Clean break", "Dual-write"],
+        answer: undefined,
+      },
+    ]);
+
+    const afterReply = collectAsyncQuestions([
+      ...items,
+      {
+        type: "user_prompt",
+        id: "user-2",
+        content: "Use dual-write.",
+        sourceMessages: [],
+      },
+    ]);
+    expect(
+      afterReply.map(({ title, mode, answer }) => ({ title, mode, answer })),
+    ).toEqual([
+      { title: "Include metrics.json?", mode: "async", answer: undefined },
+      {
+        title: "Drop legacy_mode?",
+        mode: "blocking",
+        answer: "Use dual-write.",
+      },
+    ]);
   });
 });

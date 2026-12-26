@@ -3,6 +3,7 @@ import type {
   SessionCreationStatus,
 } from "./session-creation.js";
 import type { SessionInboxVisibility } from "./session-labels.js";
+import type { ProviderChildStatus } from "./provider-child-status-types.js";
 import type { NativeViewerFields } from "./session-identity.js";
 /**
  * App-specific types that extend SDK types with runtime/computed fields.
@@ -40,6 +41,7 @@ import type {
 } from "./types.js";
 import type { ToolDisplayAction } from "./tool-display-actions.js";
 import type { ProjectPathLinkTarget } from "./project-path-links.js";
+import type { TrimmedToolOutput } from "./transcript/trimmedToolOutput.js";
 import type { UploadedFile } from "./upload.js";
 import type {
   NonHumanUserTurn,
@@ -76,6 +78,10 @@ export interface AppContentBlock {
   tool_use_id?: string;
   content?: string | AppContentBlock[];
   is_error?: boolean;
+  /** Facts kept from a result body that a trimmed response left out. */
+  _trimmedOutput?: TrimmedToolOutput;
+  /** Set on a thinking block whose text a trimmed response shortened. */
+  _thinkingCut?: true;
   // Allow any additional fields
   [key: string]: unknown;
 }
@@ -110,6 +116,9 @@ export interface AppMessageExtensions {
    * Absent for ordinary turns, limited users, public shares and older servers.
    */
   deliveredBySession?: DeliveredBySession;
+
+  /** What a public share says instead, where it also opens the sender. */
+  deliveredBy?: { memberKey: string };
   /**
    * Message identifier - copied from uuid by SessionReader.
    * Fallback: "msg-{index}" when uuid is not available.
@@ -159,6 +168,11 @@ export interface AppMessageExtensions {
 
   /** Codex agent message delivered while its originating turn kept running. */
   codexAgentMessageDelivery?: "async";
+  /**
+   * Directory this Codex message's relative file links start from, when it is
+   * not the project; null when its files are on another computer.
+   */
+  codexFileLinkBase?: string | null;
 
   /** Structured questions attached to an asynchronous Codex agent message. */
   codexAsyncQuestions?: CodexAsyncUserInputQuestion[];
@@ -523,7 +537,15 @@ export function getModelContextWindow(
  * Session ownership - who controls the session.
  */
 export type SessionOwnership =
-  | { owner: "none" } // no active process
+  | {
+      // no active process
+      owner: "none";
+      /**
+       * This server gave the process up, or cannot be asked, but the process
+       * may still run: a restarting server leaves it to its provider host.
+       */
+      unconfirmed?: true;
+    }
   | {
       owner: "self";
       processId: string;
@@ -689,8 +711,23 @@ export interface AppSessionSummary
        * and from projections persisted before the field existed.
        */
       askedAt?: string;
+      /** Matches a planner question to its live Antigravity text. */
+      askFingerprint?: string;
+      /**
+       * `blocking` when the agent stopped for the answer. Absent means
+       * `async`, as from older servers and Codex's own async questions.
+       */
+      mode?: "async" | "blocking";
     }[];
     omitted: boolean;
+    /** Latest formal `[YA-DONE]` completion signal near the end of the session. */
+    latestDone?: {
+      scope: "all" | "step";
+      summary: string;
+      messageId: string;
+      age: number;
+      doneAt?: string;
+    };
   };
   id: string;
   projectId: UrlProjectId;
@@ -941,8 +978,17 @@ export interface SessionMetadataResponse {
 // Agent Session Types (for Task subagents)
 // =============================================================================
 
-/** Status of an agent session, inferred from its messages */
-export type AgentStatus = "pending" | "running" | "completed" | "failed";
+/**
+ * Status of an agent session: its provider's live record when a process owns
+ * the parent, else inferred from the transcript. `interrupted` means it ended
+ * without finishing.
+ */
+export type AgentStatus =
+  | "pending"
+  | "running"
+  | "completed"
+  | "failed"
+  | "interrupted";
 
 /**
  * Agent session content returned by getAgentSession API.
@@ -972,6 +1018,18 @@ export interface ProviderChildSessionSummary {
   /** Provider-reported nesting depth, when available. */
   spawnDepth?: number;
   updatedAt: string;
+  /**
+   * Live overlay from the owning process's provider record, never persisted.
+   * Absent when that record does not name this child.
+   */
+  status?: ProviderChildStatus;
+  /**
+   * Set only without `status`: the provider reported that this child stopped,
+   * but not how. When both are absent nothing is known (an older server, an
+   * unowned session, or work from before the record began), and the client
+   * infers activity from `updatedAt`.
+   */
+  settled?: true;
 }
 
 // =============================================================================
@@ -1114,7 +1172,20 @@ function isAppSystemEntry(value: Record<string, unknown>): boolean {
     case "content_filter_block":
     case "subagent_activity":
     case "config_ack":
+    case "tool_output":
       return typeof value.content === "string";
+    case "rewound_group":
+      return (
+        hasStringFields(value, "content", "rewoundGroupId") &&
+        isUnknownRecord(value.rewoundGroup)
+      );
+    case "session_writes_lost":
+      return (
+        typeof value.error_code === "string" &&
+        Array.isArray(value.lost) &&
+        value.lost.length > 0 &&
+        value.lost.every((item) => typeof item === "string")
+      );
     case "init":
       return typeof value.session_id === "string";
     case "status":

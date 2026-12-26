@@ -1,5 +1,5 @@
 import type { SessionContentMatch } from "@yep-anywhere/shared";
-import type { GlobalSessionItem } from "../../api/client";
+import type { GlobalSessionItem } from "../../api/globalSessionItem";
 import {
   titleMatches,
   type SearchField,

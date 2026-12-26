@@ -8,7 +8,7 @@ export const COCKPIT_SIDEBAR_WIDTH_MAX = 560;
 export const COCKPIT_SIDEBAR_WIDTH_KEYBOARD_STEP = 16;
 export const COCKPIT_SIDEBAR_WIDTH_KEYBOARD_BIG_STEP = 64;
 
-export interface StoredCockpitSidebarWidth {
+interface StoredCockpitSidebarWidth {
   version: 1;
   width: number;
 }

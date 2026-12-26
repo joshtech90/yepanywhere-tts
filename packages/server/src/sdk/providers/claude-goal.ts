@@ -144,8 +144,7 @@ class GoalTranscriptTail {
     try {
       handle = await open(path, "r");
     } catch {
-      // A session whose transcript is not on this host (remote executor) or is
-      // not written yet simply reports no transitions.
+      // A session whose transcript is not written yet reports no transitions.
       return [];
     }
     try {
@@ -268,7 +267,7 @@ export class ClaudeGoalTracker {
   }
 
   async refresh(): Promise<boolean> {
-    if (this.#refreshing) return this.#refreshing;
+    if (this.#refreshing !== null) return this.#refreshing;
     this.#lastRefreshAt = Date.now();
     const refreshing = this.#refreshOnce();
     this.#refreshing = refreshing;

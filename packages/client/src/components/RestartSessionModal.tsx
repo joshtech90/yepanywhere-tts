@@ -14,7 +14,8 @@ import {
   useRef,
   useState,
 } from "react";
-import { type SessionOptions, api } from "../api/client";
+import { api } from "../api/client";
+import type { SessionOptions } from "../api/sessionApiTypes";
 import { useI18n } from "../i18n";
 import type { PermissionMode, Project } from "../types";
 import { NewSessionForm } from "./NewSessionForm";
@@ -220,75 +221,78 @@ export function RestartSessionModal({
       onClose={onClose}
       footer={<Button onClick={onClose}>{t("modalCancel")}</Button>}
     >
-      {error && (
-        <Banner tone="error" compact>
-          {error}
-        </Banner>
-      )}
-      {draftError && !isFork && (
-        <Banner tone="error" compact>
-          {draftError}
-        </Banner>
-      )}
+      <div data-full-pane-yields>
+        {error && (
+          <Banner tone="error" compact>
+            {error}
+          </Banner>
+        )}
+        {draftError && !isFork && (
+          <Banner tone="error" compact>
+            {draftError}
+          </Banner>
+        )}
 
-      {canFork && (
-        <section
-          className={modelSectionStyles.modelSwitchSection}
-          data-model-switch-section
-        >
-          <div
-            className={modelSectionStyles.modelSwitchSectionHeader}
-            data-model-switch-section-header
+        {canFork && (
+          <section
+            className={modelSectionStyles.modelSwitchSection}
+            data-model-switch-section
           >
-            <strong>{t("sessionRestartModeTitle")}</strong>
-          </div>
-          <SegmentedControl
-            aria-label={t("sessionRestartModeTitle")}
-            options={[
-              {
-                value: "handoff",
-                label: t("sessionRestartModeHandoff"),
-                tooltip: t("sessionRestartModeHandoffDescription"),
-              },
-              {
-                value: "fork",
-                label: t("sessionRestartModeFork"),
-                tooltip: t("sessionRestartModeForkDescription"),
-              },
-            ]}
-            value={isFork ? "fork" : "handoff"}
-            onChange={setRestartMode}
-          />
-          {isFork && (
             <div
-              className={modelSectionStyles.modelSwitchSectionNote}
-              data-model-switch-section-note
+              className={modelSectionStyles.modelSwitchSectionHeader}
+              data-model-switch-section-header
             >
-              {t("sessionRestartForkKeepsProvider", {
-                provider:
-                  sourceProviderInfo?.displayName ??
-                  providerDisplayName ??
-                  provider,
-              })}
+              <strong>{t("sessionRestartModeTitle")}</strong>
             </div>
-          )}
-        </section>
-      )}
+            <SegmentedControl
+              aria-label={t("sessionRestartModeTitle")}
+              options={[
+                {
+                  value: "handoff",
+                  label: t("sessionRestartModeHandoff"),
+                  tooltip: t("sessionRestartModeHandoffDescription"),
+                },
+                {
+                  value: "fork",
+                  label: t("sessionRestartModeFork"),
+                  tooltip: t("sessionRestartModeForkDescription"),
+                },
+              ]}
+              value={isFork ? "fork" : "handoff"}
+              onChange={setRestartMode}
+            />
+            {isFork && (
+              <div
+                className={modelSectionStyles.modelSwitchSectionNote}
+                data-model-switch-section-note
+              >
+                {t("sessionRestartForkKeepsProvider", {
+                  provider:
+                    sourceProviderInfo?.displayName ??
+                    providerDisplayName ??
+                    provider,
+                })}
+              </div>
+            )}
+          </section>
+        )}
 
-      {isRateLimited && sourceProviderInfo?.supportsForkSession === true && (
-        <div
-          className={modelSectionStyles.modelSwitchSectionNote}
-          data-model-switch-section-note
-        >
-          {forkRetryAt
-            ? t("sessionRestartForkRateLimitedUntil", { time: forkRetryAt })
-            : t("sessionRestartForkRateLimited")}
-        </div>
-      )}
+        {isRateLimited && sourceProviderInfo?.supportsForkSession === true && (
+          <div
+            className={modelSectionStyles.modelSwitchSectionNote}
+            data-model-switch-section-note
+          >
+            {forkRetryAt
+              ? t("sessionRestartForkRateLimitedUntil", { time: forkRetryAt })
+              : t("sessionRestartForkRateLimited")}
+          </div>
+        )}
+      </div>
 
       {/* Remounting on mode change re-seeds every control, which is how fork
             pins itself to the source session's provider and model. */}
       <div
+        data-full-pane-host
         onClickCapture={claimTargetWindow}
         onAuxClickCapture={claimTargetWindow}
       >
@@ -320,11 +324,13 @@ export function RestartSessionModal({
         />
       </div>
 
-      <Switch
-        checked={openInNewWindow}
-        onCheckedChange={setOpenInNewWindow}
-        label={t("sessionRestartOpenNewWindow")}
-      />
+      <div data-full-pane-yields>
+        <Switch
+          checked={openInNewWindow}
+          onCheckedChange={setOpenInNewWindow}
+          label={t("sessionRestartOpenNewWindow")}
+        />
+      </div>
     </Dialog>
   );
 }

@@ -2,6 +2,7 @@ import {
   createTestSessionMetadataService,
   closeTestDiscoveryDatabases,
 } from "../utils/session-metadata-database.js";
+import { encodeProjectId } from "../../src/projects/paths.js";
 import type { SessionCreationStore } from "../../src/sessions/SessionCreationStore.js";
 import { snapshotCreationLaunch } from "../../src/sessions/session-creation-launch.js";
 let admittedCreations: SessionCreationStore;
@@ -20,11 +21,8 @@ import { getLogger } from "../../src/logging/logger.js";
 import type { SessionMetadataService } from "../../src/metadata/index.js";
 import type { UserMessage } from "../../src/sdk/types.js";
 import { ClearloopService } from "../../src/services/ClearloopService.js";
-import type {
-  ModelSettings,
-  SessionLaunchOptions,
-  Supervisor,
-} from "../../src/supervisor/Supervisor.js";
+import type { Supervisor } from "../../src/supervisor/Supervisor.js";
+import type { SessionLaunchOptions } from "../../src/supervisor/session-launch-contract.js";
 import {
   ProjectQueueScheduler,
   type ProjectQueueDispatchResult,
@@ -35,7 +33,10 @@ import {
 } from "../../src/services/ProjectQueueScheduler.js";
 import { ProjectQueueService } from "../../src/services/ProjectQueueService.js";
 import { SessionQueuePersistenceService } from "../../src/services/SessionQueuePersistenceService.js";
+import { ProjectStoragePolicy } from "../../src/projects/projectStoragePolicy.js";
+import { AttachmentStagingService } from "../../src/uploads/AttachmentStagingService.js";
 import { EventBus } from "../../src/watcher/EventBus.js";
+import type { ModelSettings } from "../../src/supervisor/model-settings.js";
 
 const PROJECT_PATH = "/tmp/project-queue-scheduler";
 
@@ -642,7 +643,7 @@ describe("ProjectQueueScheduler", () => {
     await wait(30);
     expect(supervisor.resumeCalls).toHaveLength(0);
 
-    await waitFor(() => expect(supervisor.resumeCalls).toHaveLength(1), 400);
+    await waitFor(() => expect(supervisor.resumeCalls).toHaveLength(1));
   });
 
   it("blocks promotion while an admitted user session start is unresolved", async () => {
@@ -677,7 +678,7 @@ describe("ProjectQueueScheduler", () => {
     });
 
     release();
-    await waitFor(() => expect(supervisor.resumeCalls).toHaveLength(1), 400);
+    await waitFor(() => expect(supervisor.resumeCalls).toHaveLength(1));
   });
 
   it("waits for in-flight promotion work before disposing", async () => {
@@ -743,7 +744,7 @@ describe("ProjectQueueScheduler", () => {
     await wait(40);
     expect(supervisor.resumeCalls).toHaveLength(0);
 
-    await waitFor(() => expect(supervisor.resumeCalls).toHaveLength(1), 400);
+    await waitFor(() => expect(supervisor.resumeCalls).toHaveLength(1));
   });
 
   it("restores the sandbox and tool rules for a queued existing-session turn", async () => {
@@ -782,6 +783,72 @@ describe("ProjectQueueScheduler", () => {
       sandboxNetworkFirewall: false,
       sandboxStateKey: "state-1",
     });
+  });
+
+  it("stores a queued turn's files where its session runs, unless that is gone", async () => {
+    await scheduler.dispose();
+    const project = path.join(testDir, "project");
+    const worktree = path.join(testDir, "project-feature");
+    await fs.mkdir(project);
+    await fs.mkdir(worktree);
+    const staging = new AttachmentStagingService({
+      stagingRoot: path.join(testDir, "staging"),
+      storagePolicy: new ProjectStoragePolicy({
+        dataDir: testDir,
+        getMode: () => "project",
+      }),
+    });
+    service.setAttachmentStagingService(staging);
+    scheduler = new ProjectQueueScheduler({
+      creations: admittedCreations,
+      projectQueueService: service,
+      supervisor,
+      eventBus,
+      idleGraceMs: 1,
+      blockedRetryMs: 10,
+      attachmentStagingService: staging,
+      getSessionLaunchFolder: () => worktree,
+    });
+    const queueFile = async () => {
+      const upload = await staging.startDraftUpload({
+        originalName: "notes.txt",
+        size: 5,
+        mimeType: "text/plain",
+      });
+      await staging.writeChunk(upload.uploadId, Buffer.from("notes"));
+      const ref = await staging.completeUpload(upload.uploadId);
+      const calls = supervisor.resumeCalls.length;
+      await service.createItem({
+        creationProvenance: { surface: "api" },
+        projectId,
+        projectPath: project,
+        request: {
+          target: { type: "existing-session", sessionId: "session-1" },
+          message: {
+            text: "read the notes",
+            stagedAttachments: {
+              batchId: ref.batchId,
+              refs: [ref],
+              updatedAt: "2026-12-26T00:00:00.000Z",
+            },
+          },
+        },
+      });
+      await waitFor(() =>
+        expect(supervisor.resumeCalls).toHaveLength(calls + 1),
+      );
+      return supervisor.resumeCalls.at(-1)!.message.attachments![0]!.path;
+    };
+    const stored = (folder: string) =>
+      path.join(folder, ".yep", "attachments", "session-1");
+    const first = await queueFile();
+    expect(path.dirname(first)).toBe(stored(worktree));
+    expect(await fs.readFile(first, "utf8")).toBe("notes");
+
+    // Writing there would recreate the worktree as an empty folder.
+    await fs.rm(worktree, { recursive: true });
+    expect(path.dirname(await queueFile())).toBe(stored(project));
+    await expect(fs.stat(worktree)).rejects.toThrow("ENOENT");
   });
 
   describe("an item a limited user queued", () => {
@@ -952,6 +1019,46 @@ describe("ProjectQueueScheduler", () => {
       expect(await failedError()).toMatch(/network firewall/);
       expect(supervisor.resumeCalls).toHaveLength(0);
     });
+
+    it.each([
+      { granted: false },
+      { granted: true },
+      { granted: false, createdByUser: "alice" },
+      { granted: true, createdByUser: "alice" },
+    ])(
+      "runs a moved session's turn only with a grant where it launches: $granted, started by $createdByUser",
+      async ({ granted, createdByUser }) => {
+        const launchDirectory = "/sandboxed/project";
+        const grants = grantsFor("new-session");
+        if (granted)
+          grants.newSessionProjects.push(encodeProjectId(launchDirectory));
+        await schedulerWith(grants, {
+          sandboxLevel: "project-write",
+          sandboxProjectPath: launchDirectory,
+          createdByUser,
+          workingProjectId: projectId,
+          provider: "codex",
+        });
+        await service.createItem({
+          creationProvenance: { surface: "api" },
+          projectId,
+          projectPath: PROJECT_PATH,
+          createdByUser: "alice",
+          request: {
+            target: { type: "existing-session", sessionId: "session-1" },
+            message: { text: "continue as alice" },
+          },
+        });
+
+        if (granted) {
+          await waitFor(() => expect(supervisor.resumeCalls).toHaveLength(1));
+          expect(supervisor.resumeCalls[0]?.projectPath).toBe(launchDirectory);
+        } else {
+          expect(await failedError()).toMatch(/cannot start sessions/);
+          expect(supervisor.resumeCalls).toHaveLength(0);
+        }
+      },
+    );
 
     it("launches a new session with the firewall on", async () => {
       await schedulerWith(grantsFor("new-session"));
@@ -1132,7 +1239,7 @@ describe("ProjectQueueScheduler", () => {
 
     process.state = { type: "idle" };
 
-    await waitFor(() => expect(supervisor.resumeCalls).toHaveLength(1), 500);
+    await waitFor(() => expect(supervisor.resumeCalls).toHaveLength(1));
     expect(supervisor.resumeCalls[0]).toMatchObject({
       sessionId: "session-1",
       message: { text: "blocked then retry" },
@@ -1145,7 +1252,7 @@ describe("ProjectQueueScheduler", () => {
         itemCount: 0,
         inFlight: false,
       });
-    }, 500);
+    });
   });
 
   it("promoteNow skips the quiet timer but preserves idle blockers", async () => {

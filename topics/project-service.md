@@ -303,7 +303,14 @@ caller-supplied YA file-share link; there is one mapping contract for all
 entry points. The File Viewer's Share surface keeps the YA file share as a
 second choice. An absolute path uses the app of the deepest registered project
 containing it, as selection copy does, so a `~/agents` file opened from a
-`~/draft` session offers the `~/agents` app link. Normal clicks still open YA's regular project file viewer,
+`~/draft` session offers the `~/agents` app link. When the server advertises
+`file-owner-project`, an absolute or `~/` path is resolved by that
+[owner lookup](project-path-links.md#new-session-from-a-host-path), so a file
+written through a symlinked project root (`~/draft/x` for a project at
+`/data/draft`) still finds its project's app. An older server, or a refused
+lookup such as a limited user's, compares path spellings instead. The YA file
+share and the file-vhost list likewise match the file a path names, not its
+spelling. Normal clicks still open YA's regular project file viewer,
 including session autolinks; the app route is a public-copy action. A page
 viewed through a public share (`/share/…`, `play.html`) has no project
 authority, so it cannot offer the app link and copies its own share link. Show the public destination and explain that the bearer
@@ -344,7 +351,10 @@ Labels and file positions survive; an unresolved viewer destination becomes
 a local project path. Images, fenced code, foreign viewer-lookalike URLs and
 revision-specific viewer links are left unchanged. Cross-project references
 use their own project mappings, with the deepest registered project root owning an
-absolute path.
+absolute path. A selected host path in no project by spelling is looked up
+through `file-owner-project` when the selection is made, at most 32 per
+selection, so a symlinked root or `~/` resolves too; copying before the answer
+leaves that path as written.
 
 A dismissible notice reports remaining local references and offers
 **Create public file links…** when the server supports dedicated file shares.

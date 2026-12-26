@@ -29,7 +29,7 @@ import {
 import { useNavigate } from "react-router-dom";
 import { api } from "../api/client";
 import { ChangesetFileFilter } from "../components/ChangesetFileFilter";
-import { FileViewer } from "../components/FileViewer";
+import { LinkedFileViewer } from "../components/LinkedFileViewer";
 import { ResizableSourceColumns } from "../components/ResizableSourceColumns";
 import {
   SourceFileOutline,
@@ -61,11 +61,11 @@ import {
   handleSourceListKeyDown,
   suppressSourceKeyboardTooltips,
 } from "../hooks/useSourceKeyboard";
+import { useLoadSessionTitle } from "../hooks/useLoadSessionTitle";
 import { useRemoteBasePath } from "../hooks/useRemoteBasePath";
 import type { TranslationFn } from "../i18n";
 import {
   getClientSummarySnapshotForSource,
-  reportSessionCollectionTitleSnapshot,
   useClientSummarySourceKey,
 } from "../lib/clientSummaryStore";
 import { writeClipboardText } from "../lib/clipboard";
@@ -79,9 +79,9 @@ import {
   GitDiffModal,
   GitDiffPreview,
   type GitDiffPreviewHandle,
-  type GitDiffSource,
   type GitDiffViewState,
 } from "./GitStatusDiffPreview";
+import type { GitDiffSource } from "./gitDiffSource";
 
 const WORKING_TREE_SOURCE: GitDiffSource = {
   kind: "working-tree-history",
@@ -97,21 +97,7 @@ const UNTRACKED_FOLDER_CONCURRENCY = 4;
 /** How long arriving expansions accumulate before one list re-render. */
 const FOLDER_FLUSH_MS = 100;
 const UNTRACKED_GROUP_COLLAPSE_THRESHOLD = 10;
-const sessionTitleRequests = new Map<string, Promise<boolean>>();
-
 const EMPTY_REVIEW_STATES: ReviewSiteStateSummary[] = [];
-
-function hasSessionTitleObservation(
-  session:
-    | { title?: string | null; fullTitle?: string | null; customTitle?: string }
-    | undefined,
-): boolean {
-  return (
-    session?.title !== undefined ||
-    session?.fullTitle !== undefined ||
-    session?.customTitle !== undefined
-  );
-}
 
 function fileMenuContextKey(file: WorktreeFileChange): string {
   return `${file.path}\0${file.lastEditor?.sessionId ?? ""}`;
@@ -329,7 +315,7 @@ export function WorkingTreeBrowser({
     navigateRef.current = navigate;
   }, [navigate]);
   const navigateTo = useCallback((href: string) => {
-    navigateRef.current(href);
+    void navigateRef.current(href);
   }, []);
   const basePath = useRemoteBasePath();
   const clientSummarySourceKey = useClientSummarySourceKey();
@@ -866,39 +852,7 @@ export function WorkingTreeBrowser({
     [basePath, lastEditorSessionLabel, navigateTo, onBlameFile, projectId, t],
   );
 
-  const loadSessionTitle = useCallback(
-    (sessionId: string): Promise<boolean> | null => {
-      const session = getClientSummarySnapshotForSource(
-        clientSummarySourceKey,
-      ).sessions.entities.get(sessionId);
-      if (hasSessionTitleObservation(session)) return null;
-
-      const requestKey = `${clientSummarySourceKey}\0${projectId}\0${sessionId}`;
-      let request = sessionTitleRequests.get(requestKey);
-      if (!request) {
-        const requestStartedAt = Date.now();
-        request = api.getSessionMetadata(projectId, sessionId).then(
-          (response) => {
-            reportSessionCollectionTitleSnapshot(
-              clientSummarySourceKey,
-              response.session,
-              requestStartedAt,
-            );
-            return true;
-          },
-          () => false,
-        );
-        sessionTitleRequests.set(requestKey, request);
-        void request.finally(() => {
-          if (sessionTitleRequests.get(requestKey) === request) {
-            sessionTitleRequests.delete(requestKey);
-          }
-        });
-      }
-      return request;
-    },
-    [clientSummarySourceKey, projectId],
-  );
+  const loadSessionTitle = useLoadSessionTitle(projectId);
 
   const menuOpenOptionsForFile = useCallback(
     (file: WorktreeFileChange): SourceContextMenuOpenOptions => {
@@ -1300,7 +1254,10 @@ export function WorkingTreeBrowser({
                   {fileActions}
                 </div>
               )}
-              <FileViewer projectId={projectId} filePath={selectedFile.path} />
+              <LinkedFileViewer
+                projectId={projectId}
+                filePath={selectedFile.path}
+              />
             </section>
           ) : (
             <GitDiffPreview
@@ -1336,7 +1293,10 @@ export function WorkingTreeBrowser({
             {fileActions && (
               <div className={styles.currentContentActions}>{fileActions}</div>
             )}
-            <FileViewer projectId={projectId} filePath={selectedFile.path} />
+            <LinkedFileViewer
+              projectId={projectId}
+              filePath={selectedFile.path}
+            />
           </Modal>
         ) : (
           <GitDiffModal

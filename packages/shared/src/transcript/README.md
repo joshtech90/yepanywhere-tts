@@ -1,9 +1,9 @@
 # Shared transcript semantics
 
 This directory owns the browser-free semantic compiler used by the existing web
-adapter and the server's experimental condensed-conversation producer. Import
-from the owning module through `@yep-anywhere/shared/transcript/<module>`.
-These are internal package interfaces, not the experimental wire schema.
+adapter and the server's condensed-conversation producer. Import from the owning
+module through `@yep-anywhere/shared/transcript/<module>`. These are internal
+package interfaces, not the v0 conversation response schema.
 
 | Concern | Owner |
 | --- | --- |
@@ -11,13 +11,17 @@ These are internal package interfaces, not the experimental wire schema.
 | Per-message/block interpretation and user-input classification | `messageProjection.ts` |
 | Normalized structural input and record identity | `message.ts` |
 | Internal semantic rows and their source relationships | `items.ts` |
-| Agent results, command/task parsing and shell-output metadata | `agentResults.ts`, `commandTurn.ts`, `parseTaskNotification.ts`, `shellToolOutput.ts` |
+| Agent results, command/task parsing and shell-output metadata | `agentResults.ts`, `commandTurn.ts`, `parseTaskNotification.ts`, `shellToolOutput.ts`, `taggedText.ts` |
 | Compact boundaries, slash-command bodies, shell folding, setup | Corresponding modules in this directory |
-| Workflow markers | `workflowTags.ts` |
+| Which rows Conversation View folds, and tool identity, failure and commentary | `conversationSurface.ts`, `toolNames.ts`, `toolError.ts`, `toolCommentarySource.ts` |
+| Command text and result measurements that labels quote | `bashCommand.ts`, `bashResult.ts`, `commandActivity.ts`, `pathBasename.ts`, `rawPatchPaths.ts`, `shellPollResult.ts`, `skillRead.ts`, `toolOutputCounts.ts` |
+| Local app links in tool output | `localAppUrls.ts` |
+| Removing hidden bodies from a window, and the facts and marker left behind | `conversationBodyTrim.ts`, `toolBodyReduction.ts`, `trimFacts.ts`, `trimmedToolOutput.ts`, `trimmedBody.ts` |
+| Workflow markers, and the annotation shapes they produce | `workflowTags.ts`, `workflowAnnotation.ts` |
 | Typed projection augment inputs | `types.ts` |
 | Confirmed path-link data decoding | `projectPathLinks.ts` |
 | Web identity cache, diagnostics, DOM path linking and UI grouping | `packages/client/src/lib/` and its existing adapters |
-| New bounded Conversation model | `packages/server/src/experimental/conversation-projection.ts` |
+| New bounded Conversation model | `packages/server/src/conversation/conversation-projection.ts` |
 | Provider storage and normalization | Existing server provider/session modules |
 
 Preserve the existing web semantics when changing this shared core. Do not add
@@ -52,3 +56,8 @@ shell and native/live parity tests exercise these same modules after extraction.
 The optional unmatched-tool-result diagnostic lets a scoped server projection
 report unavailable content without emitting one warning per view; the default
 web diagnostic behavior remains intact.
+
+`trimConversationBodies` must leave Conversation View unchanged. A label or fold
+that starts reading a tool body needs that fact in `TrimmedToolOutput`, or its
+input field in `LABEL_FIELDS`; `packages/client/test/conversationBodyTrim*.test.ts`
+compares the real view of full and trimmed windows for every provider.

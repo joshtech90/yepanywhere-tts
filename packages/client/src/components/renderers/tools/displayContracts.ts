@@ -1,4 +1,11 @@
-import { BashOutputSchema, normalizeBashResult } from "../../../lib/bashResult";
+import {
+  BashOutputSchema,
+  normalizeBashResult,
+} from "@yep-anywhere/shared/transcript/bashResult";
+import {
+  ShellPollResultSchema,
+  TextResultBlocksSchema,
+} from "@yep-anywhere/shared/transcript/shellPollResult";
 import { z } from "zod";
 
 // Display requirements are deliberately separate from permissive provider
@@ -57,7 +64,7 @@ export const WriteDisplayResultSchema = z.union([
 ]);
 export const PlainToolOutputSchema = z.union([
   z.string(),
-  // Older Gemini servers advertised this routing envelope as structured data.
+  // Older servers sent Gemini CLI results as this routing envelope.
   // Keep their content readable without depending on a server-side correction.
   z
     .object({ tool_use_id: z.string(), content: z.string() })
@@ -68,14 +75,6 @@ const number = z.number();
 const optionalString = string.optional();
 const optionalNumber = number.optional();
 // Provider acknowledgements are ordered text blocks, not successful file bodies.
-const TextResultBlocksSchema = z
-  .array(
-    z.object({
-      type: z.enum(["input_text", "output_text", "text"]),
-      text: string,
-    }),
-  )
-  .min(1);
 const TextAcknowledgementSchema = TextResultBlocksSchema.transform((blocks) =>
   blocks.map((block) => block.text).join("\n"),
 );
@@ -85,7 +84,6 @@ export const PlainFailureSchema = z.union([
   string.transform((content) => ({ content })),
   z.object({ content: string }),
 ]);
-export type PlainFailure = z.output<typeof PlainFailureSchema>;
 const highlight = {
   _highlightedContentHtml: optionalString,
   _highlightedLanguage: optionalString,
@@ -283,7 +281,7 @@ export const TaskDisplayInputSchema = z.object({
   subagent_type: optionalString,
   model: optionalString,
 });
-export const TaskDisplayResultSchema = z.object({
+const TaskReportSchema = z.object({
   status: z.enum(["completed", "failed", "timeout", "async_launched"]),
   prompt: optionalString,
   agentId: optionalString,
@@ -331,22 +329,30 @@ export const TaskDisplayResultSchema = z.object({
         }),
     )
     .default([]),
-  totalDurationMs: number.default(0),
-  totalTokens: number.default(0),
-  totalToolUseCount: number.default(0),
+  agentType: optionalString,
+  resolvedModel: optionalString,
+  // Absent means that the provider did not report it, never zero.
+  totalDurationMs: number.optional(),
+  totalTokens: number.optional(),
+  totalToolUseCount: number.optional(),
   isAsync: z.boolean().optional(),
   outputFile: optionalString,
 });
+export const TaskDisplayResultSchema = z.union([
+  TaskReportSchema,
+  // OpenCode answers with the child's text alone.
+  string.transform((text) => ({
+    status: "completed" as const,
+    content: [{ type: "text", text }],
+  })),
+]);
 export const TaskDisplayFailureSchema = z.union([
-  TaskDisplayResultSchema,
+  TaskReportSchema,
   z.union([string, z.object({ content: string })]).transform((value) => ({
     status: "failed" as const,
     content: [
       { type: "text", text: typeof value === "string" ? value : value.content },
     ],
-    totalDurationMs: 0,
-    totalTokens: 0,
-    totalToolUseCount: 0,
   })),
 ]);
 export const WebSearchDisplayInputSchema = z.union([
@@ -433,19 +439,7 @@ export const WriteStdinDisplayInputSchema = z.object({
   linked_file_path: optionalString,
   linked_tool_name: optionalString,
 });
-export const WriteStdinDisplayResultSchema = z.union([
-  string,
-  TextResultBlocksSchema,
-  z.object({
-    content: optionalString,
-    stdout: optionalString,
-    output: optionalString,
-    exitCode: optionalNumber,
-    exit_code: optionalNumber,
-    durationSeconds: optionalNumber,
-    wall_time_seconds: optionalNumber,
-  }),
-]);
+export const WriteStdinDisplayResultSchema = ShellPollResultSchema;
 export const BashOutputDisplayInputSchema = z.object({
   bash_id: string,
   block: z.boolean().optional(),
@@ -539,6 +533,7 @@ export const ViewImageDisplayResultSchema = z.union([
   z.null(),
 ]);
 export const SpawnAgentDisplayInputSchema = z.object({
+  task_name: optionalString,
   description: optionalString,
   prompt: optionalString,
   message: optionalString,
@@ -555,6 +550,12 @@ const SpawnAgentObjectSchema = z
     agent_id: optionalString,
     agentId: optionalString,
     nickname: optionalString,
+    /** Codex answers with the child's path, such as `/root/review_parser`. */
+    task_name: optionalString,
+    /** The model Codex chose, which the call need not name. */
+    model: optionalString,
+    /** Grok's own words about the child it started. */
+    text: optionalString,
   })
   .transform((value) => ({
     ...value,
@@ -574,6 +575,57 @@ export const SpawnAgentDisplayResultSchema = z.union([
     .pipe(SpawnAgentObjectSchema),
   // A textual rejection has no agent id. Keep it readable and visibly failed.
   string,
+]);
+/** Codex calls that manage a child it already started. */
+export const AgentControlDisplayInputSchema = z.object({
+  target: optionalString,
+  id: optionalString,
+  ids: z.array(string).optional(),
+  targets: z.array(string).optional(),
+  path_prefix: optionalString,
+  message: optionalString,
+});
+/** One child's state: a word, or how it ended with its last words. */
+const agentState = z
+  .union([
+    string,
+    z.object({ completed: string.nullable() }),
+    z.object({ errored: string }),
+  ])
+  .transform((value) =>
+    typeof value === "string"
+      ? value
+      : "completed" in value
+        ? "completed"
+        : "errored",
+  );
+const AgentControlReportSchema = z.object({
+  message: optionalString,
+  timed_out: z.boolean().optional(),
+  /** `interrupt_agent` and `close_agent`: the child's state before the call. */
+  previous_status: agentState.optional(),
+  /** `resume_agent`: its state now. V1 `wait_agent`: the ended ones by id. */
+  status: z
+    .union([
+      agentState.transform((state) => [state]),
+      z.record(string, agentState).transform((states) => Object.values(states)),
+    ])
+    .optional(),
+  agents: z.array(z.object({ agent_status: agentState })).optional(),
+  /** Set below: why Codex refused the call, which it does not mark failed. */
+  refusal: optionalString,
+});
+export const AgentControlDisplayResultSchema = z.union([
+  AgentControlReportSchema,
+  string.transform((value): z.output<typeof AgentControlReportSchema> => {
+    try {
+      const report = AgentControlReportSchema.safeParse(JSON.parse(value));
+      if (report.success) return report.data;
+    } catch {
+      // Success is JSON or nothing. Plain text is a refusal.
+    }
+    return { refusal: value.trim() || undefined };
+  }),
 ]);
 const taskSnapshot = z.object({
   version: z.literal(1),

@@ -217,6 +217,26 @@ because its rollout filename was not canonical.
   truncated title or hidden URL parameter.
 - Completed or hidden asides remain findable in the parent timeline or aside
   list; they should not disappear solely because the child process ended.
+- While an aside runs, its view reads only what is new. The first read asks for
+  the newest turns (`tailTurns`), and each later one for the rows after the
+  last settled row (`afterMessageId`). No repeating read asks for complete
+  history; reopening an aside from its link reads it completely, once.
+- Turns already shown stay in place as later reads arrive. When the server no
+  longer has the cursor, its replacement window takes over from the first turn
+  it shares with the view, by row ID or else by submitted request, and earlier
+  turns remain. A window that shares nothing changes nothing. A newest answer
+  that the session replaced or withdrew leaves the view.
+- A submitted request stays visible until the aside session has saved it. When
+  several requests are saved as one row, each is shown as its own turn.
+- A running aside shows rows from its own first saved request on, found by that
+  request's full text, ignoring whitespace, case and which command a `/name` or
+  `$name` word names (providers save a skill under their own spelling, which
+  can replace an alias). Parent rows before it are left out of the turns and
+  the preview, even when the parent holds an earlier aside with different
+  requests. Two cases are not told apart: an inherited aside whose request is
+  the same by that comparison can appear, and reopening an aside from its
+  link starts at the first aside request in the session, inherited or not (or
+  shows the whole session when it holds none).
 - Provider-specific context cloning must be bounded and explicit. If a provider
   cannot fork cheaply, YA should expose that as a capability gap rather than
   replaying unbounded parent context by accident.

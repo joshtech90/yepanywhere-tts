@@ -124,9 +124,9 @@ export function useCockpitShortcuts({
           : null;
       if (action === "help") onOpenHelp(focusOrigin);
       if (action === "search") onOpenSearch(focusOrigin);
-      if (action === "new-session") navigate(newSessionHref);
-      if (action === "sessions") navigate(navigation.sessions);
-      if (action === "projects") navigate(navigation.projects);
+      if (action === "new-session") void navigate(newSessionHref);
+      if (action === "sessions") void navigate(navigation.sessions);
+      if (action === "projects") void navigate(navigation.projects);
     };
 
     document.addEventListener("keydown", onKeyDown);

@@ -12,6 +12,7 @@ import {
   getProjectName,
   type ProjectDisplayNameResolver,
 } from "../projects/paths.js";
+import { sessionOwnershipFromProcess } from "../sessions/session-runtime-overlay.js";
 import type { SessionListSummary } from "../sessions/types.js";
 import type { PeerStatusSource } from "./claudePeerStatus.js";
 import type { ProjectScanner } from "../projects/scanner.js";
@@ -152,7 +153,6 @@ export class ExternalSessionTracker {
   private abortGraceMs: number;
   private forkGraceMs: number;
   private unsubscribe: (() => void) | null = null;
-  private disposed = false;
   private unobserveFocused?: () => void;
   private getSessionSummary?: (
     sessionId: string,
@@ -551,7 +551,6 @@ export class ExternalSessionTracker {
    * Clean up resources.
    */
   dispose(): void {
-    this.disposed = true;
     this.controller.abort();
     this.unobserveFocused?.();
     this.nativeSourceBatch?.dispose();
@@ -1036,33 +1035,21 @@ export class ExternalSessionTracker {
     sessionId: string,
     timeoutId: ReturnType<typeof setTimeout>,
   ): Promise<void> {
-    const before = this.externalSessions.get(sessionId);
-    if (!before || before.timeoutId !== timeoutId) return;
     const busy =
+      this.peerStatus !== undefined &&
       !this.supervisor.getProcessForSession(sessionId) &&
-      ((await this.peerStatus?.isBusy(sessionId).catch(() => false)) ?? false);
+      (await this.peerStatus.isBusy(sessionId).catch(() => false));
     const info = this.externalSessions.get(sessionId);
     // A write, removal, or dispose during the check owns the state now.
     if (!info || info.timeoutId !== timeoutId) return;
-    if (this.supervisor.getProcessForSession(sessionId)) {
-      // We took the session over meanwhile; the supervisor publishes "self",
-      // so drop the stale tracking without announcing "none" over it.
-      this.externalSessions.delete(sessionId);
-      return;
-    }
-    if (busy) {
+    if (busy && !this.supervisor.getProcessForSession(sessionId)) {
       info.timeoutId = this.createDecayTimeout(sessionId);
       if (!info.working) {
         info.working = true;
-        void this.emitOwnershipChangeByInfo(
-          sessionId,
-          info,
-          { owner: "external", working: true },
-          () =>
-            this.externalSessions.get(sessionId) === info &&
-            info.working === true &&
-            !this.supervisor.getProcessForSession(sessionId),
-        );
+        void this.emitOwnershipChangeByInfo(sessionId, info, {
+          owner: "external",
+          working: true,
+        });
       }
       return;
     }
@@ -1071,29 +1058,22 @@ export class ExternalSessionTracker {
     void this.emitOwnershipChangeByInfo(sessionId, info, { owner: "none" });
   }
 
+  /**
+   * Reports a session's owner now that its external state changed. A process
+   * of ours may have taken the session over since, and it stays the owner:
+   * the end of the external window says nothing about that process.
+   */
   private async emitOwnershipChangeByInfo(
     sessionId: string,
     info: ExternalSessionInfo,
-    ownership: SessionOwnership,
-    /** Checked right before publishing, after any await: still true? */
-    stillCurrent: () => boolean = () => true,
+    detected: SessionOwnership,
   ): Promise<void> {
-    // Project resolution can yield while activity resumes, YA takes over, or
-    // the tracker shuts down. Never publish that obsolete ownership afterward.
-    const canPublish = () =>
-      !this.disposed &&
-      !this.supervisor.getProcessForSession(sessionId) &&
-      (ownership.owner === "none"
-        ? !this.externalSessions.has(sessionId)
-        : this.externalSessions.get(sessionId) === info) &&
-      stillCurrent();
     if (info.projectId) {
-      if (!canPublish()) return;
       const event: SessionStatusEvent = {
         type: "session-status-changed",
         sessionId,
         projectId: info.projectId,
-        ownership,
+        ownership: this.currentOwnership(sessionId, detected),
         timestamp: new Date().toISOString(),
       };
       this.emit(event);
@@ -1113,17 +1093,33 @@ export class ExternalSessionTracker {
       return;
     }
 
-    if (!canPublish()) return;
+    // Resolving the project yields: activity may have resumed or ended since.
+    if (
+      detected.owner === "none"
+        ? this.externalSessions.has(sessionId)
+        : this.externalSessions.get(sessionId) !== info
+    )
+      return;
     const event: SessionStatusEvent = {
       type: "session-status-changed",
       sessionId,
       projectId: project.id,
-      ownership,
+      ownership: this.currentOwnership(sessionId, detected),
       timestamp: new Date().toISOString(),
     };
 
     // Emit through EventBus so it gets broadcast via SSE
     this.emit(event);
+  }
+
+  private currentOwnership(
+    sessionId: string,
+    detected: SessionOwnership,
+  ): SessionOwnership {
+    return sessionOwnershipFromProcess(
+      this.supervisor.getProcessForSession(sessionId),
+      { fallback: detected },
+    );
   }
 
   private async resolveProjectForSession(info: {

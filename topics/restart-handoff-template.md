@@ -4,9 +4,11 @@ Topic: restart-handoff-template
 
 The text a fresh session receives as its first user message when a running
 session is restarted or handed off. Built server-side by
-`buildRestartHandoff` / `buildRestartTranscript` in
-`packages/server/src/routes/sessions.ts`, seeded via `startSession` from the
-`POST /projects/:projectId/sessions/:sessionId/restart` route (handoff mode).
+`buildRestartHandoff` in
+`packages/server/src/routes/session-restart-handoff-text.ts` and
+`buildRestartTranscript` in `session-restart-transcript.ts` beside it,
+seeded via `startSession` from the `POST
+/projects/:projectId/sessions/:sessionId/restart` route (handoff mode).
 
 Distinct from two neighbours:
 - **fork** mode copies the real provider transcript into a new session; it does
@@ -25,13 +27,9 @@ A same-provider restart may inherit the source session's durable model, service
 tier, thinking, and effort settings. A cross-provider handoff does not: those
 fields describe the source provider's catalog and controls, so omitted values
 use the destination provider's defaults. Explicit destination values still
-apply. Provider-neutral policy—including permission mode, executor, and sandbox
+apply. Provider-neutral policy—including permission mode and sandbox
 ownership—continues across the handoff unless the request supplies a valid
 override.
-
-Compact-window inference follows the same boundary. A cross-provider handoff
-uses only explicit destination-model candidates; it never treats the source
-provider's reported model as a destination model when resolving context policy.
 
 ## Why lean matters here
 
@@ -96,8 +94,7 @@ invalid replacement request cannot sacrifice the live session.
   is self-documenting and clickable/resumable, unlike `Previous YA process:
   <uuid>`.
 - **Transcript pointer** (see below) identifies both the YA host and the
-  host-local path. When the successor uses an SSH executor, the line also
-  names that executor so the host boundary is explicit.
+  host-local path.
 - **session-turn consult line** (`formatRestartSessionTurnHint`): when the
   source provider is a claude or codex family, one line offers
   `echo '<question>' | session-turn <harness> <session-id>` — a live
@@ -122,6 +119,14 @@ propagates; observation setup failure propagates before dispatch. Cleanup
 does not cancel provider work or establish readiness for the next queued turn.
 Restart and resume compaction retain their separate dispatch and result policies.
 
+- Restart compaction checks idle once, before command discovery, waits 12
+  seconds, and accepts only a compact boundary as completion.
+- [Resume compaction](resume-compaction.md) rechecks input intent and idle
+  after discovery, waits three minutes, and also accepts a success status.
+
+Do not merge them without choosing a policy. A compact boundary alone does not
+prove that the provider is ready for the next message.
+
 ## Provider transcript pointer (implemented)
 
 The provider's **reader** — not the runtime `AgentProvider` — owns transcript
@@ -143,16 +148,8 @@ as `sourceTranscriptPath` (rendered by `formatRestartTranscriptPath`).
 
 The pointer references the **source** session and is a plain file on the YA
 server host, so switching providers does not change which reader resolves it.
-The line names `os.hostname()` and, when present, the successor's executor.
+The line names `os.hostname()`.
 Absent/`null` → no line.
-
-Remote-executor seam: a successor running over SSH may not be able to open the
-YA host's absolute path, and the remote Claude transcript sync completes in the
-background after provider results. The qualified pointer is therefore useful
-provenance, not a promise that every successor can read a current file. A
-future executor-aware handoff artifact should either transfer/translate and
-confirm the path or retain omitted activity when it cannot establish that
-guarantee.
 
 ## User-highlight marking (proposed, postponed)
 

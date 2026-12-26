@@ -78,7 +78,10 @@ export function ServerOutputView() {
     resizeObserver.observe(termRef.current);
 
     return () => {
-      unlistenOutput.then((fn) => fn());
+      unlistenOutput.then(
+        (unlisten) => unlisten(),
+        () => {}, // Never subscribed, so there is nothing to release.
+      );
       resizeObserver.disconnect();
       term.dispose();
       terminalRef.current = null;
@@ -92,7 +95,9 @@ export function ServerOutputView() {
       await startServer();
       setServerStatus("running");
     } catch (error) {
-      terminalRef.current?.writeln(`\r\nError restarting server: ${String(error)}`);
+      terminalRef.current?.writeln(
+        `\r\nError restarting server: ${String(error)}`,
+      );
       getServerStatus()
         .then(setServerStatus)
         .catch(() => setServerStatus("error"));
@@ -110,13 +115,26 @@ export function ServerOutputView() {
           <div className="server-output-status">{serverStatus}</div>
         </div>
         <div className="server-output-actions">
-          <button className="btn-secondary" onClick={openDashboardWindow}>
+          <button
+            type="button"
+            className="btn-secondary"
+            onClick={openDashboardWindow}
+          >
             Dashboard
           </button>
-          <button className="btn-secondary" onClick={openDiagnosticsWindow}>
+          <button
+            type="button"
+            className="btn-secondary"
+            onClick={openDiagnosticsWindow}
+          >
             Diagnostics
           </button>
-          <button className="btn-secondary" onClick={restart} disabled={busy}>
+          <button
+            type="button"
+            className="btn-secondary"
+            onClick={restart}
+            disabled={busy}
+          >
             {busy ? "Restarting..." : "Restart"}
           </button>
         </div>

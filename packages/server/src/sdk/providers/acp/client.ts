@@ -2,10 +2,10 @@
  * ACP Client wrapper for Agent Client Protocol connections.
  *
  * Provides a reusable client for spawning and communicating with ACP agents
- * (Gemini, Codex, OpenCode, etc.) over JSON-RPC/stdio.
+ * over JSON-RPC/stdio. Grok Build is its consumer.
  *
- * Gemini uses a hybrid model where it executes its own tools internally,
- * but asks for permission on sensitive operations (file writes, shell commands).
+ * The agent executes its own tools internally, but asks for permission on
+ * sensitive operations (file writes, shell commands).
  * This client handles those permission requests via a callback mechanism.
  */
 
@@ -212,12 +212,12 @@ export class ACPClient {
 
     this.process.on("error", (err) => {
       this.log.error({ err }, "ACP agent process error");
-      this.close();
+      void this.close();
     });
 
     this.process.on("exit", (code, signal) => {
       this.log.debug({ code, signal }, "ACP agent process exited");
-      this.close();
+      void this.close();
     });
 
     if (!this.process.stdin || !this.process.stdout) {

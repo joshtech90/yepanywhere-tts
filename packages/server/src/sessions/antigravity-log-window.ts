@@ -1,5 +1,6 @@
 import { stat } from "node:fs/promises";
-import type { AntigravityLogBoundary } from "../sdk/providers/antigravity-owners.js";
+import type { AntigravityLogBoundary } from "../sdk/providers/antigravity-log-boundary.js";
+import { getLogger } from "../logging/logger.js";
 import type { Message } from "../supervisor/types.js";
 import {
   ANTIGRAVITY_LOG_RECORD_BYTES,
@@ -35,8 +36,9 @@ import {
  */
 
 /** A page's own bytes; the first record or tool group may extend past it. */
-export const ANTIGRAVITY_LOG_PAGE_BYTES = 4 * 1024 * 1024;
+const ANTIGRAVITY_LOG_PAGE_BYTES = 4 * 1024 * 1024;
 const ATTEMPTS = 3;
+const LOG_READ_SLOW_MS = 250;
 
 export type AntigravityLogWindowRequest =
   /** The newest records: back to the `compactions`-th checkpoint, within the page budget. */
@@ -51,7 +53,7 @@ export type AntigravityLogWindowRequest =
   | { kind: "head" };
 
 /** Why a page omitted earlier records. */
-export type AntigravityLogCut = "compactions" | "bytes";
+type AntigravityLogCut = "compactions" | "bytes";
 
 export type AntigravityLogWindow =
   | {
@@ -76,6 +78,8 @@ export type AntigravityLogWindow =
       last?: AntigravityLogBoundary;
       /** Steps of unreadable records shown in place of their content. */
       unreadable?: number[];
+      /** Fields YA does not know in the records read, as `TYPE.field`. */
+      newFields?: string[];
       /**
        * Strictly-increasing `[prevStep, nextStep]` pairs where consecutive
        * logged records on this page skip one or more step indexes (e.g., an
@@ -353,6 +357,9 @@ class WindowRead {
       ...(projection.unreadable.length
         ? { unreadable: projection.unreadable }
         : {}),
+      ...(projection.newFields.size
+        ? { newFields: [...projection.newFields] }
+        : {}),
     };
   }
 
@@ -587,21 +594,88 @@ function firstUserText(messages: readonly Message[]): string | undefined {
 export async function readAntigravityLogWindow(
   options: AntigravityLogWindowOptions,
 ): Promise<AntigravityLogWindow> {
+  const startedAt = performance.now();
+  const observed: { fileSize?: number } = {};
+  let window: AntigravityLogWindow | undefined;
+  try {
+    window = await readWindowAttempts(options, observed);
+    return window;
+  } finally {
+    const durationMs = performance.now() - startedAt;
+    if (durationMs >= LOG_READ_SLOW_MS)
+      getLogger().warn(
+        {
+          event: "antigravity_log_read_slow",
+          conversationId: options.conversationId,
+          reason: options.request.kind,
+          status: window?.status ?? "failed",
+          durationMs: Math.round(durationMs),
+          fileSize: observed.fileSize ?? null,
+          bytesRead: window?.bytesRead ?? null,
+        },
+        "ANTIGRAVITY_READER: slow log read",
+      );
+  }
+}
+
+function emptyLogWindow(
+  request: AntigravityLogWindowRequest,
+): AntigravityLogWindow {
+  return {
+    status: "known",
+    messages: [],
+    omittedPrefix: false,
+    ...(request.kind === "before" || request.kind === "after"
+      ? { anchor: "missed" as const }
+      : {}),
+    bytesRead: 0,
+    heldPeak: 0,
+  };
+}
+
+/** Whether a known read also names the last record it reads to. */
+function namesLastRecord({
+  request,
+  boundary,
+}: AntigravityLogWindowOptions): boolean {
+  return (
+    request.kind === "latest" ||
+    request.kind === "complete" ||
+    request.kind === "after" ||
+    (request.kind === "head" && !boundary)
+  );
+}
+
+/** Reads the window and its first and last facts, or why it is unknown. */
+async function runWindow(
+  window: WindowRead,
+  options: AntigravityLogWindowOptions,
+  file: { dev: number; ino: number },
+): Promise<Read> {
+  try {
+    const read = await window.run(options.request);
+    if (read.status !== "known") return read;
+    read.firstPrompt = read.omittedPrefix
+      ? await window.firstPrompt()
+      : firstUserText(read.messages);
+    if (!read.omittedPrefix && options.request.kind !== "head")
+      read.firstStep = await window.firstStep();
+    const last = namesLastRecord(options) ? await window.last() : undefined;
+    if (last) read.last = { ...last, dev: file.dev, ino: file.ino };
+    return read;
+  } catch (error) {
+    if (!(error instanceof UnknownLog)) throw error;
+    return { status: "unknown", reason: error.message };
+  }
+}
+
+async function readWindowAttempts(
+  options: AntigravityLogWindowOptions,
+  observed: { fileSize?: number },
+): Promise<AntigravityLogWindow> {
   // A boundary at offset 0 is an empty log (a new session before its log
   // holds anything): nothing to read, whether or not the file exists yet.
-  if (options.boundary?.end === 0) {
-    const { request } = options;
-    return {
-      status: "known",
-      messages: [],
-      omittedPrefix: false,
-      ...(request.kind === "before" || request.kind === "after"
-        ? { anchor: "missed" as const }
-        : {}),
-      bytesRead: 0,
-      heldPeak: 0,
-    };
-  }
+  if (options.boundary?.end === 0) return emptyLogWindow(options.request);
   let bytesRead = 0;
   for (let attempt = 1; attempt <= ATTEMPTS; attempt++) {
     let source: LogSource | undefined;
@@ -621,6 +695,7 @@ export async function readAntigravityLogWindow(
           bytesRead,
         };
       close = () => opened.handle.close().catch(() => {});
+      observed.fileSize = opened.size;
       const pinned = options.boundary;
       if (
         pinned?.ino !== undefined &&
@@ -646,28 +721,7 @@ export async function readAntigravityLogWindow(
         options.pageBytes ?? ANTIGRAVITY_LOG_PAGE_BYTES,
         options.boundary,
       );
-      let read: Read;
-      try {
-        read = await window.run(options.request);
-        if (read.status === "known") {
-          read.firstPrompt = read.omittedPrefix
-            ? await window.firstPrompt()
-            : firstUserText(read.messages);
-          if (!read.omittedPrefix && options.request.kind !== "head")
-            read.firstStep = await window.firstStep();
-          const last =
-            options.request.kind === "latest" ||
-            options.request.kind === "complete" ||
-            options.request.kind === "after" ||
-            (options.request.kind === "head" && !options.boundary)
-              ? await window.last()
-              : undefined;
-          if (last) read.last = { ...last, dev: opened.dev, ino: opened.ino };
-        }
-      } catch (error) {
-        if (!(error instanceof UnknownLog)) throw error;
-        read = { status: "unknown", reason: error.message };
-      }
+      const read = await runWindow(window, options, opened);
       await options.afterRead?.(attempt);
       const after = await stat(opened.path);
       if (await isTranscriptPrefix(source.probe, opened.path, fence, after)) {

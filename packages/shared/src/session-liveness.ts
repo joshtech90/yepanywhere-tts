@@ -1,3 +1,5 @@
+import type { ProviderSubagentState } from "./provider-child-status-types.js";
+
 export type SessionLivenessDerivedStatus =
   | "verified-progressing"
   | "recently-active-unverified"
@@ -69,6 +71,11 @@ export interface SessionProviderRetentionSnapshot {
   backgroundWork?: ProviderWorkItem[];
   /** Waits the active turn is blocked on: sleeps, foreground commands. */
   foregroundWaits?: ProviderWorkItem[];
+  /**
+   * Latest reported state of this process's subagents, bounded. A child that
+   * it does not name is unknown. Read it through `providerChildStatus`.
+   */
+  subagents?: ProviderSubagentState[];
 }
 
 /**
@@ -81,7 +88,7 @@ export interface SessionProviderRetentionSnapshot {
  * Row `activity` stays `in-turn` for all three. See
  * topics/provider-wait-and-background-work.md.
  */
-export type SessionProviderPhaseKind = "generating" | "waiting" | "background";
+type SessionProviderPhaseKind = "generating" | "waiting" | "background";
 
 export interface SessionProviderPhase {
   phase: SessionProviderPhaseKind;

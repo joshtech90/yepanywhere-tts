@@ -7,6 +7,7 @@ import type {
  */
 
 import type { SessionClearloopBadge } from "@yep-anywhere/shared";
+import type { ProviderSubagentState } from "@yep-anywhere/shared/provider-child-status";
 import type {
   AgentActivity,
   NonHumanUserTurn,
@@ -14,6 +15,7 @@ import type {
   SessionRewindRecord,
   ContextUsage,
   PendingInputType,
+  ProjectBossMembership,
   ProjectCaptionsChangedEvent,
   ProjectCodeNameChangedEvent,
   ProjectQueueChangedEvent,
@@ -37,7 +39,6 @@ export type FileChangeType = "create" | "modify" | "delete";
 /** Provider that owns the watched directory */
 export type WatchProvider =
   | "claude"
-  | "gemini"
   | "codex"
   | "pi"
   | "grok"
@@ -93,7 +94,7 @@ export interface SourceChangeEvent {
 }
 
 /** Event emitted when the backend server has restarted (for multi-tab sync) */
-export interface BackendReloadedEvent {
+interface BackendReloadedEvent {
   type: "backend-reloaded";
   timestamp: string;
 }
@@ -125,12 +126,17 @@ export interface ProcessStateEvent {
  * foreground wait started or ended, or background work changed. Row-only;
  * it carries no activity and must not trigger turn or idle work.
  */
-export interface SessionProviderPhaseEvent {
+interface SessionProviderPhaseEvent {
   type: "session-provider-phase-changed";
   sessionId: string;
   projectId: UrlProjectId;
   /** Null when the session no longer has a provider phase. */
   providerPhase: SessionProviderPhase | null;
+  /**
+   * Every child that the live provider process reports on, with its state.
+   * Absent when no live process reports or there are too many to list.
+   */
+  subagents?: ProviderSubagentState[];
   timestamp: string;
 }
 
@@ -146,7 +152,7 @@ export interface ProcessTerminatedEvent {
 }
 
 /** A complete source-review response snapshot was durably incorporated. */
-export interface ReviewResponseChangedEvent {
+interface ReviewResponseChangedEvent {
   type: "review-response-changed";
   projectId: UrlProjectId;
   submissionIds: string[];
@@ -163,7 +169,7 @@ export interface ProviderRuntimeStatusChangedEvent {
 }
 
 /** Event emitted when a request is added to the worker queue */
-export interface QueueRequestAddedEvent {
+interface QueueRequestAddedEvent {
   type: "queue-request-added";
   queueId: string;
   sessionId?: string;
@@ -173,7 +179,7 @@ export interface QueueRequestAddedEvent {
 }
 
 /** Event emitted when queue positions change */
-export interface QueuePositionChangedEvent {
+interface QueuePositionChangedEvent {
   type: "queue-position-changed";
   queueId: string;
   sessionId?: string;
@@ -182,7 +188,7 @@ export interface QueuePositionChangedEvent {
 }
 
 /** Event emitted when a request is removed from queue */
-export interface QueueRequestRemovedEvent {
+interface QueueRequestRemovedEvent {
   type: "queue-request-removed";
   queueId: string;
   sessionId?: string;
@@ -207,7 +213,7 @@ export interface WorkerActivityEvent {
 }
 
 /** Event emitted when durable per-session queue state changes. */
-export interface SessionQueuePersistenceChangedEvent {
+interface SessionQueuePersistenceChangedEvent {
   type: "session-queue-persistence-changed";
   timestamp: string;
 }
@@ -230,6 +236,8 @@ export interface SessionMetadataChangedEvent {
   starred?: boolean;
   /** Updated sidebar category (if changed); null when removed. */
   sidebarCategory?: string | null;
+  /** Updated place in a boss's roster (if changed); null when it ended. */
+  projectBoss?: ProjectBossMembership | null;
   /** Null clears the labels. */
   labels?: string[] | null;
   /** Null restores default Inbox visibility. */
@@ -333,7 +341,7 @@ export interface SessionUpdatedEvent {
 }
 
 /** Event emitted when network binding configuration changes */
-export interface NetworkBindingChangedEvent {
+interface NetworkBindingChangedEvent {
   type: "network-binding-changed";
   /** Localhost port (may have changed) */
   localhostPort: number;
@@ -347,7 +355,7 @@ export interface NetworkBindingChangedEvent {
 }
 
 /** Event emitted when a browser tab connects to the activity stream */
-export interface BrowserTabConnectedEvent {
+interface BrowserTabConnectedEvent {
   type: "browser-tab-connected";
   browserProfileId: string;
   connectionId: number;
@@ -360,7 +368,7 @@ export interface BrowserTabConnectedEvent {
 }
 
 /** Event emitted when a browser tab disconnects from the activity stream */
-export interface BrowserTabDisconnectedEvent {
+interface BrowserTabDisconnectedEvent {
   type: "browser-tab-disconnected";
   browserProfileId: string;
   connectionId: number;
@@ -372,7 +380,7 @@ export interface BrowserTabDisconnectedEvent {
 }
 
 /** Event emitted when cache-billing usage accounting shows a hit or likely miss. */
-export interface CacheMissBillingEvent {
+interface CacheMissBillingEvent {
   type: "cache-miss-billing" | "cache-miss-billing-expected-expiry";
   record: CacheMissBillingRecord;
   showToast: boolean;

@@ -169,7 +169,7 @@ describe("issue reference extraction", () => {
       visibleMessageText({
         uuid: "one",
         type: "user",
-        content: "# AGENTS.md instructions ABC-123",
+        content: "# AGENTS.md instructions\n\n<INSTRUCTIONS>\nABC-123",
       }),
     ).toBeNull();
   });
@@ -274,8 +274,8 @@ describe("durable issue evidence", () => {
     const bound: SqliteValue[][] = [];
     const watched: SqliteDatabase = {
       ...database,
-      prepare(sql: string) {
-        const statement = database.prepare(sql);
+      cached(sql: string) {
+        const statement = database.cached(sql);
         if (!/^\s*INSERT INTO session_issue_evidence/i.test(sql))
           return statement;
         return {

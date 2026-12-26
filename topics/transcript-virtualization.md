@@ -65,6 +65,8 @@ Fixed 2026-07-09 by wrapping that value in `useMemo`
 (`contexts/AgentContentContext.tsx`); the CPU profile's
 `propagateParentContextChanges` / `formatAbsoluteTimestamp` idle hotspots
 disappear after the fix. See `memory-growth.md` § *2026-07-09 follow-up*.
+That context is gone with inline subagent transcripts; `SubagentLaunchContext`,
+which replaced it for launch rows, keeps the same stability rule.
 
 After that fix, idle transcript DOM is static (~1 mutation/s: only the
 processing indicator), and the remaining steady idle cost is content-
@@ -318,8 +320,8 @@ touch entry. It opens search in the scope last used in that message list
 (user turns until another is chosen), or refocuses the input when search is
 already open, and it shows pressed while search is open. The input takes focus
 before the tap handler returns, so a touch keyboard opens with it. The public
-share viewer has no such entry yet
-([gap](../gaps/isearch-has-no-touch-entry.md)).
+share viewer offers the same action beside its follow control, including
+on phones.
 
 An unhydrated historical result is deliberately preview-only. It has no turn
 rail marker and no estimated transcript coordinate: a page-local height would
@@ -345,7 +347,13 @@ without a second centering jump.
 The resolved row receives a visible outline/tint, and the matching visible
 text receives a contrasting highlight where the browser supports CSS custom
 highlights. Scrolling aligns the matching text itself inside the viewport,
-including when its row is taller than the viewport. The cue survives closing
+including when its row is taller than the viewport. Search reads a row's whole
+text, so a match can sit in a part the reader has folded: a compaction summary,
+or a long prompt cut at **Show more**. When the landed row shows no match, the
+jump opens the part that holds it, in that row only, and leaves it open. A
+control that swaps cut text for the full text opts in with `data-reveals-text`.
+Collapsed tool rows and thinking previews do not open yet
+([gap](../gaps/isearch-full-scope-match-stays-folded.md)). The cue survives closing
 search; another search navigation replaces it and Follow clears it. The
 highlight does not alter React-owned text nodes or the user's text selection.
 The needle stays solid for two seconds of reader inactivity and fades over

@@ -4,7 +4,9 @@ import { sep } from "node:path";
 import { runOutsideRequestContext } from "../lib/outsideRequestContext.js";
 import { FocusedDirectoryWorker } from "./FocusedDirectoryWorker.js";
 
-export class DirectoryWatchClosedError extends Error {}
+export class DirectoryWatchClosedError extends Error {
+  readonly code = "WATCH_CLOSED";
+}
 
 type Listener = (event: string, filename: string | null) => void;
 interface WatchEntry {
@@ -138,7 +140,12 @@ class DirectoryWatchLease extends EventEmitter implements FSWatcher {
   }
 }
 
-/** One native watch per canonical directory; consumers own independent leases. */
+/**
+ * One native watch per canonical directory; consumers own independent leases.
+ *
+ * A lease also emits `observation-gap` when a write under it may have gone
+ * unreported although its own watch never failed.
+ */
 export class SharedDirectoryWatcher {
   private readonly entries = new Map<string, WatchEntry>();
 
@@ -281,6 +288,7 @@ export class SharedDirectoryWatcher {
       throw error;
     }
     entry.native = native;
+    if (!offThread) this.reportSiblingGap(entry);
     if (entry.ready) {
       for (const lease of [...entry.leases]) lease.settleReady(true);
     } else {
@@ -323,7 +331,27 @@ export class SharedDirectoryWatcher {
   private closeNative(entry: WatchEntry, native: FSWatcher | null): void {
     if (!native) return;
     native.close();
-    if (!entry.offThread) this.slots--;
+    if (entry.offThread) return;
+    this.slots--;
+    this.reportSiblingGap(entry);
+  }
+
+  /**
+   * On macOS one event loop's directory watches share a single FSEvents
+   * stream, which libuv rebuilds from "now" whenever one is added or removed.
+   * Writes still in flight to the others are then never delivered.
+   */
+  private reportSiblingGap(changed: WatchEntry): void {
+    if (process.platform !== "darwin") return;
+    for (const entry of [...this.entries.values()]) {
+      if (entry === changed || !entry.native || entry.offThread) continue;
+      for (const lease of [...entry.leases]) {
+        // Whoever opened or closed the other watch does not own these.
+        runOutsideRequestContext(() => {
+          if (!lease.closed) lease.emit("observation-gap");
+        });
+      }
+    }
   }
 
   private release(entry: WatchEntry, lease: DirectoryWatchLease): void {

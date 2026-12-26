@@ -8,11 +8,7 @@ import {
 import type { SessionRouteSnapshot } from "../../sessionRouteSnapshots";
 import {
   createSessionDetailMemoryCache,
-  createSessionDetailStore,
-  defaultSessionDetailMemoryCache,
-  defaultSessionDetailStore,
   getSessionDetailEntryKey,
-  SessionDetailMemoryCache,
   type SessionDetailEntryKeyInput,
 } from "../sessionDetailStore";
 
@@ -53,7 +49,6 @@ function snapshot(
       messageCount: messageIds.length,
       ownership: { owner: "none" },
     },
-    agentContent: {},
     toolUseToAgentEntries: [],
     lastMessageId: messageIds[messageIds.length - 1],
     maxPersistedTimestampMs: 0,
@@ -61,14 +56,6 @@ function snapshot(
 }
 
 describe("SessionDetailMemoryCache", () => {
-  it("keeps staged store compatibility aliases wired to the memory cache", () => {
-    expect(createSessionDetailMemoryCache()).toBeInstanceOf(
-      SessionDetailMemoryCache,
-    );
-    expect(createSessionDetailStore()).toBeInstanceOf(SessionDetailMemoryCache);
-    expect(defaultSessionDetailStore).toBe(defaultSessionDetailMemoryCache);
-  });
-
   it("stores route snapshots under source-scoped keys with stats", () => {
     const store = createSessionDetailMemoryCache();
     const storeKey = key("session-a");
