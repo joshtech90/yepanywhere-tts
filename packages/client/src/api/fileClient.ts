@@ -38,7 +38,6 @@ export const fileApi = {
     lineNumber?: number,
     lineEnd?: number,
     viewMode?: "full" | "range",
-    signal?: AbortSignal,
   ) => {
     const params = new URLSearchParams({ path });
     if (!duckDbPreview.read()) params.set("duckdbPreview", "off");
@@ -48,7 +47,6 @@ export const fileApi = {
     if (viewMode === "range") params.set("view", "range");
     return fetchJSON<FileContentResponse>(
       `/projects/${projectId}/files?${params.toString()}`,
-      { signal },
     );
   },
 

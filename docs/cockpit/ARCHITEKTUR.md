@@ -369,8 +369,7 @@ abgebrochenen Audiowiedergabe auf, damit kein offenes Wiedergabe-Promise
 zurueckbleibt. Ein fehlgeschlagener Plan-, Synthese- oder Wiedergabeschritt
 bleibt am Token des ausloesenden Cockpit-Knopfs sichtbar und kann dort erneut
 gestartet werden; Stop oder der naechste Start loescht diesen Fehlerzustand.
-Der vorhandene `TextBlock`-Knopf nutzt denselben Controller und bleibt dadurch
-kompatibel.
+Die klassische Ansicht hat keinen Vorleseknopf mehr (26.12.2026).
 
 Der Cockpit-Vorleseknopf einer Antwort wechselt wie in PocketClaude: Waehrend
 der Vorbereitung bricht er ab, waehrend der Wiedergabe pausiert er, eine
@@ -378,8 +377,7 @@ pausierte Wiedergabe setzt er an derselben Stelle fort. Eine Pause waehrend
 ein Chunk noch laedt, haelt diesen Chunk an; Fortsetzen zwischen zwei Chunks
 spielt den beendeten Chunk nicht erneut. Das automatische Vorlesen spielt unter
 dem Schluessel der Antwortzeile, damit deren Knopf auch diese Wiedergabe
-anzeigt und pausieren kann. Der alte `TextBlock`-Knopf kennt keine Pause und
-zeigt eine pausierte Wiedergabe als laufend; ein Klick stoppt sie.
+anzeigt und pausieren kann.
 
 Automatisches Vorlesen ist ein Schalter pro Sitzung im Drei-Punkte-Menue
 der Sitzungskopfzeile, wie der Pro-Chat-Schalter in PocketClot.

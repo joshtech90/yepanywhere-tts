@@ -10,7 +10,6 @@ import {
   useMemo,
   useRef,
   useState,
-  useSyncExternalStore,
 } from "react";
 import type { ProjectPathLinkTarget } from "@yep-anywhere/shared";
 import { createPortal } from "react-dom";
@@ -19,22 +18,9 @@ import {
   usePublicShareContext,
 } from "../../contexts/PublicShareContext";
 import { useRenderModeToggle } from "../../contexts/RenderModeContext";
-import {
-  getReadAloudState,
-  getReadAloudToken,
-  playReadAloud,
-  type ReadAloudState,
-  stopReadAloud,
-  subscribeReadAloud,
-} from "../../lib/readAloud";
 import { useProjectPathLinkSettings } from "../../contexts/ProjectPathLinkSettingsContext";
 import { useOptionalSessionMetadata } from "../../contexts/SessionMetadataContext";
 import type { CommentAnchor } from "../../lib/commentAnchors";
-
-/** Re-renders the component whenever the shared read-aloud state changes. */
-function useReadAloudSubscription(): ReadAloudState {
-  return useSyncExternalStore(subscribeReadAloud, getReadAloudState);
-}
 import { useStreamingMarkdownContext } from "../../contexts/StreamingMarkdownContext";
 import {
   codeFenceRootClass,
@@ -285,33 +271,6 @@ export const TextBlock = memo(function TextBlock({
     }
   }, [text]);
 
-  // --- Read aloud (text-to-speech) ---
-  // Stable per-block id so the shared controller can tell which block is playing.
-  const speakIdRef = useRef<string>(
-    `tb-${Math.random().toString(36).slice(2)}`,
-  );
-  // Subscribe to the global read-aloud controller; derive this block's state.
-  const readAloudTick = useReadAloudSubscription();
-  const isThisPlaying =
-    getReadAloudToken() === speakIdRef.current &&
-    getReadAloudState() !== "idle";
-  // The classic block has no pause control; a paused playback shows as on.
-  const liveState = getReadAloudState();
-  const speakState: "idle" | "loading" | "playing" = isThisPlaying
-    ? liveState === "paused"
-      ? "playing"
-      : liveState
-    : "idle";
-  void readAloudTick; // re-render trigger
-
-  const handleSpeak = useCallback(() => {
-    if (isThisPlaying) {
-      stopReadAloud();
-    } else {
-      void playReadAloud(text, speakIdRef.current);
-    }
-  }, [isThisPlaying, text]);
-
   useEffect(() => {
     const element = copySourceRef.current;
     if (!element) {
@@ -371,7 +330,7 @@ export const TextBlock = memo(function TextBlock({
     contextMenuElement,
   } = useLocalResourceClick({ openMedia: openImage });
   useLocalMediaInlinePreviews(copySourceRef, undefined, undefined, {
-    imagesExpanded: turnImageGallery?.available === true ? false : undefined,
+    suppressAutomaticImages: turnImageGallery?.available === true,
   });
   const diagramViewer = useCodeFenceRenderers(copySourceRef);
   const handleContentClick = (event: MouseEvent<HTMLDivElement>) => {
@@ -535,18 +494,6 @@ export const TextBlock = memo(function TextBlock({
           label={copied ? "Copied!" : "Copy markdown"}
         >
           {copied ? <CheckIcon /> : <CopyIcon />}
-        </IconButton>
-        <IconButton
-          variant={speakState !== "idle" ? "success-outline" : "outline"}
-          size="dense"
-          className={styles.textBlockSpeak}
-          data-text-block-speak
-          data-speak-active={speakState !== "idle" || undefined}
-          onClick={handleSpeak}
-          busy={speakState === "loading"}
-          label={speakState === "idle" ? "Vorlesen" : "Stopp"}
-        >
-          {speakState === "playing" ? <StopIcon /> : <SpeakIcon />}
         </IconButton>
       </div>
 
@@ -754,40 +701,6 @@ function CheckIcon() {
       aria-hidden="true"
     >
       <path d="M3 8.5L6.5 12L13 4" />
-    </svg>
-  );
-}
-
-function SpeakIcon() {
-  return (
-    <svg
-      width="14"
-      height="14"
-      viewBox="0 0 16 16"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="1.5"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      aria-hidden="true"
-    >
-      <path d="M2 6v4h2.5L8 13V3L4.5 6H2z" />
-      <path d="M11 5.5a3 3 0 0 1 0 5" />
-      <path d="M12.5 3.5a5.5 5.5 0 0 1 0 9" />
-    </svg>
-  );
-}
-
-function StopIcon() {
-  return (
-    <svg
-      width="14"
-      height="14"
-      viewBox="0 0 16 16"
-      fill="currentColor"
-      aria-hidden="true"
-    >
-      <rect x="3.5" y="3.5" width="9" height="9" rx="1.5" />
     </svg>
   );
 }

@@ -57,7 +57,6 @@ export async function getBlame(
   path: string,
   rev: string | undefined,
   storagePolicy?: ProjectStoragePolicy,
-  signal?: AbortSignal,
 ): Promise<GitBlameResult> {
   // Resolving covers "HEAD" and short shas, so equivalent revs share a key.
   const resolved = rev ? await resolveCommit(cwd, rev) : null;
@@ -92,12 +91,10 @@ export async function getBlame(
     "--",
     path,
   ];
-  signal?.throwIfAborted();
   const [{ stdout }, authorPalette] = await Promise.all([
     runGit(cwd, args, {
       maxBuffer: BLAME_MAX_BUFFER,
       timeout: BLAME_TIMEOUT_MS,
-      signal,
     }),
     getGitAuthorPalette(cwd, storagePolicy),
   ]);

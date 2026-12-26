@@ -204,13 +204,7 @@ const {
       | undefined,
     settings: null as {
       newSessionDefaults?: {
-        selectionMode?: "last-used" | "fixed";
-        provider?:
-          | "claude"
-          | "claude-gateway"
-          | "codex"
-          | "codex-oss"
-          | "opencode";
+        provider?: "claude" | "claude-gateway" | "codex" | "opencode";
         model?: string;
         serviceTier?: string;
         permissionMode?: "default" | "auto" | "bypassPermissions" | "plan";
@@ -222,7 +216,7 @@ const {
         helperSideModel?: string;
         providers?: Partial<
           Record<
-            "claude" | "claude-gateway" | "codex" | "codex-oss",
+            "claude" | "claude-gateway" | "codex",
             {
               model?: string;
               serviceTier?: string;
@@ -442,20 +436,6 @@ vi.mock("../../hooks/useDraftPersistence", () => ({
         flushDraft,
         clearInput,
         clearDraft,
-        captureSubmission: () => {
-          const text = getDraft();
-          const attachments = getAttachmentState();
-          return {
-            text,
-            cancel: () => {},
-            confirm: () => {
-              if (getDraft() !== text || getAttachmentState() !== attachments)
-                return false;
-              clearDraft();
-              return true;
-            },
-          };
-        },
         restoreFromStorage,
       }),
       [
@@ -1301,107 +1281,6 @@ describe("NewSessionForm", () => {
     });
   });
 
-  it.each([false, true])(
-    "keeps fixed defaults even when they arrive after a provider change (loaded=%s)",
-    async (loaded) => {
-      const fixed = {
-        newSessionDefaults: {
-          selectionMode: "fixed" as const,
-          provider: "claude" as const,
-          providers: {
-            claude: {
-              model: "opus",
-              thinkingMode: "on" as const,
-              effortLevel: "medium" as const,
-            },
-          },
-        },
-      };
-      serverSettingsState.isLoading = !loaded;
-      serverSettingsState.settings = loaded ? fixed : null;
-      const view = render(<NewSessionForm projectId="project-1" />);
-      openAdvancedOptions();
-      fireEvent.click(screen.getByRole("button", { name: "Codex" }));
-      await waitFor(() =>
-        expect(selectedDropdownValue("newSessionModelTitle")).not.toBe("opus"),
-      );
-      expect(
-        mockUpdateSetting.mock.calls.filter(
-          ([key]) => key === "newSessionDefaults",
-        ),
-      ).toEqual([]);
-      if (!loaded) {
-        serverSettingsState.isLoading = false;
-        serverSettingsState.settings = fixed;
-        view.rerender(<NewSessionForm projectId="project-1" />);
-        await waitFor(() =>
-          expect(selectedDropdownValue("newSessionModelTitle")).not.toBe(
-            "opus",
-          ),
-        );
-        expect(
-          mockUpdateSetting.mock.calls.filter(
-            ([key]) => key === "newSessionDefaults",
-          ),
-        ).toEqual([]);
-      }
-      view.unmount();
-      render(<NewSessionForm projectId="project-1" />);
-      expect(selectedDropdownValue("newSessionModelTitle")).toBe("opus");
-      expect(selectedDropdownValue("newSessionThinkingEffortTitle")).toBe(
-        "on:medium",
-      );
-    },
-  );
-
-  it.each([{ override: false }, { override: true }])(
-    "starts Codex OSS in the default or explicitly chosen permission mode (override $override)",
-    async ({ override }) => {
-      providersState.providers.push({
-        name: "codex-oss",
-        displayName: "Codex OSS",
-        installed: true,
-        authenticated: true,
-        supportsPermissionMode: true,
-        models: [{ id: "gemini-4-neon", name: "Gemini 4 Neon" }],
-      });
-      serverSettingsState.isLoading = false;
-      serverSettingsState.settings = {
-        newSessionDefaults: {
-          provider: "codex-oss",
-          permissionMode: "bypassPermissions",
-          providers: { "codex-oss": { model: "gemini-4-neon" } },
-        },
-      };
-      render(
-        <NewSessionForm
-          projectId="project-1"
-          selectedProject={chooserProjects[0]}
-          projects={[...chooserProjects]}
-        />,
-      );
-      openAdvancedOptions();
-      expect(selectedDropdownValue("newSessionModeTitle")).toBe(
-        "bypassPermissions",
-      );
-      if (override)
-        fireEvent.click(
-          dropdownOption("newSessionModeTitle", "modeDefaultLabel"),
-        );
-      fireEvent.change(screen.getByPlaceholderText("newSessionPlaceholder"), {
-        target: { value: "hello" },
-      });
-      fireEvent.click(
-        screen.getByRole("button", { name: "newSessionStartAction" }),
-      );
-      await waitFor(() => expect(mockStartSession).toHaveBeenCalledOnce());
-      expect(mockStartSession.mock.calls[0]?.[2]).toMatchObject({
-        provider: "codex-oss",
-        mode: override ? "default" : "bypassPermissions",
-      });
-    },
-  );
-
   it("remembers speed across mounts and clears legacy Fast when Standard is chosen", async () => {
     providersState.providers[1]!.models![0]!.serviceTiers = [
       { id: "priority", name: "Fast" },
@@ -1714,38 +1593,6 @@ describe("NewSessionForm", () => {
     await waitFor(() =>
       expect(composer.value).toBe("Prepared handoff\nand also this"),
     );
-  });
-
-  it("keeps a newer draft when the previous handoff finishes", async () => {
-    let finish!: () => void;
-    const submit = vi.fn(
-      () =>
-        new Promise<void>((resolve) => {
-          finish = resolve;
-        }),
-    );
-    render(
-      <NewSessionForm
-        projectId="project-1"
-        selectedProject={chooserProjects[0]}
-        launch={{
-          draftKey: "draft-handoff:delayed",
-          initialMessage: "Old",
-          fixedProject: true,
-          allowAttachments: false,
-          allowProjectQueue: false,
-          submit,
-        }}
-      />,
-    );
-    const input = await screen.findByDisplayValue("Old");
-    fireEvent.click(
-      screen.getByRole("button", { name: "newSessionStartAction" }),
-    );
-    await waitFor(() => expect(submit).toHaveBeenCalledTimes(1));
-    fireEvent.change(input, { target: { value: "New" } });
-    await act(async () => finish());
-    expect((input as HTMLTextAreaElement).value).toBe("New");
   });
 
   it("reuses new-session selection semantics for a seeded launch", async () => {
@@ -4078,46 +3925,41 @@ describe("NewSessionForm", () => {
     ).toBe(null);
   });
 
-  it.each([null, "previous save failed"])(
-    "shows and persists effort after a loaded settings snapshot (error=%s)",
-    async (error) => {
-      modelSettingsState.thinkingMode = "on";
-      modelSettingsState.effortLevel = "medium";
-      serverSettingsState.isLoading = false;
-      serverSettingsState.error = error;
-      serverSettingsState.settings = {}; // A successfully loaded server returns an object.
+  it("shows and updates the initial provider effort selector", async () => {
+    modelSettingsState.thinkingMode = "on";
+    modelSettingsState.effortLevel = "medium";
+    serverSettingsState.isLoading = false;
 
-      render(
-        <NewSessionForm
-          projectId="project-1"
-          selectedProject={chooserProjects[0]}
-          projects={[...chooserProjects]}
-        />,
-      );
+    render(
+      <NewSessionForm
+        projectId="project-1"
+        selectedProject={chooserProjects[0]}
+        projects={[...chooserProjects]}
+      />,
+    );
 
-      expect(selectedDropdownValue("newSessionThinkingEffortTitle")).toBe(
-        "on:medium",
-      );
+    expect(selectedDropdownValue("newSessionThinkingEffortTitle")).toBe(
+      "on:medium",
+    );
 
-      fireEvent.click(dropdownOption("newSessionThinkingEffortTitle", "Low"));
+    fireEvent.click(dropdownOption("newSessionThinkingEffortTitle", "Low"));
 
-      await waitFor(() => {
-        expect(mockUpdateSetting).toHaveBeenCalledWith(
-          "newSessionDefaults",
-          expect.objectContaining({
-            provider: "claude",
-            providers: expect.objectContaining({
-              claude: expect.objectContaining({
-                model: "opus",
-                thinkingMode: "on",
-                effortLevel: "low",
-              }),
+    await waitFor(() => {
+      expect(mockUpdateSetting).toHaveBeenCalledWith(
+        "newSessionDefaults",
+        expect.objectContaining({
+          provider: "claude",
+          providers: expect.objectContaining({
+            claude: expect.objectContaining({
+              model: "opus",
+              thinkingMode: "on",
+              effortLevel: "low",
             }),
           }),
-        );
-      });
-    },
-  );
+        }),
+      );
+    });
+  });
 
   it("shows the Show-thinking control in session setup", () => {
     modelSettingsState.thinkingMode = "on";
@@ -6130,8 +5972,8 @@ describe("NewSessionForm", () => {
         await waitFor(() =>
           expect(mockShowToast).toHaveBeenCalledWith(toast, "error"),
         );
-        // Cancellation must leave the current draft alone.
-        expect(mockRestoreFromStorage).not.toHaveBeenCalled();
+        // The legacy path captures nothing, so it restores from storage.
+        expect(mockRestoreFromStorage).toHaveBeenCalledTimes(1);
         expect(mockNavigate).not.toHaveBeenCalled();
         await waitFor(() => expect(startButton().disabled).toBe(false));
       },
@@ -6358,7 +6200,7 @@ describe("NewSessionForm", () => {
       await waitFor(() =>
         expect(mockCreateProjectQueueItem).toHaveBeenCalledTimes(1),
       );
-      await waitFor(() => expect(startButton().disabled).toBe(true));
+      await waitFor(() => expect(startButton().disabled).toBe(false));
       expect(mockRememberComposerPrompt).not.toHaveBeenCalled();
 
       typeDraft("started work");

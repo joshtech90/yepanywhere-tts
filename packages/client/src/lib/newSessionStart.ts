@@ -461,19 +461,9 @@ export async function startNewSession(
   let capturedAttachmentState = JSON.stringify(
     draftControls.getAttachmentState(),
   );
-  // Speech can add words after the text was fixed; they stay in the draft.
-  const draftIsSubmission = () =>
-    draftControls.getDraft().trimEnd() === finalMessage;
-  let capturedSubmission = draftIsSubmission()
+  let capturedSubmission = durableText
     ? draftControls.captureSubmission?.()
     : undefined;
-  const confirmLaunch = () => {
-    if (!ownsForm() || !unchangedSince(submissionFiles)) {
-      capturedSubmission?.cancel();
-      return false;
-    }
-    return capturedSubmission?.confirm() ?? false;
-  };
   setAcceptingText(durableText);
   setInterimTranscript("");
   consumeSpeechAttribution();
@@ -527,7 +517,7 @@ export async function startNewSession(
       effectiveLaunchLock,
     );
     if (durableText) {
-      if (!capturedSubmission && draftIsSubmission()) {
+      if (!capturedSubmission) {
         capturedSubmission = draftControls.captureSubmission?.();
         capturedAttachmentState = JSON.stringify(
           draftControls.getAttachmentState(),
@@ -629,7 +619,7 @@ export async function startNewSession(
         options: sessionOptions,
         clientTimestamp,
       });
-      confirmLaunch();
+      draftControls.clearDraft();
       setIsStarting(false);
       return;
     }
@@ -687,11 +677,10 @@ export async function startNewSession(
       if (
         cleared ||
         !unchangedFiles ||
-        (capturedSubmission
-          ? draftControls.getDraft() !== capturedSubmission.text ||
+        (capturedSubmission &&
+          (draftControls.getDraft() !== capturedSubmission.text ||
             JSON.stringify(draftControls.getAttachmentState()) !==
-              capturedAttachmentState
-          : !draftIsSubmission())
+              capturedAttachmentState))
       )
         settleSessionCreation(
           `ya-text-creation:${clientSummarySourceKey}:${effectivePrincipalUsername}:${newSessionDraftKey}`,
@@ -747,12 +736,13 @@ export async function startNewSession(
       throw new Error("Missing project ID for new session");
     }
 
-    if (confirmLaunch())
-      setComposerAttachments([], {
-        persistDraft: false,
-        revokeRemovedPreviewUrls: true,
-      });
-    if (!ownsForm()) return true;
+    // Clean up preview URLs
+    setComposerAttachments([], {
+      persistDraft: false,
+      revokeRemovedPreviewUrls: true,
+    });
+
+    draftControls.clearDraft();
     // Pass initial status so SessionPage can connect SSE immediately
     // without waiting for getSession to complete
     // Also pass initial message as optimistic title (session name = first message)
@@ -782,8 +772,7 @@ export async function startNewSession(
   } catch (err) {
     console.error("Failed to start session:", err);
     if (capturedSubmission) capturedSubmission.cancel();
-    else if (!draftControls.captureSubmission)
-      draftControls.restoreFromStorage();
+    else draftControls.restoreFromStorage();
     setIsStarting(false);
     setAcceptingText(false);
 

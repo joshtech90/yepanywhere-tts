@@ -1792,12 +1792,7 @@ describe("CommitBrowser", () => {
     );
 
     await waitFor(() =>
-      expect(getGitBlame).toHaveBeenCalledWith(
-        "p1",
-        "src/x.ts",
-        SHA,
-        expect.any(AbortSignal),
-      ),
+      expect(getGitBlame).toHaveBeenCalledWith("p1", "src/x.ts", SHA),
     );
     await waitFor(() => {
       expect(document.querySelector("[data-blame-row]")).not.toBeNull();
@@ -1828,12 +1823,7 @@ describe("CommitBrowser", () => {
     );
 
     await waitFor(() =>
-      expect(getGitBlame).toHaveBeenCalledWith(
-        "p1",
-        "src/x.ts",
-        SHA,
-        expect.any(AbortSignal),
-      ),
+      expect(getGitBlame).toHaveBeenCalledWith("p1", "src/x.ts", SHA),
     );
     await waitFor(() =>
       expect(document.querySelector("[data-blame-row]")).not.toBeNull(),

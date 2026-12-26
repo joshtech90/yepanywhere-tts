@@ -56,9 +56,6 @@ import type { useNavigate } from "react-router-dom";
 
 export interface SessionHeaderProps {
   actualSessionId: ReturnType<typeof useSession>["actualSessionId"];
-  /** Fork (Vorlesen): auto read-aloud toggle state for this session. */
-  autoReadEnabled: boolean;
-  toggleAutoRead: () => void;
   attachTitleInput: ReturnType<
     typeof useSessionTitleEditing
   >["attachTitleInput"];
@@ -247,8 +244,6 @@ export interface SessionHeaderProps {
  */
 export function SessionHeader({
   actualSessionId,
-  autoReadEnabled,
-  toggleAutoRead,
   attachTitleInput,
   basePath,
   canCreatePublicShares,
@@ -800,34 +795,6 @@ export function SessionHeader({
           className={`${sessionHeaderStyles["session-header-right"]} ${sessionHeaderStyles.actions}`}
           data-session-header-right
         >
-          <IconButton
-            variant={autoReadEnabled ? "success-outline" : "ghost"}
-            size="small"
-            onClick={toggleAutoRead}
-            tooltip={
-              autoReadEnabled
-                ? "Auto-Vorlesen an (antippen zum Ausschalten)"
-                : "Auto-Vorlesen aus (antippen zum Einschalten)"
-            }
-            label="Auto-Vorlesen umschalten"
-            aria-pressed={autoReadEnabled}
-          >
-            <svg
-              width="16"
-              height="16"
-              viewBox="0 0 16 16"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="1.5"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-              aria-hidden="true"
-            >
-              <path d="M2 6v4h2.5L8 13V3L4.5 6H2z" />
-              <path d="M11 5.5a3 3 0 0 1 0 5" />
-              <path d="M12.5 3.5a5.5 5.5 0 0 1 0 9" />
-            </svg>
-          </IconButton>
           <ClientLogRecordingBadge inline />
           {!loading && !isDomLingerParked && actualSessionId && (
             <SessionMediaGalleryAction

@@ -2598,7 +2598,6 @@ export function NewSessionForm({
               }
               onRecovered={handleTemplateRecovered}
               intent={message}
-              draftControls={draftControls}
               onBusyChange={handleTemplateBusyChange}
               stagedAttachments={
                 stagedPendingFileRefs[0]
@@ -2633,6 +2632,7 @@ export function NewSessionForm({
                         "error",
                       ),
                   );
+                draftControls.clearDraft();
                 navigate(
                   `${basePath}/projects/${createdProjectId}/sessions/${sessionId}`,
                 );

@@ -304,34 +304,3 @@
     opacity: 0;
   }
 }
-
-/* Fork: read-aloud (TTS) button. Hidden like the other actions until the
-   block is hovered or focused; stays visible and green while loading or
-   playing. */
-.textBlockSpeak {
-  opacity: 0;
-  pointer-events: none;
-}
-
-.textBlock:hover .textBlockSpeak,
-.textBlock:focus-within .textBlockSpeak,
-.textBlockSpeak:focus {
-  opacity: 1;
-  pointer-events: auto;
-}
-
-.textBlockSpeak[data-speak-active] {
-  opacity: 1;
-  pointer-events: auto;
-}
-
-/* Fork: touch devices have no hover, so the action buttons would otherwise
-   stay invisible and untappable on phones. */
-@media (hover: none) {
-  .textBlockCopy,
-  .textBlockToggle,
-  .textBlockSpeak {
-    opacity: 1;
-    pointer-events: auto;
-  }
-}

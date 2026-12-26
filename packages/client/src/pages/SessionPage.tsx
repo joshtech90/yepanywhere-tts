@@ -1,5 +1,4 @@
 import { sessionSplitAppearance } from "./sessionSplitAppearance";
-import { isCodexProvider } from "../lib/bashCommand";
 import chromeBtwAsidePaneStyles from "../components/BtwAsidePane.module.css";
 import {
   SessionPageInvalidRoute,
@@ -117,10 +116,6 @@ import { useToastContext } from "../contexts/ToastContext";
 import { useActivityBusState } from "../hooks/useActivityBusState";
 import { useAttachmentUploadQuality } from "../hooks/useAttachmentUploadQuality";
 import { useDeveloperMode } from "../hooks/useDeveloperMode";
-import {
-  getLatestAssistantTextFromMessages,
-  useAutoReadAloud,
-} from "../hooks/useAutoReadAloud";
 import { useDocumentTitle } from "../hooks/useDocumentTitle";
 import { useComposerBeacon } from "../hooks/useComposerBeacon";
 import { useTranscriptComposerFocus } from "../hooks/useTranscriptComposerFocus";
@@ -719,12 +714,6 @@ function SessionPageContent({
       ? getSessionLoadingProgressText(sessionLoadProgress, t)
       : null;
 
-  // Auto read-aloud: speak the last assistant message when a turn finishes.
-  const { enabled: autoReadEnabled, toggle: toggleAutoRead } = useAutoReadAloud(
-    processState,
-    useCallback(() => getLatestAssistantTextFromMessages(messages), [messages]),
-  );
-
   // Developer mode settings
   const { showConnectionBars } = useDeveloperMode();
   const { generatedTitleLength } = useGeneratedTitleLength();
@@ -826,7 +815,7 @@ function SessionPageContent({
     [effectiveModel, effectiveProvider, projectId, startNewSessionWithPrefill],
   );
   const codexPermissionModeChangePending =
-    isCodexProvider(effectiveProvider) &&
+    effectiveProvider === "codex" &&
     status.owner === "self" &&
     status.appliedPermissionMode !== undefined &&
     permissionMode !== status.appliedPermissionMode;
@@ -2921,8 +2910,6 @@ function SessionPageContent({
       >
         <SessionHeader
           actualSessionId={actualSessionId}
-          autoReadEnabled={autoReadEnabled}
-          toggleAutoRead={toggleAutoRead}
           attachTitleInput={attachTitleInput}
           basePath={basePath}
           canCreatePublicShares={canCreatePublicShares}

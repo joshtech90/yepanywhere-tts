@@ -1,6 +1,5 @@
 import chromeSessionComposerFooterStyles from "./SessionComposerFooter.module.css";
 import { type ComponentProps, lazy, Suspense } from "react";
-import { isCodexProvider } from "../lib/bashCommand";
 import { loadMessageInputModule } from "../lib/sessionRouteModules";
 import { SessionRouteModuleFallback } from "./SessionRouteModuleFallback";
 import { useI18n } from "../i18n";
@@ -543,7 +542,7 @@ export function SessionComposerFooter({
                 mode={permissionMode}
                 onModeChange={setPermissionMode}
                 modeChangesApplyNextTurn={
-                  isCodexProvider(effectiveProvider) && shouldDeferMessages
+                  effectiveProvider === "codex" && shouldDeferMessages
                 }
                 modeChangePending={codexPermissionModeChangePending}
                 supportsPermissionMode={supportsPermissionMode}
@@ -715,7 +714,7 @@ export function SessionComposerFooter({
             mode={permissionMode}
             onModeChange={setPermissionMode}
             modeChangesApplyNextTurn={
-              isCodexProvider(effectiveProvider) && shouldDeferMessages
+              effectiveProvider === "codex" && shouldDeferMessages
             }
             modeChangePending={codexPermissionModeChangePending}
             supportsPermissionMode={supportsPermissionMode}
