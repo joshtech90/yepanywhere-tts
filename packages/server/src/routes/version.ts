@@ -525,7 +525,6 @@ const BASE_CAPABILITIES: string[] = [
   SERVER_CAPABILITIES.codexTextCreation.name,
   SERVER_CAPABILITIES.opencodeTextCreation.name,
   SERVER_CAPABILITIES.piTextCreation.name,
-  SERVER_CAPABILITIES.newSessionSelectionMode.name,
   SERVER_CAPABILITIES.contextUsageBreakdown.name,
   SERVER_CAPABILITIES.processServiceTierChange.name,
   SERVER_CAPABILITIES.mcpAppViews.name,

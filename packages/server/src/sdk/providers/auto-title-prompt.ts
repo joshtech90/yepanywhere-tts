@@ -1,8 +1,5 @@
 /**
- * Prompt shared by the side-session retitle helpers (Claude and Codex).
- *
- * Kept provider-neutral and in one place so both providers ask for the same
- * shape of title; only the model and transport differ.
+ * Prompt of the side-session title helper, kept apart from the model call.
  * See topics/auto-session-title.md.
  */
 

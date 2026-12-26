@@ -5,7 +5,6 @@
   padding: 1rem;
   padding-inline-end: var(--turn-rail-content-padding-inline-end);
   min-height: 0;
-  min-width: 0; /* Fork: no horizontal overflow on phones */
   -webkit-overflow-scrolling: touch;
   /* Softly fade the bottom few px of scrolling content into the composer,
      so text doesn't hard-cut right above the connection bar. */
@@ -26,7 +25,6 @@
   display: flex;
   flex-direction: column;
   min-height: 0;
-  min-width: 0;
 }
 
 @media (width >= 1100px) {

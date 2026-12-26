@@ -123,12 +123,6 @@
   background: #10141d;
 }
 
-@supports (height: 100dvh) {
-  .cockpitShell {
-    height: 100dvh;
-  }
-}
-
 .cockpitStatus {
   display: grid;
   place-items: center;

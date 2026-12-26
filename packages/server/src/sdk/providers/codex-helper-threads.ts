@@ -27,17 +27,12 @@ import {
   cleanCodexSummaryText,
   CODEX_RECAP_TIMEOUT_MS,
   CODEX_SUMMARY_TIMEOUT_MS,
-  CODEX_TITLE_TIMEOUT_MS,
   createCodexForkSummaryPrompt,
   createCodexForkSummaryThreadResumeParams,
   createCodexRecapPrompt,
   joinCodexSummaryText,
   resolveCodexRecapHelperModel,
 } from "./codex-summary-helpers.js";
-import {
-  boundAutoTitleExcerpt,
-  createAutoTitlePrompt,
-} from "./auto-title-prompt.js";
 import {
   assertProviderForkSource,
   type SummaryGenerationRequest,
@@ -77,103 +72,20 @@ export async function generateSideSessionRecap(
   requestedModel?: string,
   turnSettings: CodexHelperTurnSettings = DEFAULT_HELPER_TURN_SETTINGS,
 ): Promise<string> {
-  const cleaned = cleanCodexRecapText(
-    await runSideSessionHelper(host, {
-      userPrompt: createCodexRecapPrompt(recentAssistantText),
-      developerInstructions:
-        "You are a recap helper. Reply with the recap text only, no preamble. Do not call tools.",
-      requestedModel,
-      timeoutMs: CODEX_RECAP_TIMEOUT_MS,
-      label: "recap",
-      turnSettings,
-    }),
-  );
-  if (!cleaned) {
-    throw new Error("Recap generation returned empty text");
-  }
-  return cleaned;
-}
-
-/**
- * Fork: name a session from its opening turns through an ephemeral Codex
- * thread. Like the recap helper this never mutates the source session
- * transcript. See topics/auto-session-title.md.
- */
-export async function generateSideSessionTitle(
-  host: CodexProviderHost,
-  request: Extract<
-    SummaryGenerationRequest,
-    { purpose: "session-retitle"; strategy: "side-session" }
-  >,
-  turnSettings?: CodexHelperTurnSettings,
-): Promise<string> {
-  const excerpt = boundAutoTitleExcerpt(request.transcriptExcerpt);
-  if (!excerpt) {
-    throw new Error("No transcript excerpt to title");
-  }
-
-  const cleaned = (
-    await runSideSessionHelper(host, {
-      userPrompt: createAutoTitlePrompt({
-        transcriptExcerpt: excerpt,
-        currentTitle: request.currentTitle,
-        lengthTarget: request.lengthTarget,
-        language: request.language,
-      }),
-      developerInstructions:
-        "You name conversations. Reply with the title only, no preamble. Do not call tools.",
-      requestedModel: request.model,
-      timeoutMs: CODEX_TITLE_TIMEOUT_MS,
-      label: "title",
-      signal: request.signal,
-      turnSettings,
-    })
-  ).trim();
-  if (!cleaned) {
-    throw new Error("Title generation returned empty text");
-  }
-  return cleaned;
-}
-
-/**
- * Run a one-shot helper turn in an ephemeral, read-only Codex thread and
- * return its joined assistant text.
- */
-async function runSideSessionHelper(
-  host: CodexProviderHost,
-  args: {
-    userPrompt: string;
-    developerInstructions: string;
-    requestedModel?: string;
-    timeoutMs: number;
-    /** Used in error messages, e.g. "Timed out generating Codex recap". */
-    label: string;
-    signal?: AbortSignal;
-    turnSettings?: CodexHelperTurnSettings;
-  },
-): Promise<string> {
-  const {
-    userPrompt,
-    developerInstructions,
-    turnSettings = DEFAULT_HELPER_TURN_SETTINGS,
-  } = args;
-  const model = await resolveCodexRecapHelperModel(args.requestedModel, () =>
+  const userPrompt = createCodexRecapPrompt(recentAssistantText);
+  const developerInstructions =
+    "You are a recap helper. Reply with the recap text only, no preamble. Do not call tools.";
+  const model = await resolveCodexRecapHelperModel(requestedModel, () =>
     host.getAvailableModels(),
   );
   const codexCommand = await host.resolveCodexCommand();
   const abortController = new AbortController();
-  const abortFromCaller = () => abortController.abort();
-  if (args.signal?.aborted) {
-    abortController.abort();
-  } else {
-    args.signal?.addEventListener("abort", abortFromCaller, { once: true });
-  }
   let timedOut = false;
   const timeout = setTimeout(() => {
     timedOut = true;
     abortController.abort();
     void appServer.close();
-  }, args.timeoutMs);
+  }, CODEX_RECAP_TIMEOUT_MS);
   timeout.unref?.();
 
   const appServer = new CodexAppServerClient(
@@ -232,8 +144,7 @@ async function runSideSessionHelper(
 
     if (turnResult.turn.status === "failed") {
       throw new Error(
-        turnResult.turn.error?.message ??
-          `Codex ${args.label} generation failed`,
+        turnResult.turn.error?.message ?? "Codex recap generation failed",
       );
     }
 
@@ -254,26 +165,28 @@ async function runSideSessionHelper(
       const completed = asCodexTurnCompletedNotification(notification.params);
       if (completed?.turn.status === "failed") {
         throw new Error(
-          completed.turn.error?.message ??
-            `Codex ${args.label} generation failed`,
+          completed.turn.error?.message ?? "Codex recap generation failed",
         );
       }
       turnComplete = true;
     }
     if (abortController.signal.aborted) {
-      throw new Error(`Timed out generating Codex ${args.label}`);
+      throw new Error("Timed out generating Codex recap");
     }
 
-    return joinCodexSummaryText(textByItemId);
+    const cleaned = cleanCodexRecapText(joinCodexSummaryText(textByItemId));
+    if (!cleaned) {
+      throw new Error("Recap generation returned empty text");
+    }
+    return cleaned;
   } catch (error) {
     if (timedOut) {
-      throw new Error(`Timed out generating Codex ${args.label}`);
+      throw new Error("Timed out generating Codex recap");
     }
     throw error;
   } finally {
     clearTimeout(timeout);
     abortController.abort();
-    args.signal?.removeEventListener("abort", abortFromCaller);
     await appServer.close();
   }
 }

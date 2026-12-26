@@ -74,7 +74,6 @@ import {
 import {
   generateForkBackedSummary,
   generateSideSessionRecap,
-  generateSideSessionTitle,
 } from "./codex-helper-threads.js";
 import type { CodexProviderHost } from "./codex-provider-host.js";
 import { CodexSession, type CodexSessionHost } from "./codex-session.js";
@@ -853,9 +852,7 @@ export class CodexProvider implements AgentProvider {
         switch (request.strategy) {
           case "side-session": {
             if (request.purpose === "session-retitle") {
-              return {
-                text: await generateSideSessionTitle(this.host, request),
-              };
+              throw new Error("Session titles are generated through Claude");
             }
             const text = await generateSideSessionRecap(
               this.host,

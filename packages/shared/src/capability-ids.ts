@@ -1098,14 +1098,6 @@ export const CAPABILITY_ID_ALLOCATIONS = {
     name: "agent-auth-router-antigravity",
     introducedIn: "0.13.1",
   },
-  // Fork-only allocation; kept far above upstream's range so upstream's next
-  // allocations cannot collide with it.
-  newSessionSelectionMode: {
-    id: 200,
-    direction: "server",
-    name: "new-session-selection-mode",
-    introducedIn: "0.11.1",
-  },
 } as const satisfies Record<string, CapabilityIdAllocation>;
 
 export type CapabilityBitset = readonly (readonly [

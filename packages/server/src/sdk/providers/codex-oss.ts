@@ -52,7 +52,6 @@ import { forkCodexThread } from "./codex-fork-thread.js";
 import {
   generateForkBackedSummary,
   generateSideSessionRecap,
-  generateSideSessionTitle,
 } from "./codex-helper-threads.js";
 import { withCodexHelperModelWithoutEffort } from "./codex-helper-model-catalog.js";
 import type { CodexProviderHost } from "./codex-provider-host.js";
@@ -1226,13 +1225,7 @@ export class CodexOSSProvider implements AgentProvider {
             request.strategy === "side-session" &&
             request.purpose === "session-retitle"
           )
-            return {
-              text: await generateSideSessionTitle(
-                helper,
-                { ...request, model },
-                turnSettings,
-              ),
-            };
+            throw new Error("Session titles are generated through Claude");
           if (request.strategy === "side-session")
             return {
               text: await generateSideSessionRecap(

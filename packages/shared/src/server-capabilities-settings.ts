@@ -3,28 +3,6 @@ import { OPTIONAL_SERVER_CAPABILITY_BIT_ALLOCATIONS } from "./server-capability-
 import type { ServerCapabilityDefinition } from "./server-capability-definition.js";
 
 export const SETTINGS_SERVER_CAPABILITIES = {
-  // Fork: fixed vs. last-used new-session defaults.
-  newSessionSelectionMode: {
-    id: CAPABILITY_ID_ALLOCATIONS.newSessionSelectionMode.id,
-    name: "new-session-selection-mode",
-    kind: "permanent",
-    area: "settings",
-    introducedIn: "0.11.1",
-    advertisement: { kind: "version-implied" },
-    description:
-      "Persists fixed or last-used new-session selection preferences.",
-    clientFallback:
-      "Hide the selection policy control and preserve automatic remembering without sending selectionMode.",
-    serverContract: {
-      routes: ["GET /api/settings", "PUT /api/settings"],
-      requestFields: ["settings.newSessionDefaults.selectionMode"],
-      responseFields: ["settings.newSessionDefaults.selectionMode"],
-    },
-    lifecycle: {
-      kind: "permanent",
-      reason: "Older settings parsers discard the selection policy field.",
-    },
-  },
   providerSteeringModes: {
     id: CAPABILITY_ID_ALLOCATIONS.providerSteeringModes.id,
     name: "provider-steering-modes",
