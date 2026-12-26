@@ -14,7 +14,6 @@ export interface ServerSettingsSnapshot {
   settings: ServerSettings | null;
   displayDefaults?: NewSessionDefaults;
   observedAt?: number;
-  visualizationsPending?: boolean;
 }
 
 export const EMPTY_SERVER_SETTINGS_SNAPSHOT: ServerSettingsSnapshot = {
@@ -79,31 +78,24 @@ export function acceptServerSettingsSnapshot(
   emitServerSettingsSnapshotChange();
 }
 
-export function invalidateServerVisualizationSettings(
+export function nextMutationObservedAt(
   sourceKey: ClientSummarySourceKey,
-): void {
-  const current = getServerSettingsSnapshot(sourceKey);
-  if (current.visualizationsPending) return;
-  serverSettingsSnapshotsBySource.set(sourceKey, {
-    ...current,
-    visualizationsPending: true,
-  });
-  emitServerSettingsSnapshotChange();
+): number {
+  const currentObservedAt =
+    serverSettingsSnapshotsBySource.get(sourceKey)?.observedAt ??
+    Number.NEGATIVE_INFINITY;
+  return Math.max(Date.now(), currentObservedAt + 1);
 }
 
 export function applySettingsQuerySnapshot(
   response: ServerSettingsResponse,
   context: ClientQueryRequestContext,
 ) {
-  serverSettingsSnapshotsBySource.set(context.sourceKey, {
-    settings: response.settings,
-    observedAt: context.requestStartedAt,
-  });
-  writeNewSessionDisplayDefaults(
+  acceptServerSettingsSnapshot(
     context.sourceKey,
-    response.settings.newSessionDefaults,
+    response.settings,
+    context.requestStartedAt,
   );
-  emitServerSettingsSnapshotChange();
 }
 
 export function resetServerSettingsForTests(): void {

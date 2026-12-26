@@ -506,9 +506,8 @@ export function CockpitSessionDetail({
 }: CockpitSessionDetailProps) {
   const { locale, t } = useI18n();
   const runtime = useCurrentSourceRuntime();
-  const { settings, visualizationSettingsStale } = useServerSettings();
+  const { settings } = useServerSettings();
   const visualizationsEnabled =
-    !visualizationSettingsStale &&
     settings?.agentContextHints?.cockpitVisualizations === true;
   const openDrawer = useCockpitDrawerOpener();
   // Files dropped anywhere on the session go to the composer, not only on
