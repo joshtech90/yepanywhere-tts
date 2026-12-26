@@ -348,7 +348,8 @@ latest rebuild can never run again and may be deleted.
 
 The file is replaced by an empty one, with one `[CacheSqlite]` log line naming
 the reason, when it is foreign, malformed, written by a newer build, older
-than the latest rebuild step, or when a plain step fails. A newer build's
+than the latest rebuild step, when a plain step fails, or when most of the
+transcripts it describes, at least 100, no longer exist. A newer build's
 cache therefore never blocks starting an older build, unlike
 `discovery.sqlite`. A locked file is not replaced, because another process is
 using it; startup fails as it does for a locked discovery database, and it

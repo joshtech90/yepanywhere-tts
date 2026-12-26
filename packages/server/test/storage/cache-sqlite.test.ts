@@ -185,6 +185,41 @@ describe("rebuildable cache storage", () => {
     ).toThrow(/Cannot rebuild/);
   });
 
+  it("starts again empty once most transcripts it describes are gone", () => {
+    using dir = dataDir();
+    const present = join(dir.dir, "present.jsonl");
+    writeFileSync(present, "");
+    const onReset = vi.fn();
+    const sources = (gone: number) => {
+      const database = openCacheDatabase({ dataDir: dir.dir, onReset });
+      try {
+        const insert = database.prepare(
+          "INSERT OR IGNORE INTO claude_transcript_sources VALUES (?,?,0,'{}')",
+        );
+        insert.run(present, "present");
+        for (let index = 0; index < gone; index += 1)
+          insert.run(join(dir.dir, `gone-${index}.jsonl`), `gone-${index}`);
+        insert.finalize();
+        const count = database.prepare(
+          "SELECT count(*) AS count FROM claude_transcript_sources",
+        );
+        const rows = count.get<{ count: number }>()?.count;
+        count.finalize();
+        return rows;
+      } finally {
+        database.close();
+      }
+    };
+
+    expect(sources(99)).toBe(100);
+    expect(sources(100)).toBe(101);
+    expect(onReset).not.toHaveBeenCalled();
+    expect(sources(0)).toBe(1);
+    expect(onReset).toHaveBeenCalledExactlyOnceWith(
+      expect.stringContaining("100 of its 101 transcripts no longer exist"),
+    );
+  });
+
   it("never deletes a file another connection has locked", () => {
     using data = dataDir();
     seed(data.dir);

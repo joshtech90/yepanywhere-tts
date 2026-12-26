@@ -1,4 +1,4 @@
-import { mkdirSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import {
   loadSqliteDriver,
@@ -167,11 +167,41 @@ function prepareCacheDatabase(
   });
 }
 
+/** A few leftovers are cheaper to keep than live transcripts are to reread. */
+const MIN_GONE_TRANSCRIPTS = 100;
+
+/**
+ * Providers delete old transcripts, but their rows stay here for good. Once
+ * most of the file describes transcripts that are gone, an empty one is
+ * smaller, and filling it again only rereads the few that still exist.
+ */
+function mostTranscriptsGone(database: SqliteDatabase): string | undefined {
+  if (
+    !readRow(
+      database,
+      "SELECT 1 FROM sqlite_schema WHERE name='claude_transcript_sources'",
+    )
+  )
+    return undefined;
+  const statement = database.prepare(
+    "SELECT path FROM claude_transcript_sources",
+  );
+  try {
+    const sources = statement.all<{ path: string }>();
+    const gone = sources.filter(({ path }) => !existsSync(path)).length;
+    return gone >= MIN_GONE_TRANSCRIPTS && gone * 2 > sources.length
+      ? `${gone} of its ${sources.length} transcripts no longer exist`
+      : undefined;
+  } finally {
+    statement.finalize();
+  }
+}
+
 /**
  * Open YA's rebuildable cache database below the data directory. Everything
  * in it can be recomputed from provider history, so a file that is foreign,
- * malformed, written by a newer build or older than the latest rebuild step
- * is deleted and recreated rather than refused. A locked file is never
+ * malformed, written by a newer build, older than the latest rebuild step or
+ * mostly about deleted transcripts is deleted and recreated rather than refused. A locked file is never
  * deleted: another process is using it.
  */
 export function openCacheDatabase(options: {
@@ -202,7 +232,9 @@ export function openCacheDatabase(options: {
       database.exec("PRAGMA journal_mode = WAL");
       database.exec("PRAGMA synchronous = NORMAL");
       database.exec("PRAGMA cache_spill = OFF");
-      reason = prepareCacheDatabase(database, options.steps);
+      reason =
+        prepareCacheDatabase(database, options.steps) ??
+        mostTranscriptsGone(database);
       if (reason === undefined) return database;
     } catch (error) {
       reason = error instanceof Error ? error.message : String(error);
