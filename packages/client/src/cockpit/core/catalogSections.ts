@@ -12,14 +12,17 @@ export interface CockpitCatalogSections {
 
 /**
  * The sidebar reads by time: favourites first, then every other session,
- * each part newest first, with its project named on the row.
+ * each part newest first, with its project named on the row. Rows the same
+ * screen already shows elsewhere are left out.
  */
 export function splitCockpitFavorites(
   catalog: CockpitCatalogView,
+  alreadyShown?: ReadonlySet<string>,
 ): CockpitCatalogSections {
   const favorites: CockpitFavoriteSession[] = [];
   const others: CockpitFavoriteSession[] = [];
   for (const row of flattenCockpitCatalog(catalog)) {
+    if (alreadyShown?.has(row.session.key)) continue;
     (row.session.pinned ? favorites : others).push(row);
   }
   return { favorites, others };

@@ -279,6 +279,49 @@ describe("Cockpit shell", () => {
     ).toHaveLength(1);
   });
 
+  it("lists each session once on the phone's home canvas", () => {
+    const restoreLayout = mockPhoneLayout();
+    const session = (id: string, status: string, pinned: boolean) => ({
+      key: `local-${id}`,
+      id,
+      projectId: "atlas",
+      title: `Session ${id}`,
+      provider: "claude",
+      lastActivityAt: "2026-09-24T12:00:00.000Z",
+      pinned,
+      status,
+    });
+    const empty = pageMocks.catalogData.catalog;
+    pageMocks.catalogData.catalog = {
+      sourceKey: "local",
+      sessionCount: 4,
+      projects: [
+        {
+          id: "atlas",
+          name: "Atlas",
+          path: "/work/atlas",
+          sessions: [
+            session("busy-pin", "active", true),
+            session("calm-pin", "complete", true),
+            session("busy", "active", false),
+            session("calm", "complete", false),
+          ],
+        },
+      ],
+    } as never;
+    try {
+      renderShell();
+      expect(
+        screen.getByRole("region", { name: "Favorites" }).textContent,
+      ).not.toContain("Session busy-pin");
+      for (const id of ["busy-pin", "calm-pin", "busy", "calm"])
+        expect(screen.getAllByText(`Session ${id}`)).toHaveLength(1);
+    } finally {
+      pageMocks.catalogData.catalog = empty;
+      restoreLayout();
+    }
+  });
+
   it("keeps sequential drawer typing and focus through summary updates", async () => {
     const restore = mockPhoneLayout();
     try {

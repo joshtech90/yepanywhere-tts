@@ -11,6 +11,8 @@ import type { CockpitOrganizationController } from "./useCockpitOrganization";
 import { useCockpitSessionMenu } from "./useCockpitSessionMenu";
 
 export interface CockpitCatalogProps {
+  /** Keys of sessions the same screen lists above, such as under "Jetzt". */
+  alreadyShown?: ReadonlySet<string>;
   basePath: string;
   catalog: CockpitCatalogView;
   error: Error | null;
@@ -21,6 +23,7 @@ export interface CockpitCatalogProps {
 }
 
 export function CockpitCatalog({
+  alreadyShown,
   basePath,
   catalog,
   error,
@@ -35,9 +38,11 @@ export function CockpitCatalog({
   const { sessionId: openSessionId } = useParams<{ sessionId: string }>();
   const favoritesTitleId = useId();
   const recentTitleId = useId();
-  const sections = useMemo(() => splitCockpitFavorites(catalog), [catalog]);
-  const isEmpty =
-    sections.favorites.length === 0 && sections.others.length === 0;
+  const sections = useMemo(
+    () => splitCockpitFavorites(catalog, alreadyShown),
+    [alreadyShown, catalog],
+  );
+  const isEmpty = catalog.projects.every(({ sessions }) => !sessions.length);
   const sessionHref = (projectId: string | null, sessionId: string) =>
     projectId ? navigation.session(projectId, sessionId) : navigation.sessions;
 

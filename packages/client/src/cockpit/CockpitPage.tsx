@@ -53,7 +53,11 @@ import {
   type CockpitFavoriteSession,
   markCockpitSessionWorkingElsewhere,
 } from "./core/catalogSections";
-import { createCockpitNow, nextCockpitSession } from "./core/now";
+import {
+  cockpitNowSessionKeys,
+  createCockpitNow,
+  nextCockpitSession,
+} from "./core/now";
 import {
   clearCockpitReturn,
   createCockpitNavigation,
@@ -281,21 +285,19 @@ export function CockpitShell({
   useEffect(() => {
     if (!drawerAvailable) closeDrawer();
   }, [drawerAvailable, closeDrawer]);
-  const catalog = (
-    <CockpitCatalog
-      basePath={basePath}
-      catalog={catalogData.catalog}
-      error={catalogData.error}
-      hasMore={catalogData.hasMore}
-      loading={catalogData.loading}
-      onLoadMore={catalogData.loadMore}
-      organization={catalogData.organization}
-    />
-  );
+  const catalogProps = {
+    basePath,
+    catalog: catalogData.catalog,
+    error: catalogData.error,
+    hasMore: catalogData.hasMore,
+    loading: catalogData.loading,
+    onLoadMore: catalogData.loadMore,
+    organization: catalogData.organization,
+  };
   const navigationContent = (
     <CockpitNavigation
       basePath={basePath}
-      catalog={catalog}
+      catalog={<CockpitCatalog {...catalogProps} />}
       footerRef={footerRef}
       hostSwitch={peer && <CockpitHostSwitch peer={peer} variant="compact" />}
       isCurrentView={isCurrentView}
@@ -333,6 +335,10 @@ export function CockpitShell({
   const nowView = useMemo(
     () => createCockpitNow(catalogData.catalog),
     [catalogData.catalog],
+  );
+  const shownUnderNow = useMemo(
+    () => cockpitNowSessionKeys(nowView),
+    [nowView],
   );
   const nowProjectIds = useMemo(
     () =>
@@ -505,7 +511,14 @@ export function CockpitShell({
                   />
                 )}
                 {mobileLayout && (
-                  <div className={styles.mobileCatalog}>{catalog}</div>
+                  <div className={styles.mobileCatalog}>
+                    <CockpitCatalog
+                      {...catalogProps}
+                      alreadyShown={
+                        shellState.kind === "empty" ? shownUnderNow : undefined
+                      }
+                    />
+                  </div>
                 )}
                 {!mobileLayout && shellState.kind === "empty" ? (
                   <CockpitHomeNow

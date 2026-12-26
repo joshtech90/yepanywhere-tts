@@ -119,6 +119,17 @@ export function nextCockpitSession(
   );
 }
 
+/** Keys of every session the overview lists. */
+export function cockpitNowSessionKeys(
+  view: CockpitNowView,
+): ReadonlySet<string> {
+  return new Set(
+    [...view.waiting, ...view.working, ...view.fresh].map(
+      ({ session }) => session.key,
+    ),
+  );
+}
+
 export function cockpitNowIsEmpty(view: CockpitNowView): boolean {
   return (
     view.waiting.length === 0 &&
