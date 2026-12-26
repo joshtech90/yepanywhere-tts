@@ -11,7 +11,12 @@ import {
   creationCollectionRows,
   creationSessionSummary,
 } from "../sessions/session-creation-view.js";
+import {
+  sessionActivityFromProcess,
+  sessionOwnershipFromProcess,
+} from "../sessions/session-runtime-overlay.js";
 import type { GlobalSessionItem } from "../services/global-session-types.js";
+import type { Supervisor } from "../supervisor/Supervisor.js";
 import {
   getActiveSessionIndexOptions,
   isSessionAutoArchived,
@@ -27,6 +32,7 @@ export function mergeCreationGlobalItems(
     sessionAutoArchiveDays?: number;
     controlRows?: ReturnType<typeof creationCollectionRows>;
     metadataReader?: Pick<SessionMetadataService, "getMetadata">;
+    supervisor?: Pick<Supervisor, "getProcessForSession">;
   } = {},
 ): GlobalSessionItem[] {
   if (options.signal?.aborted) return [];
@@ -51,8 +57,12 @@ export function mergeCreationGlobalItems(
     const summary = creationSessionSummary(row, reader);
     if (!summary) continue;
     const stored = reader.getMetadata(row.sessionId);
+    // Its first turn runs before the provider history lists the session.
+    const process = options.supervisor?.getProcessForSession(row.sessionId);
     result.push({
       ...summary,
+      ownership: sessionOwnershipFromProcess(process),
+      activity: sessionActivityFromProcess(process),
       projectName: projectName(fromUrlProjectId(summary.projectId)),
       initialPrompt: stored?.initialPrompt,
       createdByUser: stored?.createdByUser,

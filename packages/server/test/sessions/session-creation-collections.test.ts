@@ -171,6 +171,37 @@ it("projects retained global/inbox and project lists from creation state without
     );
     expect(inbox.active).toEqual([]);
     expect(inbox.needsAttention).toEqual([]);
+    // The first turn already runs, before any provider history lists it.
+    const live = vi
+      .spyOn(instance.supervisor, "getProcessForSession")
+      .mockImplementation((id) =>
+        id === api.sessionId
+          ? ({
+              id: "process-1",
+              state: { type: "in-turn" },
+              isRetainingProviderWork: () => false,
+              getPendingInputRequest: () => null,
+              getProviderRuntimeStatus: () => undefined,
+            } as never)
+          : undefined,
+      );
+    const rowOf = async () =>
+      (await read("/api/sessions?summaryMode=retained")).sessions.find(
+        (item: { id: string }) => item.id === api.sessionId,
+      );
+    await metadata.setStarred(api.sessionId, true);
+    expect(await rowOf()).toMatchObject({
+      activity: "in-turn",
+      ownership: { owner: "self", processId: "process-1" },
+    });
+    const working = await read("/api/inbox?summaryMode=retained");
+    expect(working.active).toEqual([
+      expect.objectContaining({ sessionId: api.sessionId }),
+    ]);
+    live.mockRestore();
+    const ended = await rowOf();
+    expect(ended.ownership).toEqual({ owner: "none" });
+    expect(ended.activity).toBeUndefined();
     const full = await read("/api/sessions?includeStats=true");
     expect(full.sessions.map((item: { id: string }) => item.id).sort()).toEqual(
       [saved.sessionId, api.sessionId].sort(),

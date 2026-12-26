@@ -67,7 +67,10 @@ import {
   inboxModelConfig,
   type InboxModelConfig,
 } from "../sessions/inbox-model-config.js";
-import { sessionRowRuntimeOverlay } from "../sessions/session-runtime-overlay.js";
+import {
+  sessionActivityFromProcess,
+  sessionRowRuntimeOverlay,
+} from "../sessions/session-runtime-overlay.js";
 import type { ProjectQueueService } from "../services/ProjectQueueService.js";
 import type { Supervisor } from "../supervisor/Supervisor.js";
 import type {
@@ -662,6 +665,9 @@ export function createInboxRoutes(deps: InboxDeps): Hono {
             fromUrlProjectId(summary.projectId),
           ),
           creation: row.creation,
+          activity: sessionActivityFromProcess(
+            deps.supervisor?.getProcessForSession(row.sessionId),
+          ),
           creationProvenance: summary.creationProvenance,
           labels: summary.labels,
           inboxVisibility: summary.inboxVisibility,

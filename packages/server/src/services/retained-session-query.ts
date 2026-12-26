@@ -664,7 +664,7 @@ export class RetainedSessionQuery {
       parent: parent ? JSON.stringify(parent) : null,
       automatic: stored?.isArchived == null,
       attention: Boolean(item && attentionInputType(item)),
-      live: Boolean(source && this.deps.supervisor?.getProcessForSession(id)),
+      live: Boolean(this.deps.supervisor?.getProcessForSession(id)),
     };
   }
   private matchesUpdate(
