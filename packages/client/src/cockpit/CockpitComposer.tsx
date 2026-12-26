@@ -31,6 +31,8 @@ export interface CockpitComposerProps {
    * function here. Pasting stays with the composer.
    */
   dropTargetRef?: MutableRefObject<((files: File[]) => void) | null>;
+  /** Follows a message that the server moved into a new session. */
+  openSession?: (projectId: string, sessionId: string) => void;
   projectId: string;
   sessionId: string;
   sessionPort: CockpitComposerSessionPort;
@@ -72,6 +74,7 @@ function CockpitComposerSession(props: CockpitComposerProps) {
     props.projectId,
     props.sessionId,
     props.sessionPort,
+    props.openSession,
   );
   // The mic button takes focus when pressed, so the caret is remembered from
   // the textarea's own selection events rather than read at insert time.

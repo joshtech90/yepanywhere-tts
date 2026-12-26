@@ -89,6 +89,38 @@ export async function resumeCockpitSession({
 }
 
 /**
+ * Delivers a message the server refused because a limited user's session went
+ * cold: it opens a new session seeded with a handoff of the old one. Without a
+ * free worker the new session has no id yet and appears in the lists later.
+ */
+export function sendCockpitStaleHandoff({
+  transport,
+  projectId,
+  port,
+  text,
+  tempId,
+  submittedAt,
+  attachments,
+  messageMetadata,
+}: CockpitDirectSend): Promise<{ projectId: string; sessionId?: string }> {
+  return transport.fetch(
+    `/projects/${projectId}/sessions/${port.actualSessionId}/stale-handoff`,
+    {
+      method: "POST",
+      body: JSON.stringify({
+        message: text,
+        mode:
+          port.permissionMode === "default" ? undefined : port.permissionMode,
+        tempId,
+        clientTimestamp: Date.parse(submittedAt),
+        messageMetadata,
+        attachments: attachments?.length ? attachments : undefined,
+      }),
+    },
+  );
+}
+
+/**
  * Sends one message the way the composer does: an unowned session is resumed
  * with it, an owned one receives it on its message route. The caller owns
  * pending echoes and error presentation; this only talks to the server and

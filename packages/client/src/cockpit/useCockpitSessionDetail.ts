@@ -176,6 +176,7 @@ export function useCockpitSessionDetail(
     composer: {
       actualSessionId: detail.actualSessionId,
       addPendingMessage: detail.addPendingMessage,
+      isMessageDelivered: detail.isMessageDelivered,
       permissionMode: detail.permissionMode,
       processState: detail.processState,
       reconnectStream: detail.reconnectStream,

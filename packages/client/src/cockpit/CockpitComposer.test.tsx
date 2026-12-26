@@ -69,6 +69,7 @@ function sessionPort(
   return {
     actualSessionId: "session-1",
     addPendingMessage: vi.fn(() => ({ tempId: "temp-1" })),
+    isMessageDelivered: () => false,
     permissionMode: "default",
     processState: "idle",
     reconnectStream: vi.fn(),
@@ -298,6 +299,58 @@ describe("Cockpit composer", () => {
       expect(screen.queryByRole("alert")).toBeNull();
     },
   );
+
+  it("moves a message refused by a cold session into its new session", async () => {
+    runtime.transport.fetch
+      .mockRejectedValueOnce(
+        Object.assign(new Error("gone cold"), {
+          status: 403,
+          reason: "stale-session",
+          staleRedirect: "stale-handoff",
+        }),
+      )
+      .mockResolvedValueOnce({ projectId: "project-1", sessionId: "next" });
+    const openSession = vi.fn();
+    const port = sessionPort();
+    render(
+      <I18nProvider>
+        <CockpitComposer
+          openSession={openSession}
+          projectId="project-1"
+          sessionId="session-1"
+          sessionPort={port}
+        />
+      </I18nProvider>,
+    );
+    const input = screen.getByRole("textbox") as HTMLTextAreaElement;
+
+    fireEvent.change(input, { target: { value: "Carry on." } });
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
+
+    await waitFor(() =>
+      expect(openSession).toHaveBeenCalledWith("project-1", "next"),
+    );
+    expect(runtime.transport.fetch.mock.calls[1]?.[0]).toBe(
+      "/projects/project-1/sessions/session-1/stale-handoff",
+    );
+    expect(port.removePendingMessage).toHaveBeenCalledWith("temp-1");
+    expect(input.value).toBe("");
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("counts a message the session already shows as sent when its reply is lost", async () => {
+    runtime.transport.fetch.mockRejectedValueOnce(new Error("Failed to fetch"));
+    const port = sessionPort({ isMessageDelivered: () => true });
+    render(composer(port));
+    const input = screen.getByRole("textbox") as HTMLTextAreaElement;
+
+    fireEvent.change(input, { target: { value: "Only once." } });
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
+
+    await waitFor(() => expect(input.value).toBe(""));
+    expect(runtime.transport.fetch).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
 
   it("never resumes a session another program controls", async () => {
     runtime.transport.fetch.mockRejectedValueOnce(

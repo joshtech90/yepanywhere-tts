@@ -45,6 +45,7 @@ function port(
 ): CockpitComposerSessionPort {
   return {
     actualSessionId: "session-1",
+    isMessageDelivered: () => false,
     addPendingMessage: vi.fn(() => ({ tempId: "temp-1" })),
     permissionMode: "bypassPermissions",
     processState,

@@ -70,6 +70,7 @@ function detailData(
     },
     composer: {
       actualSessionId: "session-1",
+      isMessageDelivered: () => false,
       addPendingMessage: vi.fn(() => ({ tempId: "temp-1" })),
       permissionMode: "default",
       processState: "idle",

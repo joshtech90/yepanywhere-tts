@@ -1243,6 +1243,9 @@ export function CockpitSessionDetail({
 
       <CockpitComposer
         dropTargetRef={attachFilesRef}
+        openSession={(project, session) =>
+          void navigate(navigation.session(project, session))
+        }
         projectId={projectId}
         sessionId={sessionId}
         sessionPort={detail.composer}

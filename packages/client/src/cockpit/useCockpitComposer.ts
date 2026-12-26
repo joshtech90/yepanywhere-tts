@@ -1,5 +1,6 @@
 import type { UploadedFile } from "@yep-anywhere/shared";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { isStaleSessionRedirect } from "../api/refusal";
 import type { DeferredQueueMessage } from "../api/sessionApiTypes";
 import { useCurrentSourceRuntime } from "../contexts/SourceRuntimeContext";
 import {
@@ -14,10 +15,12 @@ import {
   type ComposerUploadedAttachment,
 } from "../lib/sessionComposerAttachments";
 import { uploadComposerAttachmentFile } from "../lib/sessionComposerSubmission";
+import type { PendingMessage } from "../lib/sessionDetail/userTurnEcho";
 import {
   isCockpitProcessGone,
   resumeCockpitSession,
   sendCockpitDirectMessage,
+  sendCockpitStaleHandoff,
 } from "./cockpitSend";
 
 /**
@@ -62,6 +65,7 @@ export interface CockpitComposerSessionPort {
     attachments?: UploadedFile[],
     timestamp?: string,
   ) => { tempId: string };
+  isMessageDelivered: (message: PendingMessage) => boolean;
   permissionMode: PermissionMode;
   processState: "idle" | "in-turn" | "waiting-input";
   reconnectStream: () => void;
@@ -77,6 +81,7 @@ export function useCockpitComposer(
   projectId: string,
   sessionId: string,
   sessionPort: CockpitComposerSessionPort,
+  openSession?: (projectId: string, sessionId: string) => void,
 ) {
   const runtime = useCurrentSourceRuntime();
   const { t } = useI18n();
@@ -419,6 +424,7 @@ export function useCockpitComposer(
       });
       const tempId = `temp-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
       let pendingId: string | null = null;
+      let successor: { projectId: string; sessionId?: string } | null = null;
       const previousProcessState = sessionPort.processState;
 
       try {
@@ -466,7 +472,7 @@ export function useCockpitComposer(
             submittedAt,
           ).tempId;
           sessionPort.setProcessState("in-turn");
-          await sendCockpitDirectMessage({
+          const send = {
             transport: runtime.transport,
             projectId,
             port: sessionPort,
@@ -475,7 +481,23 @@ export function useCockpitComposer(
             submittedAt,
             attachments: uploaded,
             messageMetadata: metadata,
-          });
+          };
+          try {
+            await sendCockpitDirectMessage(send);
+          } catch (sendError) {
+            // A lost reply does not undo a delivery the session already shows.
+            const delivered = sessionPort.isMessageDelivered({
+              tempId: pendingId,
+              content: text,
+              timestamp: submittedAt,
+            });
+            if (!delivered) {
+              if (!isStaleSessionRedirect(sendError)) throw sendError;
+              successor = await sendCockpitStaleHandoff(send);
+              sessionPort.removePendingMessage(pendingId);
+              sessionPort.setProcessState(previousProcessState);
+            }
+          }
         }
 
         rememberCockpitPrompt(runtime.sourceKey, text, submittedAt);
@@ -501,6 +523,9 @@ export function useCockpitComposer(
             (attachment) => !submittedAttachmentIds.has(attachment.id),
           ),
         );
+        if (successor?.sessionId) {
+          openSession?.(successor.projectId, successor.sessionId);
+        }
         return true;
       } catch (submitError) {
         if (pendingId) sessionPort.removePendingMessage(pendingId);
@@ -524,6 +549,7 @@ export function useCockpitComposer(
       actions.primary,
       attachments,
       draftKey,
+      openSession,
       projectId,
       runtime.sourceKey,
       runtime.transport,
