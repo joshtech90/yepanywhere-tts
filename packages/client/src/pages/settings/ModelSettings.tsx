@@ -785,6 +785,7 @@ export function ModelSettings() {
 
           {supportsSelectionMode && (
             <SettingsItem
+              shared
               id="session-default-selection-mode"
               className={styles.selectionPolicy}
               label={t("newSessionSelectionModeTitle")}

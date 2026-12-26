@@ -195,7 +195,6 @@ export function useNewSessionOptions({
     updateSetting: updateServerSetting,
   } = useServerSettings();
   const displayDefaultsPending = displayDefaults !== undefined;
-  const defaultsReady = !settingsLoading && settings !== null;
   const newSessionDefaultsRef = useRef(settings?.newSessionDefaults);
   useEffect(() => {
     newSessionDefaultsRef.current = settings?.newSessionDefaults;
@@ -731,7 +730,7 @@ export function useNewSessionOptions({
     if (
       !hasUserCustomizedDefaultsRef.current ||
       // Fork: fixed defaults come from Settings, never from the last session.
-      !defaultsReady ||
+      settingsLoading ||
       settings?.newSessionDefaults?.selectionMode === "fixed" ||
       !selectedProvider ||
       displayDefaultsPending
@@ -768,7 +767,7 @@ export function useNewSessionOptions({
   }, [
     getLegacyProviderDefaultSeed,
     helperSideModel,
-    defaultsReady,
+    settingsLoading,
     settings?.newSessionDefaults?.selectionMode,
     displayDefaultsPending,
     mode,

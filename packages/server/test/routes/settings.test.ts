@@ -1036,10 +1036,12 @@ describe("Settings Routes", () => {
       expect(response.status).toBe(200);
       const json = await response.json();
       expect(json.settings.agentContextHints).toEqual({
+        cockpitVisualizations: null,
         latexMathRendering: true,
       });
       expect(mockServerSettingsService.updateSettings).toHaveBeenCalledWith({
         agentContextHints: {
+          cockpitVisualizations: null,
           latexMathRendering: true,
         },
       });

@@ -290,13 +290,13 @@ export class PushNotifier {
 
     await this.sendPendingInput(payload, () => {
       pending.delivered = true;
+      // An answer can arrive before the transport acknowledges the push.
+      // Use the answer's event time, never the later delivery time.
+      if (pending.dismissedAt)
+        void this.sendDismiss(event.sessionId, pending.dismissedAt);
     });
-    // An answer can arrive before the transport acknowledges the push.
-    // Use the answer's event time, never the later delivery time.
-    if (pending.delivered && pending.dismissedAt)
-      await this.sendDismiss(event.sessionId, pending.dismissedAt);
     if (
-      (!pending.delivered || pending.dismissedAt) &&
+      !pending.delivered &&
       this.sessionsWithNotification.get(event.sessionId) === pending
     ) {
       this.sessionsWithNotification.delete(event.sessionId);

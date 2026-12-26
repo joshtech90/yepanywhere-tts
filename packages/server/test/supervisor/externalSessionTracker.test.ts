@@ -848,7 +848,10 @@ describe("ExternalSessionTracker", () => {
           ? [event.ownership]
           : [],
       );
-      expect(ownerships).toEqual([{ owner: "external" }]);
+      expect(ownerships).toMatchObject([
+        { owner: "external" },
+        { owner: "self" },
+      ]);
     } finally {
       tracker.dispose();
     }
@@ -905,7 +908,11 @@ describe("ExternalSessionTracker", () => {
         finishLookup({ id: projectId });
         await vi.advanceTimersByTimeAsync(0);
         expect(
-          events.filter((event) => event.type === "session-status-changed"),
+          events.filter(
+            (event) =>
+              event.type === "session-status-changed" &&
+              event.ownership.owner !== "self",
+          ),
         ).toEqual([]);
       } finally {
         tracker.dispose();

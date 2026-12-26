@@ -135,6 +135,10 @@ export async function generateClaudeSideSessionRecap(
         pathToClaudeCodeExecutable: resolveLocalClaudeCodeExecutable(),
         env: host.getEnv(helperModel),
         ...host.getHelperToolOptions(helperModel),
+        // It only answers with text; do not start every configured MCP server.
+        tools: [],
+        mcpServers: {},
+        strictMcpConfig: true,
         model: host.modelForClaudeCode(helperModel),
         maxTurns: 1,
         systemPrompt:

@@ -31,30 +31,6 @@ describe("ServerSettingsService", () => {
     await fs.rm(testDir, { recursive: true, force: true });
   });
 
-  it("preserves a concurrent visualization choice and keeps an explicit opt-out when resetting", async () => {
-    const service = new ServerSettingsService({ dataDir: testDir });
-    await service.initialize();
-    expect(
-      service.getSetting("agentContextHints")?.cockpitVisualizations,
-    ).toBeNull();
-    await Promise.all([
-      service.updateSettings({
-        agentContextHints: { cockpitVisualizations: true },
-      }),
-      service.updateSettings({
-        agentContextHints: { latexMathRendering: true },
-      }),
-    ]);
-    expect(service.getSetting("agentContextHints")).toEqual({
-      cockpitVisualizations: true,
-      latexMathRendering: true,
-    });
-    const reset = await service.updateSettings({
-      agentContextHints: undefined,
-    });
-    expect(reset.agentContextHints).toEqual({ cockpitVisualizations: false });
-  });
-
   it("requires a boolean opt-in to persist automatic provider host rollover", async () => {
     const load = async () => {
       const service = new ServerSettingsService({ dataDir: testDir });

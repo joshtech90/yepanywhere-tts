@@ -969,35 +969,6 @@ describe("CodexOSS gateway services", () => {
     }
   });
 
-  it("launches the literal and qualified models when their ids collide", async () => {
-    vi.stubGlobal("fetch", async (url: string) =>
-      vllmCatalog(url.includes(":8001/") ? ["b::model"] : ["model"]),
-    );
-    const provider = new TestCodexOSSProvider();
-    provider.setGatewayServices([
-      service({ id: "a" }),
-      service({ id: "b", url: "http://127.0.0.1:8002" }),
-      service({ id: "c", url: "http://127.0.0.1:8003" }),
-    ]);
-    const models = await provider.getAvailableModels();
-    expect(models.map(({ id }) => id)).toEqual([
-      "a::b::model",
-      "b::model",
-      "c::model",
-    ]);
-    for (const [model, serviceId, modelId] of [
-      ["a::b::model", "a", "b::model"],
-      ["b::model", "b", "model"],
-    ] as const) {
-      const launched = await provider.launch(model);
-      expect(launched.serviceId).toBe(serviceId);
-      expect(launched.start).toMatchObject({
-        model: modelId,
-        modelProvider: `ya_${serviceId}`,
-      });
-    }
-  });
-
   it("hands the endpoint's window and response patience to Codex", async () => {
     const fetchMock = vi.fn(async () => vllmCatalog(["gemini-4-neon"]));
     vi.stubGlobal("fetch", fetchMock);

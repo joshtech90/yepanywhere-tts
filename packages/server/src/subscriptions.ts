@@ -440,10 +440,8 @@ export function createSessionSubscription(
           taskListAugmenter.processMessage(message);
           citationSources.observeMessage(message);
 
-          // NOTE: streaming-text accumulation now happens ONCE inside the
-          // Process at the emission point (Process.accumulateStreamingFromMessage),
-          // not per-subscriber — otherwise N live-delta subscribers would each
-          // append the same delta, corrupting the shared catch-up buffer.
+          // Streaming text accumulates once in ProcessLiveTranscript, not per
+          // subscriber: N subscribers would each append the same delta.
 
           // Raw provider messages are the ordered, user-visible activity path.
           // Optional markdown/tool enrichment may follow as a same-id update,

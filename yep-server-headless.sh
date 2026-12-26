@@ -50,8 +50,9 @@ fi
 # startete in Endlosschleife mit ERR_MODULE_NOT_FOUND. Die pnpm-Version folgt
 # packageManager in package.json; pnpm 9 wirft die Overrides aus dem Lockfile.
 if [ ! -f packages/server/dist/index.js ] || [ ! -d node_modules/.pnpm ]; then
-  npx --yes pnpm@10.34.5 install --frozen-lockfile
-  npx --yes pnpm@10.34.5 build
+  PNPM="$("$NODE_BIN" -p 'require("./package.json").packageManager.split("+")[0]')"
+  npx --yes "$PNPM" install --frozen-lockfile
+  npx --yes "$PNPM" build
 fi
 
 # Evtl. alte Instanz auf dem Port beenden (idempotent bei Re-Launch)
