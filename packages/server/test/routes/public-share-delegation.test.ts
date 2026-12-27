@@ -472,7 +472,9 @@ describe("a live link to delegated work", () => {
     },
   );
 
-  it("refuses a member key on a link to one file", async () => {
+  it("refuses a member key on a link to one file", async ({ skip }) => {
+    // Project files open only through Linux descriptors; elsewhere refused.
+    skip(process.platform !== "linux");
     const { secret } = await service.createFileShare({
       projectId: projects.one,
       path: "docs/notes.md",

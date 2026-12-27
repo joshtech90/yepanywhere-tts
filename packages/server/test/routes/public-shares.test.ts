@@ -1376,7 +1376,11 @@ describe("public share public routes", () => {
     expect(fetchProjectFile).not.toHaveBeenCalled();
   });
 
-  it("serves live render assets only of documents the transcript links", async () => {
+  it("serves live render assets only of documents the transcript links", async ({
+    skip,
+  }) => {
+    // Project files open only through Linux descriptors; elsewhere refused.
+    skip(process.platform !== "linux");
     const projectRoot = path.join(testDir, "project");
     await fs.mkdir(path.join(projectRoot, "docs"));
     await fs.writeFile(

@@ -16,7 +16,11 @@ import { ScriptedClaudeProvider } from "../support/scripted-provider.js";
 
 const AT = "2026-12-01T00:00:00.000Z";
 
-it("opens the subagents Claude's own records place under a shared session", async () => {
+it("opens the subagents Claude's own records place under a shared session", async ({
+  skip,
+}) => {
+  // Project files open only through Linux descriptors; elsewhere refused.
+  skip(process.platform !== "linux");
   const root = await realpath(await mkdtemp(join(tmpdir(), "ya-share-deleg-")));
   onTestFinished(() => rm(root, { recursive: true, force: true }));
   const project = join(root, "project");
