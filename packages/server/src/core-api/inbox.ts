@@ -12,7 +12,7 @@ import type { ApiPrincipal } from "./peer-policy.js";
 import type { ApiReadInput } from "./read-port.js";
 import type { CoreApiSources } from "./sources.js";
 
-export { inboxFollowQuery, inboxFollowSchema, inboxSchema };
+export { inboxFollowSchema, inboxSchema };
 export type InboxReader = ReturnType<typeof createInboxSnapshotReader>;
 
 // Leave room for setup, a retained read and forwarding within the controller
