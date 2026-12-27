@@ -137,7 +137,13 @@ export function convertClaudeSdkMessage(
   const rawMessage = withoutTrimFacts(message as SDKMessage);
   const sdkMessage =
     rawMessage.type === "user"
-      ? { ...rawMessage, inputMessageIds: claudeInputMessageIds(rawMessage) }
+      ? {
+          ...rawMessage,
+          // The live stream says `isSynthetic` where the transcript says
+          // `isMeta`; readers that hide injected user rows test `isMeta`.
+          ...(rawMessage.isSynthetic === true ? { isMeta: true } : {}),
+          inputMessageIds: claudeInputMessageIds(rawMessage),
+        }
       : rawMessage;
   const withGoal = (commands: SlashCommand[]): SlashCommand[] =>
     goal ? withClaudeGoalDetails(commands, goal) : commands;

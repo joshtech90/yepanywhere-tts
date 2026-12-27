@@ -72,6 +72,7 @@ export interface SDKMessage {
   parent_tool_use_id?: string;
   // Message origin flags
   isSynthetic?: boolean;
+  isMeta?: boolean;
   isReplay?: boolean;
   userType?: string;
   // Tool use related

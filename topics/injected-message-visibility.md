@@ -137,6 +137,13 @@ does not show the row, and it is not a user prompt or a turn for turn numbers,
 rewind, forks or history windows. Other `isMeta` rows stay visible unless a
 rule here names them, since they can hold text that the reader needs.
 
+### Live Claude rows (landed 2026-12-27)
+
+Claude's live stream marks a user row it injected with `isSynthetic: true`; the
+transcript marks the same row with `isMeta: true`. YA gives the live row
+`isMeta: true` as well, so a skill body or other injected text looks the same
+while it streams as after a reload, and never shows as a user prompt first.
+
 ### Claude `/goal` command row (landed 2026-11-13)
 
 YA runs a Claude `/goal` by sending a hidden `/goal …` line and publishing
