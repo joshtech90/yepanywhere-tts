@@ -1306,7 +1306,7 @@ function providerHostOwnerAbsent(descriptor) {
 /**
  * @param {NonNullable<ReturnType<typeof resolveProviderHostPaths>>} paths
  * @param {{ expectedIdentity?: { sourceIdentity: Record<string, unknown>, buildIdentity: string }, timeoutMs?: number }} [options]
- * @returns {Promise<{ state: string, descriptor?: any, token?: string, status?: any, incompatibility?: string, ownerReused?: boolean, error?: string }>}
+ * @returns {Promise<{ state: string, descriptor?: any, token?: string, status?: any, incompatibility?: string, ownerGone?: boolean, ownerReused?: boolean, error?: string }>}
  */
 export async function discoverProviderHost(
   paths,
@@ -1337,6 +1337,7 @@ export async function discoverProviderHost(
     return {
       state: "unresponsive",
       descriptor,
+      ownerGone: true,
       error: "Provider host descriptor is from an earlier Linux boot",
     };
   }
@@ -1348,6 +1349,7 @@ export async function discoverProviderHost(
     return {
       state: "unresponsive",
       descriptor,
+      ownerGone: true,
       error: "Provider host owner process is gone",
     };
   }
@@ -1453,6 +1455,7 @@ async function discoverWindowsProviderHost(paths, expectedIdentity, timeoutMs) {
     return {
       state: "unresponsive",
       descriptor,
+      ownerGone: true,
       error: "Provider host owner process is gone",
       ...(owner === "reused" ? { ownerReused: true } : {}),
     };

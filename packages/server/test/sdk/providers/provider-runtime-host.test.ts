@@ -12,6 +12,7 @@ import {
 import type { AgentProvider } from "../../../src/sdk/providers/types.js";
 import { openSqliteOrThrow } from "../../../src/storage/sqlite.js";
 import { migrateDiscoveryDatabase } from "../../../src/storage/discovery-sqlite.js";
+import { attachOrStartProviderHost } from "../../../../../scripts/attach-or-start-provider-host.mjs";
 import { ApiReceiptStore } from "../../../src/core-api/receipt-store.js";
 import { SessionCommands } from "../../../src/core-api/session-commands.js";
 import { execFileSync, spawn, type ChildProcess } from "node:child_process";
@@ -1782,6 +1783,50 @@ describe.skipIf(!nativeHostSupported)("ProviderRuntimeHost", () => {
       discoverProviderHost(paths, { expectedIdentity, timeoutMs: 50 }),
     ).resolves.toEqual({ state: "absent" });
   });
+
+  it(
+    "starts a host after an earlier one was killed, even when live ones must stay",
+    async () => {
+      const runtimeRoot = await mkdtemp(
+        join(runtimeTmpDir, "provider-host-killed-"),
+      );
+      temporaryPaths.push(runtimeRoot);
+      const env = {
+        ...process.env,
+        YEP_PROVIDER_HOST_RUNTIME_DIR: stableDirectory(runtimeRoot),
+        YEP_PROVIDER_RUNTIME_WORKER_PATH: fixtureWorker,
+      };
+      // What server boot asks for: never replace a host that still runs.
+      const start = () =>
+        attachOrStartProviderHost({
+          env,
+          projectRoot,
+          recoverUnresponsive: false,
+        });
+      const pids: number[] = [];
+      try {
+        const first = await start();
+        expect(first).toMatchObject({ state: "started" });
+        const killed = first.discovery?.descriptor.owner.pid as number;
+        pids.push(killed);
+        // A service manager ends the whole process group without cleanup.
+        process.kill(killed, "SIGKILL");
+        await waitUntil(() => readProcessStartTime(killed) === null);
+        expect(existsSync(first.paths?.descriptorPath ?? "")).toBe(true);
+
+        const second = await start();
+        expect(second).toMatchObject({ state: "started" });
+        pids.push(second.discovery?.descriptor.owner.pid as number);
+      } finally {
+        for (const pid of pids)
+          if (readProcessStartTime(pid) !== null) process.kill(pid, "SIGTERM");
+        await waitUntil(() =>
+          pids.every((pid) => readProcessStartTime(pid) === null),
+        );
+      }
+    },
+    caseTimeout(30_000),
+  );
 
   it("fails closed when a stale descriptor PID identity is ambiguous", async ({
     skip,

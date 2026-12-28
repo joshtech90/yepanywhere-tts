@@ -58,6 +58,9 @@ async function waitForAvailable(
 
 /**
  * Attach to a compatible same-host provider host, or start one when absent.
+ * `recoverUnresponsive` decides whether a host that still runs but does not
+ * answer is replaced. One whose process is gone runs no session, and is always
+ * replaced: otherwise every later start stays without a host.
  */
 export async function attachOrStartProviderHost({
   env = process.env,
@@ -81,7 +84,10 @@ export async function attachOrStartProviderHost({
   if (discovery.state === "available") {
     return { state: "attached", paths, discovery };
   }
-  if (recoverUnresponsive && discovery.state === "unresponsive") {
+  if (
+    discovery.state === "unresponsive" &&
+    (recoverUnresponsive || discovery.ownerGone)
+  ) {
     const recovery = await recoverProviderHost(paths, discovery.descriptor);
     discovery = await discoverProviderHost(paths, {
       expectedIdentity: identity,
