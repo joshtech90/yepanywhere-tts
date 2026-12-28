@@ -49,8 +49,7 @@ function routingWith(snapshot: Map<string, Project>) {
     getProject,
     getOrCreateProject,
     listProjects,
-  } as unknown as Pick<ProjectScanner, "getOrCreateProject"> &
-    Partial<Pick<ProjectScanner, "getProject" | "listProjects">>;
+  } as unknown as Pick<ProjectScanner, "getOrCreateProject" | "getProject">;
   const routing = createSessionProjectRouting(
     {
       supervisor: { getProcessForSession: () => undefined },

@@ -1,9 +1,7 @@
 import type { UrlProjectId } from "@yep-anywhere/shared";
 import { describe, expect, it, vi } from "vitest";
-import {
-  createSessionsRoutes,
-  type SessionsDeps,
-} from "../../src/routes/sessions.js";
+import type { SessionsDeps } from "../../src/routes/sessions-deps.js";
+import { createSessionsRoutes } from "../../src/routes/sessions.js";
 import type { ISessionReader } from "../../src/sessions/types.js";
 import type { Project } from "../../src/supervisor/types.js";
 
@@ -66,7 +64,7 @@ function createRoutes(options: {
           missed = true;
           return null;
         },
-        getNativeSessionRef: async (sessionId) => {
+        getNativeSessionRef: async (sessionId: string) => {
           if (project.sessionDir === options.sessionDirWithTranscript) {
             return {
               family: "claude",

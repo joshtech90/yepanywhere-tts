@@ -56,7 +56,9 @@ vi.mock("node:child_process", async (importOriginal) => {
           args[0] === "--version" &&
           file !== launcherFixture.onlyPath
         )
-          return Promise.reject(new Error(`isolated from host binary: ${file}`));
+          return Promise.reject(
+            new Error(`isolated from host binary: ${file}`),
+          );
         if (file === launcherFixture.path && args[0] === "--version")
           return Promise.resolve({
             stdout: readFileSync(launcherFixture.target, "utf8"),
