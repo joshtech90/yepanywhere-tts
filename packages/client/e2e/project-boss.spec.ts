@@ -468,9 +468,70 @@ test("a session gets a new boss, which hears what joins and leaves", async ({
     await held(QUERY).hover();
     await held(QUERY).getByRole("button", { name: "Session options" }).click();
     await expect(
-      page.getByRole("menuitem", { name: "Remove from boss" }),
+      page.getByRole("menuitem", { name: "Detach from boss" }),
     ).toBeVisible();
     await page.keyboard.press("Escape");
+
+    // Nesting under creators lists the boss where its own row would be.
+    const setAppearance = async (name: string, shot?: string) => {
+      await page.goto(`${origin}/settings/appearance`);
+      const option = page.getByRole("switch", { name });
+      await option.scrollIntoViewIfNeeded();
+      await option.click();
+      if (shot)
+        await capture(page, shot, () => option.scrollIntoViewIfNeeded());
+    };
+    const nesting = "Nest created sessions under their creator";
+    await setAppearance(nesting);
+    await page.goto(sessionUrl(bossId));
+    await expect(recent).toBeVisible();
+    await expect(bosses).toHaveCount(0);
+    await expect(bossRow).toHaveCount(1);
+    for (const title of [LOGIN, QUERY, NOTES])
+      await expect(held(title)).toHaveCount(1);
+    await capture(page, "folder-in-place", drawer);
+    await setAppearance(nesting);
+
+    // A session that is no boss can list what it started in a rail of its own.
+    await setAppearance(
+      "List the sessions a session starts",
+      "started-setting",
+    );
+    const endpoint = (sessionId: string) => ({
+      kind: "session",
+      serverId: "self",
+      projectId,
+      sessionId,
+    });
+    await page.route(`**/sessions/${ids[NOTES]}/relationships?**`, (route) =>
+      route.fulfill({
+        json: {
+          relationships: [
+            {
+              type: "created_session",
+              source: endpoint(ids[NOTES]!),
+              target: endpoint(ids[QUERY]!),
+              evidence: [
+                {
+                  trust: "local-authenticated",
+                  observedAt: new Date().toISOString(),
+                  title: QUERY,
+                },
+              ],
+            },
+          ],
+          nextCursor: null,
+        },
+      }),
+    );
+    await page.goto(sessionUrl(ids[NOTES]!));
+    const startedRail = page.getByRole("button", { name: /^Started sessions/ });
+    await startedRail.click();
+    await capture(page, "started-rail");
+    await page.getByRole("button", { name: "Clear finished" }).click();
+    await expect(startedRail).toHaveCount(0);
+    await page.goto(sessionUrl(bossId));
+    await expect(bosses).toBeVisible();
 
     const before = model.requests.length;
     const composer = page.locator("textarea").first();
@@ -498,7 +559,21 @@ test("a session gets a new boss, which hears what joins and leaves", async ({
     await page.goto(sessionUrl(ids[LOGIN]!));
     await expect(page.getByText("Boss:")).toBeVisible();
     await capture(page, "member");
-    await page.getByRole("button", { name: "Remove", exact: true }).click();
+    await page.getByRole("button", { name: "Hide boss banner" }).click();
+    await page.reload();
+    await openMenu();
+    const openBoss = page.getByRole("menuitem", { name: /^Open boss:/ });
+    await expect(openBoss).toHaveAttribute(
+      "href",
+      new RegExp(`/sessions/${bossId}$`),
+    );
+    await expect(page.getByText("Boss:", { exact: true })).toHaveCount(0);
+    await capture(page, "member-hidden", async () => {
+      if (!(await openBoss.isVisible())) await openMenu();
+      await openBoss.scrollIntoViewIfNeeded();
+    });
+    await page.getByRole("menuitem", { name: "Show boss banner" }).click();
+    await page.getByRole("button", { name: "Detach", exact: true }).click();
     await expect(page.getByText("Boss:")).toHaveCount(0);
     await openMenu();
     await expect(

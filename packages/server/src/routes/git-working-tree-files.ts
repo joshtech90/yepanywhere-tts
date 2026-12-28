@@ -23,7 +23,7 @@ import type { DirtyFileEditorService } from "../services/DirtyFileEditorService.
 import { GitUntrackedCacheService } from "../services/GitUntrackedCacheService.js";
 import { ProjectFileCompletion } from "../services/projectFileCompletion.js";
 import { createLocalResourcePathPolicy } from "./local-resource-policy.js";
-import { resolveProjectPath } from "./projectParam.js";
+import { resolveProjectFolder } from "./projectParam.js";
 
 const DEFAULT_WORKING_TREE_FILE_LIMIT = 50_000;
 const MAX_WORKING_TREE_FILE_LIMIT = 50_000;
@@ -140,7 +140,7 @@ export function createGitWorkingTreeFilesRoutes(
   };
 
   routes.get("/:projectId/git/working-tree-files", async (c) => {
-    const projectPath = await resolveProjectPath(c, deps.scanner);
+    const projectPath = await resolveProjectFolder(c, deps.scanner);
     if (typeof projectPath !== "string") return projectPath;
 
     const limit = clampLimit(c.req.query("limit"));
@@ -176,7 +176,7 @@ export function createGitWorkingTreeFilesRoutes(
   });
 
   routes.get("/:projectId/git/untracked-files", async (c) => {
-    const projectPath = await resolveProjectPath(c, deps.scanner);
+    const projectPath = await resolveProjectFolder(c, deps.scanner);
     if (typeof projectPath !== "string") return projectPath;
     if (hostGitDirectory(projectPath) === null)
       return c.json({ error: "Git repository unavailable" }, 404);

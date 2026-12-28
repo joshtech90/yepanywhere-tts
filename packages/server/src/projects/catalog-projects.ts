@@ -1,5 +1,12 @@
 import { homedir } from "node:os";
-import { decodeProjectId, getProjectIdentityKey } from "./paths.js";
+import { join } from "node:path";
+import { claudeCwdProjectDirectory } from "./claude-project-directory.js";
+import {
+  decodeProjectId,
+  encodeProjectId,
+  getProjectIdentityKey,
+  getProjectName,
+} from "./paths.js";
 import type { UrlProjectId } from "@yep-anywhere/shared";
 import type { Project } from "../supervisor/types.js";
 import type { ProviderName } from "@yep-anywhere/shared";
@@ -25,6 +32,11 @@ export interface CatalogProjectsView {
   version: string;
   refreshing?: boolean;
   refreshError?: string;
+  /**
+   * This process has read the provider stores in full, and no change or failure
+   * since is still unread. Absent for rows only a saved catalog vouches for.
+   */
+  verified?: boolean;
 }
 export interface CatalogProjectSource {
   read(refresh?: boolean): Promise<CatalogProjectsView>;
@@ -234,6 +246,27 @@ export function joinCatalogProject(
   return project;
 }
 
+/** A project known by its path alone, before any session is read in it. */
+export function registeredProject(
+  projectsDir: string,
+  path: string,
+  addedAt: string,
+): Project {
+  return {
+    id: encodeProjectId(path),
+    path,
+    name: getProjectName(path),
+    sessionCount: 0,
+    sessionCountsByProvider: { claude: 0 },
+    sessionDir: join(projectsDir, claudeCwdProjectDirectory(path)),
+    hasCodexSessions: false,
+    activeOwnedCount: 0,
+    activeExternalCount: 0,
+    lastActivity: addedAt,
+    provider: "claude",
+  };
+}
+
 export function catalogProjectFor(
   source: CatalogProjectSource | undefined,
   id: string,
@@ -249,15 +282,27 @@ export function catalogProjectFor(
   }
 }
 
+/**
+ * The home folder file discovery lists when it finds no project at all. It is
+ * somewhere to start a session, not evidence that the folder may be read.
+ */
+export function isHomeFallbackProject(
+  project: Pick<Project, "path"> &
+    Partial<Pick<Project, "lastActivity" | "sessionCount">>,
+): boolean {
+  return (
+    project.path === homedir() &&
+    project.sessionCount === 0 &&
+    project.lastActivity === null
+  );
+}
+
 /** File discovery's empty home fallback contributes only without native projects. */
 export function catalogFileProject(
   project: Project,
   source?: CatalogProjectSource,
 ): Project | undefined {
-  return source?.peek().projects.length &&
-    project.path === homedir() &&
-    project.sessionCount === 0 &&
-    project.lastActivity === null
+  return source?.peek().projects.length && isHomeFallbackProject(project)
     ? undefined
     : project;
 }

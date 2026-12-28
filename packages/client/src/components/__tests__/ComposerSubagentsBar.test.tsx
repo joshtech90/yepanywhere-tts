@@ -101,6 +101,23 @@ afterEach(() => {
 });
 
 describe("ComposerSubagentsBar", () => {
+  it("lists started sessions apart, and goes away once the finished are cleared", () => {
+    const { container } = render(
+      <MemoryRouter>
+        <I18nProvider>
+          <ComposerSubagentsBar
+            sessionId="starter"
+            groups={groupSessionSubagents([{ ...v0, status: "finished" }])}
+            startedSessions
+          />
+        </I18nProvider>
+      </MemoryRouter>,
+    );
+    expect(screen.getByText("Started sessions")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Clear finished" }));
+    expect(container.textContent).toBe("");
+  });
+
   it("names only projects outside the boss project, even before projects load", () => {
     const bossProjectId = toUrlProjectId("/work/yepanywhere");
     const rows = [bossProjectId, toUrlProjectId("/work/agents")].map(
@@ -316,7 +333,7 @@ describe("ComposerSubagentsBar", () => {
     await act(async () => {
       fireEvent.click(trigger);
     });
-    fireEvent.click(screen.getByText("Remove from boss"));
+    fireEvent.click(screen.getByText("Detach from boss"));
     expect(actions.end).toHaveBeenCalledWith("worker");
   });
   it("has no chrome when empty", () => {

@@ -2,6 +2,7 @@ import { projectBossRowRole } from "../services/sidebar-named-section.js";
 import type { ProjectCardGroup } from "../services/project-card-counts.js";
 import { fromUrlProjectId, assertUrlProjectId } from "@yep-anywhere/shared";
 import type { SessionMetadataService } from "../metadata/SessionMetadataService.js";
+import type { WorktreeFiling } from "../metadata/session-working-project.js";
 import {
   getProjectName,
   isDetachedProjectPath,
@@ -31,7 +32,8 @@ export function mergeCreationGlobalItems(
     projectDisplayName?: ProjectDisplayNameResolver;
     sessionAutoArchiveDays?: number;
     controlRows?: ReturnType<typeof creationCollectionRows>;
-    metadataReader?: Pick<SessionMetadataService, "getMetadata">;
+    metadataReader?: Pick<SessionMetadataService, "getMetadata"> &
+      WorktreeFiling;
     supervisor?: Pick<Supervisor, "getProcessForSession">;
   } = {},
 ): GlobalSessionItem[] {

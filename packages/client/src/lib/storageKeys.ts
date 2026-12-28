@@ -14,6 +14,7 @@ export const AUTOMATION_BROWSER_PROFILE_ID = "automation";
 // ============================================================================
 
 export const UI_KEYS = {
+  autoRunLocalHtmlPreview: "yep-anywhere-auto-run-local-html-preview",
   attachmentAction: "yep-anywhere-attachment-action",
   locale: "yep-anywhere-locale",
   theme: "yep-anywhere-theme",
@@ -58,6 +59,7 @@ export const UI_KEYS = {
   transcriptMarginNavigation: "yep-anywhere-transcript-margin-navigation",
   escapeInterruptDisabled: "yep-anywhere-escape-interrupt-disabled",
   composerPromptRail: "yep-anywhere-composer-prompt-rail",
+  bossBannerHidden: "yep-anywhere-boss-banner-hidden",
   commitReadWatermarks: "yep-anywhere-commit-read-watermarks",
   sourceControlCleanLanding: "yep-anywhere-source-control-clean-landing",
   sidebarWidth: "yep-anywhere-sidebar-width",
@@ -68,6 +70,7 @@ export const UI_KEYS = {
     "yep-anywhere-sidebar-duplicate-hiding-enabled",
   sidebarNestCreatedSessionsEnabled:
     "yep-anywhere-sidebar-nest-created-sessions-enabled",
+  startedSessionsRailEnabled: "yep-anywhere-started-sessions-rail-enabled",
   routerDashboardSidebarEnabled:
     "yep-anywhere-router-dashboard-sidebar-enabled",
   funPhrases: "yep-anywhere-fun-phrases-enabled",

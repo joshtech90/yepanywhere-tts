@@ -24,7 +24,8 @@ import {
   type NativeSessionRef,
   type ProviderChildSessionSummary,
 } from "@yep-anywhere/shared";
-import { getProjectName } from "../projects/paths.js";
+import { listedProjectId } from "../metadata/session-working-project.js";
+import { encodeProjectId, getProjectName } from "../projects/paths.js";
 import {
   projectCatalogIdentities,
   projectCatalogIdentityResult,
@@ -161,6 +162,11 @@ interface SessionIndexUpdate {
   attention: boolean;
 }
 
+/** Position in the request order of the latest caller a run answers. */
+interface Asked {
+  askedAt: number;
+}
+
 export class RetainedSessionQuery {
   private readonly sql: SessionCollectionSql;
   private checkpoint?: SessionQueryCheckpoint;
@@ -180,11 +186,21 @@ export class RetainedSessionQuery {
   /** Identical list reads still waiting their turn on `chain`, by request. */
   private readonly waitingReads = new Map<
     string,
-    { task?: Promise<unknown>; relationships: unknown; now: number }
+    { task?: Promise<unknown>; relationships: unknown; now: number } & Asked
   >();
+  /** Orders requests against synchronization starts. */
+  private sequence = 0;
+  /** When the running query was last asked for; runs never overlap. */
+  private askedAt = 0;
+  /** The last completed full synchronization: its start, and its cutoff. */
+  private synchronized?: { startedAt: number; cutoff: number | undefined };
   /** The running query's synchronization cost; runs never overlap. */
   private synchronizeMs = 0;
   private rebuilt = false;
+  /** The worktree folders this index was built with, and their owners. */
+  private worktrees = new Map<string, string>();
+  /** The links revision `worktrees` reflects; unset until first compared. */
+  private worktreeRevision?: number;
   /** Whether every committed creator fact is in the index. */
   private creatorsCurrent = false;
   private disposed = false;
@@ -225,6 +241,7 @@ export class RetainedSessionQuery {
           this.nextOrdinal = restored.nextOrdinal;
           this.nextControlOrdinal = restored.nextControlOrdinal;
           this.names = new Map(restored.names);
+          this.worktrees = new Map(restored.worktrees);
           this.sql.creators.revision = restored.creatorRevision ?? undefined;
           this.needsRestoreIndexes = true;
         }
@@ -260,6 +277,7 @@ export class RetainedSessionQuery {
   private run<T>(
     operation: RetainedQueryOperation,
     read: () => Promise<T>,
+    asked: Asked = { askedAt: ++this.sequence },
   ): Promise<T> {
     const queuedAt = performance.now();
     const task = this.chain.then(async () => {
@@ -270,10 +288,12 @@ export class RetainedSessionQuery {
       let failed = false;
       this.synchronizeMs = 0;
       this.rebuilt = false;
+      this.askedAt = asked.askedAt;
       try {
         return await read();
       } catch (error) {
         failed = true;
+        this.synchronized = undefined;
         this.token = undefined;
         this.projectRows = undefined;
         throw error;
@@ -312,20 +332,26 @@ export class RetainedSessionQuery {
     const waiting = this.waitingReads.get(request);
     if (waiting?.task && waiting.relationships === relationships) {
       waiting.now = Math.max(waiting.now, now);
+      waiting.askedAt = ++this.sequence;
       return waiting.task as Promise<T>;
     }
-    const entry: { task?: Promise<T>; relationships: unknown; now: number } = {
-      relationships,
-      now,
-    };
+    const entry: {
+      task?: Promise<T>;
+      relationships: unknown;
+      now: number;
+    } & Asked = { relationships, now, askedAt: ++this.sequence };
     const started = () => {
       if (this.waitingReads.get(request) === entry)
         this.waitingReads.delete(request);
     };
-    const task = this.run(operation, () => {
-      started();
-      return read(entry.now);
-    });
+    const task = this.run(
+      operation,
+      () => {
+        started();
+        return read(entry.now);
+      },
+      entry,
+    );
     entry.task = task;
     this.waitingReads.set(request, entry);
     // A retired or aborted owner rejects before the read starts.
@@ -339,10 +365,26 @@ export class RetainedSessionQuery {
     )?.activeAfterMs;
     return value !== undefined && Number.isFinite(value) ? value : undefined;
   }
+  /**
+   * Bring the index up to date for the running query. A synchronization that
+   * began after the query was asked for already covers it, so different reads
+   * that queued together cost one between them. Without this, a slow one
+   * multiplies by the queue it caused.
+   */
   private async synchronize(now: number, scheduleDiscovery = true) {
+    const cutoff = this.cutoff(now);
+    if (
+      this.synchronized &&
+      this.synchronized.startedAt > this.askedAt &&
+      this.synchronized.cutoff === cutoff
+    )
+      return;
     const startedAt = performance.now();
+    const order = ++this.sequence;
     try {
       await this.synchronizeIndex(now, scheduleDiscovery);
+      // One that did not schedule discovery cannot stand in for one that does.
+      if (scheduleDiscovery) this.synchronized = { startedAt: order, cutoff };
     } finally {
       this.synchronizeMs += performance.now() - startedAt;
     }
@@ -355,6 +397,7 @@ export class RetainedSessionQuery {
     const revision = this.checkpoint?.revision();
     const overlayRevision =
       this.deps.sessionMetadataService?.collectionState?.().overlayRevision;
+    const refiled = this.takeRefiledWorktrees();
     const changes = await this.service.readChanges(
       this.overflow ? undefined : this.token,
       scheduleDiscovery,
@@ -370,6 +413,7 @@ export class RetainedSessionQuery {
     if (full) this.beginReplacement(affected);
     this.removeSources(changes.removed, affected);
     const native = await this.readNativeRows(changes.rows);
+    if (!full) await this.readRefiledRows(refiled, native, affected);
     const changedSources = native.size;
     const projectedByKey = await this.writeSources(native, affected);
     this.refreshProjectNames(full, affected);
@@ -409,6 +453,53 @@ export class RetainedSessionQuery {
     };
     if (revision !== undefined)
       this.saveCheckpoint(this.token, revision, overlayRevision, mutated);
+  }
+  private worktreesChanged(): boolean {
+    const links = this.deps.sessionMetadataService?.worktreeLinks;
+    return links !== undefined && links.revision !== this.worktreeRevision;
+  }
+  /**
+   * The worktree folders filed under a project since the index was last read.
+   * One that left its project needs a rebuild: rows stored under an owner do
+   * not say which folder they came from.
+   */
+  private takeRefiledWorktrees(): string[] {
+    const links = this.deps.sessionMetadataService?.worktreeLinks;
+    if (!links || !this.worktreesChanged()) return [];
+    this.worktreeRevision = links.revision;
+    const before = this.worktrees;
+    this.worktrees = new Map(
+      links
+        .list()
+        .map(({ worktreePath, ownerProjectId }) => [
+          worktreePath,
+          ownerProjectId,
+        ]),
+    );
+    for (const [path, owner] of before)
+      if (this.worktrees.get(path) !== owner) this.overflow = true;
+    return [...this.worktrees.keys()].filter((path) => !before.has(path));
+  }
+  /** Adds everything stored under a newly filed folder's own project. */
+  private async readRefiledRows(
+    paths: readonly string[],
+    native: NativeRows,
+    affected: AffectedRows,
+  ) {
+    for (const path of paths) {
+      const projectId = encodeProjectId(path);
+      affected.projects.add(projectId);
+      for (const id of this.sql.idsForProject(projectId)) affected.ids.add(id);
+      const rows = [
+        ...(await this.service.readPublishedProjectRows(projectId)),
+      ];
+      // A session may be bound to this folder though its row names another.
+      for (const key of this.sql.sourceKeysOf(projectId)) {
+        const row = await this.service.readRow(key);
+        if (row) rows.push(row);
+      }
+      for (const row of rows) native.set(sessionCatalogRowKey(row), row);
+    }
   }
   /** Sessions whose stored rows may be out of date, apart from source changes. */
   private takeAffectedIds() {
@@ -575,10 +666,8 @@ export class RetainedSessionQuery {
         .sourcesFor(id)
         .sort((a, b) => this.service.compareRowOrder(a.key, b.key));
       sourcesById.set(id, sources);
-      const selected = spansProjects(sources)
-        ? undefined
-        : selectApiSource(sources);
-      for (const source of [sources[0], selected])
+      if (spansProjects(sources)) continue;
+      for (const source of [sources[0], selectApiSource(sources)])
         if (source && !projectedByKey.has(source.key))
           missingKeys.add(source.key);
     }
@@ -616,12 +705,14 @@ export class RetainedSessionQuery {
     cutoff: number | undefined,
   ): SessionIndexUpdate {
     const metadata = this.deps.sessionMetadataService;
+    // Nothing says which of several folders' transcripts this id means.
+    const withheld = spansProjects(sources);
     const source = sources[0];
     const row = source ? projectedByKey.get(source.key) : undefined;
     const control = metadata?.creations?.projectionForSession(id);
     let item: StoredCollectionItem | undefined,
       parent: NativeSessionRef | undefined;
-    if (row?.sessionId === id) {
+    if (!withheld && row?.sessionId === id) {
       item = retainedNativeItem(
         row,
         this.deps,
@@ -635,12 +726,22 @@ export class RetainedSessionQuery {
         sessionId: row.nativeSessionId,
       });
     }
-    const api = sessionApiIndexRow(id, sources, projectedByKey, stored);
-    if (metadata)
+    const working =
+      stored?.workingProjectId &&
+      listedProjectId(metadata, stored.workingProjectId);
+    const api = sessionApiIndexRow(
+      id,
+      sources,
+      projectedByKey,
+      stored,
+      working,
+    );
+    if (metadata && !withheld)
       item = mergeCreationGlobalItems(item ? [item] : [], metadata, {
         ...this.deps,
         controlRows: control ? [control] : [],
         metadataReader: {
+          worktreeLinks: metadata.worktreeLinks,
           getMetadata: (key) =>
             key === id ? stored : metadata.getMetadata(key),
         },
@@ -659,7 +760,14 @@ export class RetainedSessionQuery {
     const old = this.sql.get(id);
     return {
       api,
-      cards: projectCardMembership(sources, control, stored?.workingProjectId),
+      cards: projectCardMembership(
+        withheld ? [] : sources,
+        control && {
+          ...control,
+          projectId: listedProjectId(metadata, control.projectId),
+        },
+        working,
+      ),
       id,
       item,
       key: source?.key ?? null,
@@ -734,7 +842,7 @@ export class RetainedSessionQuery {
     const metadata = this.deps.sessionMetadataService;
     this.checkpoint.save(
       {
-        format: 7,
+        format: 8,
         signature: this.checkpointSignature,
         revision,
         token,
@@ -742,8 +850,10 @@ export class RetainedSessionQuery {
         nextControlOrdinal: this.nextControlOrdinal,
         names: [...this.names],
         creatorRevision: this.sql.creators.revision ?? null,
+        worktrees: [...this.worktrees],
       },
       !this.overflow &&
+        !this.worktreesChanged() &&
         overlayRevision === metadata?.collectionState?.().overlayRevision &&
         revision === this.checkpoint.revision() &&
         !this.pendingIds.size &&
@@ -775,6 +885,7 @@ export class RetainedSessionQuery {
         !token ||
         this.needsRestoreIndexes ||
         this.overflow ||
+        this.worktreesChanged() ||
         this.pendingIds.size ||
         this.service.getVersion() !==
           `${token.catalogEpoch}:${token.catalogGeneration}` ||
@@ -849,6 +960,7 @@ export class RetainedSessionQuery {
       !this.token ||
       this.overflow ||
       this.needsRestoreIndexes ||
+      this.worktreesChanged() ||
       state.catalogEpoch !== this.token.catalogEpoch ||
       state.catalogGeneration !== this.token.catalogGeneration ||
       this.sql.hasUnstableSources() ||

@@ -393,6 +393,7 @@ export type { AgentContextHints } from "./agent-context.js";
 export {
   AGENT_API_BOOTSTRAP_ENV,
   agentApiBootstrapInstructions,
+  agentApiCommandInstructions,
 } from "./agent-api-bootstrap.js";
 export {
   buildEffectiveAgentContext,
@@ -788,6 +789,7 @@ export type {
   GitWorktreePathChangeType,
   GitWorktreeSnapshotEvent,
   GitWorktreeSubscriptionEvent,
+  GitWorktreeSummary,
   GitIntegrationOptionReason,
   GitIntegrationOptionsResult,
   GitIntegrationOptionsStatus,
@@ -1973,3 +1975,10 @@ export type {
   FleetInboxEvent,
 } from "./fleet-inbox.js";
 export type { InboxItem, InboxProviderRuntimeStatus } from "./inbox.js";
+export {
+  HANDOFF_TARGET_CHANGED,
+  isSameHandoffTarget,
+  isSessionHandoffTarget,
+  type SessionHandoffTarget,
+} from "./session-handoff-target.js";
+export { worktreeFolderName } from "./worktree-name.js";

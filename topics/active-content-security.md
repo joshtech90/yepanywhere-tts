@@ -236,8 +236,9 @@ relay, and public-share contexts.
    retain their configured interactive or scriptless preview. An explicit
    Source choice shows the bytes. Other active formats retain their source
    or confined-media presentation.
-3. "Open in new tab" means the standalone YA viewer route, not the raw-file
-   endpoint. "Download" is the action that returns original active bytes.
+3. "Open in new tab" opens the standalone YA viewer or the isolated grant
+   already running in a local HTML preview. It never opens the raw-file
+   endpoint. "Download" returns original active bytes.
 4. Raw active responses use attachment disposition, `nosniff`, and the inert
    response policy below. Source display belongs to the viewer rather than a
    native top-level navigation; explicit downloads preserve the original
@@ -581,12 +582,19 @@ files is sufficient; no YA manifest or ZIP packaging is required. Artifact
 producers provide compatible relative asset URLs and any mocked or real
 services needed by the application. YA serves original bytes; it does not
 rewrite JavaScript, emulate an application backend, or run a project's dev server.
-The one addition is find: an HTML response to a frame navigation
+An HTML response to a frame navigation
 (`Sec-Fetch-Dest: iframe`) gets a small script appended after the document,
 the find agent generated from `packages/shared/src/find/`. It lets the
 embedding viewer search that frame alone. It answers only its parent window,
 through the validated `yep-find/1` messages, and reports match counts plus
-the reader's selection when they press Ctrl+F. Downloads, top-level tabs,
+the reader's selection when they press Ctrl+F. For direct artifact grants
+in the session pane, link viewer and file preview, the viewer also
+transfers a message port to the artifact origin (`yep-frame-scroll/1`).
+The agent reports window offsets and the last scrolled panel's DOM address
+and offsets over that port. Reload reuses them only for the same viewer
+and URL. Wheel, touch, pointer or keyboard input cancels the retries after
+fonts and layout settle. Managed relay previews and project apps have
+separate reload paths without this restoration. Downloads, top-level tabs,
 fetches, range reads and XHTML still receive the original bytes.
 
 ### Cockpit inline visualizations
@@ -623,8 +631,9 @@ to that category.
 Listener serving defaults off. Managed relay previews do not enable this
 listener. Enabling local access pre-fills
 `http://artifacts.localhost:<YA port>`; the complete address remains editable.
-A blank public address disables hosted artifact access. With both addresses
-absent, no grants are available and no artifact listener runs.
+A blank public address disables hosted artifact access. With both artifact
+addresses absent, no artifact grants are available. The separate artifact
+listener runs only while a public artifact address or public vhost root is set.
 
 The main YA listener dispatches the configured artifact Host to the isolated
 handler before application routes, authentication, or the development proxy.
@@ -638,6 +647,10 @@ such as `example.com` also matches `name.example.com` on the artifact listener.
 The operator intends to public-tunnel `*.example.com` to the configured
 app-service port, preserving Host and terminating HTTPS. The field has no
 default domain and does not create DNS or tunnel configuration.
+Saving a blank root immediately withdraws the previous public addresses for
+static, file and session vhosts. Their localhost addresses stay available.
+The separate listener stops if there is also no public artifact address.
+Existing local artifact grants stay valid when only the vhost root changes.
 Optional env names on a row are exported
 to new local provider sessions as that port. The computed child environment
 names these exports explicitly in `AGENT_VHOST_ENV_NAMES`; the provider-host
@@ -649,8 +662,10 @@ from `name.localhost` to `https://name.<public root>`. It does not rewrite
 visible prose, code, or link labels, and a direct/local YA page keeps the
 localhost destination. **Always rewrite `*.localhost` app links** in Settings
 → Apps deliberately extends that rewrite to direct/local pages for testing or
-operator preference; it still requires a configured public root. Browsers
-outside these YA transcript links still need ordinary hostname resolution.
+operator preference. It still requires a configured public root. Turning it
+off takes effect on settings save and restores the localhost destinations on
+direct/local pages. Browsers outside these YA transcript links still need
+ordinary hostname resolution.
 The local address's port is the browser's forwarded port, which can differ
 from YA's actual listening port.
 
@@ -715,6 +730,16 @@ project app reservations cannot be replaced by a file-address claim.
 Also refused is a new row named
 `localhost`, `artifacts`, `relay`, `www`, `ya`, one starting `app-` or
 `sbx-`, or one whose public hostname is YA's own client or artifact host.
+A claim or save that publishes a new path, or a new name for one, or opens an
+existing row to more readers, is refused unless they
+[may be served that path](media-rendering-and-routing.md). A row is opened by
+becoming public, losing its password, changing its creator or the project it is
+confined to, or gaining a public address, as every row does when the public root
+changes.
+That check can wait for discovery without holding up other changes: a claim is
+then applied to the current configuration, and a whole-configuration save is
+refused if another change was saved meanwhile. Other rows are not checked again
+on saving; every read checks them.
 File rows are saved in a separate `vhostSites` list; a save that omits the
 list keeps it, so a client or server predating file rows never drops or
 misreads one. Releasing a row rotates its app-link generation, so a later
@@ -1020,8 +1045,8 @@ This subsection describes explicitly configured artifact origins. The
 a read-only lease automatically for its preview, without listener health checks
 or durable artifact grants.
 
-With configured origins, HTML opens as source or scriptless preview. An explicit **Run full
-HTML/CSS/JavaScript preview (current view is sanitized)** action first performs
+With configured origins, HTML defaults to source or scriptless preview.
+**Run full HTML/CSS/JavaScript preview (current view is sanitized)** first performs
 one credential-free `/health` request to the selected origin, with redirects
 rejected and a 2.5-second deadline.
 Loopback browser access selects the local origin; other browser access selects
@@ -1035,9 +1060,18 @@ interactive HTML directly when clicked from source; no second Run button is
 needed. Switching back to source unmounts the preview but leaves its borrowed
 grant valid until expiry, so another pane or browser tab using that URL remains
 available. The context menu's explicit Preview action uses the same path.
-On this configured-origin path, merely opening a file, restoring a source
-view, or receiving a link does not request a durable artifact grant.
-An initially requested scriptless presentation retains its explicit Run action.
+By default, opening a file on this path does not request a durable grant.
+**Settings → Apps → Local HTML previews** allows a browser to opt into Run
+on opening an `.html` or `.htm` preview, including in a new tab. This
+preference is excluded from settings backups. It requires the localhost
+transport, a loopback YA page, and the configured isolated local origin
+on exactly `artifacts.localhost`. A host and port also configured as public
+are ineligible. Public shares, relay connections and
+other hosts cannot use it. The same probe, origin verification, sandbox
+and server access checks apply. The page can read neighboring files in the
+granted directory. Stop stays in effect for that preview. Source view
+never auto-runs. File Viewer opens a running local grant directly for
+new-tab gestures, while Copy viewer link keeps the YA route.
 Older/disabled servers retain scriptless viewing without unsupported requests.
 
 Artifact requests expand home-relative paths with the same rules as source
@@ -1057,8 +1091,13 @@ for embedding to work; the separate artifact tab can be used independently.
 The granted directory supports relative stylesheets, images/SVG, webfonts,
 classic scripts, modules/dynamic imports, JSON fetches, and linked HTML files.
 Root-relative paths address the artifact host itself and are not mapped to a
-grant. Directory indexes, history-router fallback, service workers, nested
-frames, popups, forms, native bridges, and device permissions are not
+grant. Granted HTML can frame files under its own `/a/<token>/` directory
+on the serving artifact origin. The response names that prefix in `frame-src`
+because `'self'` would include other grants and proxies. Grant routes must
+remain redirect-free since CSP skips path matching after a redirect.
+Nested pages retain browser find and show a copyable address for PDFs.
+Directory indexes, history-router fallback, service workers,
+popups, forms, native bridges, and device permissions are not
 supplied, though a page may start downloads (*Sandboxed embedding*); a PDF
 reaches a new tab only through the viewer's hand-off
 described under *Sandboxed embedding*. External HTTP(S)/WebSocket services remain subject to the
@@ -1087,15 +1126,25 @@ YA-authored, holds no secrets, and frames an MCP App view in an opaque-origin
 The separate `/p/<launch-token>/` service route supports app HTTP/WebSockets
 as described above. `/api`, `/public-api`, desktop bootstrap, and YA control
 WebSocket upgrades remain unavailable on artifact hosts.
-Registered artifact hostnames stay excluded from YA host/CORS/WebSocket trust
-until process exit, including after disable/reconfiguration and with wildcard
-allowed-host settings. YA never trusts an opaque `Origin: null` for CORS or
-WebSocket upgrades, since any web page can mint one with a sandboxed iframe;
-once an artifact host has been registered, every YA request carrying it is
-also refused outright. Native named Tauri origins keep their existing rules.
+Registered artifact and vhost hostnames stay excluded from YA
+host/CORS/WebSocket trust until process exit, including after
+disable/reconfiguration and with wildcard allowed-host settings. YA never
+trusts an opaque `Origin: null` for CORS or WebSocket upgrades, since any
+web page can mint one with a sandboxed iframe. Once an artifact or vhost
+hostname has been registered, every YA request carrying it is refused
+outright. Native named Tauri origins keep their existing rules.
 
 Admission authorizes the selected HTML file's containing directory, subject to
-the current file-access allow-set on every read. Relative traversal, hidden
+the current file-access allow-set on every read. A link made for the local
+audience, opened on the local origin through YA's main listener, may use projects
+already known while discovery runs. Any other, and a published file address, uses
+only [projects discovery confirms](media-rendering-and-routing.md). The reader
+chooses the `Host` header, so a grant records its audience and the main listener
+vouches for what it dispatches; the artifact listener, which a tunnel reaches,
+is always public. A grant saved without an audience is treated as public, a link
+is never reused for the other audience, and where both origins are the same host
+every link is public.
+A folder is checked before YA redirects to it. Relative traversal, hidden
 path components, and symlinks escaping that directory are rejected. A random
 256-bit bearer URL permits reads for the configured lifetime or until revocation
 or delivery reconfiguration;

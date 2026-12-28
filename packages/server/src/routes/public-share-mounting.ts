@@ -21,6 +21,7 @@ import {
 import type { RelayClientService } from "../services/RelayClientService.js";
 import type { ServerSettingsService } from "../services/ServerSettingsService.js";
 import type { PaginationInfo } from "../sessions/pagination.js";
+import { listedProjectId } from "../metadata/session-working-project.js";
 import type { ProjectBossService } from "../services/ProjectBossService.js";
 import type { SessionMetadataService } from "../metadata/SessionMetadataService.js";
 import { deliveredTurnSenderIds } from "../sessions/delivered-turn-senders.js";
@@ -31,6 +32,7 @@ import type { Message } from "../supervisor/types.js";
 import { canonicalizeManagedAttachmentPath } from "../uploads/attachmentAccess.js";
 import { createFilesRoutes } from "./files.js";
 import type { createLocalResourcePathPolicy } from "./local-resource-policy.js";
+import type { AdmittedFileIdentity } from "./mutable-file-cache.js";
 import { createPublicFileShareRoutes } from "./public-file-shares.js";
 import { createPublicShareManagementFreezeRoutes } from "./public-share-management-freeze.js";
 import { createPublicShareManagementRoutes } from "./public-share-management.js";
@@ -153,35 +155,57 @@ export function mountPublicShareRoutes(
       };
     };
 
+    /**
+     * Reads a session for a share. A share keeps the project it was made for,
+     * whose files it may serve; one made before its worktree was filed under
+     * the main project is answered there, and nowhere else it is sent.
+     */
+    const fetchSession = async (
+      projectId: UrlProjectId,
+      sessionId: string,
+      rest: string,
+    ): Promise<Response> => {
+      const read = (id: UrlProjectId) =>
+        app.fetch(
+          new Request(
+            `http://127.0.0.1/api/projects/${id}/sessions/${encodeURIComponent(sessionId)}${rest}`,
+            { headers: { "X-Yep-Anywhere": "true" } },
+          ),
+          { [WS_INTERNAL_AUTHENTICATED]: true },
+        );
+      const response = await read(projectId);
+      if (response.status !== 307) return response;
+      const listed = listedProjectId(options.sessionMetadataService, projectId);
+      return listed === projectId ? response : read(listed);
+    };
+
     const fetchPublicShareSession = async (
       projectId: UrlProjectId,
       sessionId: string,
-      options: {
+      query: {
         afterMessageId?: string;
         beforeMessageId?: string;
         requireCompleteHistory?: boolean;
       } = {},
     ): Promise<AppSession | null> => {
       const searchParams = new URLSearchParams({ publicShare: "1" });
-      if (options.afterMessageId) {
-        searchParams.set("afterMessageId", options.afterMessageId);
+      if (query.afterMessageId) {
+        searchParams.set("afterMessageId", query.afterMessageId);
       }
-      if (options.beforeMessageId) {
-        searchParams.set("beforeMessageId", options.beforeMessageId);
+      if (query.beforeMessageId) {
+        searchParams.set("beforeMessageId", query.beforeMessageId);
       }
-      if (options.requireCompleteHistory) {
+      if (query.requireCompleteHistory) {
         searchParams.set("fullHistory", "1");
         searchParams.set("fullHistoryReason", "public-share-capture");
       }
-      const response = await app.fetch(
-        new Request(
-          `http://127.0.0.1/api/projects/${projectId}/sessions/${encodeURIComponent(sessionId)}?${searchParams}`,
-          { headers: { "X-Yep-Anywhere": "true" } },
-        ),
-        { [WS_INTERNAL_AUTHENTICATED]: true },
+      const response = await fetchSession(
+        projectId,
+        sessionId,
+        `?${searchParams}`,
       );
       if (!response.ok) {
-        if (options.requireCompleteHistory && response.status !== 404) {
+        if (query.requireCompleteHistory && response.status !== 404) {
           throw new PublicShareCaptureError(
             "Complete session history is temporarily unavailable; retry frozen capture",
             "incomplete-history",
@@ -193,7 +217,7 @@ export function mountPublicShareRoutes(
       try {
         body = (await response.json()) as PublicShareSessionDetailEnvelope;
       } catch (error) {
-        if (options.requireCompleteHistory) {
+        if (query.requireCompleteHistory) {
           throw new PublicShareCaptureError(
             "Complete session history response was invalid; retry frozen capture",
             "incomplete-history",
@@ -203,7 +227,7 @@ export function mountPublicShareRoutes(
       }
       return parsePublicShareSessionDetail(
         body,
-        options.requireCompleteHistory ?? false,
+        query.requireCompleteHistory ?? false,
       );
     };
 
@@ -227,12 +251,10 @@ export function mountPublicShareRoutes(
       sessionId: string,
       suffix: string,
     ): Promise<T | null> => {
-      const response = await app.fetch(
-        new Request(
-          `http://127.0.0.1/api/projects/${projectId}/sessions/${encodeURIComponent(sessionId)}/agents${suffix}`,
-          { headers: { "X-Yep-Anywhere": "true" } },
-        ),
-        { [WS_INTERNAL_AUTHENTICATED]: true },
+      const response = await fetchSession(
+        projectId,
+        sessionId,
+        `/agents${suffix}`,
       );
       return response.ok ? ((await response.json()) as T) : null;
     };
@@ -241,13 +263,7 @@ export function mountPublicShareRoutes(
       projectId: UrlProjectId,
       sessionId: string,
     ): Promise<string | null> => {
-      const response = await app.fetch(
-        new Request(
-          `http://127.0.0.1/api/projects/${projectId}/sessions/${encodeURIComponent(sessionId)}/metadata`,
-          { headers: { "X-Yep-Anywhere": "true" } },
-        ),
-        { [WS_INTERNAL_AUTHENTICATED]: true },
-      );
+      const response = await fetchSession(projectId, sessionId, "/metadata");
       if (!response.ok) {
         return null;
       }
@@ -269,13 +285,7 @@ export function mountPublicShareRoutes(
       | "title"
       | "updatedAt"
     > | null> => {
-      const response = await app.fetch(
-        new Request(
-          `http://127.0.0.1/api/projects/${projectId}/sessions/${encodeURIComponent(sessionId)}/metadata`,
-          { headers: { "X-Yep-Anywhere": "true" } },
-        ),
-        { [WS_INTERNAL_AUTHENTICATED]: true },
-      );
+      const response = await fetchSession(projectId, sessionId, "/metadata");
       if (!response.ok) {
         return null;
       }
@@ -303,6 +313,7 @@ export function mountPublicShareRoutes(
         lineNumber?: number;
         raw?: boolean;
         projectRoot?: string;
+        admittedFile?: AdmittedFileIdentity;
         viewMode?: "full" | "range";
       },
     ): Promise<Response> => {
@@ -331,6 +342,7 @@ export function mountPublicShareRoutes(
       const shareFiles = createFilesRoutes({
         scanner: {
           getProject: async () => ({ path: projectRoot }),
+          isHiddenProjectPath: () => false,
           listProjects: async () => [],
         },
         ...(attachmentPath
@@ -341,7 +353,10 @@ export function mountPublicShareRoutes(
               ],
               includeProjects: () => false,
             }
-          : { strictProjectFileAccess: true }),
+          : {
+              strictProjectFileAccess: true,
+              admittedFile: fileOptions.admittedFile,
+            }),
       });
       return await shareFiles.request(`/${projectId}/${route}?${searchParams}`);
     };
@@ -349,7 +364,7 @@ export function mountPublicShareRoutes(
     const publicShareDeps = {
       publicShareService: options.publicShareService,
       listProjectRoots: async () =>
-        (await scanner.listProjects()).map((project) => project.path),
+        (await scanner.listSettledProjects()).projects.map(({ path }) => path),
       loadSession: loadPublicShareSession,
       loadCompleteSession: loadCompletePublicShareSession,
       projectDisplayName,
@@ -388,7 +403,7 @@ export function mountPublicShareRoutes(
       loadSessionSummary: loadPublicShareSessionSummary,
       fetchProjectFile: fetchPublicShareProjectFile,
       dataDir: effectiveDataDir,
-      localFilePolicy: localResourcePathPolicy,
+      localFilePolicy: localResourcePathPolicy.settled,
       getRelayConfig: () =>
         options.remoteAccessService?.getRelayConfig() ?? null,
       getPublicSharesEnabled: () =>

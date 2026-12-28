@@ -409,6 +409,29 @@ The list's App buttons come from `GET /projects/:id/app` per project. That read
 accepts the last known project snapshot instead of starting discovery; actions
 on the app still resolve the project afresh.
 
+Reading one session (its detail, metadata, subagents, hydrated messages and
+refreshed preview) also uses the project as last discovered, with current
+hidden state, name and owner, and does not wait for a running discovery. It
+waits when discovery has not listed the project yet, or when a session without
+a stored identity has no transcript where the retained project says to look. A
+session without a stored identity also waits whenever the project has other git
+worktrees: one may have gained a transcript with the same id that retained facts
+lack, and [the two are withheld](project-paths.md#a-worktrees-sessions-are-listed-under-its-project).
+
+`ProjectScanner.listProjects` waits for the session catalog to reconcile, which
+took four minutes after one restart. A request that shows something must not call
+it while the retained projects suffice. Opening a path, naming a file's owner,
+the review feed and Settings' app inventory read retained projects first; each
+states when it falls back:
+[opening a path](media-rendering-and-routing.md),
+[file owner](project-path-links.md#new-session-from-a-host-path) and
+[review feed](source-review-to-session.md). The app inventory falls back unless
+the retained list is complete without a refresh error. Callers that must have
+every project wait on purpose: public shares and published addresses (which
+read `listSettledProjects`, without rows only a saved catalog names), filing an
+artifact under its project, moving review storage, complete Sessions, Inbox and
+Recents requests, and holding declared app ports at startup.
+
 At startup, retained reads can return while the first complete discovery joins
 eligible project watchers. Watcher startup remains asynchronous after listen.
 The wait is finite and ends on app shutdown. Only an exact root epoch captured
@@ -422,7 +445,9 @@ file identity qualify an update to the affected project activity only. Native
 counts/path choices remain those established by discovery. Claude activity is
 directory mtime; Codex activity is rollout activity. Missing/ambiguous membership,
 creation/deletion/replacement/truncation, changed cwd and path elections retain
-complete discovery. See [implementation and evidence](../docs/research/190-project-discovery-facts.md).
+complete discovery. A changed cwd is another folder: on Windows, sessions of one
+project may record its folder in different letter case, and an append to any of
+them is an ordinary one. See [implementation and evidence](../docs/research/190-project-discovery-facts.md).
 
 Complete-read freshness requires uninterrupted exact-root observer epochs
 captured before enumeration. Capture precedes the cache-reuse decision; prior
@@ -1174,7 +1199,12 @@ empty or unrecognized stores conservatively rediscover. A new plain Codex
 rollout can join an existing Codex project when its canonical root, header,
 thread key, reader location and visible project election agree. Its date
 directory supplies no project identity. Replacement, competing rollouts and
-uncertain membership retain discovery. [Qualification](../docs/research/190-mixed-provider-navigation-audit.md#bounded-acceptance-of-a-new-codex-rollout)
+uncertain membership retain discovery. A Codex subagent's rollout, plain or
+compressed, and any file below a Claude store's own sessions are never
+catalogued, so their writes change no row and start no discovery. A subagent's
+rollout still competes for its thread: with a published row, a known root
+rollout, or another new rollout of that thread, in any order, it goes to
+discovery. [Qualification](../docs/research/190-mixed-provider-navigation-audit.md#bounded-acceptance-of-a-new-codex-rollout)
 
 Known changed files do not read/yield unchanged native rows. The optional Codex
 question pass inspects changed rows; unarchiving explicitly reconsiders that

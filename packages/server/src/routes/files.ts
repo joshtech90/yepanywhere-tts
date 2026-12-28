@@ -18,6 +18,7 @@ import { linkifyProjectPaths } from "../augments/project-path-links.js";
 import { getLogger } from "../logging/logger.js";
 import { getProjectPathIndex } from "../projects/projectPathIndex.js";
 import type { ProjectScanner } from "../projects/scanner.js";
+import { findFileProject } from "../projects/worktree-file-folder.js";
 import type { Project } from "../supervisor/types.js";
 import { openProjectRelativeFile } from "../utils/projectFileAccess.js";
 import { readDuckDbCatalog, readDuckDbRows } from "./duckdb-catalog.js";
@@ -39,18 +40,22 @@ import {
   type TextContentSlice,
   truncateUtf8,
 } from "./file-text-ranges.js";
-import { createLocalResourcePathPolicy } from "./local-resource-policy.js";
 import {
+  createLocalResourcePathPolicy,
+  type LocalResourcePathPolicy,
+} from "./local-resource-policy.js";
+import {
+  type AdmittedFileIdentity,
   createMutableFileCacheMetadata,
   createMutableFileResponse,
   mutableFileCacheHeaders,
+  isSameFile,
   type MutableFileOpener,
   openMutableFileSnapshot,
 } from "./mutable-file-cache.js";
 import {
   FILE_NOT_FOUND,
   isPathInsideDirectory,
-  type LocalResourcePathPolicy,
   OUTSIDE_ALLOWED_FOLDERS,
   refusesHostPath,
   resolveFilePath,
@@ -58,7 +63,8 @@ import {
 import { createUntrustedFileResponseHeaders } from "./untrusted-file-response.js";
 
 /** The file routes need a project's folder, and the policy its allow-set. */
-interface FilesProjectSource extends Pick<ProjectScanner, "listProjects"> {
+interface FilesProjectSource
+  extends Pick<ProjectScanner, "isHiddenProjectPath" | "listProjects"> {
   getProject(
     ...lookup: Parameters<ProjectScanner["getProject"]>
   ): Promise<Pick<Project, "path"> | null>;
@@ -77,6 +83,11 @@ export interface FilesDeps {
   includeProjects?: () => boolean;
   /** Fail closed unless relative project files can remain descriptor-bound. */
   strictProjectFileAccess?: boolean;
+  /**
+   * With strict access, serve only this file: the one a policy admitted before
+   * the request was opened. A name repointed since is not found.
+   */
+  admittedFile?: AdmittedFileIdentity;
   /** File opener used to bind mutable response metadata and bytes. */
   openFile?: MutableFileOpener;
 }
@@ -472,9 +483,10 @@ export function createFilesRoutes(deps: FilesDeps): Hono {
     if (!deps.strictProjectFileAccess && refusesHostPath(c, relativePath)) {
       return { refusal: c.json({ error: "Superuser required" }, 403) };
     }
-    const project = await deps.scanner.getProject(projectId, {
-      allowStaleSnapshot: true,
-    });
+    // A share names its own folder; it never reaches a worktree beside it.
+    const project = deps.strictProjectFileAccess
+      ? await deps.scanner.getProject(projectId, { allowStaleSnapshot: true })
+      : await findFileProject(deps.scanner, projectId);
     if (!project) {
       return { refusal: c.json({ error: "Project not found" }, 404) };
     }
@@ -493,7 +505,12 @@ export function createFilesRoutes(deps: FilesDeps): Hono {
   ): Promise<Admitted<OpenedFile<FileHandle | Handle>>> => {
     if (deps.strictProjectFileAccess) {
       const opened = await openProjectRelativeFile(projectRoot, relativePath);
-      if (!opened) {
+      const repointed =
+        opened &&
+        deps.admittedFile &&
+        !isSameFile(opened.stats, deps.admittedFile);
+      if (repointed) await opened.handle.close();
+      if (!opened || repointed) {
         return { refusal: c.json({ error: "File not found" }, 404) };
       }
       return {
@@ -700,9 +717,7 @@ export function createFilesRoutes(deps: FilesDeps): Hono {
     if (refusesHostPath(c, folderPath)) {
       return c.json({ error: "Superuser required" }, 403);
     }
-    const project = await deps.scanner.getProject(projectId, {
-      allowStaleSnapshot: true,
-    });
+    const project = await findFileProject(deps.scanner, projectId);
     if (!project) {
       return c.json({ error: "Project not found" }, 404);
     }

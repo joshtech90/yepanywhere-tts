@@ -848,6 +848,11 @@ export interface AppSessionSummary
   workingProjectId?: UrlProjectId;
   /** Provider transcript project when it differs from the effective project. */
   transcriptProjectId?: UrlProjectId;
+  /**
+   * The linked git worktree folder the session runs in, when it is listed
+   * under the project that worktree belongs to. Absent on older servers.
+   */
+  worktreePath?: string;
   /** Provider-launched child work nested under this parent. Absent on older servers. */
   providerChildren?: ProviderChildSessionSummary[];
 }
@@ -898,6 +903,11 @@ export interface SessionMetadataPayload
   workingProjectId?: UrlProjectId;
   /** Provider transcript project when it differs from the effective project. */
   transcriptProjectId?: UrlProjectId;
+  /**
+   * The linked git worktree folder the session runs in, when it is listed
+   * under the project that worktree belongs to. Absent on older servers.
+   */
+  worktreePath?: string;
 }
 
 export type SessionQueuedYaCommand = "done" | "clearloop";
@@ -1013,6 +1023,8 @@ export interface AgentSession {
   agentType?: string;
   description?: string;
   spawnDepth?: number;
+  /** As on the parent session's own read. Absent on older servers. */
+  worktreePath?: string;
 }
 
 /**

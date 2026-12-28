@@ -32,13 +32,20 @@ function expectedIdentity(projectRoot, env) {
   });
 }
 
-async function waitForAvailable(paths, identity, timeoutMs = 5_000) {
+// A cold Windows host compiles its Job helper before it publishes itself.
+const HOST_START_TIMEOUT_MS = process.platform === "win32" ? 20_000 : 5_000;
+
+async function waitForAvailable(
+  paths,
+  identity,
+  timeoutMs = HOST_START_TIMEOUT_MS,
+) {
   const deadline = Date.now() + timeoutMs;
   let discovery = await discoverProviderHost(paths, {
     expectedIdentity: identity,
   });
   while (
-    (discovery.state === "absent" || discovery.state === "unresponsive") &&
+    ["absent", "unresponsive", "unresponsive-live"].includes(discovery.state) &&
     Date.now() < deadline
   ) {
     await delay(50);
@@ -108,7 +115,8 @@ export async function attachOrStartProviderHost({
   };
   delete hostEnvironment.YEP_PROVIDER_RUNTIME_TOKEN;
 
-  const launcherOwned = process.platform === "darwin";
+  const isWindows = process.platform === "win32";
+  const launcherOwned = process.platform === "darwin" || isWindows;
   const host = spawn(
     process.execPath,
     [hostEntrypoint, ...(launcherOwned ? [] : ["--headless"])],
@@ -116,12 +124,31 @@ export async function attachOrStartProviderHost({
       cwd: projectRoot,
       env: hostEnvironment,
       detached: true,
-      stdio: launcherOwned
-        ? ["ignore", "inherit", "inherit", "ipc"]
-        : ["ignore", "inherit", "inherit"],
+      stdio: isWindows
+        ? ["ignore", "pipe", "pipe", "ipc"]
+        : launcherOwned
+          ? ["ignore", "inherit", "inherit", "ipc"]
+          : ["ignore", "inherit", "inherit"],
       shell: false,
+      windowsHide: true,
     },
   );
+  if (isWindows) {
+    for (const [source, target] of [
+      [host.stdout, process.stdout],
+      [host.stderr, process.stderr],
+    ]) {
+      source?.on("error", () => {});
+      source?.on("data", (chunk) => {
+        try {
+          target.write(chunk);
+        } catch {
+          // Ignore closed parent stdio during shutdown.
+        }
+      });
+      source?.unref?.();
+    }
+  }
   host.on("error", () => {}); // Report bounded discovery failure below.
   host.unref();
   host.channel?.unref();
@@ -139,8 +166,8 @@ export async function attachOrStartProviderHost({
   const concurrent = await waitForAvailable(paths, identity);
   if (concurrent.state === "available") {
     return {
-      // The first discovery window can expire while our own macOS host is
-      // still booting. Its later arrival keeps this launcher's IPC lease.
+      // The first discovery window can expire while our own host is still
+      // booting. Its later arrival keeps this launcher's IPC lease.
       state:
         concurrent.descriptor.owner.pid === host.pid ? "started" : "attached",
       paths,

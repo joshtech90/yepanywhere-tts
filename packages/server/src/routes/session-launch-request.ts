@@ -6,6 +6,7 @@ import {
   type ProviderName,
   type RecapMode,
   type SessionCreationProvenance,
+  type SessionHandoffTarget,
   type SessionSandboxLevel,
   type ShowThinking,
   type StagedAttachmentRef,
@@ -251,6 +252,11 @@ export interface RestartSessionBody extends CreateSessionBody {
    * transcript instead of sending a message.
    */
   handoffText?: string;
+  /**
+   * The `handoffTarget` of the preview the user confirmed. A handoff that would
+   * now start elsewhere is refused before it touches the source session.
+   */
+  expectedHandoffTarget?: SessionHandoffTarget;
 }
 
 export function parseOptionalRestartSessionBody(

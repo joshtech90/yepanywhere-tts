@@ -85,7 +85,9 @@ Resolve the default target on entry in this order:
 2. Otherwise, the most recently associated artifact the principal may access.
    Use server-recorded association order, not file mtime or whichever session
    was last opened. Session-published artifacts name their canonical project
-   and source session; authorization is rechecked at association and open.
+   and source session; authorization is rechecked at association and open. A
+   file in a [worktree of the project](project-paths.md#a-worktrees-sessions-are-listed-under-its-project)
+   opens for a reader who may read that worktree's files.
 3. With neither, show “No app or artifact yet” and the existing session action.
 
 When both exist, offer **App / Latest artifact**; default to App. Keep a viewed
@@ -577,11 +579,10 @@ state reports interruption; the next open in YA relaunches it
 ([start on open](#start-on-open)), as does an opted-in address's next visit
 ([auto-start](#auto-start-on-visit)).
 
-Provider hosting supports Linux and macOS Node source launches; Unix-domain
-IPC is not Linux-specific. Project service execution still requires the
-existing enforced project-write sandbox and network firewall, currently Linux.
-Neither hosting nor fallback relaxes that requirement. Static apps need no
-runner and remain independently available.
+Windows Node provider hosts leave project app delivery with Hono. Project
+service execution still requires the enforced project-write sandbox and
+network firewall, currently Linux. Static apps need no runner and remain
+available.
 
 Project Settings and Settings → Apps show app state and explicit Start/Stop
 separately from reserved-address serving. Dismissing the pane changes neither.

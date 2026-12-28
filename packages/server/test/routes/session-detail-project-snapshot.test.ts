@@ -66,6 +66,17 @@ function createRoutes(options: {
           missed = true;
           return null;
         },
+        getNativeSessionRef: async (sessionId) => {
+          if (project.sessionDir === options.sessionDirWithTranscript) {
+            return {
+              family: "claude",
+              storageScope: project.sessionDir,
+              id: sessionId,
+            };
+          }
+          missed = true;
+          return null;
+        },
       }) as unknown as ISessionReader,
     // The session moved to another project while the stale read ran.
     sessionMetadataService: {

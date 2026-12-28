@@ -2,6 +2,7 @@ import { createReadStream } from "node:fs";
 import { isUrlProjectId } from "@yep-anywhere/shared";
 import { Hono } from "hono";
 import { stream } from "hono/streaming";
+import { principalFor } from "../auth/limitedLaunchPolicy.js";
 import type { MediaThumbnailService } from "../media/MediaThumbnailService.js";
 import {
   handleThumbnailValidator,
@@ -9,11 +10,14 @@ import {
 } from "../media/serveImageThumbnail.js";
 import type { ToolResultMediaStore } from "../media/ToolResultMediaStore.js";
 import type { ProjectScanner } from "../projects/scanner.js";
+import { findSessionToolResultMedia } from "../media/session-tool-result-media.js";
+import type { SessionLaunchFolderSource } from "../supervisor/session-launch-folder.js";
 
 interface ToolResultMediaRoutesDeps {
   scanner: ProjectScanner;
   store: ToolResultMediaStore;
   thumbnails?: MediaThumbnailService;
+  metadata?: SessionLaunchFolderSource;
 }
 
 export function createToolResultMediaRoutes(
@@ -37,11 +41,11 @@ export function createToolResultMediaRoutes(
       }
 
       const { sessionId, mediaId } = c.req.param();
-      const media = await deps.store.getMediaFile(
-        project.path,
-        projectId,
-        sessionId,
-        mediaId,
+      const media = await findSessionToolResultMedia(
+        deps.store,
+        deps.metadata,
+        { projectPath: project.path, projectId, sessionId, mediaId },
+        principalFor(c),
       );
       if (!media) {
         return c.json({ error: "Media not found" }, 404);

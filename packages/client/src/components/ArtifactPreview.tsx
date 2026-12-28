@@ -16,10 +16,12 @@ import { useSessionAppAnnouncer } from "./SessionAppLinks";
 import { ViewerModeToggle } from "./ViewerModeToggle";
 import { useScriptlessPreviewLinks } from "../hooks/useScriptlessPreviewLinks";
 import { useArtifactGrant } from "../hooks/useArtifactGrant";
+import { useArtifactScroll } from "../hooks/useArtifactScroll";
 import { useArtifactTabHandoff } from "../hooks/useArtifactTabHandoff";
 import { useI18n } from "../i18n";
 import {
   createScriptlessHtmlPreviewDocument,
+  prepareScriptlessHtmlPreview,
   SCRIPTLESS_PREVIEW_SANDBOX,
 } from "../lib/scriptlessHtmlPreview";
 import { useCurrentSourceRuntime } from "../contexts/SourceRuntimeContext";
@@ -42,6 +44,7 @@ import { Button } from "./ui/Button";
 import { Banner } from "./ui/Banner";
 import styles from "./ArtifactPreview.module.css";
 import type { ArtifactPreviewProps } from "./artifactPreviewTypes";
+import { autoRunLocalHtmlPreview } from "../lib/localHtmlPreview";
 
 export function ArtifactPreview(props: ArtifactPreviewProps) {
   const runtime = useCurrentSourceRuntime();
@@ -104,7 +107,7 @@ function NativeArtifactPreview(
   const { t } = useI18n();
   const runtime = useCurrentSourceRuntime();
   const sessionId = useLocalFileScope()?.sessionId;
-  const projectPath = useOptionalSessionMetadata()?.projectPath;
+  const projectPath = useOptionalSessionMetadata()?.files.projectPath;
   const pending = useRef<AbortController | null>(null);
   const [failed, setFailed] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -189,24 +192,37 @@ function NativeArtifactPreview(
 
 function ConfiguredArtifactPreview(props: ArtifactPreviewProps) {
   const { t } = useI18n();
-  const [attempt, setAttempt] = useState(props.autoStart ? 1 : 0);
-  const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
-  const { origin, grant, busy, failed, frameBlocked } = useArtifactGrant(
-    props.path,
-    props.projectId,
-    attempt,
+  // Sample on open. Changing the preference must not start already open files.
+  const [attempt, setAttempt] = useState<number | "auto">(() =>
+    props.autoStart
+      ? 1
+      : /\.html?$/i.test(props.path) && autoRunLocalHtmlPreview.read()
+        ? "auto"
+        : 0,
   );
+  const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
+  const { origin, grant, localUrl, busy, failed, frameBlocked } =
+    useArtifactGrant(props.path, props.projectId, attempt);
   // A running preview is an App the session should be able to recall from
   // its App action after the viewer closes, minimized or not.
   const announceApp = useSessionAppAnnouncer();
   // Rendering reparses a possibly multi-megabyte document; do it per source.
   const scriptlessDocument = useMemo(
-    () => createScriptlessHtmlPreviewDocument(props.html, props.documentPath),
+    () => prepareScriptlessHtmlPreview(props.html, props.documentPath),
     [props.html, props.documentPath],
   );
   const [frame, setFrame] = useState<HTMLIFrameElement | null>(null);
   const running = Boolean(grant);
+  const { onLocalGrant } = props;
+  useEffect(() => {
+    onLocalGrant?.(localUrl);
+    return () => onLocalGrant?.(undefined);
+  }, [localUrl, onLocalGrant]);
   useArtifactTabHandoff(running ? frame : null, grant?.url);
+  const onArtifactLoad = useArtifactScroll(
+    grant?.url ?? JSON.stringify([props.projectId, props.path]),
+    props.reloadKey ?? 0,
+  );
   const { onFindSource } = props;
   useEffect(() => {
     onFindSource?.(frame ? { kind: running ? "agent" : "frame", frame } : null);
@@ -224,9 +240,13 @@ function ConfiguredArtifactPreview(props: ArtifactPreviewProps) {
         source={{ path: props.path, projectId: props.projectId }}
         artifact
         active={Boolean(grant)}
+        scriptsPaused={!grant && !busy && scriptlessDocument.hasScripts}
+        href={localUrl}
         disabled={busy}
         onToggle={() =>
-          grant ? setAttempt(0) : setAttempt((value) => value + 1)
+          grant
+            ? setAttempt(0)
+            : setAttempt((value) => (value === "auto" ? 2 : value + 1))
         }
         onContextMenu={
           grant
@@ -295,6 +315,7 @@ function ConfiguredArtifactPreview(props: ArtifactPreviewProps) {
       ) : grant ? (
         <iframe
           key={`${grant.id}:${props.reloadKey ?? 0}`}
+          onLoad={onArtifactLoad}
           ref={setFrame}
           className={styles.frame}
           title={props.title}
@@ -311,7 +332,8 @@ function ConfiguredArtifactPreview(props: ArtifactPreviewProps) {
           aria-label={props.title}
           sandbox={SCRIPTLESS_PREVIEW_SANDBOX}
           referrerPolicy="no-referrer"
-          srcDoc={scriptlessDocument}
+          srcDoc={scriptlessDocument.srcDoc}
+          onLoad={onArtifactLoad}
         />
       )}
     </div>

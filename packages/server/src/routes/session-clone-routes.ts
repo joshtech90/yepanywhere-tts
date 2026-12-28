@@ -8,6 +8,7 @@ import type {
   SessionMetadata,
   SessionMetadataService,
 } from "../metadata/index.js";
+import { listedProjectId } from "../metadata/session-working-project.js";
 import type { ProjectScanner } from "../projects/scanner.js";
 import type { createSessionCreationRequests } from "./session-creation-requests.js";
 import { inheritedWorkingProject } from "../sessions/session-launch-metadata.js";
@@ -18,6 +19,7 @@ import {
 import { CodexSessionReader } from "../sessions/codex-reader.js";
 import { findSessionListSummaryAcrossProviders } from "../sessions/provider-resolution.js";
 import type { Supervisor } from "../supervisor/Supervisor.js";
+import { successorWorktreeOwner } from "../supervisor/session-launch-folder.js";
 import { ForkSettingsPersistenceError } from "../supervisor/session-copy-types.js";
 import type { Project } from "../supervisor/types.js";
 import { RouterUnavailable } from "../services/AgentAuthRouter.js";
@@ -36,6 +38,7 @@ import type {
   SessionIdentityLookup,
   SessionIdentity,
 } from "../sessions/SessionIdentityStore.js";
+import { openSessionWorkProject } from "./session-work-project.js";
 
 /** What the clone route reads from the sessions route deps. */
 export interface SessionCloneRouteDeps extends SessionProviderResolutionDeps {
@@ -182,9 +185,11 @@ async function forkCodexThread(
     resolution?.source.provider ??
     requestedProvider ??
     (isCodexProviderName(project.provider) ? project.provider : "codex");
+  const projectPath = sandboxWorkingProjectPath(metadata, project.path);
   const fork = await deps.supervisor.forkSession({
     ...options,
-    projectPath: sandboxWorkingProjectPath(metadata, project.path),
+    projectPath,
+    worktreeOf: successorWorktreeOwner(metadata, projectId, projectPath),
     // A sandboxed source's clone stays listed with it.
     ...(metadata?.sandboxLevel === "project-write"
       ? { workingProjectId: inheritedWorkingProject(metadata, projectId) }
@@ -204,6 +209,7 @@ async function copyClaudeTranscript(
   deps: SessionCloneRouteDeps,
   {
     project,
+    projectId,
     metadata,
     resolution,
     requestedProvider,
@@ -221,9 +227,11 @@ async function copyClaudeTranscript(
     project.path,
     provider,
   );
+  const projectPath = sandboxWorkingProjectPath(metadata, project.path);
   const clone = await deps.supervisor.cloneSession({
     ...options,
-    projectPath: metadata?.sandboxProjectPath ?? project.path,
+    projectPath,
+    worktreeOf: successorWorktreeOwner(metadata, projectId, projectPath),
     providerName: provider,
     launchSettings,
   });
@@ -283,20 +291,25 @@ export function registerSessionCloneRoute(
 
   // POST /api/projects/:projectId/sessions/:sessionId/clone - Clone a session
   routes.post("/projects/:projectId/sessions/:sessionId/clone", async (c) => {
-    const projectId = c.req.param("projectId");
+    const requestedProjectId = c.req.param("projectId");
     const sessionId = c.req.param("sessionId");
 
     // Validate projectId format at API boundary
-    if (!isUrlProjectId(projectId)) {
+    if (!isUrlProjectId(requestedProjectId)) {
       return c.json({ error: "Invalid project ID format" }, 400);
     }
-    const target = await successorTarget(c, projectId, sessionId);
+    const target = await successorTarget(c, requestedProjectId, sessionId);
     if (target.refusal) return target.refusal;
 
-    const project = await deps.scanner.getOrCreateProject(projectId);
-    if (!project) {
-      return c.json({ error: "Project not found" }, 404);
+    const work = await openSessionWorkProject(
+      deps,
+      sessionId,
+      requestedProjectId,
+    );
+    if ("refusal" in work) {
+      return c.json(work.refusal.body, work.refusal.status);
     }
+    const { projectId, project } = work;
 
     if (
       !isClaudeSdkProviderName(project.provider) &&
@@ -369,6 +382,7 @@ export function registerSessionCloneRoute(
           title:
             body.title ??
             (originalTitle ? `${originalTitle} [cloned]` : undefined),
+          worktreeOwner: work.worktreeOwner,
           ...inheritedSandboxSettings(metadata),
         },
       );
@@ -391,7 +405,17 @@ export function registerSessionCloneRoute(
         provider: copy.provider,
       });
     } catch (error) {
-      return cloneFailureResponse(c, error, projectId);
+      const metadata = deps.sessionMetadataService?.getMetadata?.(sessionId);
+      const worktreeOf = successorWorktreeOwner(
+        metadata,
+        projectId,
+        sandboxWorkingProjectPath(metadata, project.path),
+      );
+      return cloneFailureResponse(
+        c,
+        error,
+        listedProjectId(deps.sessionMetadataService, worktreeOf ?? projectId),
+      );
     }
   });
 }

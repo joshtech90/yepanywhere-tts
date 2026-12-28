@@ -10,7 +10,7 @@ import type { SessionReaderFactory } from "../sessions/types.js";
 import type {
   ConversationRowBatch,
   ConversationRowQuery,
-} from "../sessions/conversation-rows.js";
+} from "../sessions/conversation-row-types.js";
 import { codexSavedCopies } from "../sessions/codex-saved-copies.js";
 import { normalizeSession } from "../sessions/normalization.js";
 import type { Message } from "@yep-anywhere/shared/transcript/message";
@@ -111,7 +111,9 @@ export function createProviderConversationSource(
       signal.throwIfAborted();
       if (
         row.location.kind !== "file" ||
-        !["claude", "codex", "antigravity", "pi"].includes(row.catalogFamily)
+        !["claude", "codex", "antigravity", "pi", "grok"].includes(
+          row.catalogFamily,
+        )
       )
         throw new Error("Unsupported conversation source");
       const { reader, nativeId, scope } = rowReader(deps.readerFactory, row);

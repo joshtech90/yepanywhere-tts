@@ -374,19 +374,35 @@ Extend [.github/workflows/performance.yml](../../.github/workflows/performance.y
 and `scripts/perf-suite/` for nightly hosted scale/chaos enforcement, and cover
 runtime and OS paths that Ubuntu/Node cannot qualify alone.
 
+**Status (2026-12-27):** items 1–4 and the three runtime and platform lanes of
+item 5 are implemented and have passed on GitHub Actions; [Layer-2 nightly
+profile](../../topics/performance-regression-suite.md#layer-2-nightly-profile)
+describes them. All five jobs passed on the first hosted run,
+[52008652775](https://github.com/kzahel/yepanywhere/actions/runs/52008652775)
+(2026-12-26), including the Windows checks on both Node and Bun. The same
+section records its measurements and the ceilings set from them: startup 60 →
+30 s, catalog build 180 → 60 s, request 30 → 15 s. The 5 s drain and the 15- and
+10-minute job timeouts stay. Building the profile found one amplification,
+fixed with a Layer-1 test: retained lists treated every OpenCode row as
+unsettled and resolved each again on every read.
+
+**Only controlled-host restart verification remains open** before this stage is
+done. [sidebar-slow-after-server-restart.md](../../gaps/sidebar-slow-after-server-restart.md)
+stays open until it passes.
+
 1. **Schedule and profile selection in `.github/workflows/performance.yml`:**
    - Add a daily off-hour `schedule:` cron (for example `23 3 * * *`) and a
      `workflow_dispatch` profile selector (`nightly-scale` vs. the four existing
      manual timing arms).
    - Keep standard `ubuntu-24.04` hosted runners, dependency caching, short
      artifact retention, zero paid provider calls, and ~10-minute target budgets
-     per nightly job (calibrated from hosted samples).
+     per nightly job.
 2. **Headless mixed-provider scale, reload-herd, and slow-storage job:**
-   - Update `scripts/perf-suite/server-driver.mjs` and `process-fixture.mjs` so
-     offered work stays fixed (fixed page sizes, fixed detail IDs, one changed
+   - In `scripts/perf-suite/layer2-*.mjs`, beside the timing drivers, keep
+     offered work fixed (fixed page sizes, fixed detail IDs, one changed
      session per phase) as unrelated population scales.
    - Generate a fixed, versioned multi-provider native fixture covering Claude,
-     Codex, Antigravity, Pi, Copilot, OpenCode, Grok, **and Gemini**; verify:
+     Codex, Antigravity, Pi, Copilot, OpenCode, and Grok; verify:
      - Population axis: ~1k → 10k unrelated sessions at fixed windows.
      - History axis: ~1 → 100 MiB selected Tier-1 history at fixed population.
      - Genuine persisted-state backend restart followed by ~20 reconnecting
@@ -395,7 +411,7 @@ runtime and OS paths that Ubuntu/Node cannot qualify alone.
      - Explicit slow-storage barrier holding one provider discovery or
        SQLite-worker op, proving independent non-provider-DB / retained requests
        complete before release and queued updates drain within a `<= 5 s`
-       starting deadline (calibrated from hosted samples) after release.
+       deadline after release.
      - Retention check across `>= 3` repeated open/append/evict cycles asserting
        flat post-GC cache retention within declared ceilings.
 3. **Compact built-client browser job:**
@@ -407,21 +423,23 @@ runtime and OS paths that Ubuntu/Node cannot qualify alone.
    - Hard-fail on correctness, missed/duplicate updates, work counts (native
      bytes, fs walks, SQL queries/writes, request-amplified scans, herd
      coalescing, DOM/cache retention, surviving processes, missing evidence),
-     and coarse hang ceilings (starting at 60 s startup / 30 s request and
-     tightening from hosted samples).
+     and coarse hang ceilings (30 s startup, 60 s catalog build and 15 s request,
+     set from the first hosted run).
    - Decouple work-count pass/fail from noisy-runner host-eligibility checks so
      an ineligible runner still enforces hard work-count failures while marking
      wall-clock timing comparisons diagnostic-grade. Upload compact results,
      seed/config, phase counts, and logs on both outcomes.
 5. **Runtime, platform, and controlled-host qualification beyond Ubuntu/Node:**
    - **Bun SQLite parity:** run the existing SQLite runtime matrix
-     (`scripts/test-discovery-sqlite.mjs` plus worker-host tests) on both Node
-     and Bun.
+     (`scripts/test-discovery-sqlite.mjs`) and
+     `scripts/perf-suite/runtime-provider-sqlite-parity.mjs`, the provider
+     worker host's contract, on both Node and Bun.
    - **macOS focused-watch lane:** retain and run
      `scripts/perf-repro/focused-watch-runtime.mjs` on macOS.
-   - **Windows watcher and locking lane:** add focused Windows file-watcher and
-     SQLite locking checks while explicitly preserving the documented Windows
-     Antigravity cold-history limitation.
+   - **Windows watcher and locking lane:** run
+     `scripts/perf-suite/runtime-windows-watch-locking.mjs` on Windows while
+     explicitly preserving the documented Windows Antigravity cold-history
+     limitation.
    - **Controlled-host restart verification:** run controlled-host acceptance on
      a registered measurement host to certify the ~1 s / < 4 s restart budgets
      before closing
@@ -439,6 +457,18 @@ closing `sidebar-slow-after-server-restart.md`.
 Clean up the 91 ad-hoc perf/benchmark/repro scripts **only after** Stages 1–6
 have landed and verified equivalent automated assertions. Preserve all
 `docs/research/190-*.evidence.json` files untouched as historical evidence.
+
+**Status (2026-12-27): done.** The [script summary](#script-consolidation-summary)
+and [gap table](#gap-disposition) record the outcome of each group. Retired
+scripts can be read with `git show c4306ffd8:<path>`. Three results differ from
+the plan below:
+
+- One more server benchmark was retired than planned
+  (`benchmark-source-versioned-single-flight.ts`). Six targeted ones stay,
+  because no work budget covers what they measure.
+- No client benchmark assertion needed moving. Unit tests already held each one.
+- The controlled-host profiles were not run after the move. Their syntax and
+  imports were checked.
 
 1. **Delete hardcoded personal probe (done 2026-12-24):** removed
    `packages/client/scripts/long-session-perf-probe.ts`
@@ -492,9 +522,9 @@ residuals are explicitly **narrowed** rather than prematurely closed:
 
 | Gap | Classification | Owner stage & action |
 | --- | --- | --- |
-| [sqlite-backed-cold-storage-startup.md](../../gaps/sqlite-backed-cold-storage-startup.md) | Narrow (residual open) | Stage 7: narrow to remaining `SessionDiscoveryIndex` day shards and startup reconciliation residuals (do not close while those remain open). |
-| [session-catalog-rewrites-whole-generation-per-change.md](../../gaps/session-catalog-rewrites-whole-generation-per-change.md) | Narrow (residual open) | Stages 4 & 5 (done): Tier-1 Antigravity and Tier-2 `forChangedPaths` landed. Stage 7: narrow to remaining cold full-rebuild and checkpoint-reconstruction residuals and whole-store scans from Grok activity. |
-| [active-session-tab-background-cost.md](../../gaps/active-session-tab-background-cost.md) | Superseded CPU framing; narrow residuals | Stage 7: mark Plan 190 CPU-ms targets superseded by [performance-contract.md](../../topics/performance-contract.md); narrow rather than close until whole-browser retention and any remaining concrete residuals are verified or split out. |
+| [sqlite-backed-cold-storage-startup.md](../../gaps/sqlite-backed-cold-storage-startup.md) | Narrowed (residual open) | Stage 7 (done): narrowed to the `SessionDiscoveryIndex` day files and startup reconciliation (two Codex store walks, provider reattachment, first wrapper build). |
+| [session-catalog-rewrites-whole-generation-per-change.md](../../gaps/session-catalog-rewrites-whole-generation-per-change.md) | Narrowed (residual open) | Stages 4 & 5 (done): Tier-1 Antigravity and Tier-2 `forChangedPaths` landed. Stage 7 (done): narrowed to full rebuilds, checkpoint reconstruction, Grok activity's whole-store scan, and the provider lookups and grouping that still visit a whole store, some of them allowed by the nightly profile. |
+| [active-session-tab-background-cost.md](../../gaps/active-session-tab-background-cost.md) | Narrowed (residual open) | Stage 7 (done): CPU-ms targets marked superseded by [performance-contract.md](../../topics/performance-contract.md); measurements moved to [a research record](../research/190-active-session-tab-background-cost.md); narrowed to whole-browser retention and six other unverified costs. |
 | [blocking-work-off-the-event-loop.md](../../gaps/sketches/blocking-work-off-the-event-loop.md) | 3 direct SQLite opens; Shapes 2–4 deferred | Stage 2: close all three remaining main-thread provider-SQLite opens (`antigravity-summaries.ts`, `antigravity-db-errors.ts`, `codex-thread-index.ts` / `codex-spawn-index.ts`); keep Shapes 2–4 and per-provider worker pools explicitly deferred. |
 | [sidebar-slow-after-server-restart.md](../../gaps/sidebar-slow-after-server-restart.md) | Hot-path blocker | Stages 4 & 5 (done): fixed `ProjectScanner` handover invalidation, unserialized `scheduleBackgroundValidation`, added retained Inbox coalescing, and ended Tier-2 sequential and per-project scans (Gemini's went with its removal in Plan 210); Stage 6: close once both nightly restart-herd gating and controlled-host restart verification pass. |
 | [session-read-augment-takes-seconds-per-catch-up.md](../../gaps/session-read-augment-takes-seconds-per-catch-up.md) | Hot-path blocker (narrow after fix) | Stages 3 & 4: fix Claude augment cache misses on absolute/`~/` paths, emit unretained-miss diagnostics, and lock in `augment-cache-retention-budget.test.ts`; narrow to track slow **cache-hit** augment reads until verified clean. |
@@ -504,7 +534,7 @@ residuals are explicitly **narrowed** rather than prematurely closed:
 | `gaps/btw-aside-poll-reads-full-history.md` (closed) | Hot-path blocker (closed) | Stage 4 (done): switched `useBtwAsides.ts` to bounded `tailTurns` / `afterMessageId` preserving earlier turns, and closed with unit tests. |
 | [transcript-watcher-delayed-publication.md](../../gaps/transcript-watcher-delayed-publication.md) | Hot-path blocker (narrowed) | Stage 4 (done): fixed continuous-write trailing-debounce starvation and macOS sibling-watch dropped writes, and narrowed the gap to the unreproduced native first-event delay. |
 | `gaps/claude-discovery-large-first-record.md` (closed) | Hot-path blocker (closed) | Stage 4 (done): replaced the 256 KiB prefix cap in `readCwdFromSessionFile` with bounded streaming extraction up to 32 MiB and closed with tests. |
-| [speech-vocabulary-scan-per-catalog-publication.md](../../gaps/speech-vocabulary-scan-per-catalog-publication.md) / [vocabulary-learning-has-no-live-tail.md](../../gaps/vocabulary-learning-has-no-live-tail.md) | Outside done bar (opt-in) | Stage 7: close `speech-vocabulary-scan-per-catalog-publication.md` (catalog walk already incremental via `readChanges`); keep live-tail deferred. |
+| `gaps/speech-vocabulary-scan-per-catalog-publication.md` (closed) / [vocabulary-learning-has-no-live-tail.md](../../gaps/vocabulary-learning-has-no-live-tail.md) | Outside done bar (opt-in) | Stage 7 (done): the first was already deleted by `170eaf5dc`; confirmed in code that the catalog walk reads only `readChanges` since its saved mark. Live tail stays deferred. |
 | [conversation-window-acquisition-cost.md](../../gaps/conversation-window-acquisition-cost.md) | Narrowed (deferred except Antigravity v0 check) | Stage 4 verifies Antigravity v0 bounded window coverage; post-normalization slicing, `AbortSignal` plumbing, Tier-2 v0 acquisition, and coordinated retirement of `conversation-acquisition.ts` / `conversation-reader.ts` stay deferred outside the done bar. |
 | [sqlite-cleanup-and-wins.md](../../gaps/sqlite-cleanup-and-wins.md), [all-sessions-search-index.md](../../gaps/all-sessions-search-index.md), [global-activity-stream-file-fanout.md](../../gaps/global-activity-stream-file-fanout.md), client typing polish gaps, research sketches | Outside done bar | Explicitly excluded in [performance-contract.md](../../topics/performance-contract.md#explicitly-outside-the-done-bar) (`gemini-project-map.json` bloat went with legacy Gemini in Plan 210). |
 
@@ -519,11 +549,11 @@ plus `README.md`, `packages/server/scripts/benchmark-*`: 14,
 | Directory & group | Count | Action | Unlocking stage |
 | --- | ---: | --- | --- |
 | `scripts/perf-suite/` core harness, drivers, config, ratchets, module tests | 24 | **Keep & extend:** wire `*.test.mjs` into `pnpm test`; add nightly mixed-provider scale, reload-herd, and barrier profiles. | Stages 1 & 6 |
-| `scripts/perf-repro/` reusable fixtures, build identity, browser samplers, and controlled-host profiles (`scenario-transcripts.mjs`, `active-session*.mjs`, `mixed-navigation*.mjs`, `v0-scale.mjs`, `transcript-browser*.mjs`, `focused-watch-runtime.mjs`) | 20 | **Consolidate** shared helpers/metrics (dropping legacy 5 ms / 15 ms / 1 ms CPU gates and hard `idle.rssMiB` gate from `active-session-metrics.mjs`) under `scripts/perf-suite/`; keep `scenario-transcripts.mjs`, `focused-watch-runtime.mjs` (macOS), and controlled-host profiles. | Stages 6 & 7 |
+| `scripts/perf-repro/` reusable fixtures, build identity, browser samplers, and controlled-host profiles | 20 | **Done:** seven shared modules and their two test files moved to `scripts/perf-suite/`, without the legacy CPU and `idle.rssMiB` gates. The controlled-host profiles (`active-session`, `mixed-navigation*`, `v0-scale`, `transcript-browser`) and `focused-watch-runtime.mjs` (macOS) stay. | Stages 6 & 7 |
 | `scripts/perf-repro/` canonical opt-in compatibility & census tools (`antigravity-log-census.mjs`, `antigravity-probe-support.mjs`, `antigravity-store-staging.{mjs,d.mts}`, `codex-complete-read-fallbacks.mjs`) | 5 | **Keep** as opt-in local compatibility/census tools (`antigravity-probe-support.mjs` stays with `antigravity-log-census.mjs` until migrated); consolidate fallback matrix fixtures into Layer-1 tests. | Stage 7 |
-| `scripts/perf-repro/` Plan 190 & Plan 195 one-off subsystem/discovery probes (`sidebar-refresh.mjs`, `session-collection-query.mjs`, `session-cold-state.mjs`, `project-card-counts.mjs`, `claude-durable-index.mjs`, `session-catalog-ownership.mjs`, `transcript-ingestion.mjs`, `transcript-replay-parity.mjs`, `issue-navigation*.mjs`, `codex-project-detail.mjs`, `antigravity-{native,writer,turn-end,long-input,scale-log}*.mjs`) | 16 | **Consolidate durable assertions, then retire** once Layer-1 Vitest / native-provider tests cover each invariant (retain generator imports used by server tests). | Stages 4 & 7 |
+| `scripts/perf-repro/` Plan 190 & Plan 195 one-off subsystem/discovery probes (`sidebar-refresh.mjs`, `session-collection-query.mjs`, `session-cold-state.mjs`, `project-card-counts.mjs`, `claude-durable-index.mjs`, `session-catalog-ownership.mjs`, `transcript-ingestion.mjs`, `transcript-replay-parity.mjs`, `issue-navigation*.mjs`, `codex-project-detail.mjs`, `antigravity-{native,writer,turn-end,long-input,scale-log}*.mjs`) | 16 | **Retired 2026-12-27.** The Antigravity log generator that server tests use stays in `packages/server/test/utils/`. | Done |
 | `packages/client/scripts/long-session-perf-probe.ts` | 1 | **Deleted 2026-12-24:** hardcoded personal local session probe (1,490 lines). | Done |
-| `packages/client/scripts/*benchmark*.ts` Plan 031 A/B models (9 files) | 9 | **Consolidate** any missing race/reconnect assertions into client unit tests and Stage 6 reload-herd, then **retire**. | Stages 4, 6 & 7 |
+| `packages/client/scripts/*benchmark*.ts` Plan 031 A/B models (9 files) | 9 | **Retired 2026-12-27.** Client unit tests already held each assertion. | Done |
 | `packages/client/scripts/` active utilities (`transcript-projection-benchmark.ts`, `request-census.mjs`) | 2 | **Keep** (and carry projection work-count checks into transcript tests). | Stage 7 |
-| `packages/server/scripts/benchmark-*` completed-plan A/B models (`benchmark-inbox-collection-walk.ts`, `benchmark-session-collection-generation.ts`, `benchmark-provider-catalog-adapters.ts`, `benchmark-version-route.ts`) | 4 | **Retire** after Stages 4 & 5 lock in equivalent SQL/adapter work budgets. | Stages 4, 5 & 7 |
-| `packages/server/scripts/benchmark-*` active PR gate & diagnostic utilities (`benchmark-safe-markdown.ts`, `benchmark-relay-json.ts`, plus remaining targeted microbenchmarks) | 10 | **Keep** `benchmark-safe-markdown.ts` (PR gate) and `benchmark-relay-json.ts`; audit remaining targeted benchmarks during Stage 7 and retire any fully covered by `test/perf-budgets/`. | Stage 7 |
+| `packages/server/scripts/benchmark-*` completed-plan A/B models (`benchmark-inbox-collection-walk.ts`, `benchmark-session-collection-generation.ts`, `benchmark-provider-catalog-adapters.ts`, `benchmark-version-route.ts`) | 4 | **Retired 2026-12-27.** | Done |
+| `packages/server/scripts/benchmark-*` active PR gate & diagnostic utilities | 10 | **Audited 2026-12-27:** `benchmark-source-versioned-single-flight.ts` retired. `benchmark-safe-markdown.ts` (PR gate), `benchmark-relay-json.ts` and the targeted `catalog-identity`, `codex-child-projection`, `provider-model-route`, `provider-watch-startup`, `review-inbox` and `session-catalog` benchmarks stay; no work budget covers those six. | Done |

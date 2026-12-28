@@ -40,16 +40,34 @@ const HARNESS_SOURCE_URLS = [
   "built-client-driver.mjs",
   "core.mjs",
   "host-profile.mjs",
+  "layer2-browser-driver.mjs",
+  "layer2-browser-page.mjs",
+  "layer2-browser-typing.mjs",
+  "layer2-clients.mjs",
+  "layer2-evaluation.mjs",
+  "layer2-fixture.mjs",
+  "layer2-headless-driver.mjs",
+  "layer2-native-stores.mjs",
+  "layer2-phases.mjs",
+  "layer2-probe.mjs",
+  "layer2-run.mjs",
+  "layer2-server.mjs",
+  "layer2-sql-counts.mjs",
+  "layer2-sqlite-worker.mjs",
+  "layer2-transcript-window.mjs",
+  "layer2-work-counts.mjs",
   "process-fixture.mjs",
   "ratchet-evaluation.mjs",
   "ratchet-targets.mjs",
   "request-clients.mjs",
   "run-cohort.mjs",
   "run.mjs",
+  "runtime-cleanup.mjs",
   "server-driver.mjs",
   "simulated-provider-worker.mjs",
   "simulated-transcript.mjs",
   "specialized-driver.mjs",
+  "sqlite-barrier.mjs",
   "telemetry.mjs",
 ].map((name) => new URL(name, import.meta.url));
 /**
@@ -372,6 +390,10 @@ export function wait(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
+/**
+ * One request and its whole JSON answer, or a rejection. `timeoutMs` limits
+ * all of it: a body that stalls, or trickles in without end, is given up too.
+ */
 export async function requestJson(
   url,
   { agent, json, method = "GET", needle, timeoutMs },
@@ -379,7 +401,8 @@ export async function requestJson(
   const started = performance.now();
   const parsed = new URL(url);
   const encodedBody = json === undefined ? null : JSON.stringify(json);
-  return new Promise((resolve, reject) => {
+  let deadline;
+  const answered = new Promise((resolve, reject) => {
     const request = http.request(
       {
         agent,
@@ -395,9 +418,12 @@ export async function requestJson(
         method,
         path: `${parsed.pathname}${parsed.search}`,
         port: parsed.port,
-        timeout: timeoutMs,
       },
       (response) => {
+        response.on("error", reject);
+        response.once("close", () =>
+          reject(new Error(`Answer cut short: ${url}`)),
+        );
         const chunks = [];
         let firstByteMs = null;
         let needleMs = null;
@@ -452,12 +478,21 @@ export async function requestJson(
         });
       },
     );
-    request.once("timeout", () =>
-      request.destroy(new Error(`Timed out: ${url}`)),
-    );
-    request.once("error", reject);
+    if (timeoutMs !== undefined)
+      deadline = setTimeout(() => {
+        const error = new Error(`Timed out: ${url}`);
+        reject(error);
+        request.destroy(error);
+      }, timeoutMs);
+    // Stays attached: destroying a request may report an error of its own.
+    request.on("error", reject);
     request.end(encodedBody ?? undefined);
   });
+  try {
+    return await answered;
+  } finally {
+    clearTimeout(deadline);
+  }
 }
 
 export async function waitForJson(

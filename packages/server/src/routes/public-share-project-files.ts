@@ -19,11 +19,12 @@ import type {
   PublicShareService,
 } from "../services/PublicShareService.js";
 import type { Message } from "../supervisor/types.js";
+import type { AdmittedFileIdentity } from "./mutable-file-cache.js";
 import { canonicalizeManagedAttachmentPath } from "../uploads/attachmentAccess.js";
 import {
   cachedLinkedSite,
   MAX_LINKED_DOCUMENT_BYTES,
-  readLinkedDocument,
+  inspectAdmittedFile,
 } from "../utils/linkedSiteCache.js";
 import {
   openProjectRelativeFile,
@@ -431,17 +432,13 @@ async function linkedFileShareSite(
   return await cachedLinkedSite(
     "public-file-share",
     resolveSharePath(root, fileShare.path, flavor).replaceAll("\\", "/"),
-    async (path, document) => {
+    async (path, document, keepUncached) => {
       if (!isPathInsideDirectory(path, root)) {
         const allowed =
           await deps.localFilePolicy?.resolveAllowedFilePath(path);
-        if (!allowed?.ok) return null;
-        return document
-          ? await readLinkedDocument(
-              allowed.file.resolvedPath,
-              allowed.file.stats.size,
-            )
-          : {};
+        return allowed
+          ? inspectAdmittedFile(allowed, document, keepUncached)
+          : null;
       }
       const opened = await openProjectRelativeFile(
         root,
@@ -552,27 +549,29 @@ function publicShareFileRawUrl(
   return `/public-api/shares/${encodeURIComponent(secret)}/files/raw?${params}`;
 }
 
-/** Whether a live file share's linked site includes the requested file. */
-async function linkedFileShareAuthorizes(
+/**
+ * What a live file share serves for the requested file: nothing unless its
+ * linked site includes it, and outside the project, only the one file the
+ * local file policy admits for that path.
+ */
+async function authorizeLinkedShareFile(
   deps: PublicSharePublicRoutesDeps,
   fileShare: PublicFileShareRecord,
   projectRoot: string,
   sharePath: string,
   outsidePath: string | null,
-): Promise<boolean> {
+): Promise<{ admittedFile?: AdmittedFileIdentity } | null> {
   const flavor = getSharePathFlavor(projectRoot);
   const target =
     outsidePath ??
     resolveSharePath(projectRoot, sharePath, flavor).replaceAll("\\", "/");
-  return (
-    (await linkedFileShareSite(deps, fileShare, projectRoot)).files.some(
-      (file) => file.path === target,
-    ) &&
-    // A reused walk predates any policy change; the read must not.
-    (!outsidePath ||
-      (await deps.localFilePolicy?.resolveAllowedFilePath(outsidePath))?.ok ===
-        true)
-  );
+  const site = await linkedFileShareSite(deps, fileShare, projectRoot);
+  if (!site.files.some((file) => file.path === target)) return null;
+  if (!outsidePath) return {};
+  // A reused walk predates any policy change; the read must not.
+  const allowed =
+    await deps.localFilePolicy?.resolveAllowedFilePath(outsidePath);
+  return allowed?.ok ? { admittedFile: allowed.file.stats } : null;
 }
 
 /** Whether the session presentation this viewer sees refers to the file. */
@@ -725,9 +724,9 @@ export async function servePublicShareProjectFile(
     return c.json({ error: "Invalid file path" }, 400);
   }
 
-  let authorized = false;
+  let authorized: { admittedFile?: AdmittedFileIdentity } | null = null;
   if (fileShare) {
-    authorized = await linkedFileShareAuthorizes(
+    authorized = await authorizeLinkedShareFile(
       deps,
       fileShare,
       projectRoot,
@@ -735,13 +734,14 @@ export async function servePublicShareProjectFile(
       outsidePath,
     );
   } else if (record && relativePath) {
-    authorized = await sessionShareAuthorizes(
+    const shown = await sessionShareAuthorizes(
       deps,
       record,
       projectRoot,
       relativePath,
       viewerId,
     );
+    authorized = shown ? {} : null;
   }
   if (!authorized) {
     return notFound(c);
@@ -764,6 +764,7 @@ export async function servePublicShareProjectFile(
     {
       ...fileOptions,
       ...(readRoot ? { projectRoot: readRoot } : {}),
+      ...authorized,
     },
   );
 

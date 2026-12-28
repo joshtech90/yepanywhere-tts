@@ -1,6 +1,11 @@
 import type { Supervisor } from "../supervisor/Supervisor.js";
 import type { SessionMetadataService } from "../metadata/SessionMetadataService.js";
 import type { Process } from "../supervisor/Process.js";
+import {
+  filedProjectId,
+  sessionWorktreePath,
+  type WorktreeFiling,
+} from "../metadata/session-working-project.js";
 
 /**
  * Providers whose retained idle session reads as `background`. Their retained
@@ -39,7 +44,9 @@ export function apiSessionState(
 /** Active native owners that may not yet appear in the retained catalog. */
 export function ownedApiSessions(
   supervisor: Pick<Supervisor, "getAllProcesses">,
-  metadataService: Pick<SessionMetadataService, "getMetadata"> | undefined,
+  metadataService:
+    | (Pick<SessionMetadataService, "getMetadata"> & WorktreeFiling)
+    | undefined,
 ) {
   return supervisor
     .getAllProcesses()
@@ -49,7 +56,12 @@ export function ownedApiSessions(
       const metadata = metadataService?.getMetadata(process.sessionId);
       return {
         id: process.sessionId,
-        projectId: metadata?.workingProjectId ?? process.projectId,
+        projectId: filedProjectId(metadataService, metadata, process.projectId),
+        worktreePath: sessionWorktreePath(
+          metadataService,
+          metadata,
+          process.launchProjectId,
+        ),
         provider: process.provider,
         title: metadata?.customTitle ?? info.sessionTitle,
         hasCustomTitle: Boolean(metadata?.customTitle),

@@ -9,8 +9,8 @@
  * observation, and control.
  */
 
-import { randomUUID } from "node:crypto";
-import { realpathSync } from "node:fs";
+import { createHash, randomUUID } from "node:crypto";
+import { readFileSync, realpathSync } from "node:fs";
 import http from "node:http";
 import https from "node:https";
 import path from "node:path";
@@ -27,6 +27,7 @@ export const EXIT_OBSERVER_TIMEOUT = 13;
 export const EXIT_BLOCKED_ON_REQUEST = 14;
 
 const MAX_WAIT_POLL_MS = 4_000;
+const MAX_SESSION_PAGES = 50;
 const STARTUP_RETRY_MS = 250;
 /** How long a follow outlasts failing reads after a good one. */
 const UNAVAILABLE_RETRY_MS = 120_000;
@@ -158,8 +159,18 @@ export function requestJson(
       };
     }
 
+    const rejectRequest = (err) => {
+      reject(
+        new CliError(
+          "transport_error",
+          `Request ${method} ${pathname} failed: ${err.message}`,
+          EXIT_TRANSPORT_FAILURE,
+        ),
+      );
+    };
     const req = transportMod.request(options, (res) => {
       const chunks = [];
+      res.on("error", rejectRequest);
       res.on("data", (chunk) => chunks.push(chunk));
       res.on("end", () => {
         const raw = Buffer.concat(chunks).toString("utf8");
@@ -183,15 +194,7 @@ export function requestJson(
     req.on("timeout", () => {
       req.destroy(new Error(`HTTP request timed out after ${timeoutMs}ms`));
     });
-    req.on("error", (err) => {
-      reject(
-        new CliError(
-          "transport_error",
-          `Request ${method} ${pathname} failed: ${err.message}`,
-          EXIT_TRANSPORT_FAILURE,
-        ),
-      );
-    });
+    req.on("error", rejectRequest);
 
     if (payload !== null) {
       req.write(payload);
@@ -220,24 +223,22 @@ function classifyHttpError(status, data, pathname) {
       body: data,
     });
   }
-  if (status === 409 || status === 503) {
-    return new CliError(code, message, EXIT_TRANSPORT_FAILURE, {
-      status,
-      body: data,
-    });
-  }
   return new CliError(code, message, EXIT_TRANSPORT_FAILURE, {
     status,
     body: data,
   });
 }
 
-async function apiJson(conn, req) {
+async function apiResponse(conn, req) {
   const res = await requestJson(conn, req);
   if (res.status < 200 || res.status >= 300) {
     throw classifyHttpError(res.status, res.data, req.pathname);
   }
-  return res.data;
+  return res;
+}
+
+async function apiJson(conn, req) {
+  return (await apiResponse(conn, req)).data;
 }
 
 function encode(segment) {
@@ -339,6 +340,239 @@ async function readStdinText() {
   return Buffer.concat(chunks).toString("utf8");
 }
 
+async function readStdinJson() {
+  try {
+    return JSON.parse(await readStdinText());
+  } catch (error) {
+    if (error instanceof CliError) throw error;
+    throw new CliError(
+      "invalid_argument",
+      `Standard input is not JSON: ${error.message}`,
+      EXIT_USAGE,
+    );
+  }
+}
+
+function requiredId(positionals, cmd, usage) {
+  if (positionals[1]) return positionals[1];
+  throw new CliError(
+    "missing_session_id",
+    `Usage: ya-v0 ${cmd} ${usage}`,
+    EXIT_USAGE,
+  );
+}
+
+function postJson(conn, pathname, flags, body) {
+  return apiJson(conn, {
+    method: "POST",
+    pathname,
+    headers: { "Idempotency-Key": flags["idempotency-key"] || randomUUID() },
+    body,
+  });
+}
+
+/** Every item of a paged list, or one page when --limit or --cursor asks. */
+async function* allItems(conn, pathname, flags, query = {}) {
+  const limit = flags.limit
+    ? parseNumber(flags.limit, "--limit", { min: 1, max: 100 })
+    : undefined;
+  let cursor = flags.cursor;
+  const single = limit !== undefined || cursor !== undefined;
+  do {
+    const page = await apiJson(conn, {
+      pathname,
+      query: { ...query, limit: limit ?? 50, cursor },
+    });
+    yield* page.items ?? [];
+    cursor = page.nextCursor;
+  } while (cursor && !single);
+}
+
+function modelEfforts(model) {
+  return (
+    model.supportedReasoningEfforts?.map((effort) => effort.reasoningEffort) ??
+    model.supportedEffortLevels ??
+    []
+  );
+}
+
+function compactSelection(selection) {
+  if (!selection.accounts) {
+    return {
+      ...selection,
+      ...(selection.models && {
+        models: selection.models.map((model) =>
+          model.supportedReasoningEfforts
+            ? { ...model, supportedReasoningEfforts: modelEfforts(model) }
+            : model,
+        ),
+      }),
+    };
+  }
+
+  const {
+    provider,
+    routing,
+    available,
+    observedAt,
+    defaultRouterId,
+    policies,
+  } = selection;
+  const models = new Map();
+  const accounts = selection.accounts.map((account) => {
+    const modelIds = new Set();
+    for (const model of account.models) {
+      modelIds.add(model.id);
+      const previous = models.get(model.id);
+      const defaultEffort =
+        previous?.defaultEffort ??
+        model.defaultReasoningEffort ??
+        model.defaultEffortLevel;
+      const tierMap = new Map(
+        (previous?.serviceTiers ?? []).map((tier) => [tier.id, tier]),
+      );
+      for (const tier of model.serviceTiers ?? []) {
+        if (!tierMap.has(tier.id))
+          tierMap.set(tier.id, {
+            id: tier.id,
+            ...(tier.name ? { name: tier.name } : {}),
+          });
+      }
+      models.set(model.id, {
+        id: model.id,
+        name: previous?.name ?? model.name,
+        efforts: [
+          ...new Set([...(previous?.efforts ?? []), ...modelEfforts(model)]),
+        ],
+        defaultEffort,
+        serviceTiers: [...tierMap.values()],
+        supportsAutoMode:
+          previous?.supportsAutoMode || model.supportsAutoMode || undefined,
+      });
+    }
+    return {
+      id: account.id,
+      displayName: account.displayName,
+      routerId: account.routerId,
+      enabled: account.enabled,
+      freshness: account.freshness,
+      modelIds: [...modelIds],
+      quota: account.quota,
+      blocked: account.blocked,
+      cooldownUntil: account.cooldownUntil,
+      credits: account.credits,
+      creditUse: account.creditUse,
+    };
+  });
+  return {
+    provider,
+    routing,
+    available,
+    observedAt,
+    defaultRouterId,
+    routers: selection.routers?.map((router) => ({
+      id: router.routerId,
+      label: router.label,
+      kind: router.kind,
+      available: router.available,
+      error: router.error,
+      policies: router.policies,
+      serviceTierSelection: router.serviceTierSelection,
+      creditsSelection: router.creditsSelection,
+      sessionSizeSelection: router.sessionSizeSelection,
+    })),
+    policies,
+    pools: selection.pools?.map(
+      ({ id, name, routerId, accountIds, policy }) => ({
+        id,
+        name,
+        routerId,
+        accountIds,
+        policy,
+      }),
+    ),
+    models: [...models.values()],
+    accounts,
+  };
+}
+
+function formatModelText(model) {
+  const name = model.resolvedModel;
+  const efforts =
+    model.efforts ??
+    model.supportedReasoningEfforts ??
+    model.supportedEffortLevels;
+  const tiers = model.serviceTiers?.map((tier) =>
+    typeof tier === "string"
+      ? tier
+      : tier.name && tier.name.toLowerCase() !== tier.id.toLowerCase()
+        ? `${tier.id}(${tier.name})`
+        : tier.id,
+  );
+  return [
+    name ? `${model.id} (${name})` : model.id,
+    efforts?.length && `efforts=${efforts.join(",")}`,
+    tiers?.length && `tiers=${tiers.join(",")}`,
+  ]
+    .filter(Boolean)
+    .join("\t");
+}
+
+const ATTACHMENT_CHUNK_BYTES = 128 * 1024;
+
+/** Stages local files in the target project and names them in the request. */
+async function attachFiles(conn, serverId, projectId, flags) {
+  const files = flags.attach;
+  if (!files?.length) return {};
+  const attachmentIds = [];
+  for (const file of files) {
+    let bytes;
+    try {
+      bytes = readFileSync(file);
+    } catch (error) {
+      throw new CliError(
+        "invalid_argument",
+        `Cannot read --attach ${file}: ${error.message}`,
+        EXIT_USAGE,
+      );
+    }
+    // A retry under the caller's key must name the same attachment again.
+    const callerKey = flags["idempotency-key"];
+    const key = callerKey
+      ? createHash("sha256")
+          .update(`${callerKey}:${attachmentIds.length}`)
+          .digest("hex")
+      : randomUUID();
+    const sha256 = createHash("sha256").update(bytes).digest("hex");
+    let offset = 0;
+    let staged;
+    do {
+      const chunk = bytes.subarray(offset, offset + ATTACHMENT_CHUNK_BYTES);
+      staged = await apiJson(conn, {
+        method: "POST",
+        pathname: `${serverBase(serverId)}/projects/${encode(projectId)}/attachments`,
+        query: { offset },
+        headers: { "Idempotency-Key": key },
+        body: {
+          name: path.basename(file),
+          mimeType: "application/octet-stream",
+          size: bytes.length,
+          sha256,
+          data: chunk.toString("base64"),
+        },
+      });
+      offset += chunk.length;
+    } while (!staged.attachmentId && offset < bytes.length);
+    if (!staged.attachmentId)
+      throw new CliError(
+        "attachment_incomplete",
+        `The server did not accept all of ${file}`,
+      );
+    attachmentIds.push(staged.attachmentId);
+  }
+  return { attachmentIds };
+}
+
 function candidatePaths(p) {
   const resolved = path.resolve(p);
   try {
@@ -410,6 +644,21 @@ function isReceiptSettled(receipt, expectDelivery = false) {
   return true;
 }
 
+function serverCommand(serverId, ...args) {
+  return serverId === "self"
+    ? ["ya-v0", ...args]
+    : ["ya-v0", "--server", serverId, ...args];
+}
+
+function receiptRecovery(serverId, receiptId) {
+  return {
+    receiptId,
+    resume: {
+      command: serverCommand(serverId, "receipt", receiptId, "--follow"),
+    },
+  };
+}
+
 async function awaitReceipt(
   conn,
   serverId,
@@ -426,19 +675,18 @@ async function awaitReceipt(
   while (!isReceiptSettled(receipt, expectDelivery)) {
     const remaining = deadline - Date.now();
     if (remaining <= 0) {
+      const recovery = receiptRecovery(serverId, receipt.id);
       emit({
         type: "waitExpired",
         phase: "receipt",
-        receiptId: receipt.id,
         state: receipt.state,
-        resume: {
-          command: ["ya-v0", "receipt", receipt.id, "--follow"],
-        },
+        ...recovery,
       });
       throw new CliError(
         "observer_timeout",
-        `Timed out waiting for receipt ${receipt.id} (state=${receipt.state}); continue with: ya-v0 receipt ${receipt.id} --follow`,
+        `Timed out waiting for receipt ${receipt.id} (state=${receipt.state}). Continue with: ${recovery.resume.command.join(" ")}`,
         EXIT_OBSERVER_TIMEOUT,
+        recovery,
       );
     }
     const waitMs = Math.floor(
@@ -458,7 +706,7 @@ async function awaitReceipt(
   return receipt;
 }
 
-function assertReceiptAccepted(receipt) {
+function assertReceiptAccepted(serverId, receipt) {
   if (receipt.state === "failed") {
     throw new CliError(
       receipt.failure?.code || "provider_failed",
@@ -468,9 +716,10 @@ function assertReceiptAccepted(receipt) {
     );
   }
   if (receipt.state === "uncertain") {
+    const command = serverCommand(serverId, "receipt", receipt.id);
     throw new CliError(
       "uncertain_after_acceptance",
-      `Receipt ${receipt.id} is uncertain. Inspect with: ya-v0 receipt ${receipt.id}`,
+      `Receipt ${receipt.id} is uncertain. Inspect with: ${command.join(" ")}`,
       EXIT_UNCERTAIN,
       { receipt },
     );
@@ -488,8 +737,8 @@ async function fetchPendingRequests(conn, serverId, sessionId) {
   }
 }
 
-function resumeFollowCommand(sessionId, cursor, timeoutSec) {
-  const cmd = ["ya-v0", "follow", sessionId];
+function resumeFollowCommand(serverId, sessionId, cursor, timeoutSec) {
+  const cmd = serverCommand(serverId, "follow", sessionId);
   if (cursor) cmd.push("--after", cursor);
   if (timeoutSec > 0) cmd.push("--timeout", String(timeoutSec));
   return cmd;
@@ -523,7 +772,7 @@ async function followSessionTurn(
   while (true) {
     const remaining = deadline - Date.now();
     if (remaining <= 0) {
-      const cmd = resumeFollowCommand(sessionId, cursor, timeoutSec);
+      const cmd = resumeFollowCommand(serverId, sessionId, cursor, timeoutSec);
       emit({
         type: "waitExpired",
         sessionId,
@@ -744,6 +993,21 @@ async function sendPrompt(flags, header) {
   return `${header}\n${text}`;
 }
 
+const VALUE_FLAGS = new Set(
+  `server socket url token
+  match project cwd limit cursor related-cursor state topic
+  provider routing router-id router-pool-id router-account-id router-policy
+  router pool account model thinking permission-mode service-tier
+  worktree api-client title boot-text boot-file idle-timeout
+  prompt attach idempotency-key instructions above on-exceed
+  wait-timeout timeout after tail-compactions`.split(/\s+/),
+);
+const BOOL_FLAGS = new Set(
+  `json pretty text acli-quiet help raw all
+  boot-none stop-on-idle detach compact new-task follow no-block-exit
+  allow approve deny clear direct related`.split(/\s+/),
+);
+
 export function parseArgs(argv) {
   const flags = {
     server: "self",
@@ -752,58 +1016,6 @@ export function parseArgs(argv) {
     help: false,
   };
   const positionals = [];
-  const valueFlags = new Set([
-    "server",
-    "socket",
-    "url",
-    "token",
-    "match",
-    "provider",
-    "routing",
-    "project",
-    "cwd",
-    "api-client",
-    "limit",
-    "model",
-    "thinking",
-    "permission-mode",
-    "title",
-    "service-tier",
-    "router-pool-id",
-    "router-account-id",
-    "router-policy",
-    "boot-text",
-    "boot-file",
-    "idle-timeout",
-    "prompt",
-    "idempotency-key",
-    "wait-timeout",
-    "timeout",
-    "after",
-    "tail-compactions",
-    "instructions",
-    "above",
-    "on-exceed",
-  ]);
-  const boolFlags = new Set([
-    "json",
-    "pretty",
-    "text",
-    "acli-quiet",
-    "help",
-    "boot-none",
-    "stop-on-idle",
-    "detach",
-    "compact",
-    "new-task",
-    "follow",
-    "allow",
-    "clear",
-    "approve",
-    "deny",
-    "no-block-exit",
-  ]);
-
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
     if (arg === "--") {
@@ -834,7 +1046,7 @@ export function parseArgs(argv) {
       throw new CliError("invalid_argument", `Duplicate --${key}`, EXIT_USAGE);
     }
 
-    if (boolFlags.has(key)) {
+    if (BOOL_FLAGS.has(key)) {
       if (inlineVal !== null) {
         throw new CliError(
           "invalid_argument",
@@ -859,7 +1071,7 @@ export function parseArgs(argv) {
       continue;
     }
 
-    if (valueFlags.has(key)) {
+    if (VALUE_FLAGS.has(key)) {
       let val = inlineVal;
       if (val === null) {
         if (i + 1 >= argv.length) {
@@ -871,7 +1083,8 @@ export function parseArgs(argv) {
         }
         val = argv[++i];
       }
-      flags[key] = val;
+      if (key === "attach") flags.attach = [...(flags.attach ?? []), val];
+      else flags[key] = val;
       continue;
     }
 
@@ -882,98 +1095,240 @@ export function parseArgs(argv) {
 }
 
 const HELP_TEXT = `Usage: ya-v0 <command> [options]
+Yep Anywhere HTTP API v0. YA sessions supply the connection in the environment.
 
-Thin acli driver for Yep Anywhere HTTP API v0 (local Unix socket, loopback, or peer servers).
+Quickstart
+  ya-v0 status
+  ya-v0 projects --match "$PWD"
+  echo "Fix X" | ya-v0 new --cwd "$PWD" --model opus --detach
+  ya-v0 follow <sessionId>
+  echo "Also Y" | ya-v0 send <sessionId>
 
-Global options:
-  --server <id>         Target serverId (default: self)
-  --socket <path>       Explicit Unix HTTP socket (overrides AGENT_YA_V0_SOCKET)
-  --url <url>           Explicit base URL (overrides AGENT_YA_V0_URL / AGENT_SERVER_URL)
-  --token <token>       Explicit bearer token
-  --json                Compact JSONL output (default for pipes/agents)
-  --pretty              Indented JSON output
-  --text                Human/agent readable summary where supported
-  --acli-quiet          Suppress stderr acli banner
+Core commands
+  status         Show caller, connection and access.
+  servers        List local and peer servers.
+  projects       List projects or resolve a checkout path.
+  models         List models, effort levels and routing choices.
+  sessions       List sessions, with paging.
+  new            Start a native session.
+  send           Send a prompt or compact a session.
+  follow         Wait for a reply or pending request.
+  read           Read a conversation snapshot.
+  session        Show session state, settings and routing.
+  relationships  Inspect creators, children and related sessions.
+  requests       List pending permission requests and questions.
+  respond        Approve or deny a permission request.
+  cancel         Interrupt an active turn.
+  stop           Stop a session's provider process.
+  receipt        Read or follow an operation receipt.
 
-Commands:
-  status
-      Inspect /v0, /v0/me, and effective /v0/servers/<server>/access.
-  servers
-      List addressable servers (self + peers).
-  projects [--match <path>]
-      List projects, or resolve a path/cwd to its matching projectId.
-  models --provider <codex|claude|antigravity> [--routing <direct|aar>]
-      List valid model IDs and supported thinking levels from /selection.
-  usage [--provider <id>]
-      Remaining 5-hour, weekly and model limits of direct subscription logins.
-      Claude and Codex are read now; Antigravity shows YA's last reading only.
-  sessions [--project <id>] [--cwd <path>] [--api-client <name>] [--limit N]
-      List sessions.
-  new [--provider <id>] [--model <id|short name>] [options]
-      Create a native session. Prompt from --prompt <text> or stdin.
-      Without --provider the model picks it (opus, sol, or a saved short name);
-      without either, the server's saved New Session defaults apply.
-      Options: --project <id> | --cwd <path>, --thinking <lvl>,
-        --permission-mode <default|acceptEdits|plan|bypassPermissions|auto>,
-        --routing <direct>, --service-tier <id>, --api-client <name>,
-        --title <title> (not needed for antigravity, which titles its own),
-        --stop-on-idle | --idle-timeout <seconds> (0 stops when safely idle).
-        Default: server idle limit capped at prompt cache expiry + 60s.
-        Stopping releases the process. Session history remains resumable.
-        --boot-none | --boot-text <str> | --boot-file <abs-path>,
-        --idempotency-key <key>, --detach, --wait-timeout <s> (default: 1800),
-        --no-block-exit.
-  send <sessionId> [options]
-      Queue a follow-up prompt (from --prompt or stdin) or --compact. A
-      prompt without --idempotency-key resumes a session that is not running.
-      --new-task [--above 150k|60%|always] [--on-exceed compact|clear]
-        Add a /new-task line before the prompt (default compact at 150k).
-        Keep any sender prefix at the start of the prompt.
-      Options: --compact, --instructions <text>, --idempotency-key <key>,
-        --detach, --wait-timeout <s> (default: 1800), --no-block-exit.
-  follow <sessionId> [--after <cursor>] [--timeout <s>] [--no-block-exit]
-      Follow conversation updates until idle, blocked (exit 14), or timeout (exit 13).
-  read <sessionId> [--limit N] [--tail-compactions N]
-      Read current compact conversation snapshot.
-  scope <sessionId>
-      Bring a session's readable conversation file up to date and print its
-      path, with the user's first and latest messages and the transcript path.
-  roster
-      For a project's boss session: list the sessions under it, from every
-      project, with their state.
-  adopt <sessionId>
-      For a project's boss session: put a session under it.
-  release <sessionId>
-      For a project's boss session: take a session out from under it.
-  title <sessionId> <title> | title <sessionId> --clear
-      Rename a session, or bring back its own title.
-  receipt <receiptId> [--follow] [--timeout <s>]
-      Read or follow an operation receipt.
-  requests <sessionId>
-      List pending permission requests or blocking questions.
-  respond <sessionId> <requestId> --allow|--deny [--idempotency-key <key>]
-      Approve or deny a pending permission request.
-  inputs <sessionId>
-      List pending queued inputs for a session.
-  cancel-input <sessionId> <inputId> [--idempotency-key <key>]
-      Cancel a pending queued input.
-  cancel <sessionId> [--idempotency-key <key>]
-      Interrupt an active turn.
-  stop <sessionId> [--idempotency-key <key>]
-      Stop a session's provider process.
+Other commands
+  Metadata       title, label, inbox-visibility, inbox, scope
+  Routing/admin  capabilities, providers, usage, router-account, inputs, cancel-input
+  Schedules      schedules, schedule
+  Boss           roster, adopt, release
+  API docs       api-help, api-schema
 
-Exit codes:
-  0  success / completed
-  2  usage or argument error
-  4  not found, unauthorized, or v0 management disabled
-  10 provider or launch failure
-  11 transport failure before acceptance
-  12 uncertain delivery after acceptance
-  13 observer wait timeout expired (turn continues)
-  14 blocked on pending permission request or question
+Global options
+  --server <id> (default self)
+  --json / --pretty / --text (JSONL for pipes, pretty for terminals)
+  --socket <path> / --url <url> / --token <token> (explicit connection)
+  --acli-quiet (suppress stderr banner)
+
+Exit codes
+  0 success, 2 usage, 4 missing/denied, 10 provider failure, 11 transport failure,
+  12 uncertain, 13 wait expired, 14 blocked on a request.
+
+Run 'ya-v0 <command> --help' (or 'ya-v0 help <command>') for full options and examples.
 
 acli: 1
 `;
+
+const KEY_HELP = "[--idempotency-key <key>]";
+const CONTROL_HELP = `${KEY_HELP} [--detach] [--wait-timeout <s> | --timeout <s>]
+Waits for receipt acceptance or failure (30s by default, 0 waits indefinitely).
+--detach returns the initial receipt. Use 'ya-v0 receipt <receiptId> --follow'.
+If observation fails after submission, exits 12 with a resume command.`;
+const TURN_HELP = `${KEY_HELP} --detach --wait-timeout <s> --no-block-exit
+--detach waits for acceptance. Reply wait: 1800s (0 unlimited).`;
+const COMMAND_HELP = {
+  status: `
+Show the caller, current session, connection and operations allowed by the target.
+  $ ya-v0 status --server peer`,
+  servers: `
+List the receiving server and its addressable peers. Use their IDs with --server.
+  $ ya-v0 servers --json`,
+  projects: ` [--match <path>] [--limit <n>]
+List project IDs and paths, or find the project containing a path. Lists every
+page by default. --limit (1–100) requests one page.
+  $ ya-v0 projects --match "$PWD"`,
+  models: ` --provider <id> [--routing direct|aar] [--raw]
+List model IDs, efforts and service tiers. Default routing is direct.
+The default output is compact. AAR lists models once and references them by ID
+from each account. Use --text for model lines or --raw for the full /selection payload.
+  $ ya-v0 models --provider claude --routing aar`,
+  sessions: ` [--project <id> | --cwd <path>] [--api-client <name>] [--limit <n>] [--cursor <c>] [--all]
+List sessions, optionally filtered by project or API client. --limit is the page
+size (1–100, default 50). Follow a cursor or use --all for up to ${MAX_SESSION_PAGES} pages.
+The continuation and incomplete-catalog hints go to stderr.
+  $ ya-v0 sessions --project p1 --limit 100 --all`,
+  new: ` [options]
+Stdin or --prompt <text>. Provider/model fall back to saved New Session defaults.
+  --project <id> | --cwd <path> --worktree <path>
+  --provider <id> --model <id> --thinking <level>
+  --permission-mode <default|acceptEdits|plan|bypassPermissions|auto>
+  --routing <direct|aar> --service-tier <id> --router-policy <id>
+  --router-id|--router <id> --router-pool-id|--pool <id>
+  --router-account-id|--account <id>
+  --api-client <name> --title <text> --attach <file>...
+  --stop-on-idle | --idle-timeout <s>
+  --boot-none | --boot-text <text> | --boot-file <abs-path>
+  ${TURN_HELP}
+  $ ya-v0 new --prompt 'Hi'`,
+  send: ` <sessionId> [--prompt <text> | --compact] [options]
+Send a prompt from stdin or --prompt. An unkeyed prompt can resume a stopped session.
+  --attach <file> (repeatable for prompts) --instructions <text> (for --compact)
+  --new-task [--above <150k|60%|always>] [--on-exceed compact|clear]
+  ${TURN_HELP}
+Compaction waits for its delivery receipt. --new-task prepends a /new-task line.
+  $ ya-v0 send s1 --prompt 'Add tests' --new-task --above 60%`,
+  follow: ` <sessionId> [--after <cursor>] [--timeout <s>] [--no-block-exit]
+Wait for a turn to settle. Resume from a conversation cursor with --after.
+Default timeout is 1800s (0 is unlimited). --no-block-exit waits through requests.
+  $ ya-v0 follow s1 --timeout 90`,
+  read: ` <sessionId> [--limit <1–100>] [--tail-compactions <1–20>]
+Read a conversation snapshot. Bound the message count or compaction tail.
+  $ ya-v0 read s1 --limit 20 --tail-compactions 1`,
+  session: ` <sessionId>
+Show a session's state, settings, routing and labels. Use --pretty to inspect the document.
+  $ ya-v0 session s1 --pretty`,
+  relationships: ` <sessionId> [--limit <n>] [--cursor <c>] [--related] [--related-cursor <c>]
+Show the session's creator and children. --related includes recorded links, with
+a separate cursor and the same page size.
+  $ ya-v0 relationships s1 --related --limit 20`,
+  requests: ` <sessionId>
+List pending permissions and questions with their request IDs and whether you may respond.
+  $ ya-v0 requests s1 --text`,
+  respond: ` <sessionId> <requestId> --allow|--approve|--deny
+Approve or deny a permission request. --approve is an alias for --allow.
+${CONTROL_HELP}
+  $ ya-v0 respond s1 req1 --allow`,
+  cancel: ` <sessionId>
+Interrupt an active turn.
+${CONTROL_HELP}
+  $ ya-v0 cancel s1 --timeout 15`,
+  stop: ` <sessionId>
+Stop the provider process. The session can be resumed.
+${CONTROL_HELP}
+  $ ya-v0 stop s1 --detach`,
+  receipt: ` <receiptId> [--follow] [--timeout <s>]
+Read an operation receipt. --follow waits for acceptance or failure.
+Default follow timeout is 120s (0 is unlimited).
+  $ ya-v0 receipt r1 --follow --timeout 60`,
+  title: ` <sessionId> <title> | <sessionId> --clear
+Rename a session, or clear its custom title. ${KEY_HELP}
+  $ ya-v0 title s1 "Fix deployment"`,
+  label: ` <sessionId> <label>... | <sessionId> --clear
+Replace all session labels, or clear them. ${KEY_HELP}
+  $ ya-v0 label s1 backend urgent`,
+  "inbox-visibility": ` <sessionId> default|active-only|attention-only|--clear
+Set or clear the session's Inbox visibility override. ${KEY_HELP}
+  $ ya-v0 inbox-visibility s1 active-only`,
+  inbox: `
+Show the target server's Inbox grouped by priority. --text shows the document.
+  $ ya-v0 inbox --pretty`,
+  scope: ` <sessionId>
+Refresh and print the conversation file path, first and latest user messages,
+and the transcript path when available.
+  $ ya-v0 scope s1 --text`,
+  capabilities: `
+Show the operations and optional features implemented on the target server.
+  $ ya-v0 capabilities --server peer --pretty`,
+  providers: ` [--limit <n>] [--cursor <c>]
+List configured provider harnesses and their controls. --limit (1–100) or
+--cursor requests one page. The default lists every page.
+  $ ya-v0 providers --text`,
+  usage: ` [--provider <id>]
+Show remaining direct-login subscription limits. Claude and Codex are read now.
+Antigravity reports the last observation.
+  $ ya-v0 usage --provider claude --text`,
+  "router-account": ` <sessionId> (--pool <id> --account <id> [--router <id>] | --direct)
+Switch a session's router account or move to direct login. Waits for the receipt.
+${KEY_HELP}
+  $ ya-v0 router-account s1 --pool p1 --account a1`,
+  inputs: ` <sessionId>
+List queued inputs and their IDs for a session. Use cancel-input to remove a pending input.
+  $ ya-v0 inputs s1 --text`,
+  "cancel-input": ` <sessionId> <inputId> ${KEY_HELP}
+Cancel a queued input and print its receipt. Use receipt --follow to wait for it.
+  $ ya-v0 cancel-input s1 input1`,
+  schedules: ` [--project <id>] [--state active|paused|completed] [--limit <n>] [--cursor <c>]
+List schedules. By default reads every page. --limit (1–100) or --cursor reads one page.
+  $ ya-v0 schedules --state active`,
+  schedule: ` create | show|runs|update|pause|resume|delete|run <scheduleId>
+Create or update from JSON on stdin. See 'ya-v0 api-help createSchedule' for fields.
+Only schedule work the user requested. For runs, use --limit <n> or --cursor <c> for one page.
+Writes accept ${KEY_HELP}.
+  $ ya-v0 schedule create < schedule.json
+  $ ya-v0 schedule runs sched1 --limit 10`,
+  roster: `
+List sessions managed by the calling project boss, across projects. Exits 11 if
+the catalog is incomplete.
+  $ ya-v0 roster --text`,
+  adopt: ` <sessionId> ${KEY_HELP}
+Put a session under the calling project boss. Use roster to inspect membership.
+  $ ya-v0 adopt s1`,
+  release: ` <sessionId> ${KEY_HELP}
+Remove a session from its boss. Use roster to inspect membership.
+  $ ya-v0 release s1`,
+  "api-help": ` [<operation> | --topic <sessions|create|control|schedules|errors>]
+Print the target's HTTP API help. Use a case-sensitive operation ID or a topic
+for focused help.
+  $ ya-v0 api-help createSession
+  $ ya-v0 api-help --topic control`,
+  "api-schema": ` [<operation>]
+Print the target's OpenAPI JSON. Pass a case-sensitive operation ID to focus the
+response. Omitting it can produce a large document.
+  $ ya-v0 api-schema createSession`,
+  help: ` [<command>]
+Show the command index or full options and examples for one command.
+  $ ya-v0 help new`,
+};
+
+function showHelp(cmd) {
+  if (!cmd) process.stdout.write(HELP_TEXT);
+  else {
+    if (!Object.hasOwn(COMMAND_HELP, cmd)) throw unknownCommand(cmd);
+    const receipt = [
+      "new",
+      "send",
+      "respond",
+      "cancel",
+      "stop",
+      "receipt",
+      "router-account",
+    ].includes(cmd);
+    const turn = ["new", "send", "follow"].includes(cmd);
+    const observerTimeout =
+      turn || cmd === "receipt" || cmd === "router-account";
+    process.stdout.write(
+      `Usage: ya-v0 ${cmd}${COMMAND_HELP[cmd]}
+Global options: ya-v0 --help
+Exit: 0 OK, 2 usage, 4 denied/missing, 11 transport${receipt ? ", 10 failure, 12 uncertain" : ""}${observerTimeout ? ", 13 timeout" : ""}${turn ? ", 14 blocked" : ""}.
+acli: 1
+`,
+    );
+  }
+  return EXIT_SUCCESS;
+}
+
+function unknownCommand(cmd) {
+  return new CliError(
+    "unknown_command",
+    `Unknown command '${cmd}'. Run 'ya-v0 --help' for usage.`,
+    EXIT_USAGE,
+  );
+}
 
 function launchIdleTimeout(flags, cmd) {
   const timeout = flags["idle-timeout"];
@@ -994,21 +1349,60 @@ function launchIdleTimeout(flags, cmd) {
   return flags["stop-on-idle"] ? 0 : Number(timeout);
 }
 
+/** Rejects a blank folder, which would otherwise resolve to this directory. */
+function assertWorktreeFlag(worktree) {
+  if (worktree !== undefined && !worktree.trim())
+    throw new CliError(
+      "invalid_argument",
+      "--worktree needs the path of an existing linked Git worktree",
+      EXIT_USAGE,
+    );
+}
+
+function routerFlag(flags, key, alias) {
+  if (flags[key] !== undefined && flags[alias] !== undefined) {
+    throw new CliError(
+      "invalid_argument",
+      `Specify only one of --${key} and --${alias}`,
+      EXIT_USAGE,
+    );
+  }
+  return flags[key] ?? flags[alias];
+}
+
+/**
+ * The folder as the target server knows it. Only a relative path to a server
+ * on this machine is relative to this directory.
+ */
+function targetWorktreePath(worktree, conn, serverId) {
+  const { hostname } = new URL(conn.baseUrl);
+  const local =
+    serverId === "self" &&
+    (conn.transport === "unix" ||
+      hostname === "localhost" ||
+      hostname === "[::1]" ||
+      /^127(?:\.\d+){3}$/.test(hostname));
+  return local && !path.isAbsolute(worktree)
+    ? path.resolve(worktree)
+    : worktree;
+}
+
 export async function runCli(argv, env = process.env) {
   const { flags, positionals } = parseArgs(argv);
   const cmd = positionals[0];
-  if (flags.help || !cmd || cmd === "help") {
-    process.stdout.write(HELP_TEXT);
-    return EXIT_SUCCESS;
-  }
+  if (flags.help || !cmd || cmd === "help")
+    return showHelp(cmd === "help" ? positionals[1] : cmd);
 
   const taskHeader = newTaskHeader(flags, positionals);
   const idleTimeoutSeconds = launchIdleTimeout(flags, cmd);
+  assertWorktreeFlag(flags.worktree);
   const format = flags.format || (process.stdout.isTTY ? "pretty" : "json");
   if (!flags.acliQuiet && !env.ACLI_QUIET) {
     process.stderr.write("# acli: 1\n");
   }
   const emit = makeEmitter(format);
+  // Text output has no line of its own for these, so it shows the document.
+  const emitDocument = (doc) => emit(doc, JSON.stringify(doc, null, 2));
   const conn = resolveConnection(flags, env);
   const serverId = flags.server || "self";
   const base = serverBase(serverId);
@@ -1036,6 +1430,164 @@ export async function runCli(argv, env = process.env) {
         result,
         `server=${result.serverId} revision=${result.revision} management=${result.managementEnabled} endpoint=${result.endpoint}`,
       );
+      return EXIT_SUCCESS;
+    }
+
+    case "api-help":
+    case "api-schema": {
+      const help = cmd === "api-help";
+      const doc = await apiJson(conn, {
+        pathname: help
+          ? `${base}/help`
+          : `${serverId === "self" ? "/v0" : base}/schema`,
+        query: {
+          operation: positionals[1],
+          topic: help ? flags.topic : undefined,
+        },
+      });
+      // Markdown reads, and counts, worse as one JSON string.
+      if (help && typeof doc?.raw === "string")
+        process.stdout.write(`${doc.raw}\n`);
+      else emitDocument(doc);
+      return EXIT_SUCCESS;
+    }
+
+    case "capabilities":
+    case "inbox": {
+      emitDocument(await apiJson(conn, { pathname: `${base}/${cmd}` }));
+      return EXIT_SUCCESS;
+    }
+
+    case "providers": {
+      for await (const item of allItems(conn, `${base}/providers`, flags))
+        emit(item, item.id);
+      return EXIT_SUCCESS;
+    }
+
+    case "session":
+    case "relationships": {
+      const sessionId = requiredId(positionals, cmd, "<sessionId>");
+      const detail = `${base}/sessions/${encode(sessionId)}`;
+      emitDocument(
+        await apiJson(
+          conn,
+          cmd === "session"
+            ? { pathname: detail }
+            : {
+                pathname: `${detail}/relationships`,
+                query: {
+                  limit: flags.limit,
+                  cursor: flags.cursor,
+                  ...(flags.related
+                    ? {
+                        includeRelated: true,
+                        relatedLimit: flags.limit,
+                        relatedCursor: flags["related-cursor"],
+                      }
+                    : {}),
+                },
+              },
+        ),
+      );
+      return EXIT_SUCCESS;
+    }
+
+    case "label":
+    case "inbox-visibility": {
+      const sessionId = requiredId(positionals, cmd, "<sessionId> <value>");
+      const values = positionals.slice(2);
+      if (
+        Boolean(flags.clear) === values.length > 0 ||
+        (cmd === "inbox-visibility" && values.length > 1)
+      )
+        throw new CliError(
+          "invalid_argument",
+          cmd === "label"
+            ? "Usage: ya-v0 label <sessionId> <label>... | --clear"
+            : "Usage: ya-v0 inbox-visibility <sessionId> default|active-only|attention-only | --clear",
+          EXIT_USAGE,
+        );
+      const value = flags.clear ? null : cmd === "label" ? values : values[0];
+      emit(
+        await postJson(
+          conn,
+          `${base}/sessions/${encode(sessionId)}/metadata`,
+          flags,
+          cmd === "label" ? { labels: value } : { inboxVisibility: value },
+        ),
+        `updated ${sessionId}`,
+      );
+      return EXIT_SUCCESS;
+    }
+
+    case "router-account": {
+      const sessionId = requiredId(positionals, cmd, "<sessionId>");
+      const named = Boolean(flags.pool && flags.account);
+      if (
+        named === Boolean(flags.direct) ||
+        (flags.direct && (flags.pool || flags.account || flags.router))
+      )
+        throw new CliError(
+          "invalid_argument",
+          "Usage: ya-v0 router-account <sessionId> --pool <id> --account <id> [--router <id>] | --direct",
+          EXIT_USAGE,
+        );
+      const receipt = await postJson(
+        conn,
+        `${base}/sessions/${encode(sessionId)}/router-account`,
+        flags,
+        flags.direct
+          ? { direct: true }
+          : {
+              routerPoolId: flags.pool,
+              routerAccountId: flags.account,
+              ...(flags.router ? { routerId: flags.router } : {}),
+            },
+      );
+      const settled = await awaitReceipt(conn, serverId, receipt, { emit });
+      assertReceiptAccepted(serverId, settled);
+      emit(settled, `receipt=${settled.id} state=${settled.state}`);
+      return EXIT_SUCCESS;
+    }
+
+    case "schedules": {
+      const query = { projectId: flags.project, state: flags.state };
+      for await (const item of allItems(
+        conn,
+        `${base}/schedules`,
+        flags,
+        query,
+      ))
+        emit(item, `${item.id}\t${item.state ?? ""}\t${item.name ?? ""}`);
+      return EXIT_SUCCESS;
+    }
+
+    case "schedule": {
+      const [, verb, id] = positionals;
+      const root = `${base}/schedules`;
+      const usage = new CliError(
+        "invalid_argument",
+        "Usage: ya-v0 schedule create | show|runs|update|pause|resume|delete|run <scheduleId>",
+        EXIT_USAGE,
+      );
+      if (verb === "create" ? id : !id) throw usage;
+      const one = `${root}/${encode(id ?? "")}`;
+      if (verb === "show") emitDocument(await apiJson(conn, { pathname: one }));
+      else if (verb === "runs")
+        for await (const run of allItems(conn, `${one}/runs`, flags))
+          emitDocument(run);
+      else if (verb === "create" || verb === "update")
+        emitDocument(
+          await postJson(
+            conn,
+            verb === "create" ? root : `${one}/update`,
+            flags,
+            await readStdinJson(),
+          ),
+        );
+      else if (["pause", "resume", "delete", "run"].includes(verb))
+        emitDocument(await postJson(conn, `${one}/${verb}`, flags, {}));
+      else throw usage;
       return EXIT_SUCCESS;
     }
 
@@ -1073,28 +1625,20 @@ export async function runCli(argv, env = process.env) {
           EXIT_USAGE,
         );
       }
-      const data = await apiJson(conn, {
+      const { data, raw } = await apiResponse(conn, {
         pathname: `${base}/selection`,
         query: {
           provider: flags.provider,
           routing: flags.routing || "direct",
         },
       });
-      if (format === "text") {
-        for (const m of data.models ?? []) {
-          const efforts = Array.isArray(m.supportedReasoningEfforts)
-            ? m.supportedReasoningEfforts
-                .map((e) => e.reasoningEffort)
-                .join(",")
-            : Array.isArray(m.supportedEffortLevels)
-              ? m.supportedEffortLevels.join(",")
-              : "";
-          process.stdout.write(
-            `${m.id}${m.resolvedModel ? ` (${m.resolvedModel})` : ""}${efforts ? `\tefforts=${efforts}` : ""}\n`,
-          );
-        }
-      } else {
-        emit(data);
+      if (flags.raw) process.stdout.write(raw);
+      else {
+        const selection = compactSelection(data);
+        if (format === "text") {
+          for (const model of selection.models ?? [])
+            emit(model, formatModelText(model));
+        } else emit(selection);
       }
       return EXIT_SUCCESS;
     }
@@ -1125,32 +1669,62 @@ export async function runCli(argv, env = process.env) {
     case "sessions": {
       const projectId =
         flags.project || flags.cwd
-          ? await resolveProjectId(conn, serverId, {
-              project: flags.project,
-              cwd: flags.cwd,
-            })
+          ? await resolveProjectId(conn, serverId, flags)
           : undefined;
       const limit = flags.limit
         ? parseNumber(flags.limit, "--limit", { min: 1, max: 100 })
         : 50;
-      const data = await apiJson(conn, {
-        pathname: `${base}/sessions`,
-        query: { projectId, limit },
-      });
-      let items = data.items ?? [];
-      if (flags["api-client"]) {
-        items = items.filter((s) => s.apiClient === flags["api-client"]);
+      let cursor = flags.cursor;
+      let incomplete = false;
+      let repeatedCursor = false;
+      const maxPages = flags.all ? MAX_SESSION_PAGES : 1;
+      const seenSessions = new Set();
+      const seenCursors = new Set();
+      for (let page = 0; page < maxPages; page++) {
+        if (flags.all) seenCursors.add(cursor);
+        const data = await apiJson(conn, {
+          pathname: `${base}/sessions`,
+          query: { projectId, limit, cursor },
+        });
+        for (const item of data.items ?? []) {
+          if (flags["api-client"] && item.apiClient !== flags["api-client"])
+            continue;
+          if (flags.all) {
+            if (seenSessions.has(item.id)) continue;
+            seenSessions.add(item.id);
+          }
+          emit(
+            item,
+            `${item.id}\t${item.provider ?? ""}\t${item.apiClient ?? "-"}\t${item.title ?? ""}`,
+          );
+        }
+        incomplete ||= data.catalog?.complete === false;
+        cursor = data.nextCursor;
+        if (!cursor) break;
+        if (seenCursors.has(cursor)) {
+          repeatedCursor = true;
+          break;
+        }
       }
-      for (const item of items) {
-        emit(
-          item,
-          `${item.id}\t${item.provider ?? ""}\t${item.apiClient ?? "-"}\t${item.title ?? ""}`,
+      const hints = [];
+      if (repeatedCursor)
+        hints.push(
+          `session pagination stopped because cursor ${cursor} repeated`,
         );
-      }
+      else if (cursor)
+        hints.push(
+          `more sessions available: pass --cursor ${cursor}${flags.all ? ` --all (${maxPages}-page cap reached)` : " or --all"}`,
+        );
+      if (incomplete)
+        hints.push("catalog incomplete, so missing entries are uncertain");
+      if (hints.length) process.stderr.write(`# ${hints.join(". ")}\n`);
       return EXIT_SUCCESS;
     }
 
     case "new": {
+      const router = routerFlag(flags, "router-id", "router");
+      const pool = routerFlag(flags, "router-pool-id", "pool");
+      const account = routerFlag(flags, "router-account-id", "account");
       const bootChoices = [
         Boolean(flags["boot-none"]),
         flags["boot-text"] !== undefined,
@@ -1165,13 +1739,36 @@ export async function runCli(argv, env = process.env) {
       }
       const prompt =
         flags.prompt !== undefined ? flags.prompt : await readStdinText();
-      const projectId = await resolveProjectId(conn, serverId, {
-        project: flags.project,
-        cwd: flags.cwd,
-      });
+      const projectId = await resolveProjectId(conn, serverId, flags);
+      if (flags.worktree !== undefined) {
+        const { createSessionWorktree } = await apiJson(conn, {
+          pathname: `${base}/capabilities`,
+        });
+        if (!createSessionWorktree)
+          throw new CliError(
+            "worktree_unsupported",
+            "This server is too old to start a session in a worktree; update Yep Anywhere there",
+          );
+      }
 
+      if (
+        flags.routing !== undefined &&
+        flags.routing !== "direct" &&
+        flags.routing !== "aar"
+      ) {
+        throw new CliError(
+          "invalid_argument",
+          "--routing must be direct or aar",
+          EXIT_USAGE,
+        );
+      }
       const body = {
         projectId,
+        ...(flags.worktree !== undefined
+          ? {
+              worktreePath: targetWorktreePath(flags.worktree, conn, serverId),
+            }
+          : {}),
         idleTimeoutSeconds,
         ...(flags.provider ? { provider: flags.provider } : {}),
         prompt,
@@ -1180,21 +1777,19 @@ export async function runCli(argv, env = process.env) {
         ...(flags["permission-mode"]
           ? { permissionMode: flags["permission-mode"] }
           : {}),
-        ...(flags.routing ? { routing: flags.routing } : {}),
+        ...(flags.routing === "direct" ? { routing: "direct" } : {}),
         ...(flags["service-tier"]
           ? { serviceTier: flags["service-tier"] }
           : {}),
-        ...(flags["router-pool-id"]
-          ? { routerPoolId: flags["router-pool-id"] }
-          : {}),
-        ...(flags["router-account-id"]
-          ? { routerAccountId: flags["router-account-id"] }
-          : {}),
+        ...(router ? { routerId: router } : {}),
+        ...(pool ? { routerPoolId: pool } : {}),
+        ...(account ? { routerAccountId: account } : {}),
         ...(flags["router-policy"]
           ? { routerPolicy: flags["router-policy"] }
           : {}),
         ...(flags["api-client"] ? { apiClient: flags["api-client"] } : {}),
         ...(flags.title !== undefined ? { title: flags.title } : {}),
+        ...(await attachFiles(conn, serverId, projectId, flags)),
       };
       if (flags["boot-none"]) {
         body.bootInstructions = { text: "" };
@@ -1211,16 +1806,16 @@ export async function runCli(argv, env = process.env) {
         headers: { "Idempotency-Key": idempotencyKey },
         body,
       });
-      const waitTimeout =
-        flags["wait-timeout"] !== undefined
-          ? parseNumber(flags["wait-timeout"], "--wait-timeout", { min: 0 })
-          : 1800;
+      const waitTimeout = parseNumber(
+        flags["wait-timeout"] ?? 1800,
+        "--wait-timeout",
+      );
 
       const settled = await awaitReceipt(conn, serverId, initialReceipt, {
         timeoutSec: waitTimeout > 0 ? Math.min(waitTimeout, 120) : 120,
         emit,
       });
-      assertReceiptAccepted(settled);
+      assertReceiptAccepted(serverId, settled);
 
       const acceptedRecord = {
         type: "accepted",
@@ -1249,14 +1844,14 @@ export async function runCli(argv, env = process.env) {
     }
 
     case "send": {
-      const sessionId = positionals[1];
-      if (!sessionId) {
+      const sessionId = requiredId(positionals, cmd, "<sessionId>");
+
+      if (flags.compact && flags.attach)
         throw new CliError(
-          "missing_session_id",
-          "Usage: ya-v0 send <sessionId>",
+          "invalid_argument",
+          "--attach goes with a prompt, not --compact",
           EXIT_USAGE,
         );
-      }
 
       // Snapshot current revision/last agent message before sending so we wait for a new reply.
       let baselineRevision = null;
@@ -1281,6 +1876,18 @@ export async function runCli(argv, env = process.env) {
         : {
             type: "prompt",
             text: await sendPrompt(flags, taskHeader),
+            ...(flags.attach
+              ? await attachFiles(
+                  conn,
+                  serverId,
+                  (
+                    await apiJson(conn, {
+                      pathname: `${base}/sessions/${encode(sessionId)}`,
+                    })
+                  ).projectId,
+                  flags,
+                )
+              : {}),
           };
       const idempotencyKey = flags["idempotency-key"] || randomUUID();
       const post = (operation, content) =>
@@ -1299,20 +1906,25 @@ export async function runCli(argv, env = process.env) {
           body.type === "prompt" &&
           !flags["idempotency-key"]
         )
-          return post("resume", { prompt: body.text });
+          return post("resume", {
+            prompt: body.text,
+            ...(body.attachmentIds
+              ? { attachmentIds: body.attachmentIds }
+              : {}),
+          });
         throw error;
       });
-      const waitTimeout =
-        flags["wait-timeout"] !== undefined
-          ? parseNumber(flags["wait-timeout"], "--wait-timeout", { min: 0 })
-          : 1800;
+      const waitTimeout = parseNumber(
+        flags["wait-timeout"] ?? 1800,
+        "--wait-timeout",
+      );
 
       const settled = await awaitReceipt(conn, serverId, initialReceipt, {
         timeoutSec: waitTimeout > 0 ? Math.min(waitTimeout, 240) : 240,
         expectDelivery: Boolean(flags.compact),
         emit,
       });
-      assertReceiptAccepted(settled);
+      assertReceiptAccepted(serverId, settled);
 
       emit(
         {
@@ -1345,18 +1957,8 @@ export async function runCli(argv, env = process.env) {
     }
 
     case "follow": {
-      const sessionId = positionals[1];
-      if (!sessionId) {
-        throw new CliError(
-          "missing_session_id",
-          "Usage: ya-v0 follow <sessionId>",
-          EXIT_USAGE,
-        );
-      }
-      const timeoutSec =
-        flags.timeout !== undefined
-          ? parseNumber(flags.timeout, "--timeout", { min: 0 })
-          : 1800;
+      const sessionId = requiredId(positionals, cmd, "<sessionId>");
+      const timeoutSec = parseNumber(flags.timeout ?? 1800, "--timeout");
       return await followSessionTurn(conn, serverId, sessionId, {
         afterCursor: flags.after,
         timeoutSec,
@@ -1367,14 +1969,7 @@ export async function runCli(argv, env = process.env) {
     }
 
     case "read": {
-      const sessionId = positionals[1];
-      if (!sessionId) {
-        throw new CliError(
-          "missing_session_id",
-          "Usage: ya-v0 read <sessionId>",
-          EXIT_USAGE,
-        );
-      }
+      const sessionId = requiredId(positionals, cmd, "<sessionId>");
       const conv = await apiJson(conn, {
         pathname: `${base}/sessions/${encode(sessionId)}/conversation`,
         query: {
@@ -1394,14 +1989,7 @@ export async function runCli(argv, env = process.env) {
     }
 
     case "scope": {
-      const sessionId = positionals[1];
-      if (!sessionId) {
-        throw new CliError(
-          "missing_session_id",
-          "Usage: ya-v0 scope <sessionId>",
-          EXIT_USAGE,
-        );
-      }
+      const sessionId = requiredId(positionals, cmd, "<sessionId>");
       const scope = await apiJson(conn, {
         pathname: `${base}/sessions/${encode(sessionId)}/scope`,
       });
@@ -1447,22 +2035,15 @@ export async function runCli(argv, env = process.env) {
 
     case "adopt":
     case "release": {
-      const sessionId = positionals[1];
-      if (!sessionId) {
-        throw new CliError(
-          "missing_session_id",
-          `Usage: ya-v0 ${cmd} <sessionId>`,
-          EXIT_USAGE,
-        );
-      }
-      const session = await apiJson(conn, {
-        method: "POST",
-        pathname: `${base}/sessions/${encode(sessionId)}/metadata`,
-        headers: {
-          "Idempotency-Key": flags["idempotency-key"] || randomUUID(),
+      const sessionId = requiredId(positionals, cmd, "<sessionId>");
+      const session = await postJson(
+        conn,
+        `${base}/sessions/${encode(sessionId)}/metadata`,
+        flags,
+        {
+          boss: cmd === "adopt" ? "caller" : null,
         },
-        body: { boss: cmd === "adopt" ? "caller" : null },
-      });
+      );
       emit(
         session,
         `${cmd === "adopt" ? "adopted" : "released"} ${session.id}\t${session.title ?? ""}`,
@@ -1483,14 +2064,14 @@ export async function runCli(argv, env = process.env) {
           EXIT_USAGE,
         );
       }
-      const session = await apiJson(conn, {
-        method: "POST",
-        pathname: `${base}/sessions/${encode(sessionId)}/metadata`,
-        headers: {
-          "Idempotency-Key": flags["idempotency-key"] || randomUUID(),
+      const session = await postJson(
+        conn,
+        `${base}/sessions/${encode(sessionId)}/metadata`,
+        flags,
+        {
+          title: flags.clear ? null : title,
         },
-        body: { title: flags.clear ? null : title },
-      });
+      );
       emit(session, `titled ${session.id}\t${session.title ?? ""}`);
       return EXIT_SUCCESS;
     }
@@ -1518,15 +2099,12 @@ export async function runCli(argv, env = process.env) {
             ? EXIT_UNCERTAIN
             : EXIT_SUCCESS;
       }
-      const timeoutSec =
-        flags.timeout !== undefined
-          ? parseNumber(flags.timeout, "--timeout", { min: 0 })
-          : 120;
+      const timeoutSec = parseNumber(flags.timeout ?? 120, "--timeout");
       const settled = await awaitReceipt(conn, serverId, initial, {
         timeoutSec,
         emit,
       });
-      assertReceiptAccepted(settled);
+      assertReceiptAccepted(serverId, settled);
       emit(
         settled,
         `receipt=${settled.id} kind=${settled.kind} state=${settled.state} session=${settled.sessionId ?? "-"}`,
@@ -1535,14 +2113,7 @@ export async function runCli(argv, env = process.env) {
     }
 
     case "requests": {
-      const sessionId = positionals[1];
-      if (!sessionId) {
-        throw new CliError(
-          "missing_session_id",
-          "Usage: ya-v0 requests <sessionId>",
-          EXIT_USAGE,
-        );
-      }
+      const sessionId = requiredId(positionals, cmd, "<sessionId>");
       const data = await apiJson(conn, {
         pathname: `${base}/sessions/${encode(sessionId)}/requests`,
       });
@@ -1555,45 +2126,79 @@ export async function runCli(argv, env = process.env) {
       return EXIT_SUCCESS;
     }
 
-    case "respond": {
+    case "respond":
+    case "cancel":
+    case "stop": {
       const sessionId = positionals[1];
       const requestId = positionals[2];
-      if (!sessionId || !requestId) {
-        throw new CliError(
-          "missing_arguments",
-          "Usage: ya-v0 respond <sessionId> <requestId> --allow|--deny",
-          EXIT_USAGE,
-        );
+      let operation = cmd;
+      let body = {};
+      if (cmd === "respond") {
+        if (!sessionId || !requestId)
+          throw new CliError(
+            "missing_arguments",
+            "Usage: ya-v0 respond <sessionId> <requestId> --allow|--deny",
+            EXIT_USAGE,
+          );
+        const allow = Boolean(flags.allow || flags.approve);
+        if (allow === Boolean(flags.deny))
+          throw new CliError(
+            "invalid_argument",
+            "Specify exactly one of --allow or --deny",
+            EXIT_USAGE,
+          );
+        operation = `requests/${encode(requestId)}/response`;
+        body = { response: allow ? "approve" : "deny" };
+      } else {
+        requiredId(positionals, cmd, "<sessionId>");
       }
-      const allow = Boolean(flags.allow || flags.approve);
-      const deny = Boolean(flags.deny);
-      if (allow === deny) {
-        throw new CliError(
-          "invalid_argument",
-          "Specify exactly one of --allow or --deny",
-          EXIT_USAGE,
-        );
+      const timeoutFlag =
+        flags["wait-timeout"] !== undefined ? "wait-timeout" : "timeout";
+      const timeoutSec = parseNumber(
+        flags[timeoutFlag] ?? 30,
+        `--${timeoutFlag}`,
+      );
+      const receipt = await postJson(
+        conn,
+        `${base}/sessions/${encode(sessionId)}/${operation}`,
+        flags,
+        body,
+      );
+      let settled = receipt;
+      if (!flags.detach && !isReceiptSettled(receipt)) {
+        emit({ type: "receipt", receipt });
+        try {
+          settled = await awaitReceipt(conn, serverId, receipt, {
+            timeoutSec,
+            emit,
+          });
+        } catch (error) {
+          const recovery = receiptRecovery(serverId, receipt.id);
+          const message =
+            error instanceof Error ? error.message : String(error);
+          const followError =
+            error instanceof CliError ? error.code : undefined;
+          throw new CliError(
+            "uncertain_after_acceptance",
+            followError === "observer_timeout"
+              ? message
+              : `Could not follow accepted receipt ${receipt.id}: ${message}. Continue with: ${recovery.resume.command.join(" ")}`,
+            EXIT_UNCERTAIN,
+            {
+              ...(error instanceof CliError ? error.details : undefined),
+              followError,
+              ...recovery,
+            },
+          );
+        }
       }
-      const idempotencyKey = flags["idempotency-key"] || randomUUID();
-      const receipt = await apiJson(conn, {
-        method: "POST",
-        pathname: `${base}/sessions/${encode(sessionId)}/requests/${encode(requestId)}/response`,
-        headers: { "Idempotency-Key": idempotencyKey },
-        body: { response: allow ? "approve" : "deny" },
-      });
-      emit(receipt, `respond receipt=${receipt.id} state=${receipt.state}`);
+      assertReceiptAccepted(serverId, settled);
+      emit(settled, `${cmd} receipt=${settled.id} state=${settled.state}`);
       return EXIT_SUCCESS;
     }
 
     case "inputs": {
-      const sessionId = positionals[1];
-      if (!sessionId) {
-        throw new CliError(
-          "missing_session_id",
-          "Usage: ya-v0 inputs <sessionId>",
-          EXIT_USAGE,
-        );
-      }
+      const sessionId = requiredId(positionals, cmd, "<sessionId>");
       const data = await apiJson(conn, {
         pathname: `${base}/sessions/${encode(sessionId)}/inputs`,
       });
@@ -1613,14 +2218,12 @@ export async function runCli(argv, env = process.env) {
           EXIT_USAGE,
         );
       }
-      const receipt = await apiJson(conn, {
-        method: "POST",
-        pathname: `${base}/sessions/${encode(sessionId)}/inputs/${encode(inputId)}/cancel`,
-        headers: {
-          "Idempotency-Key": flags["idempotency-key"] || randomUUID(),
-        },
-        body: {},
-      });
+      const receipt = await postJson(
+        conn,
+        `${base}/sessions/${encode(sessionId)}/inputs/${encode(inputId)}/cancel`,
+        flags,
+        {},
+      );
       emit(
         receipt,
         `cancel-input receipt=${receipt.id} state=${receipt.state}`,
@@ -1628,39 +2231,8 @@ export async function runCli(argv, env = process.env) {
       return EXIT_SUCCESS;
     }
 
-    case "cancel":
-    case "stop": {
-      const sessionId = positionals[1];
-      if (!sessionId) {
-        throw new CliError(
-          "missing_session_id",
-          `Usage: ya-v0 ${cmd} <sessionId>`,
-          EXIT_USAGE,
-        );
-      }
-      const receipt = await apiJson(conn, {
-        method: "POST",
-        pathname: `${base}/sessions/${encode(sessionId)}/${cmd}`,
-        headers: {
-          "Idempotency-Key": flags["idempotency-key"] || randomUUID(),
-        },
-        body: {},
-      });
-      const settled = await awaitReceipt(conn, serverId, receipt, {
-        timeoutSec: 30,
-        emit,
-      });
-      assertReceiptAccepted(settled);
-      emit(settled, `${cmd} receipt=${settled.id} state=${settled.state}`);
-      return EXIT_SUCCESS;
-    }
-
     default:
-      throw new CliError(
-        "unknown_command",
-        `Unknown command '${cmd}'. Run 'ya-v0 --help' for usage.`,
-        EXIT_USAGE,
-      );
+      throw unknownCommand(cmd);
   }
 }
 

@@ -15,7 +15,6 @@ import {
   nonHumanUserTurnField,
   type SessionMetadata,
 } from "../metadata/SessionMetadataService.js";
-import { tryClaimProjectPathIndex } from "../projects/projectPathIndex.js";
 import { detachSessionMessageProjection } from "../sessions/normalization.js";
 import {
   augmentEditToolUses,
@@ -52,6 +51,11 @@ import {
   sessionOwnershipFromProcess,
 } from "../sessions/session-runtime-overlay.js";
 import { isAgentId } from "../sessions/agent-id.js";
+import {
+  claimFileFolderIndex,
+  fileFolderLinks,
+  sessionFileFolder,
+} from "../sessions/session-file-folder.js";
 import type { ISessionReader } from "../sessions/types.js";
 import type { Process } from "../supervisor/Process.js";
 import {
@@ -68,6 +72,7 @@ import {
 } from "./session-provider-resolution.js";
 import { sessionQueueSummaries } from "./session-queue-summaries.js";
 import { codexSessionAccount } from "../sdk/providers/codex-launch-accounts.js";
+import { sessionWorktreePath } from "../metadata/session-working-project.js";
 
 type ResolvedSessionRouting = Extract<
   Awaited<ReturnType<SessionDetailRouting["resolveSessionProjectRouting"]>>,
@@ -388,25 +393,39 @@ export function registerSessionDetailSubresourceRoutes(
         await augmentEditToolUses(messages);
         return c.json({ ...child, messages, status });
       }
-      const pathIndex = await tryClaimProjectPathIndex(
-        routing.workingProject.path,
+      // A subagent shares its parent's folder.
+      const savedParent = deps.sessionMetadataService?.getMetadata(
+        c.req.param("sessionId"),
       );
+      const fileFolder = sessionFileFolder(
+        deps.sessionMetadataService,
+        savedParent,
+        routing,
+        principalFor(c),
+      );
+      const pathIndex = await claimFileFolderIndex(fileFolder);
       try {
         await augmentPersistedSessionMessages(messages, {
-          projectFileLinks: {
-            projectId: routing.workingProjectId,
-            projectPath: routing.workingProject.path,
-            ...(pathIndex ? { index: pathIndex } : {}),
-            resolveAbsoluteFilePaths: isLimitedRequest(c)
-              ? undefined
-              : deps.resolveAbsoluteFilePaths,
-          },
+          projectFileLinks: fileFolderLinks(
+            fileFolder,
+            pathIndex,
+            isLimitedRequest(c) ? undefined : deps.resolveAbsoluteFilePaths,
+          ),
         });
       } finally {
         pathIndex?.release();
       }
 
-      return c.json({ ...child, messages, status });
+      return c.json({
+        ...child,
+        messages,
+        status,
+        worktreePath: sessionWorktreePath(
+          deps.sessionMetadataService,
+          savedParent,
+          routing.transcriptProjectId,
+        ),
+      });
     },
   );
 
@@ -594,6 +613,11 @@ export function registerSessionDetailSubresourceRoutes(
         recapAfterSeconds: metadata?.recapAfterSeconds,
         workingProjectId: metadata?.workingProjectId,
         transcriptProjectId: metadata?.transcriptProjectId,
+        worktreePath: sessionWorktreePath(
+          deps.sessionMetadataService,
+          metadata,
+          routing.transcriptProjectId,
+        ),
         transcriptDisplayObjects: metadata?.transcriptDisplayObjects,
         lastSeenAt,
         hasUnread,

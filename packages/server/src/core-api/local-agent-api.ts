@@ -1,3 +1,4 @@
+import { filedProjectId } from "../metadata/session-working-project.js";
 import type { RemoteAccessService } from "../remote-access/RemoteAccessService.js";
 import type { ConversationSubscriptions } from "../conversation/conversation-subscriptions.js";
 import type { SessionMetadataService } from "../metadata/index.js";
@@ -5,6 +6,7 @@ import { localPeerHost } from "../peer-api/connection-contracts.js";
 import type { PeerAccessManager } from "../peer-api/manager.js";
 import type { ProjectAppStore } from "../projects/ProjectAppStore.js";
 import type { ProjectStoragePolicy } from "../projects/projectStoragePolicy.js";
+import type { WorktreeFoldPolicy } from "../projects/project-worktree-links.js";
 import type { ProjectScanner } from "../projects/scanner.js";
 import type { TaskRewind } from "../routes/task-boundary.js";
 import type { RetainedItemsDeps } from "../routes/global-sessions-deps.js";
@@ -56,6 +58,7 @@ interface LocalAgentApiDeps {
   agentAuthRouter: AgentAuthRouter;
   supervisor: Supervisor;
   scanner: ProjectScanner;
+  mayFoldWorktree: WorktreeFoldPolicy;
   retainedCollections: RetainedSessionCollections;
   retainedQueryDeps: RetainedItemsDeps;
   conversationSubscriptions: ConversationSubscriptions;
@@ -84,6 +87,7 @@ export function createLocalAgentApi(
     agentAuthRouter,
     supervisor,
     scanner,
+    mayFoldWorktree,
     retainedCollections,
     retainedQueryDeps,
     conversationSubscriptions,
@@ -101,7 +105,7 @@ export function createLocalAgentApi(
   const apiCommands = createProductionApiCommands(
     publicServerId,
     apiReceipts,
-    { ...options, agentAuthRouter, taskRewind },
+    { ...options, agentAuthRouter, taskRewind, mayFoldWorktree },
     supervisor,
     {
       dataDir: effectiveDataDir,
@@ -129,11 +133,17 @@ export function createLocalAgentApi(
             !process.isTerminated &&
             (!projects ||
               projects.includes(
-                options.sessionMetadataService?.getMetadata(process.sessionId)
-                  ?.workingProjectId ?? process.projectId,
+                filedProjectId(
+                  options.sessionMetadataService,
+                  options.sessionMetadataService?.getMetadata(
+                    process.sessionId,
+                  ),
+                  process.projectId,
+                ),
               )),
         ).length,
     commands: apiCommands,
+    mayFoldWorktree,
     ...extraSources,
     ...productionApiSources({
       supervisor,

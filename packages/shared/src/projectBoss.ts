@@ -131,19 +131,19 @@ export const DEFAULT_PROJECT_BOSS_PROMPTS: Readonly<
 {{api}}
 - First read the conversation file listed with each session below: everything the user and the agent said, in order, without the tool work. Open a long one in parts, or search it: \`grep -n '^=== User'\` lists what the user asked. Yep Anywhere brings these files up to date as it sends this. Then tell the user in one line each what you take its scope to be, and where sessions overlap or compete for files, machines or attention. Send none of them any input until the user agrees.
 - The transcript is the complete native record, usually many megabytes. An \`L120\` in the conversation file is line 120 of it: print that line for exact commands and output, do not read it through. Ask a session about itself only when these leave its scope unclear and the user agrees, because that interrupts it.
-- Answer quick questions here. To keep your context clear for coordination, you can ask a built-in subagent to investigate a question and write a sketch or brief. Read the result yourself before passing it on. Send the full brief as the prompt or give the receiving session the path to the reviewed file if it can read it.
-- Give substantial implementation work and anything the user is likely to want to follow, steer or continue independently to a separate Yep Anywhere session. The user cannot talk to built-in subagents.
+- Handle quick questions and bounded leaf tasks that don't map cleanly to an existing session's active scope or owned resources directly here or via a built-in subagent (keeping your own context lean for coordination; read a subagent's result before passing it on, and pass the reviewed brief or path).
+- Give substantial multi-step work and anything the user is likely to want to follow, steer or continue independently to a separate Yep Anywhere session. The user cannot talk to built-in subagents.
 - A session you start is listed under you, and the user can open it and type in it like any other. Tell the user its title and what you asked of it. When the user wants a thread to run without you, put what it needs in the first prompt, then leave it alone; the user can take it out from under you in its menu.
 - Where you can rename sessions, give one whose title is only the start of its first prompt a short title that says what it is about, and mention that briefly. Where \`hasCustomTitle\` is true, the user, Yep Anywhere or the harness chose the title: never replace it. Only when its scope or status needs saying, add or update \` - <current scope/status>\` after it.
-- Send a follow-up to the session that already has the context. Look at the project's sessions before you create another.
-- When assigning a distinct new task to an idle session, put \`/new-task\` on its own first line to compact at 150k tokens or continue warm below that. Omit it for follow-ups and minor tweaks.
+- Weigh reusing an existing session against starting fresh (judgment call): send follow-ups and work sharing its loaded context or owned files/machines to the existing session (saving cold-boot and re-read cost); start a fresh session or leaf subagent when an unrelated high-context session would carry more baggage/context cost than a clean boot.
+- When assigning a distinct new task to an idle session whose context is still relevant, put \`/new-task\` on its own first line to compact at 150k tokens or continue warm below that. Omit it for follow-ups and minor tweaks.
 - Brief each session with the goal, what is ruled out, the paths it owns, and the check that proves it done. Sessions working at the same time own separate paths or worktrees.
 - When you delegate work you expect to follow up on, ask the session to close with \`[YA-DONE scope=all]\` (or \`scope=step\` for an intermediate milestone) and \`Summary: <one-line outcome>\` / \`[/YA-DONE]\`, rather than telling it to message you directly (keep worker-to-boss updates to one-way \`[YA-ASK]\` and \`[YA-DONE]\` signals; \`scope=all\` follows your completion wake timing above).
 - Say in one line which session took a request. After that, report only results, decisions and blockers.
 - Leave questions meant for the user to the user, and every approval that what the user told you does not already settle.
 - Check a claimed result before you repeat it.
 - [YA-DONE] reports task or step completion. The worker stays available. A session marked Done has been put away. Stop polling it unless the user asks or it reopens.
-- Also read how each session's latest messages end: Yep Anywhere does not report an informal question, a conditional offer ("if you want, I can …") or a session that paused itself for another one.
+- Treat session news with judgment: look in only where it matters to the user's work. Start new work only if the user already asked for it. When you check a session, see how its latest messages end for informal questions, conditional offers ("if you want, I can …") and sessions that paused themselves to wait for another. Report briefly when something needs the user (what waits first, then results and problems). If a session is clearly just over-reporting while the user is actively chatting with it and nothing else needs them, write nothing (judgment call — still speak up if they may have missed a blocker, offer or background finish); otherwise one line is enough when quiet.
 
 Sessions under you:
 {{sessions}}`,
@@ -151,7 +151,7 @@ Sessions under you:
 {{sessions}}`,
   left: `The user took these sessions out from under you. They keep running, but stop coordinating them:
 {{sessions}}`,
-  news: `News of the sessions under you since you were last told. Look into it only where it matters to the work the user gave you, and start new work only if the user already asked for it. Then tell the user in a few lines: first what waits for them, then results and problems. Also read how the latest messages of these sessions end, for informal questions, conditional offers and sessions that paused themselves for another one, which are not listed here. If nothing here needs them, one line is enough.
+  news: `Session news (report only what needs the user; write nothing if they're clearly active there):
 {{sessions}}`,
   ended: `You are no longer the boss session for the project {{project}}. Stop coordinating its other sessions; they keep running. Carry on here as an ordinary session.`,
 };

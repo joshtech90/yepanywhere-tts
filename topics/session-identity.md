@@ -438,6 +438,11 @@ fork/clone migration step. The [roadmap](../docs/roadmap/README.md) owns priorit
   operations continue to refuse conflicts. New discovery preflights a batch
   before writing: competing new claims for one public id are all withheld,
   independent of enumeration order, and valid imports share one transaction.
+  Reads of one folder, provider or row keep the same rule for the folders of
+  one project: no transcript is adopted while a folder listed with its own has
+  another under the same id, by any provider. Lists and lookups ask every
+  provider's store before adopting or opening either, without the age limit of
+  the list; a catalogue projection asks the published catalogue.
   Unexpected storage/validation failures still propagate and roll back.
   Retained list/Inbox/sidebar and recents responses use existing `complete:false`
   and a generic `refreshError` when observations are withheld. v0 session lists
@@ -738,12 +743,25 @@ keep their own folder whatever project they are filed under:
 - An Antigravity, Grok or Pi session runs in the folder it started in. Those
   adapters refuse to continue a conversation from any other folder.
 
+A session a person started in a linked worktree themselves also runs there while
+it is
+[listed under the worktree's project](project-paths.md#a-worktrees-sessions-are-listed-under-its-project).
+Nothing is saved for that: a request names the listed project, and the stored
+folder of a session's transcript names the worktree. Its forks, clones and
+restarts run there too, as do those of a session YA created there
+([continuing a worktree's session](project-paths.md#continuing-a-worktrees-session)).
+Moved to another project, it follows the rules above.
+
 Every resume, wake and reactivation follows this rule, in the app and in HTTP
 API v0. The saved project does not change, so the session stays listed where
 the user put it, and its events, access checks and queue state go by that
 project too. If the folder it needs is gone, the resume is refused; the app
 names that folder with `project-folder-missing`, and so does the message of
-v0's failed receipt.
+v0's failed receipt. A v0 resume that waited is refused if the session has
+since come to be listed under another project or to run in another folder: its
+caller was authorized for the first. For a session that saved `worktreePath`,
+v0 also refuses a folder that is no longer a linked worktree of the project the
+session was created in ([contract](http-api-v0.md#run-in-a-git-worktree)).
 `packages/server/src/supervisor/session-launch-folder.ts` owns the rule.
 
 A session created in a worktree saves three facts, together with its creation:
@@ -765,8 +783,10 @@ started in. That successor saves the first two facts, for its own folder, and
 no `worktreePath`. `/clear` in a worktree session declares the worktree again.
 
 A sandboxed session runs in the folder its sandbox record names, and counts
-under its `workingProjectId` like any other. A fork or clone follows its
-source's transcript, saves no `worktreePath` and runs in the project's folder.
+under its `workingProjectId` like any other. A fork, clone or restart of a
+session created in a worktree saves the same three facts, unless the source was
+moved to another project: it then follows its source's transcript, saves no
+`worktreePath` and runs in that project's folder.
 A Claude session that entered a worktree by itself has no `worktreePath` and
 keeps the [deleted worktree](#claude-transcript-relocation) rule.
 

@@ -1264,6 +1264,52 @@ access. `ALLOWED_FILE_PATHS` (alias `ALLOWED_IMAGE_PATHS`) pins it from the
 environment. Secure by default: out-of-project absolute paths are denied unless
 their folder is in the set. See `docs/tactical/018-file-access-scoping.md`.
 
+**Opening a path during project discovery.** Complete discovery can take
+minutes after a restart. For a signed-in user's file, folder, image, preview,
+edit and search:
+
+- A path under a configured folder opens without reading projects.
+- A path in a project YA already knows opens at once. Projects are read afresh
+  for each path, so hiding one, excluding projects, or repointing a project's
+  folder applies to the next open.
+- YA waits for complete discovery only before refusing a path. The allowed
+  folders are then read and the path resolved again, so what is judged and
+  opened is what the path names after the wait.
+- A malformed or missing path is reported as such without waiting.
+
+Readers YA has not authenticated get no such shortcut: a link a public file
+share follows out of its project, a published file address, and any artifact read
+except a local link opened through YA's main listener wait for discovery. A
+configured folder still opens without waiting. In code these take the policy's
+`settled` form, which differs in three ways:
+
+- **Only confirmed projects count.** It reads
+  `ProjectScanner.listSettledProjects`, not `listProjects`. After a failed
+  catalog refresh the latter still shows projects only the saved catalog names.
+  The former drops every catalog project until this process has read the
+  provider stores in full and no change since is unread. It reads again if a
+  store changes meanwhile, but gives up after five passes, so steady writes can
+  refuse a reader for a moment. It says when it had to drop them.
+- **Containment is judged after the wait.** The artifact's folder, the published
+  folder and a limited user's project are compared with what the path names then.
+- **The admitted file is the one served.** The opened file must have the device
+  and inode the policy checked, so a name repointed in between is not found.
+  Documents read only for their links are held to the same rule. A
+  [folder swapped during the check itself](../gaps/path-check-races-folder-swap.md)
+  is not covered.
+
+What a published page or shared document links to is remembered while its files
+do not change. A walk refused a file while discovery could not vouch for every
+project is not remembered, so the links work again as soon as discovery does.
+
+No policy counts the home folder that is listed when no project is found:
+reading it is its own setting.
+
+Sharing a file by its project-relative path takes no such check: the signed-in
+owner names the project, and the share is itself the grant, for reads confined
+to that project's folder. Only an absolute path outside the named project is
+looked up, among confirmed projects, to find the project that owns it.
+
 Two client routing systems decide *which* surface a link opens:
 
 - **Tool-result filename links** — `SessionFilePathLink` → `FilePathLink`. These

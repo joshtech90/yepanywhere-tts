@@ -8,6 +8,7 @@ import {
 import type { Context, Hono } from "hono";
 import { getLogger } from "../logging/logger.js";
 import type { SessionMetadataService } from "../metadata/index.js";
+import { listedProjectId } from "../metadata/session-working-project.js";
 import type { ProjectScanner } from "../projects/scanner.js";
 import type { createSessionCreationRequests } from "./session-creation-requests.js";
 import {
@@ -27,6 +28,7 @@ import { findSessionListSummaryAcrossProviders } from "../sessions/provider-reso
 import type { ExternalSessionTracker } from "../supervisor/ExternalSessionTracker.js";
 import type { ProviderForkBoundary } from "../sdk/providers/types.js";
 import type { Supervisor } from "../supervisor/Supervisor.js";
+import { successorWorktreeOwner } from "../supervisor/session-launch-folder.js";
 import { ForkSettingsPersistenceError } from "../supervisor/session-copy-types.js";
 import type { Message } from "../supervisor/types.js";
 import { RouterUnavailable } from "../services/AgentAuthRouter.js";
@@ -42,6 +44,7 @@ import {
   resolveForkAfterBoundary,
   resolveForkBeforeBoundary,
 } from "./session-fork-boundary.js";
+import { openSessionWorkProject } from "./session-work-project.js";
 
 type SessionForkKind =
   | "clone-latest-complete"
@@ -239,18 +242,23 @@ export function registerSessionForkRoute(
   // starting a process or sending any message ("fork from here" / rewind).
   // The forked session opens cold; the next user send resumes it normally.
   routes.post("/projects/:projectId/sessions/:sessionId/fork", async (c) => {
-    const projectId = c.req.param("projectId");
+    const requestedProjectId = c.req.param("projectId");
     const sessionId = c.req.param("sessionId");
 
-    if (!isUrlProjectId(projectId)) {
+    if (!isUrlProjectId(requestedProjectId)) {
       return c.json({ error: "Invalid project ID format" }, 400);
     }
-    const target = await successorTarget(c, projectId, sessionId);
+    const target = await successorTarget(c, requestedProjectId, sessionId);
     if (target.refusal) return target.refusal;
-    const project = await deps.scanner.getOrCreateProject(projectId);
-    if (!project) {
-      return c.json({ error: "Project not found or path does not exist" }, 404);
+    const work = await openSessionWorkProject(
+      deps,
+      sessionId,
+      requestedProjectId,
+    );
+    if ("refusal" in work) {
+      return c.json(work.refusal.body, work.refusal.status);
     }
+    const { projectId, project } = work;
 
     let body: Parameters<typeof parseSessionForkRequest>[0] = {};
     try {
@@ -337,6 +345,11 @@ export function registerSessionForkRoute(
       originalMetadata,
       project.path,
     );
+    const worktreeOf = successorWorktreeOwner(
+      originalMetadata,
+      projectId,
+      forkProjectPath,
+    );
     const { claimed, forkLineageRootId, forkTitle } = await claimForkTitle(
       deps.sessionMetadataService,
       sessionId,
@@ -350,6 +363,8 @@ export function registerSessionForkRoute(
         creation: creationForRequest(c, request.creationProvenance),
         sessionId,
         projectPath: forkProjectPath,
+        worktreeOf,
+        worktreeOwner: work.worktreeOwner,
         workingProjectId: inheritedWorkingProject(originalMetadata, projectId),
         providerName,
         upToMessageId,
@@ -380,7 +395,12 @@ export function registerSessionForkRoute(
         },
         "Transcript fork failed",
       );
-      return forkFailureResponse(c, error, projectId, request.hasIntentFields);
+      return forkFailureResponse(
+        c,
+        error,
+        listedProjectId(deps.sessionMetadataService, worktreeOf ?? projectId),
+        request.hasIntentFields,
+      );
     }
 
     void deps.userUsageService?.recordSession(actingUsername(c));
@@ -392,7 +412,10 @@ export function registerSessionForkRoute(
 
     return c.json({
       sessionId: fork.sessionId,
-      projectId,
+      projectId: listedProjectId(
+        deps.sessionMetadataService,
+        worktreeOf ?? projectId,
+      ),
       provider: providerName,
       title: forkTitle,
       forkedFrom: sessionId,

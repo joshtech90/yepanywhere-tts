@@ -35,8 +35,11 @@ import { createSessionDoneRoutes } from "./session-done.js";
 import { createSessionRelationshipRoutes } from "./session-relationships.js";
 import { createSessionTerminateRoutes } from "./session-terminate.js";
 import { createSessionViewRoutes } from "./session-view.js";
-import { type SessionsDeps, createSessionsRoutes } from "./sessions.js";
+import { createSessionsRoutes } from "./sessions.js";
+import type { SessionsDeps } from "./sessions-deps.js";
 import { createSupervisorQueueRoutes } from "./supervisor-queue.js";
+import { listedProjectId } from "../metadata/session-working-project.js";
+import type { UrlProjectId } from "@yep-anywhere/shared";
 
 type SessionReaders = ReturnType<typeof createSessionReaders>;
 
@@ -135,19 +138,17 @@ export function mountSessionControlRoutes(
           options.serverSettingsService?.getSetting("clientDefaults")
             ?.bangCommandsEnabled === true,
         sessionBelongsToProject: async (project, sessionId) => {
+          const saved = options.sessionMetadataService;
+          const listed = (id: UrlProjectId | undefined) =>
+            id !== undefined &&
+            listedProjectId(saved, id) === listedProjectId(saved, project.id);
           const metadataProjectId =
-            options.sessionMetadataService?.getMetadata(
-              sessionId,
-            )?.workingProjectId;
-          if (metadataProjectId) {
-            return metadataProjectId === project.id;
-          }
+            saved?.getMetadata(sessionId)?.workingProjectId;
+          if (metadataProjectId) return listed(metadataProjectId);
           const process = supervisor.getProcessForSession(sessionId);
-          if (process) {
-            return process.projectId === project.id;
-          }
+          if (process) return listed(process.projectId);
           const summary = await getSessionListSummary(sessionId, project.id);
-          return summary?.projectId === project.id;
+          return listed(summary?.projectId);
         },
       }),
     );

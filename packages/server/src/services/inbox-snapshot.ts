@@ -9,14 +9,22 @@ import {
   type SessionInboxVisibility,
 } from "@yep-anywhere/shared";
 import { getProjectName } from "../projects/paths.js";
+import { projectFolders } from "../projects/worktree-project-folding.js";
+import {
+  filedProjectId,
+  listedProjectId,
+} from "../metadata/session-working-project.js";
 import { getSessionDisplayTitle } from "@yep-anywhere/shared";
 import { nonHumanUserTurnField } from "../metadata/SessionMetadataService.js";
 import type {
-  ProviderRuntimeStatus,
-  RetainedSessionCollectionState,
-  InboxItem,
   InboxProviderRuntimeStatus,
+  InboxItem,
+  ProviderRuntimeStatus,
 } from "@yep-anywhere/shared";
+import type {
+  InboxReadQuery,
+  InboxResponse,
+} from "../core-api/inbox-contracts.js";
 import type { GlobalSessionsDeps } from "../routes/global-sessions-deps.js";
 import { resolveInboxLineage, walkedLineageReads } from "./inbox-lineage.js";
 import { retainedSessionQuery } from "./retained-session-query.js";
@@ -54,26 +62,7 @@ export interface InboxDeps
   projectQueueService?: Pick<ProjectQueueService, "listAll">;
 }
 
-export interface InboxResponse {
-  nextTransitionAt?: number;
-  catalog?: RetainedSessionCollectionState;
-  needsAttention: InboxItem[];
-  active: InboxItem[];
-  recentActivity: InboxItem[];
-  unread8h: InboxItem[];
-  unread24h: InboxItem[];
-  /**
-   * Unarchived ancestors of tier rows that are in no tier, by session id.
-   * Limited to `projectId` when the request names one. Absent when empty.
-   */
-  parents?: Record<string, InboxItem>;
-  /**
-   * Unarchived created children in no tier, by the id of a tier row or
-   * `parents` entry. A listed intermediate parent still counts, since it is in
-   * no tier. Same project scope as `parents`. Absent when empty.
-   */
-  hiddenChildCounts?: Record<string, number>;
-}
+export type { InboxResponse };
 
 /** Maximum items per tier to keep response size manageable */
 const MAX_ITEMS_PER_TIER = 20;
@@ -350,13 +339,7 @@ function selectInboxTiers(
   };
 }
 
-interface InboxQuery {
-  additionalParentIds?: readonly string[];
-  filterProjectId?: string;
-  accessibleProjectIds?: readonly string[];
-  includeHidden: boolean;
-  includeCreators: boolean;
-  useRetained: boolean;
+interface InboxQuery extends InboxReadQuery {
   recordPhases?: (phases: SessionListPhases) => void;
 }
 
@@ -402,9 +385,20 @@ export function createInboxSnapshotReader(deps: InboxDeps) {
   ): Promise<EnrichedInboxSession[]> {
     const allProjects = await deps.scanner.listProjects();
     const projectsById = new Map(allProjects.map((p) => [p.id, p]));
+    // History is read folder by folder and then filed.
+    const folders = await projectFolders(
+      deps.scanner,
+      deps.sessionMetadataService?.worktreeLinks,
+      allProjects,
+    );
     const projects = filterProjectId
-      ? allProjects.filter((p) => p.id === filterProjectId)
-      : allProjects;
+      ? folders.filter(
+          ({ id }) =>
+            id === filterProjectId ||
+            listedProjectId(deps.sessionMetadataService, id) ===
+              filterProjectId,
+        )
+      : folders;
     const control = creationCollectionRows(
         deps.sessionMetadataService,
         deps.signal,
@@ -425,6 +419,13 @@ export function createInboxSnapshotReader(deps: InboxDeps) {
             {
               readerFactory: deps.readerFactory,
               identities: deps.sessionMetadataService?.identities,
+              foldersBeside: (id) =>
+                deps.sessionMetadataService?.worktreeLinks?.foldersBeside(id) ??
+                [],
+              openFolder: (id) =>
+                deps.scanner.getOrCreateProject(id, undefined, {
+                  savedSession: true,
+                }),
               getRecordedProvider: (id) =>
                 deps.sessionMetadataService?.getProvider?.(id),
               sessionIndexService: deps.sessionIndexService,
@@ -489,7 +490,11 @@ export function createInboxSnapshotReader(deps: InboxDeps) {
           isSessionAutoArchived({ updatedAt }, cutoff)
         )
           continue;
-        const projectId = metadata?.workingProjectId ?? session.projectId;
+        const projectId = filedProjectId(
+          deps.sessionMetadataService,
+          metadata,
+          session.projectId,
+        );
         // Retained background work reads as "in-turn" here too, so such a
         // session lands in the Active tier rather than Recent Activity.
         const { pendingInputType, activity, hasUnread } =

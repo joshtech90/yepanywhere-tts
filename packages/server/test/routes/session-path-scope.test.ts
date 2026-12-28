@@ -13,6 +13,7 @@ import {
   PRINCIPAL_VARIABLE,
   type Principal,
 } from "../../src/auth/principal.js";
+import { encodeProjectId } from "../../src/projects/paths.js";
 import { createLocalFileRoutes } from "../../src/routes/local-file.js";
 import { createLocalImageRoutes } from "../../src/routes/local-image.js";
 import { LIMITED_USER_VIEWS_FILE } from "../../src/limited-user-view.js";
@@ -20,20 +21,20 @@ import { projectStorageKey } from "../../src/projects/projectStoragePolicy.js";
 import { createLocalResourcePathPolicy } from "../../src/routes/local-resource-policy.js";
 import { createSessionPathScopeResolver } from "../../src/routes/session-path-scope.js";
 
-const limited: Principal = {
+const limitedTo = (...projectPaths: string[]): Principal => ({
   kind: "limited",
   username: "archer",
   grants: {
     newSessionProjects: [],
     joinProjects: [],
-    viewProjects: [],
+    viewProjects: projectPaths.map(encodeProjectId),
     joinStaleOffsetMinutes: 0,
     lock: {},
   },
   switched: false,
   locked: true,
   via: "direct",
-};
+});
 
 describe("session-scoped local files", () => {
   const roots: string[] = [];
@@ -79,7 +80,8 @@ describe("session-scoped local files", () => {
       allowedPaths: () => [outside, projectPath],
       includeProjects: () => false,
     });
-    return { root, projectPath, outside, scope };
+    const limited = limitedTo(projectPath);
+    return { root, projectPath, outside, scope, limited };
   }
 
   function app(
@@ -104,7 +106,7 @@ describe("session-scoped local files", () => {
   }
 
   it("reads a sandboxed session's /tmp from its private directory", async () => {
-    const { scope } = await fixture();
+    const { scope, limited } = await fixture();
     for (const principal of [undefined, limited]) {
       const response = await app(scope, principal).request(
         "/api/sessions/sandboxed/local-file?path=/tmp/note.txt",
@@ -119,7 +121,7 @@ describe("session-scoped local files", () => {
   });
 
   it("confines a limited user to the session's project and sandbox temp", async () => {
-    const { scope, outside, projectPath } = await fixture();
+    const { scope, outside, projectPath, limited } = await fixture();
     const asLimited = app(scope, limited);
     // The sandbox binds its project at the project's own path, so a project
     // file stays the project's even though this fixture lives under /tmp.
@@ -153,7 +155,7 @@ describe("session-scoped local files", () => {
   });
 
   it("lets a limited user read what their view shows the agent", async () => {
-    const { root, projectPath, outside, scope } = await fixture();
+    const { root, projectPath, outside, scope, limited } = await fixture();
     const shared = join(root, "shared");
     const hidden = join(shared, "hidden");
     const attachments = join(
@@ -201,7 +203,7 @@ describe("session-scoped local files", () => {
   });
 
   it("looks up no file named in a limited user's local-file preview", async () => {
-    const { scope, outside, projectPath } = await fixture();
+    const { scope, outside, projectPath, limited } = await fixture();
     const doc = join(projectPath, "doc.md");
     await writeFile(doc, "![a](../outside/photo) ![b](plot) ![c](leak)\n");
     await writeFile(join(outside, "photo.png"), "png");
@@ -234,7 +236,7 @@ describe("session-scoped local files", () => {
   });
 
   it("keeps home-relative reads inside the limited user's session scope", async () => {
-    const { root, scope } = await fixture();
+    const { root, scope, limited } = await fixture();
     vi.stubEnv(process.platform === "win32" ? "USERPROFILE" : "HOME", root);
     const door = "/api/sessions/plain/local-file?path=";
     const asLimited = app(scope, limited);
@@ -249,10 +251,65 @@ describe("session-scoped local files", () => {
   });
 
   it("refuses a limited user a session with no project", async () => {
-    const { scope } = await fixture();
+    const { scope, limited } = await fixture();
     const response = await app(scope, limited).request(
       "/api/sessions/unknown/local-file?path=/tmp/note.txt",
     );
     expect(response.status).toBe(404);
+  });
+
+  it("gives access to a worktree only by a grant of its own folder", async () => {
+    const { root, projectPath } = await fixture();
+    const worktree = join(root, "worktree");
+    const stateRoot = join(root, "session-sandboxes");
+    await mkdir(worktree);
+    await writeFile(join(worktree, "private.txt"), "worktree\n");
+    const mainId = encodeProjectId(projectPath);
+    const worktreeId = encodeProjectId(worktree);
+    const metadata: Record<string, object> = {
+      // Moved back to the worktree it runs in, and one sandboxed there.
+      plain: { workingProjectId: worktreeId },
+      sandboxed: {
+        workingProjectId: mainId,
+        sandboxLevel: "project-write",
+        sandboxStateKey: "project-abc",
+        sandboxProjectPath: worktree,
+      },
+    };
+    const scope = createSessionPathScopeResolver({
+      sessionMetadataService: {
+        getMetadata: (id: string) => metadata[id] as never,
+        worktreeLinks: {
+          owningProjectId: (id) => (id === worktreeId ? mainId : id),
+        },
+      },
+      sandboxStateRoot: stateRoot,
+      allowedPaths: () => [root],
+      includeProjects: () => false,
+    });
+    const read = async (principal: Principal, id: string, path: string) =>
+      (
+        await app(scope, principal).request(
+          `/api/sessions/${id}/local-file?path=${path}`,
+        )
+      ).status;
+    const secret = join(worktree, "private.txt");
+    for (const id of ["plain", "sandboxed"]) {
+      expect(await read(limitedTo(projectPath), id, secret)).toBe(403);
+      expect(await read(limitedTo(projectPath, worktree), id, secret)).toBe(
+        200,
+      );
+    }
+    // What the grant does cover, and the session's own scratch space, stay.
+    expect(
+      await read(
+        limitedTo(projectPath),
+        "plain",
+        join(projectPath, "readme.txt"),
+      ),
+    ).toBe(200);
+    expect(
+      await read(limitedTo(projectPath), "sandboxed", "/tmp/note.txt"),
+    ).toBe(200);
   });
 });

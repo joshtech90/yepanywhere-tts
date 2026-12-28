@@ -1,5 +1,5 @@
-import type { InboxReader } from "./inbox.js";
 import type { ConversationFiles } from "../conversation/conversation-files.js";
+import type { WorktreeFoldPolicy } from "../projects/project-worktree-links.js";
 import type { SessionApiPageQuery } from "../services/session-api-collection.js";
 import type { SessionRelationshipRead } from "../sessions/session-relationship-read.js";
 import type { ApiBackingStore } from "./backing-store.js";
@@ -17,8 +17,9 @@ import type {
   ConversationFollowQuery,
   ConversationReadQuery,
 } from "./conversation.js";
+import type { InboxReader } from "./inbox-contracts.js";
 import type { LaunchDefaults } from "./launch-resolution.js";
-import type { ApiProviderUsage } from "./provider-usage.js";
+import type { ApiProviderUsage } from "./provider-usage-contracts.js";
 import type { ScheduleApi } from "./schedule-handlers.js";
 import type {
   ApiSelection,
@@ -97,6 +98,8 @@ export interface CoreApiSources {
   ): Promise<ApiConversation>;
   /** Saved choices for a launch from this session, or from no session. */
   launchDefaults?(callerSessionId: string | undefined): LaunchDefaults;
+  /** Whether access rules let a project's sessions run in this worktree. */
+  mayFoldWorktree?: WorktreeFoldPolicy;
   conversationFiles?: Pick<ConversationFiles, "refresh">;
   followConversation?(
     sessionId: string,

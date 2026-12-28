@@ -2,7 +2,6 @@ import type * as fs from "node:fs";
 import * as path from "node:path";
 import { fileURLToPath } from "node:url";
 import {
-  getDevDependencyDrift,
   getDevReloadSourceRoot,
   initializeDevDependencyDrift,
 } from "../dev-reload-dependencies.js";
@@ -39,10 +38,12 @@ export class SourceWatcher {
   private debounceMs: number;
   private watcher: fs.FSWatcher | null = null;
   private debounceTimer: NodeJS.Timeout | null = null;
-  private pendingFiles: Set<string> = new Set();
+  private pendingVerifiedFiles: Set<string> = new Set();
+  private pendingUnverifiedFiles: Set<string> = new Set();
+  private pendingDependencyFiles: Set<string> = new Set();
   private watchDir: string;
   private stopWatchingDependencies?: () => void;
-  private dependencyInputsChanged = false;
+  private missedDependencyChanges = false;
   private stopWatchingRuntime?: () => void;
   private sources?: SourceTreeBaseline;
   private dependencies?: DevDependencyBaseline;
@@ -105,8 +106,9 @@ export class SourceWatcher {
       this.stopWatchingDependencies = watchDevDependencies(
         root,
         (file) => {
-          if (dependencies?.isAffectedBy(file))
-            this.handleDependencyEvent(file);
+          if (signal.aborted) return;
+          this.pendingDependencyFiles.add(file);
+          this.scheduleEvent();
         },
         onGap,
       );
@@ -120,7 +122,7 @@ export class SourceWatcher {
           if (this.watcher !== watcher) return;
           if (!filename) onGap();
           else if (isBackendSourceFile(filename))
-            this.handleFileEvent(filename);
+            this.handleFileEvent(filename, false);
         },
       );
       this.watcher = watcher;
@@ -151,7 +153,7 @@ export class SourceWatcher {
     this.stopWatchingRuntime = undefined;
     this.stopWatchingDependencies?.();
     this.stopWatchingDependencies = undefined;
-    this.dependencyInputsChanged = false;
+    this.missedDependencyChanges = false;
     const { watcher } = this;
     this.watcher = null;
     watcher?.close();
@@ -160,7 +162,9 @@ export class SourceWatcher {
       clearTimeout(this.debounceTimer);
       this.debounceTimer = null;
     }
-    this.pendingFiles.clear();
+    this.pendingVerifiedFiles.clear();
+    this.pendingUnverifiedFiles.clear();
+    this.pendingDependencyFiles.clear();
 
     console.log("[SourceWatcher] Stopped");
   }
@@ -181,25 +185,26 @@ export class SourceWatcher {
   private async reportMissedChanges(signal: AbortSignal): Promise<void> {
     const { sources, dependencies } = this;
     if (signal.aborted) return;
-    await sources?.scan((file) => this.handleFileEvent(file));
+    await sources?.scan((file) => this.handleFileEvent(file, true));
     if (signal.aborted) return;
     const inputs = await dependencies?.takeChanges();
     if (signal.aborted) return;
-    for (const file of inputs ?? []) this.handleDependencyEvent(file);
+    if (inputs?.length) {
+      this.missedDependencyChanges = true;
+      for (const file of inputs) this.handleFileEvent(file, true);
+    }
   }
 
-  private handleDependencyEvent(file: string): void {
-    this.dependencyInputsChanged = true;
-    this.handleFileEvent(file);
-  }
-
-  private handleFileEvent(filename: string): void {
+  private handleFileEvent(filename: string, verified: boolean): void {
     if (!this.backend || this.backend.signal.aborted) return;
-    this.pendingFiles.add(filename);
+    if (verified) this.pendingVerifiedFiles.add(filename);
+    else this.pendingUnverifiedFiles.add(filename);
     this.scheduleEvent();
   }
 
   private scheduleEvent(): void {
+    const signal = this.backend?.signal;
+    if (!signal || signal.aborted) return;
     // Batch backend source changes and dependency updates.
     if (this.debounceTimer) {
       clearTimeout(this.debounceTimer);
@@ -207,38 +212,53 @@ export class SourceWatcher {
 
     this.debounceTimer = setTimeout(() => {
       this.debounceTimer = null;
-      this.inOrder(() => this.emitEvent()).catch((error) => {
+      this.inOrder(() => this.emitEvent(signal)).catch((error) => {
         console.error("[SourceWatcher] Failed to report changes:", error);
       });
     }, this.debounceMs);
   }
 
-  private async emitEvent(): Promise<void> {
-    const { sources, dependencies } = this;
-    const signal = this.backend?.signal;
-    if (!signal || this.pendingFiles.size === 0) return;
-
-    const files = new Set(this.pendingFiles);
-    this.pendingFiles.clear();
-    const dependenciesChanged = this.dependencyInputsChanged;
-    this.dependencyInputsChanged = false;
-
-    // Later scans must not repeat what this event reports.
-    for (const file of files)
-      if (isBackendSourceFile(file)) await sources?.adopt(file);
+  private async emitEvent(signal: AbortSignal): Promise<void> {
     if (signal.aborted) return;
-    if (dependenciesChanged) {
-      for (const file of (await dependencies?.takeChanges()) ?? [])
+    const { sources, dependencies } = this;
+
+    const files = new Set(this.pendingVerifiedFiles);
+    this.pendingVerifiedFiles.clear();
+    const unverifiedFiles = new Set(this.pendingUnverifiedFiles);
+    this.pendingUnverifiedFiles.clear();
+    const dependencyFiles = new Set(this.pendingDependencyFiles);
+    this.pendingDependencyFiles.clear();
+    let dependenciesChanged = this.missedDependencyChanges;
+    this.missedDependencyChanges = false;
+
+    // Native fs.watch events can fire on untouched files (e.g. Windows/Defender
+    // reads); adopt each unverified file and keep it only if it differed.
+    for (const file of unverifiedFiles) {
+      if (signal.aborted) return;
+      if (isBackendSourceFile(file) && (await sources?.adopt(file))) {
         files.add(file);
+      }
     }
     if (signal.aborted) return;
+    if (dependencyFiles.size) {
+      const changed = (await dependencies?.takeChanges()) ?? [];
+      if (signal.aborted) return;
+      // The baseline reports .env only when the preflight override changes.
+      dependencyFiles.delete(".env");
+      for (const file of changed) dependencyFiles.add(file);
+      for (const file of dependencyFiles) {
+        files.add(file);
+        dependenciesChanged = true;
+      }
+    }
+    if (files.size === 0) return;
 
     const event: SourceChangeEvent = {
       type: "source-change",
       target: "backend",
       files: [...files],
       ...(dependenciesChanged
-        ? { dependencyDrift: getDevDependencyDrift() ?? null }
+        ? { dependencyDrift: dependencies?.currentDrift ?? null }
         : {}),
       timestamp: new Date().toISOString(),
     };

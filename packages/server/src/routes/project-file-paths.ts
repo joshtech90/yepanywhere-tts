@@ -3,11 +3,8 @@ import { dirname, isAbsolute, normalize, relative, resolve } from "node:path";
 import type { Context } from "hono";
 import { isLimitedRequest } from "../auth/principal.js";
 import { expandHomePath } from "../utils/expandHomePath.js";
-import type { createLocalResourcePathPolicy } from "./local-resource-policy.js";
+import type { LocalResourcePathPolicy } from "./local-resource-policy.js";
 
-export type LocalResourcePathPolicy = ReturnType<
-  typeof createLocalResourcePathPolicy
->;
 export const OUTSIDE_ALLOWED_FOLDERS = Symbol("outside allowed folders");
 export const FILE_NOT_FOUND = Symbol("file not found");
 
@@ -45,22 +42,17 @@ export async function resolveFilePath(
   const normalized = normalize(expandHomePath(relativePath));
 
   if (isNormalizedHostPath(normalized)) {
-    const resolved =
-      (await realpath(normalized).catch(() => null)) ?? normalized;
     // When a file-access policy is configured, absolute/`~` paths must fall
     // inside an allowed prefix (projects ∪ uploads ∪ temp ∪ home ∪ custom).
     // Without a policy (tests/embedding) the legacy any-readable-path behavior
     // is preserved.
     if (pathPolicy) {
-      const allowed = await pathPolicy.getAllowedPaths();
-      const ok = allowed.some((prefix) =>
-        isPathInsideDirectory(resolved, prefix),
+      return (
+        (await pathPolicy.resolveAllowedPath(normalized)) ??
+        OUTSIDE_ALLOWED_FOLDERS
       );
-      if (!ok) {
-        return OUTSIDE_ALLOWED_FOLDERS;
-      }
     }
-    return resolved;
+    return (await realpath(normalized).catch(() => null)) ?? normalized;
   }
 
   // Reject paths that try to escape (after normalization, should not start with ..)
@@ -79,7 +71,12 @@ export async function resolveFilePath(
 
   const realRoot = await realpath(normalizedRoot).catch(() => null);
   if (!realRoot) {
-    return null;
+    // The folder itself is gone, such as a deleted worktree's.
+    const gone = await lstat(normalizedRoot).then(
+      () => false,
+      (error: NodeJS.ErrnoException) => error.code === "ENOENT",
+    );
+    return gone ? FILE_NOT_FOUND : null;
   }
 
   // The lexical check above blocks ordinary traversal. This second check is

@@ -1,10 +1,15 @@
 import { dirname, isAbsolute, join, relative } from "node:path";
 import type { UrlProjectId } from "@yep-anywhere/shared";
 import type { Context } from "hono";
+import { levelFor } from "../auth/limitedUserPolicy.js";
 import { type Principal, PRINCIPAL_VARIABLE } from "../auth/principal.js";
 import { loadLimitedUserView } from "../limited-user-view.js";
 import type { SessionMetadataService } from "../metadata/index.js";
-import { decodeProjectId } from "../projects/paths.js";
+import {
+  listedProjectId,
+  type WorktreeFiling,
+} from "../metadata/session-working-project.js";
+import { decodeProjectId, encodeProjectId } from "../projects/paths.js";
 import { projectStorageKey } from "../projects/projectStoragePolicy.js";
 import { sandboxPrivateTempDirs } from "../session-sandbox.js";
 import { expandHomePath } from "../utils/expandHomePath.js";
@@ -46,12 +51,16 @@ function reroot(path: string, root: string, hostRoot: string): string | null {
  * A limited user may read through a session only its project and its
  * sandbox's private temp directories, never the host-wide file allow-set the
  * superuser's reads use; the session itself is already one they may read
- * (the limited-user middleware judged the session in the path). A user with
- * a filesystem view (limited-user-view.ts) also reads what that view lets
- * the session's agent read, and nothing it hides.
+ * (the limited-user middleware judged the session in the path). That says
+ * nothing about its folder: a worktree's session is judged by the project it
+ * is listed under, and access to that project is not access to the worktree.
+ * So their grants must cover each folder themselves. A user with a filesystem
+ * view (limited-user-view.ts) also reads what that view lets the session's
+ * agent read, and nothing it hides.
  */
 export function createSessionPathScopeResolver(deps: {
-  sessionMetadataService?: Pick<SessionMetadataService, "getMetadata">;
+  sessionMetadataService?: Pick<SessionMetadataService, "getMetadata"> &
+    WorktreeFiling;
   sandboxStateRoot: string;
   allowedPaths: () => string[];
   includeProjects: () => boolean;
@@ -109,7 +118,23 @@ export function createSessionPathScopeResolver(deps: {
     if (!projectPath) {
       return { status: 404, error: "Session not found" };
     }
-    const confined = [projectPath, ...tempRoots];
+    const folderId = encodeProjectId(projectPath);
+    const folders = new Set([
+      folderId,
+      listedProjectId(deps.sessionMetadataService, folderId),
+      ...(metadata?.worktreePath
+        ? [encodeProjectId(metadata.worktreePath)]
+        : []),
+    ]);
+    const confined = [
+      ...[...folders]
+        .filter((id) => levelFor(principal.grants, id) !== "none")
+        .map(decodeProjectId),
+      ...tempRoots,
+    ];
+    if (confined.length === 0) {
+      return { status: 404, error: "Session not found" };
+    }
     const dataDir = dirname(deps.sandboxStateRoot);
     let view: ReturnType<typeof loadLimitedUserView>;
     try {

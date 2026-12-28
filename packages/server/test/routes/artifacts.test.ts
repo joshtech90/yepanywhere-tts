@@ -3,6 +3,7 @@ import { homedir, tmpdir } from "node:os";
 import { join, relative } from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
 import { ArtifactServer } from "../../src/artifacts/ArtifactServer.js";
+import { createArtifactAssociation } from "../../src/routes/artifact-association.js";
 import { createArtifactRoutes } from "../../src/routes/artifacts.js";
 import { createLocalResourcePathPolicy } from "../../src/routes/local-resource-policy.js";
 import { createApp } from "../setup/create-app.js";
@@ -64,6 +65,44 @@ it("grants the same home-relative HTML file with or without project context", as
   }
 });
 
+it("returns a link whose artifact could not be filed under a project", async () => {
+  directory = await mkdtemp(join(tmpdir(), "ya-artifact-test-"));
+  const path = join(directory, "index.html");
+  await writeFile(path, "<h1>Page</h1>");
+  const server = new ArtifactServer(
+    { port: 4402, localOrigin: "http://artifacts.localhost:4402" },
+    createLocalResourcePathPolicy({ allowedPaths: [directory] }),
+  );
+  const { associate } = createArtifactAssociation({
+    scanner: {
+      getProject: () => Promise.reject(new Error("no project")),
+      listSettledProjects: () => Promise.reject(new Error("no discovery")),
+    },
+    store: { associate: vi.fn() },
+  });
+  const routes = createArtifactRoutes({
+    server,
+    scanner: {
+      getProject: vi.fn().mockResolvedValue({ id: "project", path: directory }),
+    },
+    locked: true,
+    onArtifactCreated: associate,
+  });
+  try {
+    for (const projectId of [undefined, "project"]) {
+      const response = await routes.request("/artifacts", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ path, projectId, audience: "local" }),
+      });
+      expect(response.status).toBe(200);
+      expect((await response.json()).url).toContain("/index.html");
+    }
+  } finally {
+    await server.close();
+  }
+});
+
 it("configures, creates, and revokes artifacts through the app's public routes", async () => {
   directory = await mkdtemp(join(tmpdir(), "ya-artifact-routes-"));
   const entry = join(directory, "index.html");
@@ -100,10 +139,25 @@ it("configures, creates, and revokes artifacts through the app's public routes",
           port: 4402,
           localOrigin: "http://artifacts.localhost:3400",
           expiryDays: 2,
+          alwaysRewriteVhostLinks: true,
         })
       ).status,
     ).toBe(200);
     expect(settings.getSetting("artifactViewer")?.expiryDays).toBe(2);
+    const version = async () => (await call("/api/version", "GET")).json();
+    expect((await version()).artifactViewer.alwaysRewriteVhostLinks).toBe(true);
+    expect(
+      (
+        await call("/api/artifacts/config", "PUT", {
+          port: 4402,
+          localOrigin: "http://artifacts.localhost:3400",
+          alwaysRewriteVhostLinks: false,
+        })
+      ).status,
+    ).toBe(200);
+    expect(
+      (await version()).artifactViewer.alwaysRewriteVhostLinks,
+    ).toBeUndefined();
     const response = await call("/api/artifacts", "POST", {
       path: entry,
       audience: "local",
@@ -219,6 +273,50 @@ it("serves an authorized HTML directory with executable bytes and revocable acce
   ).toBe(421);
   await server.revoke(grant.id);
   expect((await server.app.request(grant.url)).status).toBe(404);
+});
+
+it("scopes HTML frames to the grant on the configured serving origin", async () => {
+  directory = await mkdtemp(join(tmpdir(), "ya-artifact-frames-"));
+  const entry = join(directory, "index.html");
+  await writeFile(entry, '<iframe src="slides/one.html"></iframe>');
+  await mkdir(join(directory, "slides"));
+  await writeFile(join(directory, "slides/one.html"), "<p>Slide</p>");
+  const server = new ArtifactServer(
+    {
+      port: 4402,
+      localOrigin: "http://artifacts.localhost:4402",
+      publicOrigin: "https://artifacts.example.org",
+    },
+    createLocalResourcePathPolicy({ allowedPaths: [directory] }),
+  );
+  try {
+    for (const audience of ["local", "public"] as const) {
+      const grant = await server.createGrant(entry, audience);
+      const root = new URL(".", grant.url);
+      for (const file of ["index.html", "slides/one.html", "missing.html"]) {
+        const request = new URL(file, root);
+        // TLS may terminate before the artifact listener.
+        request.protocol = "http:";
+        const response = await server.app.request(request, {
+          headers: { "Sec-Fetch-Dest": "iframe" },
+        });
+        const missing = file === "missing.html";
+        expect(response.status).toBe(missing ? 404 : 200);
+        const directives = response.headers
+          .get("content-security-policy")
+          ?.split("; ");
+        expect(directives?.filter((d) => d.startsWith("frame-src "))).toEqual([
+          missing ? "frame-src 'none'" : `frame-src ${root.href}`,
+        ]);
+        expect(directives).toContain(
+          "sandbox allow-scripts allow-same-origin allow-downloads",
+        );
+        await response.text();
+      }
+    }
+  } finally {
+    await server.close();
+  }
 });
 
 it("adds the find agent only to HTML framed by a viewer", async () => {

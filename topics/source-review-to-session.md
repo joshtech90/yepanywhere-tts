@@ -220,6 +220,8 @@ submit-time relocation below.
   their provider/model; a fresh session exposes provider and model choices
   explicitly. "Recent" is a default, not a gate; absent a prior review session,
   the most recently updated project session is a reasonable follow-up default.
+  The same goes for one that is no longer among the sessions offered, which run
+  in [the working tree under review](source-control.md#worktree-switcher).
   Each consumed batch records which session it went to.
 - **The seeded turn: short prompt + review file, small snippets inline.** The
   delivered turn is a short prompt — naming what this is (a source review),
@@ -471,8 +473,10 @@ delta. Reading or filtering Inbox performs no project listing, full
 `ReviewStoreFile` loading, Git work, response-file probing, provider work, or
 transcript work. The durable projection and any project manifest live under YA
 app data and must share the central-storage owner described by
-[project-directory-storage](project-directory-storage.md). The implementation
-handoff is
+[project-directory-storage](project-directory-storage.md). While discovery runs
+after a restart, the feed covers the projects already known, even if that list
+is incomplete, and waits only when none is known. A project found later joins on
+the next Inbox load or refresh. The implementation handoff is
 [`docs/tactical/099-retained-source-review-inbox.md`](../docs/tactical/099-retained-source-review-inbox.md).
 
 ### Turn composition

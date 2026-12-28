@@ -87,7 +87,11 @@ it("forgets a request that times out, and ignores its late answer", async () => 
     expect(client).toHaveProperty("pendingRequests.size", 0);
 
     const next = client.request("thread/read", {}, 5_000);
-    const [late, id] = String(stdin.read())
+    let rawRequests = "";
+    for (let chunk = stdin.read(); chunk !== null; chunk = stdin.read()) {
+      rawRequests += String(chunk);
+    }
+    const [late, id] = rawRequests
       .trim()
       .split("\n")
       .map((line) => JSON.parse(line).id);

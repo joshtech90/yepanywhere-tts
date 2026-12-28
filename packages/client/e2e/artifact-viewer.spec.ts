@@ -20,6 +20,7 @@ import { ServerSettingsService } from "../../server/src/services/ServerSettingsS
 import { ProjectMetadataService } from "../../server/src/metadata/ProjectMetadataService";
 import { initFileAccess } from "../../server/src/middleware/file-access";
 import { recordUiCapture } from "./support/ui-capture";
+import { toUrlProjectId } from "../../shared/src/projectId";
 
 const clientRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const serverRequire = createRequire(join(clientRoot, "../server/package.json"));
@@ -550,6 +551,72 @@ test("edits mapped source from default sanitized HTML and preserves a stale prev
   expect(await readFile(sourcePath, "utf8")).toBe("External writer\n");
 });
 
+test("local HTML pauses scripts until Run or browser opt-in and opens the live grant", async ({
+  page,
+  context,
+}) => {
+  const folder = join(directory, "bundle");
+  await writeFile(
+    join(folder, "demo.html"),
+    '<h1>Quarterly report</h1><button>Show details</button><script>document.querySelector("button").textContent="Running"</script>',
+  );
+  const added = await page.request.post(`${base}/api/projects`, {
+    headers: { "X-Yep-Anywhere": "true" },
+    data: { path: folder },
+  });
+  expect(added.ok()).toBe(true);
+  const viewer = `${base}/projects/${toUrlProjectId(folder)}/file?path=demo.html`;
+  await page.setViewportSize({ width: 1200, height: 600 });
+  await page.goto(viewer);
+  const paused = page.getByText("Scripts paused");
+  await expect(paused).toBeVisible({ timeout: 15000 });
+  const report = page.frameLocator('iframe[title="demo.html"]');
+  await expect(report.getByText("Show details")).toBeVisible();
+  await recordUiCapture(page, "scripts-desktop");
+  await page.setViewportSize({ width: 375, height: 812 });
+  await expect(page.getByText("JS off")).toBeInViewport();
+  await expect
+    .poll(() =>
+      page
+        .locator("[data-file-viewer-actions]")
+        .evaluate((el) => el.clientHeight),
+    )
+    .toBeLessThan(50);
+  await recordUiCapture(page, "scripts-phone");
+  await page.setViewportSize({ width: 1200, height: 600 });
+  await paused.click();
+  await expect(report.getByText("Running")).toBeVisible();
+  const link = page.getByRole("button", {
+    name: "Copy viewer link",
+    exact: true,
+  });
+  const running = await page
+    .locator('iframe[title="demo.html"]')
+    .getAttribute("src");
+  if (!running) throw new Error("No running grant");
+  await expect(link).toHaveAttribute("href", running);
+  const opened = context.waitForEvent("page");
+  await link.click({ modifiers: ["Shift"] });
+  const tab = await opened;
+  await expect(tab).toHaveURL(running);
+  await expect(tab.getByText("Running")).toBeVisible();
+  await tab.close();
+  await page.goto(`${base}/e2e/fixtures/artifact-viewer.html?settings`);
+  const auto = page.getByRole("switch", { name: /Run scripts automatically/ });
+  await expect(auto).not.toBeChecked();
+  await auto.click();
+  await expect(auto).toBeChecked();
+  await recordUiCapture(page, "scripts-settings-desktop");
+  await page.setViewportSize({ width: 375, height: 812 });
+  await recordUiCapture(page, "scripts-settings-phone");
+  const fresh = await context.newPage();
+  await fresh.goto(viewer);
+  await expect(
+    fresh.frameLocator('iframe[title="demo.html"]').getByText("Running"),
+  ).toBeVisible({ timeout: 15000 });
+  await fresh.close();
+});
+
 test("viewer icon modes toggle locally and open through Shift and middle clicks", async ({
   page,
   context,
@@ -679,6 +746,143 @@ test("finds within a running artifact frame only, from its own Ctrl+F", async ({
   await page.keyboard.type("gamma");
   await expect(page.getByRole("search").getByText("1/1")).toBeVisible();
   await recordUiCapture(page, "viewer-find-artifact-375");
+});
+
+test("restores artifact scroll after late layout and yields to wheel input", async ({
+  page,
+}) => {
+  test.setTimeout(60_000);
+  const path = join(directory, "bundle", "scroll.html");
+  const deck = (version: string, script = "") =>
+    writeFile(
+      path,
+      `<!doctype html>
+    <body data-version="${version}" style="height:4000px;font:18px system-ui">
+    <p style="position:absolute;top:1200px">Reading at 1200 px</p>
+    <p style="position:absolute;top:1600px">Reading at 1600 px</p>
+    <aside id="notes" style="position:fixed;top:90px;overflow:auto;height:160px;width:240px;background:#eef5ff">
+      <div style="height:2200px"><p style="position:absolute;top:730px">Speaker notes at 730 px</p></div>
+    </aside><script>${script}</script></body>`,
+    );
+  await deck("start");
+  await page.setViewportSize({ width: 1200, height: 600 });
+  const grant = await instance.artifactServer.createGrant(path, "local");
+  await page.goto(
+    `${base}/file-view?mode=interactive&artifactUrl=${encodeURIComponent(grant.url)}`,
+  );
+  const frame = page.frameLocator('iframe[title="scroll.html"]');
+  const reload = page.getByRole("button", { name: "Reload from disk" });
+  await expect(frame.locator("body")).toHaveAttribute("data-version", "start", {
+    timeout: appLoadTimeoutMs,
+  });
+  await frame.locator("#notes").evaluate(async (notes) => {
+    window.scrollTo(0, 1200);
+    notes.scrollTop = 730;
+    await new Promise<void>((resolve) =>
+      requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+    );
+  });
+  const position = () =>
+    frame
+      .locator("#notes")
+      .evaluate((notes) => [window.scrollY, notes.scrollTop]);
+  // Reset both offsets after the first restore, as a deck's layout code can.
+  await deck(
+    "rebuilt",
+    `addEventListener("scroll", () => setTimeout(() => {
+    scrollTo(0, 0);
+    document.querySelector("#notes").scrollTop = 0;
+    document.body.dataset.shifted = "yes";
+  }, 65), {once:true});`,
+  );
+  await reload.click();
+  await expect(frame.locator("body")).toHaveAttribute("data-shifted", "yes");
+  await expect.poll(position).toEqual([1200, 730]);
+  await recordUiCapture(page, "artifact-reload-1200");
+  await page.setViewportSize({ width: 375, height: 812 });
+  // Deliver input in the frame on the first restore, independent of how
+  // quickly the test runner can drive a cross-process iframe.
+  await deck(
+    "input",
+    `addEventListener("scroll", () => {
+    document.body.dispatchEvent(new WheelEvent("wheel", {bubbles:true,deltaY:400}));
+    scrollTo(0, 1600);
+    setTimeout(() => document.body.dataset.settled = "yes", 250);
+  }, {once:true});`,
+  );
+  await reload.click();
+  await expect(frame.locator("body")).toHaveAttribute("data-settled", "yes");
+  expect(await position()).toEqual([1600, 730]);
+  await recordUiCapture(page, "artifact-reload-375");
+});
+
+test("limits nested artifact frames to the current grant in the viewer and a tab", async ({
+  page,
+}) => {
+  const bundle = join(directory, "bundle");
+  const index = join(bundle, "deck.html");
+  await mkdir(join(bundle, "slides"), { recursive: true });
+  await writeFile(index, '<iframe src="slides/one.html"></iframe>');
+  await writeFile(
+    join(bundle, "slides/one.html"),
+    '<a href="two.html">Next</a>',
+  );
+  await writeFile(
+    join(bundle, "slides/two.html"),
+    '<p>Second slide</p><a href="notes.pdf">Notes</a>',
+  );
+  await writeFile(join(bundle, "slides/notes.pdf"), "%PDF-1.4 stub");
+  const grant = await instance.artifactServer.createGrant(index, "local");
+  const other = await instance.artifactServer.createGrant(entry, "local");
+  for (const embedded of [false, true]) {
+    await page.goto(
+      embedded
+        ? `${base}/file-view?mode=interactive&artifactUrl=${encodeURIComponent(grant.url)}`
+        : grant.url,
+    );
+    const deck = embedded
+      ? page.frameLocator('iframe[title="deck.html"]')
+      : page;
+    const slide = deck.frameLocator("iframe");
+    await slide.getByText("Next").click({ timeout: appLoadTimeoutMs });
+    await expect(slide.getByText("Second slide")).toBeVisible();
+    // The parent deck is not a YA viewer. Keep native find and the PDF
+    // address fallback instead of posting actions to a nonexistent handler.
+    expect(
+      await slide.locator("body").evaluate((body) =>
+        body.dispatchEvent(
+          new KeyboardEvent("keydown", {
+            key: "f",
+            ctrlKey: true,
+            bubbles: true,
+            cancelable: true,
+          }),
+        ),
+      ),
+    ).toBe(true);
+    await slide.getByText("Notes").click();
+    await expect(slide.locator("#address")).toHaveText(
+      new URL("slides/notes.pdf", grant.url).href,
+    );
+    await expect(
+      slide.getByRole("button", { name: "Open PDF in a new tab" }),
+    ).toHaveCount(0);
+    for (const url of [other.url, base, "https://example.invalid/"]) {
+      const directive = await deck.locator("iframe").evaluate(
+        (frame, src) =>
+          new Promise<string>((resolve) => {
+            document.addEventListener(
+              "securitypolicyviolation",
+              (event) => resolve(event.effectiveDirective),
+              { once: true },
+            );
+            frame.setAttribute("src", src);
+          }),
+        url,
+      );
+      expect(directive).toBe("frame-src");
+    }
+  }
 });
 
 test("hands a framed PDF to a new tab through the viewer, never a popup", async ({

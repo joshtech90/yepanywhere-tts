@@ -14,6 +14,7 @@ import {
   type ProviderRuntimeStatus,
   type RecapMode,
   type SyntheticSessionBoundaryCommand,
+  type UrlProjectId,
 } from "@yep-anywhere/shared";
 import { DEFAULT_IDLE_TIMEOUT_MS } from "../defaults.js";
 import { getLogger } from "../logging/logger.js";
@@ -133,6 +134,7 @@ export {
   type SessionReactivationOptions,
   type SessionReactivationOverrides,
 } from "./SessionActivationCoordinator.js";
+import { listedProjectId } from "../metadata/session-working-project.js";
 
 /** How often to check for stale processes (60 seconds) */
 const STALE_CHECK_INTERVAL_MS = 60 * 1000;
@@ -298,7 +300,7 @@ export class Supervisor {
               this.unregisterProcess(process);
               return this.launcher.createProviderSession(
                 projectPath,
-                process.projectId,
+                process.launchProjectId,
                 mode,
                 settings,
                 provider,
@@ -877,8 +879,9 @@ export class Supervisor {
   generateSummary(
     providerName: ProviderName | undefined,
     request: SummaryGenerationRequest<string>,
+    worktreeOwner?: UrlProjectId,
   ): Promise<SummaryGenerationResult> {
-    return this.copies.generateSummary(providerName, request);
+    return this.copies.generateSummary(providerName, request, worktreeOwner);
   }
 
   /**
@@ -1360,7 +1363,13 @@ export class Supervisor {
    * Get info about all queued requests.
    */
   getQueueInfo(): QueuedRequestInfo[] {
-    return this.workerQueue.getQueueInfo();
+    return this.workerQueue.getQueueInfo().map((request) => ({
+      ...request,
+      projectId: listedProjectId(
+        this.sessionMetadataService,
+        request.projectId,
+      ),
+    }));
   }
 
   /**

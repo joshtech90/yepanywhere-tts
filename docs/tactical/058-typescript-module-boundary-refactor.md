@@ -31,7 +31,8 @@ shared, and how risky it is to touch today.
    [session launch service](177-session-launch-service.md). Steps 1-5
    landed 2026-11-06 and 2026-11-07; a copy's sandbox record moved into
    the copy (SRR-025, checked on Linux), and the restarts' and
-   continuation's records wait on the clone working-directory gap.
+   continuation's records waited on the clone's working directory, fixed
+   since.
 2. **Session page and message composer split** (client). `SessionPage.tsx`
    (about 6,600 lines), `NewSessionForm.tsx` (about 5,500), `MessageInput.tsx`
    (about 4,000) and `MessageInputToolbar.tsx` (about 1,900) are where most UI
@@ -7052,3 +7053,24 @@ Slice 1.8e stays deferred.
 The walk, retained query, tier selection and lineage now take explicit request
 options and a timing callback. Hono still owns the path, principal, query
 parsing and JSON response. No route registration or browser behavior moved.
+
+## 2026-12-27 — Provider and transcript contract types, and `SessionsDeps`
+
+The import cycle report did not count `import("…").Name` types, so it missed a
+54-file server group. `sdk/providers/types.ts` and `sessions/types.ts` named
+types declared in services, transports and readers above them.
+
+- Those types now sit in modules below both sides: `conversation-row-types.ts`,
+  `issue-text-types.ts`, `conversation-file-state.ts`,
+  `agent-auth-router-launch.ts` and `http-forward-port.ts`.
+  `InstructionRestorationControl` joins the session interface that takes it,
+  and the provider usage schemas move to `provider-usage-contracts.ts`. The
+  largest server group is 4 files.
+- `SessionsDeps` moves from `routes/sessions.ts` to `routes/sessions-deps.ts`.
+  Registrars had copied its fields because importing it back would have made a
+  cycle. `NativeSessionRoutesDeps` and `SessionDetailRouteDeps` now select from
+  it, so renaming a field there fails to compile instead of leaving an optional
+  copy unset. The other registrars still declare their own fields.
+
+Verification: types, lint and format checks, and the affected server tests.
+Compiled output changed only in imports and the two moved schemas.

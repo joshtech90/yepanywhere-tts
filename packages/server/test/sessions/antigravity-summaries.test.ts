@@ -1,4 +1,5 @@
 import * as fs from "node:fs";
+import * as fsp from "node:fs/promises";
 import {
   chmod,
   mkdir,
@@ -19,10 +20,14 @@ import { AntigravityBackground } from "../../src/sdk/providers/antigravity-backg
 import { AntigravitySubagentTracker } from "../../src/sdk/providers/antigravity-subagent-tracker.js";
 import { AntigravitySessionCatalogAdapter } from "../../src/sessions/catalog-adapters/antigravity-catalog-adapter.js";
 import { createCollectionCatalogAdapters } from "../../src/sessions/catalog-adapters/collection-catalog-adapters.js";
-import { readAntigravityMetadata } from "../../src/sessions/antigravity-metadata.js";
+import {
+  closeAntigravitySummaryReaders,
+  readAntigravityMetadata,
+} from "../../src/sessions/antigravity-metadata.js";
 import { AntigravitySessionReader } from "../../src/sessions/antigravity-reader.js";
 import {
   AntigravitySummariesReader,
+  antigravitySummariesVersion,
   antigravitySessionWatcherSpec,
   parseAntigravitySummaryTime,
   parseAntigravityWorkspaceUri,
@@ -30,10 +35,18 @@ import {
 import { ChildActivityOverlay } from "../../src/sessions/child-source-activity.js";
 import { RetainedSessionCollections } from "../../src/services/RetainedSessionCollections.js";
 import { DiscoverySqliteService } from "../../src/storage/discovery-sqlite.js";
-import { ProviderSqliteWorkerHost } from "../../src/storage/provider-sqlite-worker-host.js";
+import {
+  getProviderSqliteWorker,
+  ProviderSqliteWorkerHost,
+} from "../../src/storage/provider-sqlite-worker-host.js";
 import { loadSqliteDriver } from "../../src/storage/sqlite.js";
 import { EventBus } from "../../src/watcher/EventBus.js";
 import { FileWatcher } from "../../src/watcher/FileWatcher.js";
+
+vi.mock("node:fs/promises", async (original) => {
+  const files = await original<typeof import("node:fs/promises")>();
+  return { ...files, stat: vi.fn(files.stat) };
+});
 
 const PARENT_ID = "11111111-1111-4111-8111-111111111111";
 const CHILD_ID = "22222222-2222-4222-8222-222222222222";
@@ -90,6 +103,7 @@ async function createSummariesFixture(options: { oldSchema?: boolean } = {}) {
   const reader = new AntigravitySummariesReader(dbPath);
   cleanup.push(async () => {
     await reader.close();
+    await closeAntigravitySummaryReaders(dbPath);
     db.close();
     await rm(root, { recursive: true, force: true });
   });
@@ -370,6 +384,9 @@ describe("AntigravitySummariesReader & top-level child exclusion", () => {
     // A transient invalid sidecar leaves the database and its stamp untouched.
     const sidecar = `${f.dbPath}-shm`;
     await mkdir(sidecar);
+    await expect(antigravitySummariesVersion(f.dbPath)).rejects.toThrow(
+      "Invalid Antigravity summaries database file",
+    );
     expect(await f.reader.readActiveDirectChildren(PARENT_ID)).toBeUndefined();
     await rm(sidecar, { recursive: true });
     const recovered = await f.reader.readActiveDirectChildren(PARENT_ID, {
@@ -695,6 +712,183 @@ describe("AntigravitySummariesReader & top-level child exclusion", () => {
     ).rejects.toThrow();
     expect(await missing.readRow(PARENT_ID)).toBeUndefined();
     await missing.close();
+  });
+
+  it.each([
+    "WAL ctime and SHM rebuild",
+    "same-mtime DB rewrite",
+    "WAL commit",
+  ] as const)(
+    "shares bulk summaries across batches after %s during a read",
+    async (change) => {
+      const f = await createSummariesFixture({ oldSchema: true });
+      if (change === "same-mtime DB rewrite") {
+        f.db.exec("PRAGMA journal_mode=DELETE");
+      }
+      const ids = Array.from(
+        { length: 17 },
+        (_, index) =>
+          `00000000-0000-4000-8000-${String(index).padStart(12, "0")}`,
+      );
+      const insert = f.db.prepare(
+        "INSERT INTO conversation_summaries VALUES (?, 'Before', ?)",
+      );
+      for (const id of ids) insert.run(id, f.projectUri);
+      insert.finalize();
+      await Promise.all(
+        ids.map((id) => writeFile(join(f.conversationsDir, `${id}.db`), "db")),
+      );
+
+      const readerOnly = change === "WAL ctime and SHM rebuild";
+      if (readerOnly) {
+        f.db.close();
+        // Warm the sidecars with an ephemeral read, as after the first open
+        // of a closed WAL database.
+        await f.reader.readAllRowsAsync(ids.length, { keepOpen: false });
+      }
+      const beforeVersion = await antigravitySummariesVersion(f.dbPath);
+      const ctimeOnlyPath =
+        change === "same-mtime DB rewrite" ? f.dbPath : `${f.dbPath}-wal`;
+      const shmPath = `${f.dbPath}-shm`;
+      const realStat = fs.promises.stat.bind(fs.promises);
+      const before = await realStat(ctimeOnlyPath);
+      const beforeShm = readerOnly ? await realStat(shmPath) : undefined;
+      let changed = false;
+      const statSpy = vi
+        .mocked(fsp.stat)
+        .mockImplementation(async (...args) => {
+          const found = await realStat(...args);
+          if (changed && args[0] === ctimeOnlyPath) {
+            // Model Linux's fchown and a DB writer that restores mtime,
+            // independent of the host's file timestamp resolution.
+            found.ctimeMs = before.ctimeMs + 1000;
+            if (change !== "WAL commit") found.mtimeMs = before.mtimeMs;
+          }
+          if (changed && beforeShm && args[0] === shmPath) {
+            found.mtimeMs = beforeShm.mtimeMs + 1000;
+          }
+          return found;
+        });
+      const readAll = AntigravitySummariesReader.prototype.readAllRowsAsync;
+      const bulk = vi
+        .spyOn(AntigravitySummariesReader.prototype, "readAllRowsAsync")
+        .mockImplementationOnce(async function (
+          this: AntigravitySummariesReader,
+          ...args
+        ) {
+          const result = await readAll.apply(this, args);
+          if (!readerOnly) {
+            f.db.exec("UPDATE conversation_summaries SET title = 'After!'");
+          }
+          changed = true;
+          return result;
+        });
+      const read = (batch: string[]) =>
+        Promise.all(
+          batch.map(
+            async (id) =>
+              (
+                await readAntigravityMetadata(f.conversationsDir, id, {
+                  summaryBulkLimit: ids.length,
+                })
+              )?.title,
+          ),
+        );
+      try {
+        expect(await read(ids.slice(0, 8))).toEqual(Array(8).fill("Before"));
+        const afterVersion = await antigravitySummariesVersion(f.dbPath);
+        expect(afterVersion?.key).not.toBe(beforeVersion?.key);
+        if (readerOnly) {
+          expect(afterVersion?.withoutWalCtime).toBe(
+            beforeVersion?.withoutWalCtime,
+          );
+        } else {
+          expect(afterVersion?.withoutWalCtime).not.toBe(
+            beforeVersion?.withoutWalCtime,
+          );
+        }
+        const title = readerOnly ? "Before" : "After!";
+        expect(await read(ids.slice(8, 16))).toEqual(Array(8).fill(title));
+        expect(await read(ids.slice(16))).toEqual([title]);
+        expect(bulk).toHaveBeenCalledTimes(readerOnly ? 1 : 2);
+      } finally {
+        bulk.mockRestore();
+        statSpy.mockRestore();
+      }
+    },
+  );
+
+  it("shares a bulk read with a lookup that sampled the WAL before its ctime bump", async () => {
+    const f = await createSummariesFixture({ oldSchema: true });
+    await writeFile(join(f.conversationsDir, `${PARENT_ID}.db`), "parent");
+    const insert = f.db.prepare(
+      "INSERT INTO conversation_summaries VALUES (?, 'Parent', ?)",
+    );
+    insert.run(PARENT_ID, f.projectUri);
+    insert.finalize();
+
+    const reading = Promise.withResolvers<void>();
+    const finishRead = Promise.withResolvers<void>();
+    const sampled = Promise.withResolvers<void>();
+    const finishStat = Promise.withResolvers<void>();
+    const wal = `${f.dbPath}-wal`;
+    let holdStat = false;
+    let bumped = false;
+    const stat = fs.promises.stat.bind(fs.promises);
+    const before = await stat(wal);
+    const statSpy = vi.mocked(fsp.stat).mockImplementation(async (...args) => {
+      const info = await stat(...args);
+      if (args[0] === wal) {
+        if (bumped) info.ctimeMs = before.ctimeMs + 1000;
+        if (holdStat) {
+          holdStat = false;
+          sampled.resolve();
+          await finishStat.promise;
+        }
+      }
+      return info;
+    });
+    const readAll = AntigravitySummariesReader.prototype.readAllRowsAsync;
+    const bulk = vi
+      .spyOn(AntigravitySummariesReader.prototype, "readAllRowsAsync")
+      .mockImplementationOnce(async function (
+        this: AntigravitySummariesReader,
+        ...args
+      ) {
+        const result = await readAll.apply(this, args);
+        reading.resolve();
+        await finishRead.promise;
+        bumped = true;
+        return result;
+      });
+    const lookup = () =>
+      readAntigravityMetadata(f.conversationsDir, PARENT_ID, {
+        summaryBulkLimit: 8,
+      });
+    const first = lookup();
+    let overlapping: ReturnType<typeof lookup> | undefined;
+    try {
+      await Promise.race([
+        reading.promise,
+        first.then(() => {
+          throw new Error("Expected a bulk read");
+        }),
+      ]);
+      holdStat = true;
+      overlapping = lookup();
+      await sampled.promise;
+      finishRead.resolve();
+      expect((await first)?.title).toBe("Parent");
+      finishStat.resolve();
+      expect((await overlapping)?.title).toBe("Parent");
+      expect(bulk).toHaveBeenCalledTimes(1);
+    } finally {
+      finishRead.resolve();
+      finishStat.resolve();
+      await Promise.allSettled([first, overlapping]);
+      bulk.mockRestore();
+      statSpy.mockRestore();
+    }
   });
 
   it("falls back to a strict point read on an incomplete bulk-cache miss", async () => {
@@ -1173,5 +1367,138 @@ describe("AntigravitySummariesReader & top-level child exclusion", () => {
       "2026-11-21T17:01:00.000Z",
     );
     expect(overlay.overlay(updated)).toBe(updated);
+  });
+
+  it("keeps conversation_summaries.db open across WAL writes and releases handles on LRU eviction and cleanup", async () => {
+    await closeAntigravitySummaryReaders();
+    const f = await createSummariesFixture();
+    await writeFile(join(f.conversationsDir, `${PARENT_ID}.db`), "parent");
+    const insert = f.db.prepare(
+      "INSERT INTO conversation_summaries VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+    );
+    try {
+      insert.run(
+        PARENT_ID,
+        "Initial Title",
+        f.projectUri,
+        "",
+        "",
+        0,
+        "CASCADE_RUN_STATUS_IDLE",
+        0,
+        0,
+        "2026-11-21 17:00:00+00:00",
+      );
+    } finally {
+      insert.finalize();
+    }
+
+    const worker = getProviderSqliteWorker();
+    const runSpy = vi.spyOn(worker, "run");
+    const closePathSpy = vi.spyOn(worker, "closePath");
+    try {
+      const first = await readAntigravityMetadata(
+        f.conversationsDir,
+        PARENT_ID,
+      );
+      expect(first?.title).toBe("Initial Title");
+      expect(runSpy).toHaveBeenCalledWith(
+        expect.objectContaining({
+          op: "antigravity.readRow",
+          databasePath: f.dbPath,
+          keepOpen: true,
+        }),
+      );
+      expect(closePathSpy).not.toHaveBeenCalled();
+
+      // A WAL write invalidates the row cache and re-reads while keeping the handle open.
+      f.db.exec(
+        `UPDATE conversation_summaries SET title = 'After WAL' WHERE conversation_id = '${PARENT_ID}'`,
+      );
+      const afterWal = await readAntigravityMetadata(
+        f.conversationsDir,
+        PARENT_ID,
+        { summaryBulkLimit: 10 },
+      );
+      expect(afterWal?.title).toBe("After WAL");
+      expect(runSpy).toHaveBeenCalledWith(
+        expect.objectContaining({
+          op: "antigravity.readAllRows",
+          databasePath: f.dbPath,
+          keepOpen: true,
+        }),
+      );
+      expect(closePathSpy).not.toHaveBeenCalled();
+
+      // Explicit cleanup releases the worker handle so temp directory removal succeeds on Windows.
+      await closeAntigravitySummaryReaders(f.dbPath);
+      expect(closePathSpy).toHaveBeenCalledWith(f.dbPath);
+
+      // Exceeding MAX_SUMMARY_CACHE_PATHS (16) evicts and closes the oldest path cleanly.
+      closePathSpy.mockClear();
+      const extraStores: Array<{
+        root: string;
+        conversationsDir: string;
+        dbPath: string;
+      }> = [];
+      try {
+        for (let i = 0; i < 17; i++) {
+          const storeRoot = await realpath(
+            await mkdtemp(join(tmpdir(), `ya-agy-evict-${i}-`)),
+          );
+          const proj = join(storeRoot, "project");
+          const cli = join(storeRoot, "antigravity-cli");
+          const convs = join(cli, "conversations");
+          const summariesPath = join(cli, "conversation_summaries.db");
+          await mkdir(proj, { recursive: true });
+          await mkdir(convs, { recursive: true });
+          await writeFile(join(convs, `${PARENT_ID}.db`), "parent");
+          const storeDb = loadSqliteDriver()!.open(summariesPath);
+          try {
+            storeDb.exec(`
+              PRAGMA journal_mode=WAL;
+              CREATE TABLE conversation_summaries (
+                conversation_id TEXT PRIMARY KEY,
+                title TEXT NOT NULL DEFAULT '',
+                workspace_uris TEXT NOT NULL
+              );
+            `);
+            const ins = storeDb.prepare(
+              "INSERT INTO conversation_summaries VALUES (?, ?, ?)",
+            );
+            ins.run(
+              PARENT_ID,
+              `Store ${i}`,
+              JSON.stringify([pathToFileURL(proj).href]),
+            );
+            ins.finalize();
+          } finally {
+            storeDb.close();
+          }
+          extraStores.push({
+            root: storeRoot,
+            conversationsDir: convs,
+            dbPath: summariesPath,
+          });
+          const meta = await readAntigravityMetadata(convs, PARENT_ID);
+          expect(meta?.title).toBe(`Store ${i}`);
+        }
+
+        // Wait for the fire-and-forget eviction closePath to settle, then verify
+        // the evicted store's temp directory can be removed immediately (even on Windows).
+        await vi.waitFor(() => {
+          expect(closePathSpy).toHaveBeenCalledWith(extraStores[0]!.dbPath);
+        });
+        await rm(extraStores[0]!.root, { recursive: true, force: true });
+      } finally {
+        await closeAntigravitySummaryReaders();
+        for (const store of extraStores) {
+          await rm(store.root, { recursive: true, force: true });
+        }
+      }
+    } finally {
+      runSpy.mockRestore();
+      closePathSpy.mockRestore();
+    }
   });
 });

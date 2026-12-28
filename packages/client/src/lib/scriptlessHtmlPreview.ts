@@ -40,10 +40,26 @@ export const SCRIPTLESS_PREVIEW_SANDBOX = "allow-same-origin";
  */
 export function createScriptlessHtmlPreviewDocument(
   html: string,
-  /** The previewed file's absolute path; its relative links resolve here. */
   documentPath?: string | null,
 ): string {
+  return prepareScriptlessHtmlPreview(html, documentPath).srcDoc;
+}
+
+export function prepareScriptlessHtmlPreview(
+  html: string,
+  /** The previewed file's absolute path; its relative links resolve here. */
+  documentPath?: string | null,
+) {
   const parsed = new DOMParser().parseFromString(html, "text/html");
+  // Embedded JSON and templates do not run.
+  const hasScripts = Array.from(parsed.scripts).some((script) => {
+    const type = script.type.trim().toLowerCase();
+    return (
+      !type ||
+      type === "module" ||
+      /^(?:application|text)\/(?:x-)?(?:java|ecma)script$/.test(type)
+    );
+  });
   inlineDataStylesheets(parsed);
   typesetPandocMath(parsed);
   resolveLinksForSrcdoc(parsed, documentPath ?? null);
@@ -56,7 +72,10 @@ export function createScriptlessHtmlPreviewDocument(
   const charset = parsed.createElement("meta");
   charset.setAttribute("charset", "utf-8");
   parsed.head.prepend(charset, policy, referrer);
-  return `<!doctype html>${parsed.documentElement.outerHTML}`;
+  return {
+    srcDoc: `<!doctype html>${parsed.documentElement.outerHTML}`,
+    hasScripts,
+  };
 }
 
 /**

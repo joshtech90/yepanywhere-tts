@@ -221,10 +221,12 @@ Scheduled safe restart remembers its own temporary dispatch pause and patient
 preservation separately from an existing user pause. Cancelling the schedule
 restores only that temporary pause; it does not undo a later manual pause.
 
-Paths that forcefully kill Hono, including the current Windows wrapper fallback,
-cannot publish an orderly handoff and retain paused recovery. The portable
-queue/admission checks run on all hosts; the assembled provider-host continuity
-case targets capable Linux/macOS Node launches.
+Paths that forcefully kill Hono leave queued work paused for recovery.
+Windows development-wrapper handoffs record the controller's process creation
+identity when available. A source checkout verifies a recorded identity before
+recovery. A newer process that reused the controller's PID permits recovery.
+A matching identity or a failed identity probe blocks recovery. Packaged
+installs and records without an identity require the recorded PID to be absent.
 
 Local macOS Node 24.22.1 verification covers successful reload, full cold restart,
 forced interruption, failed port binding without handoff regeneration, retained
@@ -529,7 +531,9 @@ replacement.
 
 The macOS port uses the shared host/worker protocol with Node source checkouts.
 Its availability probe reads the current process identity before starting a
-host. Windows, macOS Bun, compiled/package servers, and Desktop retain ordinary
+host. Windows Node source checkouts use the same protocol opt-in (see the
+Windows wrapper and host boundary below). Windows and macOS Bun,
+compiled/package servers, and Desktop retain ordinary
 in-Hono ownership; their hosting enablement requires separate native evidence.
 `--watch` does not promise continuity. Existing ordinary sessions cannot migrate
 into hosted workers, and volatile input remains a seamless-reload blocker.
@@ -878,6 +882,7 @@ The wrapper owns one explicit state machine:
 | `SIGHUP` to wrapper | same as API Restart | keep eligible runtimes alive |
 | unexpected Hono exit | `running` → bounded `recovering` | keep alive only through recovery deadline |
 | `SIGINT` / `SIGTERM` | any state → `shutting-down` | interrupt/drain, then reap |
+| Authenticated wrapper `shutdown` request | any state → `shutting-down` | interrupt/drain, then reap |
 | wrapper/host control loss | any state → bounded owner-loss shutdown | reap |
 
 The in-app API uses an acknowledged private request to the wrapper. `SIGHUP` is
@@ -888,11 +893,26 @@ waits for the old generation to detach and exit, then starts exactly one
 replacement. It never forwards HUP to Codex app-server.
 
 Delayed exit notifications from a retired backend generation must not start
-recovery or shut down its replacement. On Windows, replacement and terminal
-cleanup stop each owned launcher tree before starting new children; stopping
-only the shell PID must not leave old pnpm, tsx or Vite descendants alive.
-Windows retains ordinary in-Hono provider ownership and interrupting restart
-semantics; process-tree cleanup does not imply provider continuity.
+recovery or shut down its replacement. On Windows, a registered backend can
+attach a persistent connection to the wrapper's authenticated loopback
+control server. The wrapper sends reload or shutdown over that backend's
+connection and allows up to 15 seconds for it to exit. If control attachment
+fails, the backend continues startup and the wrapper uses its platform's
+existing signal or tree-termination fallback. Windows tree termination targets
+a registered backend PID directly only when its creation identity still
+matches. The wrapper reaps any remaining launcher after a graceful backend
+exit. On terminal shutdown it keeps the control server open through backend,
+host and frontend cleanup.
+
+An opt-in Windows Node source checkout running the non-watch wrapper can
+preserve hosted sessions across Hono reload. A verified, live provider host
+that temporarily stops answering keeps its sessions while discovery retries.
+A dead wrapper releases its owned provider host through the host's IPC lifetime
+lease. Named Jobs contain workers and their descendants. Runaway read-only
+Job queries time out for the caller while the helper retains its Jobs. A
+timeout with an uncertain Job mutation shuts down the helper and reaps its
+armed Jobs. Windows watch mode disables hosting. Linux and macOS watch mode
+preserve the backend's provider-host policy.
 
 ### Development bind takeover
 
@@ -1264,10 +1284,10 @@ render it, and the native-host availability capability is no longer
 advertised. Its capability ids remain reserved for their original meanings.
 
 The shared host is enabled by default on Linux Node source checkouts under the
-non-watch development wrapper. macOS source checkouts default to ordinary
+non-watch development wrapper. macOS and Windows Node source checkouts default to ordinary
 in-Hono provider ownership and opt into the shared host with
 `YEP_PROVIDER_HOST_ENABLED=true`. An explicit false disables automatic host
-discovery and launch on either platform. The explicit `pnpm provider-host`
+discovery and launch. The explicit `pnpm provider-host`
 foreground command remains available, but a server attaches to it only when
 its provider-host policy is enabled. Host capability requires:
 
@@ -1278,7 +1298,7 @@ its provider-host policy is enabled. Host capability requires:
 - wrapper-generation registration for Hono control; and
 - bounded owner-loss cleanup owned by the host and its terminal owner.
 
-Windows, macOS Bun, compiled macOS servers, Desktop, and intentionally disabled
+Windows and macOS Bun, compiled servers, Desktop, and intentionally disabled
 source launches retain ordinary in-Hono provider ownership. Enabled supported
 direct source launches attach or start the host instead of silently skipping
 it. Failed or ambiguous probes on enabled supported launches continue

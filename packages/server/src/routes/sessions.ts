@@ -1,5 +1,3 @@
-import type { NestedHarnessRelationshipService } from "../sessions/NestedHarnessRelationshipService.js";
-import type { ProviderChildRelationshipService } from "../sessions/ProviderChildRelationshipService.js";
 import { sessionCreationReceipt } from "../sessions/session-creation-acceptance.js";
 import {
   type ProviderName,
@@ -9,18 +7,8 @@ import {
   readQueuedYaCommand,
   type UpdateClearloopRequest,
 } from "@yep-anywhere/shared";
-import {
-  ClearloopConflictError,
-  type ClearloopService,
-} from "../services/ClearloopService.js";
+import { ClearloopConflictError } from "../services/ClearloopService.js";
 import { Hono } from "hono";
-import type { ISessionIndexService } from "../indexes/types.js";
-import type { ToolResultMediaStore } from "../media/ToolResultMediaStore.js";
-import type { SessionMetadataService } from "../metadata/index.js";
-import type { ProjectMetadataService } from "../metadata/index.js";
-import type { NotificationService } from "../notifications/index.js";
-import type { CodexSessionScanner } from "../projects/codex-scanner.js";
-import type { ProjectScanner } from "../projects/scanner.js";
 import { createSessionProjectRouting } from "./session-project-routing.js";
 import { createSessionCreationRequests } from "./session-creation-requests.js";
 import { registerSessionCreationRoutes } from "./session-creation-routes.js";
@@ -30,14 +18,7 @@ import { settleLaunch } from "../sessions/session-launch-outcome.js";
 import { createNewSessionRecorder } from "../sessions/session-launch-metadata.js";
 import { createSessionLaunchSettings } from "../sessions/session-launch-settings.js";
 import type { UserMessage } from "../sdk/types.js";
-import type { ModelInfoService } from "../services/ModelInfoService.js";
-import type { ProjectQueueScheduler } from "../services/ProjectQueueScheduler.js";
 import { describeQueuedYaCommandProblem } from "../services/project-queue-message.js";
-import type { ServerSettingsService } from "../services/ServerSettingsService.js";
-import type { SessionQueuePersistenceService } from "../services/SessionQueuePersistenceService.js";
-import type { CodexSessionReader } from "../sessions/codex-reader.js";
-import type { GrokSessionReader } from "../sessions/grok-reader.js";
-import type { PiSessionReader } from "../sessions/pi-reader.js";
 import { extractLastAgentExcerpt } from "../sessions/agent-excerpt.js";
 import { applyRecapOverlayToSummary } from "../sessions/recap-overlays.js";
 import {
@@ -45,9 +26,7 @@ import {
   resolveLegacySessionSource,
   findSessionSummaryAcrossProviders,
 } from "../sessions/provider-resolution.js";
-import type { ExternalSessionTracker } from "../supervisor/ExternalSessionTracker.js";
-import type { Supervisor } from "../supervisor/Supervisor.js";
-import type { Message, Project } from "../supervisor/types.js";
+import type { Project } from "../supervisor/types.js";
 import { buildUserMessageMetadata } from "./session-request-helpers.js";
 import { providerResolutionDeps } from "./session-provider-resolution.js";
 import {
@@ -73,71 +52,13 @@ import { createTaskRewind } from "./task-rewind.js";
 import { registerSessionQueueRoutes } from "./session-queue-routes.js";
 import { registerSessionInputRoutes } from "./session-input-routes.js";
 import { principalFor } from "../auth/limitedLaunchPolicy.js";
-import type { UserUsageService } from "../auth/UserUsageService.js";
-import type { EventBus } from "../watcher/index.js";
 import { resolveExistingSessionIdentity } from "./session-existing-identity.js";
-import type { SessionReaderFactory } from "../sessions/types.js";
-
-export interface SessionsDeps {
-  providerChildRelationships?: ProviderChildRelationshipService;
-  harnessRelationships?: Pick<
-    NestedHarnessRelationshipService,
-    "observeTranscript"
-  >;
-  getLimitedUserGrants?: (
-    username: string,
-  ) => import("@yep-anywhere/shared").LimitedUserGrants | null;
-  signal?: AbortSignal;
-  onIssueWindow?: (
-    source: { sessionId: string; projectId: string },
-    messages: readonly Message[],
-  ) => void;
-  supervisor: Supervisor;
-  scanner: ProjectScanner;
-  readerFactory: SessionReaderFactory;
-  externalTracker?: ExternalSessionTracker;
-  notificationService?: NotificationService;
-  sessionIndexService?: ISessionIndexService;
-  sessionMetadataService?: SessionMetadataService;
-  /** Records who started each session and who sent each turn. */
-  userUsageService?: UserUsageService;
-  projectMetadataService?: ProjectMetadataService;
-  projectQueueScheduler?: Pick<
-    ProjectQueueScheduler,
-    "reserveUserSessionStart" | "sessionProjectChanged" | "setYaCommandRunner"
-  >;
-  eventBus?: EventBus;
-  codexScanner?: CodexSessionScanner;
-  codexSessionsDir?: string;
-  /** Optional shared Codex reader factory for cross-provider session lookups */
-  codexReaderFactory?: (projectPath: string) => CodexSessionReader;
-  /** Grok sessions directory (defaults to ~/.grok/sessions) */
-  grokSessionsDir?: string;
-  /** Optional shared Grok reader factory for cross-provider session lookups */
-  grokReaderFactory?: (projectPath: string) => GrokSessionReader;
-  /** pi sessions directory (defaults to ~/.pi/agent/sessions) */
-  piSessionsDir?: string;
-  /** Optional shared pi reader factory for cross-provider session lookups */
-  piReaderFactory?: (projectPath: string) => PiSessionReader;
-  /** ServerSettingsService for reading global instructions */
-  serverSettingsService?: ServerSettingsService;
-  /** ModelInfoService for context window lookups */
-  modelInfoService?: ModelInfoService;
-  /** Durable store for recovered patient queued messages */
-  sessionQueuePersistenceService?: SessionQueuePersistenceService;
-  /** Same-session `/clearloop` jobs; this module supplies its runner. */
-  clearloopService?: ClearloopService;
-  /** Materializes image-bearing tool results for authenticated session reads. */
-  toolResultMediaStore?: ToolResultMediaStore;
-  /** Data directory for local security/audit logs */
-  dataDir?: string;
-  /** Test-only session-detail augmentation delay for performance clock probes. */
-  persistedAugmentDelayMs?: number;
-  /** Authenticated exact probes for bare absolute-path viewer links. */
-  resolveAbsoluteFilePaths?: (
-    paths: readonly string[],
-  ) => Promise<ReadonlySet<string>>;
-}
+import { openSessionWorkProject } from "./session-work-project.js";
+import {
+  filedProjectId,
+  listedProjectId,
+} from "../metadata/session-working-project.js";
+import type { SessionsDeps } from "./sessions-deps.js";
 
 export function createSessionsRoutes(deps: SessionsDeps): Hono {
   const routes = new Hono();
@@ -255,14 +176,27 @@ export function createSessionsRoutes(deps: SessionsDeps): Hono {
     if (!identity) {
       return c.json({ error: "Session not found" }, 404);
     }
-    const previousWorkingProjectId =
-      metadata?.workingProjectId ?? identity.workingProjectId;
+    const listedTargetId = listedProjectId(
+      deps.sessionMetadataService,
+      targetProjectId,
+    );
+    const previousWorkingProjectId = filedProjectId(
+      deps.sessionMetadataService,
+      metadata,
+      identity.workingProjectId,
+    );
     const transcriptProjectId = identity.transcriptProjectId;
 
-    const storedWorkingProjectId =
-      targetProjectId === transcriptProjectId ? undefined : targetProjectId;
-    const storedTranscriptProjectId =
-      targetProjectId === transcriptProjectId ? undefined : transcriptProjectId;
+    // A worktree's session already belongs to the owning project. Saving that
+    // project as a move would run its next turn in the main checkout.
+    const returnsHome =
+      targetProjectId === transcriptProjectId ||
+      targetProjectId ===
+        listedProjectId(deps.sessionMetadataService, transcriptProjectId);
+    const storedWorkingProjectId = returnsHome ? undefined : targetProjectId;
+    const storedTranscriptProjectId = returnsHome
+      ? undefined
+      : transcriptProjectId;
 
     await deps.sessionMetadataService.setWorkingProject(
       sessionId,
@@ -271,20 +205,20 @@ export function createSessionsRoutes(deps: SessionsDeps): Hono {
     );
     deps.projectQueueScheduler?.sessionProjectChanged(
       previousWorkingProjectId,
-      targetProjectId,
+      listedTargetId,
     );
 
     deps.eventBus?.emit({
       type: "session-metadata-changed",
       sessionId,
-      projectId: targetProjectId,
+      projectId: listedTargetId,
       transcriptProjectId: storedTranscriptProjectId ?? null,
       timestamp: new Date().toISOString(),
     });
 
     return c.json({
       updated: true,
-      projectId: targetProjectId,
+      projectId: listedTargetId,
       transcriptProjectId: storedTranscriptProjectId ?? null,
     });
   });
@@ -534,9 +468,14 @@ export function createSessionsRoutes(deps: SessionsDeps): Hono {
   // Route tests supply a partial scheduler; the runner is optional like the
   // other scheduler hooks this module calls.
   deps.projectQueueScheduler?.setYaCommandRunner?.({
-    run: async ({ sessionId, projectId, command, commandText }) => {
-      const project = await deps.scanner.getOrCreateProject(projectId);
-      if (!project) throw new Error("Project not found");
+    run: async ({ sessionId, command, commandText, ...item }) => {
+      const work = await openSessionWorkProject(
+        deps,
+        sessionId,
+        item.projectId,
+      );
+      if ("refusal" in work) throw new Error(work.refusal.body.error);
+      const { projectId, project } = work;
       // The queue refused an unreadable argument when the item was queued,
       // edited, or loaded; the scheduler hands over only commands that read.
       const reading = readQueuedYaCommand(command);
@@ -574,15 +513,20 @@ export function createSessionsRoutes(deps: SessionsDeps): Hono {
 
   // POST /api/projects/:projectId/sessions/:sessionId/rewind
   routes.post("/projects/:projectId/sessions/:sessionId/rewind", async (c) => {
-    const projectId = c.req.param("projectId");
+    const requestedProjectId = c.req.param("projectId");
     const sessionId = c.req.param("sessionId");
-    if (!isUrlProjectId(projectId)) {
+    if (!isUrlProjectId(requestedProjectId)) {
       return c.json({ error: "Invalid project ID format" }, 400);
     }
-    const project = await deps.scanner.getOrCreateProject(projectId);
-    if (!project) {
-      return c.json({ error: "Project not found or path does not exist" }, 404);
+    const work = await openSessionWorkProject(
+      deps,
+      sessionId,
+      requestedProjectId,
+    );
+    if ("refusal" in work) {
+      return c.json(work.refusal.body, work.refusal.status);
     }
+    const { projectId, project } = work;
     let body: unknown;
     try {
       body = await c.req.json<unknown>();
@@ -617,21 +561,23 @@ export function createSessionsRoutes(deps: SessionsDeps): Hono {
   routes.post(
     "/projects/:projectId/sessions/:sessionId/clearloop",
     async (c) => {
-      const projectId = c.req.param("projectId");
+      const requestedProjectId = c.req.param("projectId");
       const sessionId = c.req.param("sessionId");
-      if (!isUrlProjectId(projectId)) {
+      if (!isUrlProjectId(requestedProjectId)) {
         return c.json({ error: "Invalid project ID format" }, 400);
       }
       if (!deps.clearloopService) {
         return c.json({ error: "clearloop is not available" }, 404);
       }
-      const project = await deps.scanner.getOrCreateProject(projectId);
-      if (!project) {
-        return c.json(
-          { error: "Project not found or path does not exist" },
-          404,
-        );
+      const work = await openSessionWorkProject(
+        deps,
+        sessionId,
+        requestedProjectId,
+      );
+      if ("refusal" in work) {
+        return c.json(work.refusal.body, work.refusal.status);
       }
+      const { projectId, project } = work;
       let body: unknown;
       try {
         body = await c.req.json<unknown>();

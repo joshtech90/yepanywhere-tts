@@ -7,10 +7,13 @@ import {
   waitFor,
 } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { toUrlProjectId } from "@yep-anywhere/shared";
+import { SessionMetadataProvider } from "../../contexts/SessionMetadataContext";
 import type { SourceTransport } from "../../lib/transport/types";
 import { I18nProvider } from "../../i18n";
 import { ManagedArtifactPreview } from "../ManagedArtifactPreview";
 import { ArtifactPreview } from "../ArtifactPreview";
+import { autoRunLocalHtmlPreview } from "../../lib/localHtmlPreview";
 
 const state = vi.hoisted(() => ({
   fetch: vi.fn(),
@@ -31,6 +34,7 @@ const capabilities: {
 const runtime = {
   sourceKey: "localhost",
   transport: {
+    kind: "localhost",
     fetch: state.fetch,
     capabilities,
     status: {
@@ -88,14 +92,16 @@ beforeEach(() => {
 });
 afterEach(() => {
   cleanup();
+  runtime.transport.kind = "localhost";
+  autoRunLocalHtmlPreview.reset();
   vi.unstubAllGlobals();
 });
 
-function mount(projectId?: string) {
+function mount(projectId?: string, html = "<p>Static</p>") {
   return render(
     <I18nProvider>
       <ArtifactPreview
-        html="<p>Static</p>"
+        html={html}
         path={projectId ? "mockup/index.html" : "/mockup/index.html"}
         projectId={projectId}
         title="Mockup"
@@ -103,6 +109,89 @@ function mount(projectId?: string) {
     </I18nProvider>,
   );
 }
+
+function localPreview() {
+  vi.stubGlobal("location", new URL("http://localhost:3400/"));
+  const probe = vi
+    .fn()
+    .mockResolvedValue({ ok: true, json: async () => ({ artifactViewer: 1 }) });
+  vi.stubGlobal("fetch", probe);
+  state.fetch.mockResolvedValue({
+    id: "grant",
+    url: "http://artifacts.localhost:3400/a/token/index.html",
+  });
+  return probe;
+}
+
+it("labels only real script elements and lets the label start the isolated frame", async () => {
+  const probe = localPreview();
+  const plain = mount(
+    PROJECT_ID,
+    '<p>Static</p><!-- <script> --> &lt;script&gt;<script type="application/ld+json">{}</script>',
+  );
+  expect(screen.queryByText("Scripts paused")).toBeNull();
+  plain.unmount();
+  mount(PROJECT_ID, "<SCRIPT src='demo.js'></SCRIPT>");
+  expect(probe).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByText("Scripts paused"));
+  await screen.findByRole("button", { name: "Stop interactive preview" });
+  expect(screen.queryByText("Scripts paused")).toBeNull();
+  expect(screen.getByTitle("Mockup").getAttribute("src")).toBe(
+    "http://artifacts.localhost:3400/a/token/index.html",
+  );
+});
+
+it("samples local auto-run on open and respects Stop", async () => {
+  const probe = localPreview();
+  const first = mount(PROJECT_ID);
+  autoRunLocalHtmlPreview.set(true);
+  expect(probe).not.toHaveBeenCalled();
+  first.unmount();
+  mount(PROJECT_ID);
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Stop interactive preview" }),
+  );
+  expect(screen.getByTitle("Mockup").getAttribute("sandbox")).toBe(
+    "allow-same-origin",
+  );
+  expect(probe).toHaveBeenCalledTimes(1);
+});
+
+it.each(["share", "remote", "relay", "custom", "same host", "public host"])(
+  "never auto-runs for %s",
+  (mode) => {
+    const probe = localPreview();
+    autoRunLocalHtmlPreview.set(true);
+    if (mode === "share") state.share = {};
+    if (mode === "remote")
+      vi.stubGlobal("location", new URL("https://ya.example/"));
+    if (mode === "relay") runtime.transport.kind = "secure";
+    if (mode === "public host")
+      state.version = {
+        ...state.version,
+        artifactViewer: {
+          localOrigin: "http://artifacts.localhost:3400",
+          publicOrigin: "https://artifacts.localhost:3400",
+        },
+      };
+    if (mode === "custom" || mode === "same host")
+      state.version = {
+        ...state.version,
+        artifactViewer: {
+          localOrigin:
+            mode === "custom"
+              ? "http://another.localhost"
+              : "http://localhost:3401",
+        },
+      };
+    mount(PROJECT_ID, "<script>doSomething()</script>");
+    expect(probe).not.toHaveBeenCalled();
+    expect(state.fetch).not.toHaveBeenCalled();
+    expect(screen.getByTitle("Mockup").getAttribute("sandbox")).toBe(
+      "allow-same-origin",
+    );
+  },
+);
 
 async function runAndOpenMenu(projectId?: string) {
   vi.stubGlobal(
@@ -262,6 +351,51 @@ it.each([
     ).toHaveLength(revokes);
   },
 );
+
+it("previews a main-checkout file from its worktree's session as that file", async () => {
+  vi.stubGlobal(
+    "fetch",
+    vi.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({ artifactViewer: 1 }),
+    }),
+  );
+  state.version = {
+    ...state.version,
+    capabilities: ["artifact-viewer", "session-scoped-local-files"],
+  };
+  state.fetch.mockRejectedValue(new Error("not needed"));
+  const MAIN = "/work/project";
+  const TREE = "/work/project-fix";
+  for (const folder of [MAIN, TREE]) {
+    state.fetch.mockClear();
+    const { unmount } = render(
+      <I18nProvider>
+        <SessionMetadataProvider
+          projectId={toUrlProjectId(MAIN)}
+          projectPath={MAIN}
+          worktreePath={TREE}
+          sessionId="session-1"
+        >
+          <ArtifactPreview
+            html="<p>Static</p>"
+            path="mockup/index.html"
+            projectId={toUrlProjectId(folder)}
+            title="Mockup"
+            autoStart
+          />
+        </SessionMetadataProvider>
+      </I18nProvider>,
+    );
+    await waitFor(() => expect(state.fetch).toHaveBeenCalled());
+    const [route, { body }] = state.fetch.mock.calls[0]!;
+    expect(route).toBe("/sessions/session-1/artifacts");
+    expect(JSON.parse(body)).toMatchObject({
+      path: `${folder}/mockup/index.html`,
+    });
+    unmount();
+  }
+});
 
 it("opens only its own frame's same-grant tab requests, without an opener", async () => {
   vi.stubGlobal(

@@ -11,12 +11,15 @@ import {
   type GitRecentCommit,
   type GitStatusInfo,
   type GitUntrackedFolderInfo,
+  type GitWorktreeSummary,
   isUrlProjectId,
 } from "@yep-anywhere/shared";
 import type { Context } from "hono";
 import { Hono } from "hono";
 import { getLogger } from "../logging/logger.js";
+import { listRepositoryWorktrees } from "../projects/repository-worktrees.js";
 import type { ProjectScanner } from "../projects/scanner.js";
+import { findProjectFolder } from "../projects/worktree-file-folder.js";
 import type { DirtyFileEditorService } from "../services/DirtyFileEditorService.js";
 import {
   skippedBinaryGitDiffResult,
@@ -39,6 +42,8 @@ import {
   workingTreeDiffArgs,
   workingTreeReviewProjections,
 } from "../git/workingTreeDiff.js";
+import { principalFor } from "../auth/limitedLaunchPolicy.js";
+import { levelFor } from "../auth/limitedUserPolicy.js";
 import { isLimitedRequest } from "../auth/principal.js";
 import { HttpError } from "../middleware/error-handler.js";
 import { FileTooLargeError } from "../utils/regularFile.js";
@@ -64,6 +69,8 @@ const NOT_A_GIT_REPO: GitStatusInfo = {
 const remoteCheckedAtByProjectPath = new Map<string, string>();
 /** How long ordinary status polls may share one git status read. */
 const SHARED_GIT_STATUS_MS = 3_000;
+/** Far more folders than are ever polled within that time. */
+const MAX_SHARED_GIT_STATUSES = 64;
 const gitOperationsByProjectPath = new Set<string>();
 const UNTRACKED_FOLDER_FILE_LIMIT = 500;
 
@@ -150,11 +157,25 @@ export function createGitStatusRoutes(deps: GitStatusDeps): Hono {
    */
   const sharedStatusReads = new Map<
     string,
-    { startedAt: number; read: Promise<GitStatusInfo> }
+    {
+      startedAt: number;
+      read: Promise<{ status: GitStatusInfo; worktrees: GitWorktreeSummary[] }>;
+    }
   >();
   const forgetSharedStatus = (projectPath: string) => {
     for (const includeUntracked of [true, false])
       sharedStatusReads.delete(`${includeUntracked}\0${projectPath}`);
+  };
+  /** Keeps reads only while they can be shared; the oldest come first. */
+  const trimSharedStatuses = () => {
+    for (const [key, { startedAt }] of sharedStatusReads) {
+      if (
+        sharedStatusReads.size <= MAX_SHARED_GIT_STATUSES &&
+        Date.now() - startedAt < SHARED_GIT_STATUS_MS
+      )
+        return;
+      sharedStatusReads.delete(key);
+    }
   };
   const getSharedGitStatus = async (
     projectPath: string,
@@ -168,18 +189,49 @@ export function createGitStatusRoutes(deps: GitStatusDeps): Hono {
       shared &&
       Date.now() - shared.startedAt < SHARED_GIT_STATUS_MS
     ) {
-      return enrichStatus(projectPath, await shared.read, false);
+      const { status, worktrees } = await shared.read;
+      return { status: enrichStatus(projectPath, status, false), worktrees };
     }
-    const read = readGitStatusWithRemoteCheckTime(
-      projectPath,
-      includeUntracked,
-    );
+    const read = Promise.all([
+      readGitStatusWithRemoteCheckTime(projectPath, includeUntracked),
+      // Status stands on its own when the other trees cannot be read.
+      listRepositoryWorktrees(deps.scanner, projectPath).catch(() => []),
+    ]).then(([status, worktrees]) => ({ status, worktrees }));
+    sharedStatusReads.delete(key);
     sharedStatusReads.set(key, { startedAt: Date.now(), read });
+    trimSharedStatuses();
     read.catch(() => {
       if (sharedStatusReads.get(key)?.read === read)
         sharedStatusReads.delete(key);
     });
-    return enrichStatus(projectPath, await read, includeUntracked);
+    const { status, worktrees } = await read;
+    return {
+      status: enrichStatus(projectPath, status, includeUntracked),
+      worktrees,
+    };
+  };
+  /**
+   * A tree the reader may not open is never named: its path and branch are as
+   * private as its files. One tree alone leaves nothing to switch to. The tree
+   * asked about keeps the id it was asked for by, which another request for the
+   * same folder may spell differently.
+   */
+  const readableWorktrees = (
+    c: Context,
+    asked: Pick<GitWorktreeSummary, "projectId" | "path">,
+    worktrees: readonly GitWorktreeSummary[],
+  ): Pick<GitStatusInfo, "worktrees"> => {
+    const principal = principalFor(c);
+    const readable = worktrees
+      .map((worktree) =>
+        worktree.path === asked.path ? { ...worktree, ...asked } : worktree,
+      )
+      .filter(
+        ({ projectId }) =>
+          principal.kind !== "limited" ||
+          levelFor(principal.grants, projectId) !== "none",
+      );
+    return readable.length > 1 ? { worktrees: readable } : {};
   };
   const finishGitOperation = (projectPath: string) => {
     gitOperationsByProjectPath.delete(projectPath);
@@ -206,19 +258,21 @@ export function createGitStatusRoutes(deps: GitStatusDeps): Hono {
       return c.json({ error: "Invalid project ID format" }, 400);
     }
 
-    const project = await deps.scanner.getProject(projectId, {
-      allowStaleSnapshot: true,
-    });
+    const project = await findProjectFolder(deps.scanner, projectId);
     if (!project) {
       return c.json({ error: "Project not found" }, 404);
     }
 
     try {
-      const result = await getSharedGitStatus(
+      const { status, worktrees } = await getSharedGitStatus(
         project.path,
         c.req.query("untracked") === undefined,
         c.req.query("fresh") !== undefined,
       );
+      const result: GitStatusInfo = {
+        ...status,
+        ...readableWorktrees(c, { projectId, path: project.path }, worktrees),
+      };
       return c.json(result);
     } catch (err) {
       if (isNotGitRepoError(err)) {
@@ -239,9 +293,7 @@ export function createGitStatusRoutes(deps: GitStatusDeps): Hono {
       return c.json({ error: "Invalid project ID format" }, 400);
     }
 
-    const project = await deps.scanner.getProject(projectId, {
-      allowStaleSnapshot: true,
-    });
+    const project = await findProjectFolder(deps.scanner, projectId);
     if (!project) {
       return c.json({ error: "Project not found" }, 404);
     }
@@ -281,9 +333,7 @@ export function createGitStatusRoutes(deps: GitStatusDeps): Hono {
       return c.json({ error: "Invalid project ID format" }, 400);
     }
 
-    const project = await deps.scanner.getProject(projectId, {
-      allowStaleSnapshot: true,
-    });
+    const project = await findProjectFolder(deps.scanner, projectId);
     if (!project) {
       return c.json({ error: "Project not found" }, 404);
     }
@@ -349,9 +399,7 @@ export function createGitStatusRoutes(deps: GitStatusDeps): Hono {
       return c.json({ error: "Invalid project ID format" }, 400);
     }
 
-    const project = await deps.scanner.getProject(projectId, {
-      allowStaleSnapshot: true,
-    });
+    const project = await findProjectFolder(deps.scanner, projectId);
     if (!project) {
       return c.json({ error: "Project not found" }, 404);
     }
@@ -427,9 +475,7 @@ export function createGitStatusRoutes(deps: GitStatusDeps): Hono {
       return c.json({ error: "Invalid project ID format" }, 400);
     }
 
-    const project = await deps.scanner.getProject(projectId, {
-      allowStaleSnapshot: true,
-    });
+    const project = await findProjectFolder(deps.scanner, projectId);
     if (!project) {
       return c.json({ error: "Project not found" }, 404);
     }
@@ -499,9 +545,7 @@ export function createGitStatusRoutes(deps: GitStatusDeps): Hono {
       return c.json({ error: "Invalid project ID format" }, 400);
     }
 
-    const project = await deps.scanner.getProject(projectId, {
-      allowStaleSnapshot: true,
-    });
+    const project = await findProjectFolder(deps.scanner, projectId);
     if (!project) {
       return c.json({ error: "Project not found" }, 404);
     }
@@ -592,9 +636,7 @@ export function createGitStatusRoutes(deps: GitStatusDeps): Hono {
     }
 
     const projectStartedAt = performance.now();
-    const project = await deps.scanner.getProject(projectId, {
-      allowStaleSnapshot: true,
-    });
+    const project = await findProjectFolder(deps.scanner, projectId);
     timings.project = performance.now() - projectStartedAt;
     if (!project) {
       return c.json({ error: "Project not found" }, 404);

@@ -1,6 +1,7 @@
 import { type ReactNode, memo, useCallback, useRef, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { useOptionalToastContext } from "../contexts/ToastContext";
+import { useDeliveredTurnClear } from "../hooks/useDeliveredTurnClear";
 import { useLongPress } from "../hooks/useLongPress";
 import { useNonHumanUserTurn } from "../hooks/useNonHumanUserTurn";
 import { useOptimisticRowTitle } from "../hooks/useOptimisticRowTitle";
@@ -424,6 +425,7 @@ function SessionRowMenu({
   actions,
   sidebarCategoryNames,
   offersBoss,
+  onNavigate,
   ...menuProps
 }: Pick<
   SessionListItemProps,
@@ -436,6 +438,7 @@ function SessionRowMenu({
   | "provider"
   | "sidebarCategory"
   | "sidebarCategoryNames"
+  | "onNavigate"
   | "onEditLabels"
 > &
   Pick<
@@ -470,6 +473,7 @@ function SessionRowMenu({
         offersBoss
           ? () => (
               <ProjectBossMenuItems
+                onNavigate={onNavigate}
                 sessionId={sessionId}
                 projectId={projectId}
               />
@@ -596,7 +600,7 @@ function SessionCompactTrailing({
 function SessionMailFlag(
   props: Pick<
     React.ComponentProps<typeof Link>,
-    "to" | "state" | "onClick" | "onAuxClick"
+    "to" | "state" | "onClick" | "onAuxClick" | "onContextMenu"
   >,
 ) {
   const { t } = useI18n();
@@ -604,7 +608,7 @@ function SessionMailFlag(
     <Link
       {...props}
       className={attentionStyles.flag}
-      title={t("nonHumanUserTurnFlag")}
+      title={t("nonHumanUserTurnFlagTooltip")}
       aria-label={t("nonHumanUserTurnFlag")}
     >
       <svg
@@ -760,6 +764,7 @@ function SessionListItemRow({
   hostInLinks = false,
   source,
   onSetUnread,
+  onAcknowledgeTurn,
   onUpdateMetadata,
   rowAttributes,
   nonHumanUserTurn,
@@ -951,9 +956,15 @@ function SessionListItemRow({
       showToast,
       t,
     });
+  const { pendingTurn, onContextMenu: clearMailFlag } = useDeliveredTurnClear({
+    sessionId,
+    turn: nonHumanUserTurn,
+    hasOwnSource: !!source,
+    onAcknowledgeTurn,
+  });
   const { sessionHref, nonHumanTurnHref } = sessionRowHrefs({
     plainSessionHref,
-    nonHumanUserTurn,
+    nonHumanUserTurn: pendingTurn,
     openMessageId,
     openNonHumanUserTurn,
   });
@@ -1000,12 +1011,13 @@ function SessionListItemRow({
     onAuxClick: auxClickOpens(sessionHref),
   };
 
-  const mailFlag = nonHumanUserTurn
+  const mailFlag = pendingTurn
     ? {
         to: linkTo(nonHumanTurnHref),
         state: linkState,
         onClick: handleMailFlagClick,
         onAuxClick: auxClickOpens(nonHumanTurnHref),
+        onContextMenu: clearMailFlag,
       }
     : null;
   const titleProps = {
@@ -1027,6 +1039,7 @@ function SessionListItemRow({
   const inTurnShown = showActivityIndicator && activity === "in-turn";
   const sessionMenuNode = menuAvailable ? (
     <SessionRowMenu
+      onNavigate={onNavigate}
       controlRef={menuControlRef}
       sessionId={sessionId}
       nativeSessionId={nativeSessionId}

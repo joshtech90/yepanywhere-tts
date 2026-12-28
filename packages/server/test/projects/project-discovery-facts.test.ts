@@ -11,13 +11,16 @@ import {
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import * as zlib from "node:zlib";
 import { afterEach, expect, it, vi } from "vitest";
 import { ProjectScanner } from "../../src/projects/scanner.js";
 import { CodexSessionScanner } from "../../src/projects/codex-scanner.js";
 import { claudeCwdProjectDirectory } from "../../src/projects/claude-project-directory.js";
 import { encodeProjectId } from "../../src/projects/paths.js";
+import { ProjectWorktreeLinks } from "../../src/projects/project-worktree-links.js";
 import { ClaudeSessionReader } from "../../src/sessions/reader.js";
 import { CodexSessionReader } from "../../src/sessions/codex-reader.js";
+import { codexSharedScanCache } from "../../src/sessions/codex-shared-scan-cache.js";
 import { createCollectionCatalogAdapters } from "../../src/sessions/catalog-adapters/collection-catalog-adapters.js";
 import { RetainedSessionCollections } from "../../src/services/RetainedSessionCollections.js";
 import { EventBus, type FileChangeEvent } from "../../src/watcher/EventBus.js";
@@ -25,6 +28,10 @@ import {
   closeTestDiscoveryDatabases,
   openTestDiscoveryDatabase,
 } from "../utils/session-metadata-database.js";
+import {
+  addWorktree,
+  createRepository,
+} from "../utils/git-worktree-fixture.js";
 
 const id = "11111111-2222-4333-8444-555555555555";
 let root: string;
@@ -39,8 +46,10 @@ afterEach(async () => {
   closeTestDiscoveryDatabases();
   if (root) await rm(root, { recursive: true, force: true });
 });
-async function setup() {
+/** With `inWorktree` every session runs in a linked worktree of `main`. */
+async function setup({ inWorktree = false } = {}) {
   root = await realpath(await mkdtemp(join(tmpdir(), "project-facts-")));
+  const main = join(root, "main");
   const projectsDir = join(root, "claude"),
     codexRoot = join(root, "codex"),
     path = join(root, "project");
@@ -48,7 +57,9 @@ async function setup() {
   await Promise.all([
     mkdir(claudeDir, { recursive: true }),
     mkdir(codexRoot),
-    mkdir(path),
+    inWorktree
+      ? createRepository(main).then(() => addWorktree(main, path, "feature"))
+      : mkdir(path),
   ]);
   const claudeFile = join(claudeDir, `${id}.jsonl`);
   await writeFile(
@@ -80,6 +91,7 @@ async function setup() {
     codexScanner,
     eventBus: bus,
     projectFactsDatabase: database,
+    worktreeLinks: inWorktree ? new ProjectWorktreeLinks(database) : undefined,
     getProviderObservationEpoch: () => epoch,
     cacheTtlMs: 0,
     catalogProjects: {
@@ -144,6 +156,7 @@ async function setup() {
       timestamp: new Date().toISOString(),
     });
   return {
+    main,
     path,
     claudeFile,
     claudeDir,
@@ -200,6 +213,42 @@ it("shares accepted project facts across point/list reads; both providers' appen
   expect(dirs).not.toHaveBeenCalled();
   expect(inventory).not.toHaveBeenCalled();
 });
+it.each(["claude", "codex"] as const)(
+  "a %s append in a worktree updates and announces the main project without discovery",
+  async (provider) => {
+    const world = await setup({ inWorktree: true });
+    const mainId = encodeProjectId(world.main);
+    const group = vi.spyOn(world.codexScanner, "listProjects");
+    const inventory = vi.spyOn(scanner, "listFileCatalogProjects");
+    const announced: string[] = [];
+    world.bus.subscribe((event) => {
+      if (event.type === "projects-changed")
+        announced.push(...event.projectIds);
+    });
+    const file = provider === "claude" ? world.claudeFile : world.codexFile;
+    await appendFile(file, "\n");
+    const time = new Date(Date.now() + 10_000);
+    await utimes(file, time, time);
+    // Claude activity is read from the transcript folder.
+    if (provider === "claude") await utimes(world.claudeDir, time, time);
+    world.event(provider, file);
+    await scanner.getProject(mainId);
+    await collections.refresh();
+    const updated = {
+      id: mainId,
+      path: world.main,
+      lastActivity: time.toISOString(),
+      sessionCountsByProvider: { claude: 1, codex: 1 },
+    };
+    expect(await scanner.getProject(mainId)).toMatchObject(updated);
+    expect((await scanner.readRetainedProjects()).projects).toEqual([
+      expect.objectContaining(updated),
+    ]);
+    expect(new Set(announced)).toEqual(new Set([mainId]));
+    expect(group).not.toHaveBeenCalled();
+    expect(inventory).not.toHaveBeenCalled();
+  },
+);
 it("structural changes re-enter discovery and preserve exact native counts/provider precedence", async () => {
   const world = await setup();
   await rm(world.claudeFile);
@@ -415,6 +464,129 @@ it("a running Codex subagent's writes do not revoke accepted inventory, while a 
     id: "22222222-2222-4222-8222-222222222222",
   });
   expect(revoked).toHaveBeenCalled();
+});
+
+it("a running subagent's writes stay on the scoped catalog path", async () => {
+  const world = await setup();
+  const inventory = vi.spyOn(scanner, "listFileCatalogProjects");
+  const write = async (
+    provider: "claude" | "codex",
+    file: string,
+    data: string | Buffer,
+    changeType?: FileChangeEvent["changeType"],
+  ) => {
+    await writeFile(file, data);
+    world.event(provider, file, changeType);
+    // Both ways into the catalog: its own event and the project facts'.
+    await scanner.getProject(encodeProjectId(world.path));
+    await collections.refresh();
+  };
+  const child = "33333333-3333-4333-8333-333333333333";
+  const rollout = join(
+    world.codexRoot,
+    `rollout-2026-01-02T00-00-00-${child}.jsonl`,
+  );
+  const spawned = `${JSON.stringify({
+    type: "session_meta",
+    timestamp: "2026-01-02T00:00:00.000Z",
+    payload: {
+      id: child,
+      cwd: world.path,
+      source: {
+        subagent: { thread_spawn: { parent_thread_id: id, depth: 1 } },
+      },
+    },
+  })}\n`;
+  await write("codex", rollout, spawned, "create");
+  await write("codex", rollout, `${spawned}\n`);
+
+  // A workflow's journal is below its session, beside the subagents' files.
+  const nested = join(world.claudeDir, id, "subagents", "workflows", "wf_1");
+  await mkdir(nested, { recursive: true });
+  await write("claude", join(nested, "journal.jsonl"), "{}\n");
+  expect(inventory).not.toHaveBeenCalled();
+  expect((await collections.read()).rows.map((row) => row.sessionId)).toEqual([
+    id,
+    id,
+  ]);
+
+  // Codex compresses a cold rollout in place: the plain file goes, and one
+  // with the same header arrives.
+  const { zstdCompressSync } = zlib as {
+    zstdCompressSync?: (data: Buffer) => Buffer;
+  };
+  if (zstdCompressSync) {
+    await rm(rollout);
+    await write(
+      "codex",
+      `${rollout}.zst`,
+      zstdCompressSync(Buffer.from(spawned)),
+      "create",
+    );
+    world.event("codex", rollout, "delete");
+    await collections.refresh();
+    expect(inventory).not.toHaveBeenCalled();
+  }
+
+  // An unreadable header proves nothing about the file.
+  const unknown = "44444444-4444-4444-8444-444444444444";
+  await write(
+    "codex",
+    join(world.codexRoot, `rollout-2026-01-03T00-00-00-${unknown}.jsonl`),
+    "not a header\n",
+    "create",
+  );
+  expect(inventory).toHaveBeenCalled();
+});
+
+it("an append under another Windows spelling of the folder keeps accepted inventory; another folder revokes it", async () => {
+  const world = await setup();
+  let index = 0;
+  const rollout = async (cwd: string) => {
+    const thread = `5555555${index}-5555-4555-8555-555555555555`;
+    const file = join(
+      world.codexRoot,
+      `rollout-2026-01-02T00-00-0${index++}-${thread}.jsonl`,
+    );
+    const rewrite = (folder: string) =>
+      writeFile(
+        file,
+        `${JSON.stringify({
+          type: "session_meta",
+          timestamp: "2026-01-02T00:00:00.000Z",
+          payload: { id: thread, cwd: folder },
+        })}\n`,
+      );
+    await rewrite(cwd);
+    world.event("codex", file, "create");
+    return { file, rewrite };
+  };
+  // Windows spellings name one folder on any host; POSIX ones never do.
+  const elected = "C:/Fixture/Documents/app";
+  await rollout(elected);
+  await rollout(elected);
+  const variant = await rollout("c:\\Fixture\\documents\\app");
+  const posix = await rollout("/fixture/Documents/app");
+  codexSharedScanCache.delete(world.codexRoot);
+  await scanner.refreshRetainedProjects();
+  await collections.refresh();
+  const revoked = vi.spyOn(scanner, "invalidateCache");
+
+  await appendFile(variant.file, "\n");
+  const time = new Date(Date.now() + 10_000);
+  await utimes(variant.file, time, time);
+  world.event("codex", variant.file);
+  expect(await scanner.getProject(encodeProjectId(elected))).toMatchObject({
+    path: elected,
+    sessionCount: 3,
+    lastActivity: time.toISOString(),
+  });
+  expect(revoked).not.toHaveBeenCalled();
+
+  await posix.rewrite("/fixture/documents/app");
+  world.event("codex", posix.file);
+  await scanner.getProject(encodeProjectId(elected));
+  expect(revoked).toHaveBeenCalledTimes(1);
 });
 
 it("malformed derived retention rebuilds from native files instead of poisoning initialization", async () => {

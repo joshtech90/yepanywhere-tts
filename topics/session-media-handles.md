@@ -78,6 +78,16 @@ A path-only result is available while its permitted source path exists. When
 the source disappears and preservation was not enabled, the media ref becomes
 unavailable with an explicit reason. YA does not snapshot it silently.
 
+Transcript reads check configured folders, projects already known to the
+server, and the session's provider-owned media folders without waiting for
+project discovery. When discovery has yet to find a project containing the
+source, the result is unavailable for that response only. YA retries admission
+on a full transcript read or reload that includes the result, so it can become
+available after discovery completes. Incremental `afterMessageId` polls
+fetch messages after the cursor and leave earlier results as displayed. Live
+capture can wait for discovery after those checks, since the emitted result may
+only be captured once.
+
 For a bound Grok session, native image/video permission resolves the recorded
 root, original project and actual native directory. A YA id or moved working
 project is never substituted into a native path. Media handles are fetchable
@@ -139,6 +149,15 @@ type TranscriptMediaRef =
     };
 ```
 
+Either variant carries `fileBacked: true` when the call named a file and the
+transcript holds no bytes. It says whom the media is for: a reader who may not
+use a worktree session's folder gets such an item only as `source-unavailable`,
+from session detail, hydration and the live stream, and the server opens no file
+for them. The catalog keeps the folder of a file-backed capture, and the route
+below checks that reader's access to it, so a handle alone grants nothing. The
+media gallery lists such an item without dimensions or size. See
+[files opened from a worktree's session](project-paths.md#files-opened-from-a-worktrees-session).
+
 The exact migration from the current `stored`/`rejected` names is an
 implementation compatibility detail. The invariant is that a handle does not
 promise or imply that YA made a durable copy.
@@ -148,6 +167,9 @@ The authenticated route remains:
 ```text
 GET /api/projects/:projectId/sessions/:sessionId/media/:mediaId
 ```
+
+The project is the one the session is listed under, and media is filed by it,
+also for a session that runs in a linked worktree.
 
 The client fetches through the active source transport:
 

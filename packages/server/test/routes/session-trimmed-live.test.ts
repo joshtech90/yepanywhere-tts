@@ -5,10 +5,8 @@ import { PRINCIPAL_VARIABLE } from "../../src/auth/principal.js";
 import { augmentTextBlocks } from "../../src/augments/markdown-augments.js";
 import { computeWriteAugment } from "../../src/augments/write-augments.js";
 import { BoundedAdmission } from "../../src/lib/boundedAdmission.js";
-import {
-  createSessionsRoutes,
-  type SessionsDeps,
-} from "../../src/routes/sessions.js";
+import { createSessionsRoutes } from "../../src/routes/sessions.js";
+import type { SessionsDeps } from "../../src/routes/sessions-deps.js";
 import type {
   ISessionReader,
   LoadedSession,
@@ -89,6 +87,7 @@ function routesFor(
       wasEverOwned: () => true,
     } as unknown as SessionsDeps["supervisor"],
     scanner: {
+      getProject: async () => null,
       getOrCreateProject: async (id: string) => ({
         id,
         path: "/tmp/ya-trimmed-live",
@@ -236,6 +235,7 @@ describe("hydration admission", () => {
       routesFor(liveHistory(), getSession, {
         signal: readers.signal,
         scanner: {
+          getProject: async () => null,
           getOrCreateProject: resolve,
         } as unknown as SessionsDeps["scanner"],
       }),

@@ -71,7 +71,7 @@ function routingWith(snapshot: Map<string, Project>) {
 
 describe("session project routing with a reused snapshot", () => {
   it("resolves a stored identity's projects without a fresh scan", async () => {
-    const { routing, getOrCreateProject, listProjects } = routingWith(
+    const { routing, getOrCreateProject } = routingWith(
       new Map([
         [workingId, project(workingId)],
         [transcriptId, project(transcriptId)],
@@ -88,8 +88,6 @@ describe("session project routing with a reused snapshot", () => {
       identityLookup: { kind: "stored" },
     });
     expect(getOrCreateProject).not.toHaveBeenCalled();
-    // The reuse schedules one background refresh of the project list.
-    expect(listProjects).toHaveBeenCalledTimes(1);
   });
 
   it("scans fresh for a project the snapshot does not know", async () => {
@@ -104,14 +102,16 @@ describe("session project routing with a reused snapshot", () => {
     ]);
   });
 
-  it("always scans fresh without the reuse option", async () => {
+  it("scans fresh when snapshot reuse is disabled", async () => {
     const { routing, getOrCreateProject } = routingWith(
       new Map([
         [workingId, project(workingId)],
         [transcriptId, project(transcriptId)],
       ]),
     );
-    await routing.resolveSessionProjectRouting(workingId, identity.sessionId);
+    await routing.resolveSessionProjectRouting(workingId, identity.sessionId, {
+      allowStaleSnapshot: false,
+    });
     expect(getOrCreateProject.mock.calls.map(([id]) => id)).toEqual([
       workingId,
       transcriptId,

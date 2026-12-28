@@ -20,6 +20,7 @@ import type {
   ProviderSubscriptionUsage,
   RecapMode,
   SessionClearloopJob,
+  SessionHandoffTarget,
   SessionQueuedMessageSummary,
   SessionRewindRecord,
   SessionSandboxEnforcement,
@@ -424,6 +425,11 @@ export const api = {
        * "fork", which copies the real transcript.
        */
       handoffText?: string;
+      /**
+       * The previewed `handoffTarget`. The server refuses a handoff that would
+       * now start elsewhere (`changedHandoffTarget`).
+       */
+      expectedHandoffTarget?: SessionHandoffTarget;
     },
   ) =>
     fetchJSON<{
@@ -443,6 +449,8 @@ export const api = {
       oldProcessInterrupted: boolean;
       oldProcessAbortDeferred: boolean;
       oldProcessAborted: boolean;
+      /** Handoff only; absent before the deleted-worktree-handoff capability. */
+      handoffTarget?: SessionHandoffTarget;
     }>(`/projects/${projectId}/sessions/${sessionId}/restart`, {
       method: "POST",
       body: JSON.stringify({
@@ -464,6 +472,7 @@ export const api = {
         forkUpToMessageId: options?.forkUpToMessageId,
         sourceUrl: options?.sourceUrl,
         handoffText: options?.handoffText,
+        expectedHandoffTarget: options?.expectedHandoffTarget,
         creationProvenance: options?.creationProvenance,
       }),
     }),
@@ -482,6 +491,8 @@ export const api = {
       handoff: string;
       handoffTitle: string;
       compactStatus: string;
+      /** Absent before the deleted-worktree-handoff capability. */
+      handoffTarget?: SessionHandoffTarget;
     }>(
       `/projects/${projectId}/sessions/${sessionId}/restart/handoff${
         options?.sourceUrl

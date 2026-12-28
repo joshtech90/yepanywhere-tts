@@ -8,17 +8,13 @@ import {
 import type { Hono } from "hono";
 import { principalFor } from "../auth/limitedLaunchPolicy.js";
 import { creationStatusForSession } from "../sessions/session-creation-view.js";
-import type { SessionMetadataService } from "../metadata/index.js";
-import type { ProjectScanner } from "../projects/scanner.js";
-import type { SessionReaderFactory } from "../sessions/types.js";
+import { filedProjectId } from "../metadata/session-working-project.js";
+import type { SessionsDeps } from "./sessions-deps.js";
 
-/** The `SessionsDeps` fields the native-session routes use. */
-interface NativeSessionRoutesDeps {
-  sessionMetadataService?: SessionMetadataService;
-  signal?: AbortSignal;
-  scanner: ProjectScanner;
-  readerFactory: SessionReaderFactory;
-}
+type NativeSessionRoutesDeps = Pick<
+  SessionsDeps,
+  "sessionMetadataService" | "signal" | "scanner" | "readerFactory"
+>;
 
 /** Routes that map between YA sessions and their provider-native sources. */
 export function registerNativeSessionRoutes(
@@ -58,8 +54,11 @@ export function registerNativeSessionRoutes(
     const inProject = live.filter(
       (identity) =>
         identity.projectId === projectId ||
-        deps.sessionMetadataService?.getMetadata(identity.sessionId)
-          ?.workingProjectId === projectId,
+        filedProjectId(
+          deps.sessionMetadataService,
+          deps.sessionMetadataService?.getMetadata(identity.sessionId),
+          identity.projectId,
+        ) === projectId,
     );
     const matches = inProject.length ? inProject : live;
     if (!matches.length) return c.json({ error: "Session not found" }, 404);

@@ -1,5 +1,6 @@
 import { truncateSessionTitle } from "@yep-anywhere/shared";
 import type { SessionMetadata } from "../metadata/SessionMetadataService.js";
+import { folderProjectId } from "../metadata/session-working-project.js";
 import { isDetachedProjectPath } from "../projects/paths.js";
 import type { ProjectedCatalogRow } from "../sessions/catalog-identity.js";
 import type { SessionCatalogRow } from "../sessions/catalog-types.js";
@@ -15,7 +16,11 @@ import type {
 /** The sources of one public session, as the index stores them. */
 export type IndexedSources = ReturnType<SessionCollectionSql["sourcesFor"]>;
 
-/** 2 is a withheld identity conflict; 1 is ordinary revalidation. */
+/**
+ * 2 is a withheld identity conflict; 1 is ordinary revalidation. A Claude or
+ * OpenCode row filed under a saved folder other than its own is checked again
+ * because the folder that justifies it can be moved without a catalog change.
+ */
 function sourceInstability(
   row: Readonly<SessionCatalogRow>,
   publicRow: ProjectedCatalogRow | undefined,
@@ -27,9 +32,8 @@ function sourceInstability(
   return Number(
     !row.nativeStorageScope ||
       !publicRow ||
-      (row.catalogFamily === "claude" &&
-        publicRow.projectId !== row.projectId) ||
-      Boolean(row.catalogFamily === "opencode" && row.nativeDirectoryProjectId),
+      ((row.catalogFamily === "claude" || row.catalogFamily === "opencode") &&
+        folderProjectId(publicRow) !== row.projectId),
   );
 }
 
@@ -57,6 +61,7 @@ export function collectionSource(
       project_path: null,
       ordinal,
       unstable,
+      folder_project_id: null,
     };
   const { title } = publicRow;
   return {
@@ -71,11 +76,18 @@ export function collectionSource(
     project_path: publicRow.projectPath ?? null,
     ordinal,
     unstable,
+    folder_project_id: folderProjectId(publicRow),
   };
 }
 
+/**
+ * Whether one public id names transcripts of more than one folder. No
+ * collection shows such a session, because no request could open the one meant.
+ */
 export function spansProjects(sources: IndexedSources): boolean {
-  return sources.some((other) => other.project_id !== sources[0]?.project_id);
+  return sources.some(
+    (other) => other.folder_project_id !== sources[0]?.folder_project_id,
+  );
 }
 
 /**
@@ -100,6 +112,7 @@ export function sessionApiIndexRow(
   sources: IndexedSources,
   projectedByKey: ReadonlyMap<string, ProjectedCatalogRow>,
   stored: SessionMetadata | undefined,
+  workingProjectId = stored?.workingProjectId,
 ): SessionApiIndexRow | undefined {
   if (spansProjects(sources))
     return {
@@ -115,7 +128,7 @@ export function sessionApiIndexRow(
   if (row?.sessionId !== id) return undefined;
   return {
     id,
-    project_id: stored?.workingProjectId ?? row.projectId,
+    project_id: workingProjectId ?? row.projectId,
     native_key: selected!.key,
     creator: stored?.createdByUser ?? null,
     updated_ms: apiTimestamp(row.updatedAt),

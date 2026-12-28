@@ -519,6 +519,7 @@ const BASE_CAPABILITIES: string[] = [
   SERVER_CAPABILITIES.providerSteerNowDefaults.name,
   SERVER_CAPABILITIES.queuedSessionCompaction.name,
   SERVER_CAPABILITIES.taskBoundary.name,
+  SERVER_CAPABILITIES.deletedWorktreeHandoff.name,
   SERVER_CAPABILITIES.sessionCreationAdmission.name,
   SERVER_CAPABILITIES.stagedSessionCreation.name,
   SERVER_CAPABILITIES.claudeTextCreation.name,
@@ -819,6 +820,7 @@ export function getServerCapabilities(options?: VersionRouteOptions): string[] {
   }
   if (options?.agentApiAvailable) {
     capabilities.push(SERVER_CAPABILITIES.agentApiBootstrap.name);
+    capabilities.push(SERVER_CAPABILITIES.agentApiCommandGuide.name);
     capabilities.push(SERVER_CAPABILITIES.agentApiManagement.name);
   }
   capabilities.push(

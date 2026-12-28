@@ -13,10 +13,8 @@ import {
   type Project,
 } from "../../src/supervisor/types.js";
 import { EventBus } from "../../src/watcher/EventBus.js";
-import {
-  createSessionsRoutes,
-  type SessionsDeps,
-} from "../../src/routes/sessions.js";
+import { createSessionsRoutes } from "../../src/routes/sessions.js";
+import type { SessionsDeps } from "../../src/routes/sessions-deps.js";
 import { createInboxRoutes } from "../../src/routes/inbox.js";
 import {
   closeTestDiscoveryDatabases,
@@ -53,6 +51,7 @@ it("delivers explicit cross-session input without Inbox escalation and acknowled
   };
   const scanner = {
     listProjects: async () => [project],
+    getProject: async () => null,
     getOrCreateProject: async () => project,
   } as unknown as SessionsDeps["scanner"];
   const readerFactory: SessionsDeps["readerFactory"] = () =>

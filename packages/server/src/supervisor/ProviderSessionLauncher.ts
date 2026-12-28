@@ -69,6 +69,7 @@ import {
 import { applyStandingPermissionMode } from "./standingPermissionMode.js";
 import { newSessionSandboxOptions } from "./settled-session-launch.js";
 import type { SupervisorOptions } from "./supervisor-options.js";
+import { listedProjectId } from "../metadata/session-working-project.js";
 import {
   isYaSessionId,
   parseNativeSessionId,
@@ -595,6 +596,8 @@ export class ProviderSessionLauncher {
       // Startup can span timers even when the server limit is zero.
       idleTimeoutMs: -1,
       projectDisplayName: this.host.projectDisplayName,
+      listedProjectId: (id) =>
+        listedProjectId(this.host.sessionMetadataService, id),
       initialState: result.initialTurnState ?? "idle",
       queue: result.queue,
       sessionQueuePersistenceService: this.host.sessionQueuePersistenceService,

@@ -345,9 +345,10 @@ export function setAntigravityOpenLimitsForTests(
   openLimitsMs = override;
 }
 
-// A one-second taskkill deadline expired during a loaded Windows test run.
-// The shared Stop verifier allows five seconds for the whole abort.
-const WINDOWS_STOP_TIMEOUT_MS = 3_000;
+// Loaded Windows hosts with Defender can push taskkill past 3 seconds.
+// Leave ~1s of headroom inside the shared Stop verifier's five-second abort
+// budget so the leader SIGKILL fallback can still settle.
+const WINDOWS_STOP_TIMEOUT_MS = 4_000;
 
 /** A request ID as JSON-RPC allows it. `agy` sends strings; YA sends numbers. */
 const isJsonRpcId = (id: unknown): id is JsonRpcId =>
@@ -809,7 +810,17 @@ export class AntigravityRuntime {
       if (child && process.platform === "win32") {
         // Stop verification must wait for taskkill even after the leader exits.
         this.windowsTreeTerminationPending = this.alive;
-        await terminateWindowsProcessTree(child, WINDOWS_STOP_TIMEOUT_MS);
+        try {
+          await terminateWindowsProcessTree(child, WINDOWS_STOP_TIMEOUT_MS);
+        } catch (error) {
+          // Best-effort fallback so a timed-out taskkill does not orphan the leader.
+          try {
+            child.kill("SIGKILL");
+          } catch {
+            // Leader may already have exited or be inaccessible.
+          }
+          throw error;
+        }
       } else if (child) {
         signalProcessTree(child, "SIGTERM");
         escalation = setTimeout(

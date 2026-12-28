@@ -317,7 +317,7 @@ export interface StartSessionOptions {
   /** Trusted YA identity for child authority/AgentSelf; never a native handle. */
   publicSessionId?: YaSessionId;
   /** Private runtime transport only; never retained or returned to browsers. */
-  routerLaunch?: import("../../services/AgentAuthRouter.js").RouterLaunch;
+  routerLaunch?: import("../../services/agent-auth-router-launch.js").RouterLaunch;
   /** Codex account route for a new thread; resumes keep the recorded one. */
   modelProvider?: string;
   instructionRestoration?: import("@yep-anywhere/shared").InstructionRestorationSettings;
@@ -334,6 +334,8 @@ export interface StartSessionOptions {
     management?: boolean;
     peerAccess?: boolean;
     peerGrantId?: string;
+    /** Introduce `ya-v0`; a provider host from before this ignores it. */
+    commandGuide?: boolean;
   };
   /** Controller-owned catalog dispatcher, removed at the worker boundary. */
   onAgentApiRead?: import("../../core-api/read-port.js").ApiReadPort;
@@ -342,7 +344,7 @@ export interface StartSessionOptions {
    * while that controller only accepts legacy catalog reads.
    */
   onAgentApiHttp?: () =>
-    | import("../../agent-api/http-forwarding.js").AgentApiHttpForward
+    | import("../../agent-api/http-forward-port.js").AgentApiHttpForward
     | undefined;
   /** Spawn-only connection credential. Never publish into a Bash bridge file. */
   agentApiEnvironment?: Record<string, string>;
@@ -502,6 +504,14 @@ export interface StartSessionOptions {
   sessionSandboxOptions?: PrepareSessionSandboxOptions;
 }
 
+/** Instruction settings applied to a running session. */
+export interface InstructionRestorationControl {
+  settings:
+    | import("@yep-anywhere/shared").InstructionRestorationSettings
+    | null;
+  paused?: boolean;
+}
+
 /**
  * Result of starting an agent session.
  * This is the common interface all providers must return.
@@ -517,7 +527,7 @@ export interface AgentSession {
     complete: boolean,
   ) => Promise<void>;
   configureInstructionRestoration?: (
-    control: import("./instruction-restoration.js").InstructionRestorationControl,
+    control: InstructionRestorationControl,
   ) => Promise<void>;
   forceReadInstructions?: (
     paths: readonly string[],

@@ -18,6 +18,7 @@ import type { CodexSessionReader } from "../../src/sessions/codex-reader.js";
 import type { ISessionReader } from "../../src/sessions/types.js";
 import type { Project, SessionSummary } from "../../src/supervisor/types.js";
 import { EventBus } from "../../src/watcher/index.js";
+import { stalledDiscovery } from "../support/stalled-discovery.js";
 
 function createProject(): Project {
   return {
@@ -508,6 +509,44 @@ describe("Projects Routes", () => {
     },
   );
 
+  it.skipIf(process.platform === "win32")(
+    "adds the folder whose name ends in a backslash, not the one without it",
+    async () => {
+      const root = await realpath(await mkdtemp(join(tmpdir(), "ya-slash-")));
+      try {
+        const plain = join(root, "feature");
+        const slashed = `${plain}\\`;
+        await mkdir(plain);
+        await mkdir(slashed);
+        const metadata = new ProjectMetadataService({ dataDir: root });
+        await metadata.initialize();
+        const routes = createProjectsRoutes({
+          scanner: new ProjectScanner({
+            projectsDir: join(root, "claude-projects"),
+            projectMetadataService: metadata,
+            enableCodex: false,
+          }),
+          readerFactory: vi.fn(),
+          projectMetadataService: metadata,
+        });
+        for (const [typed, folder] of [
+          [slashed, slashed],
+          [`${plain}/`, plain],
+        ]) {
+          const added = await routes.request("/", {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({ path: typed }),
+          });
+          expect(added.status).toBe(200);
+          expect((await added.json()).project.path).toBe(folder);
+        }
+      } finally {
+        await rm(root, { recursive: true, force: true });
+      }
+    },
+  );
+
   it("adds a project under a chosen name and code, then announces the change", async () => {
     const dataDir = await mkdtemp(join(tmpdir(), "ya-named-route-"));
     // The temp root is itself a link on macOS; a project is its real folder.
@@ -919,7 +958,9 @@ describe("Projects Routes", () => {
     const routes = createProjectsRoutes({
       scanner: {
         getProject: vi.fn(async () => project),
-        listProjects: vi.fn(async () => [project, otherProject]),
+        readRetainedProjects: vi.fn(async () => ({
+          projects: [project, otherProject],
+        })),
       } as unknown as ProjectScanner,
       readerFactory: vi.fn(),
       projectMetadataService: {
@@ -955,6 +996,89 @@ describe("Projects Routes", () => {
       timestamp: expect.any(String),
     });
   });
+
+  it.each(["edit", "add"] as const)(
+    "can %s an explicit code name before project discovery finishes",
+    async (operation) => {
+      const dataDir = await realpath(
+        await mkdtemp(join(tmpdir(), "ya-code-name-discovery-")),
+      );
+      const at = (name: string): Project => {
+        const path = join(dataDir, name);
+        return { ...createProject(), id: toUrlProjectId(path), path, name };
+      };
+      const target = at("delta");
+      const previousOwner = at("zed");
+      const discovered = at("alpine");
+      const projects = [target, previousOwner, discovered];
+      const discovery = stalledDiscovery(operation === "edit" ? [target] : []);
+      const metadata = new ProjectMetadataService({ dataDir });
+      const scanner = new ProjectScanner({
+        projectsDir: join(dataDir, "no-transcripts"),
+        enableCodex: false,
+        projectMetadataService: metadata,
+      });
+      vi.spyOn(scanner, "listProjects").mockImplementation(
+        discovery.listProjects,
+      );
+      vi.spyOn(scanner, "readRetainedProjects").mockImplementation(
+        discovery.readRetainedProjects,
+      );
+      const routes = createProjectsRoutes({
+        scanner,
+        projectMetadataService: metadata,
+        readerFactory: vi.fn(),
+      });
+      let save: Promise<Response> | undefined;
+      try {
+        await Promise.all(projects.map(({ path }) => mkdir(path)));
+        await metadata.initialize();
+        if (operation === "edit") {
+          await metadata.addProject(target.id, target.path);
+        }
+        await metadata.setProjectCodeName(previousOwner.id, "AlP", [
+          previousOwner,
+        ]);
+
+        save = Promise.resolve(
+          routes.request(
+            operation === "edit" ? `/${target.id}/code-name` : "/",
+            {
+              method: operation === "edit" ? "PATCH" : "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ path: target.path, codeName: "ALP" }),
+            },
+          ),
+        );
+        expect(await discovery.outcome(save)).toBe("answers");
+        expect((await save).status).toBe(200);
+        expect(metadata.getProjectCodeName(target.id)).toBe("ALP");
+        expect(metadata.getProjectCodeName(previousOwner.id)).toBe("zed");
+        expect(metadata.getProjectCodeName(discovered.id)).toBeUndefined();
+
+        discovery.settle(projects);
+        const response = await routes.request("/");
+        expect(response.status).toBe(200);
+        await expect(response.json()).resolves.toMatchObject({
+          projects: expect.arrayContaining([
+            expect.objectContaining({ id: target.id, codeName: "ALP" }),
+            expect.objectContaining({ id: previousOwner.id, codeName: "zed" }),
+            expect.objectContaining({ id: discovered.id, codeName: "alpi" }),
+          ]),
+        });
+        const reloaded = new ProjectMetadataService({ dataDir });
+        await reloaded.initialize();
+        expect(
+          projects.map(({ id }) => reloaded.getProjectCodeName(id)),
+        ).toEqual(["ALP", "zed", "alpi"]);
+      } finally {
+        discovery.settle(projects);
+        await save?.catch(() => {});
+        await scanner.dispose();
+        await rm(dataDir, { recursive: true, force: true });
+      }
+    },
+  );
 
   it("returns 404 when hiding an unknown project", async () => {
     const routes = createProjectsRoutes({

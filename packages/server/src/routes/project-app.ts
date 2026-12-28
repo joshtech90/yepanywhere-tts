@@ -1,6 +1,10 @@
 import { basename, dirname, join } from "node:path";
 import { realpath, unlink } from "node:fs/promises";
-import { isUrlProjectId, type LimitedUserGrants } from "@yep-anywhere/shared";
+import {
+  isUrlProjectId,
+  type LimitedUserGrants,
+  type UrlProjectId,
+} from "@yep-anywhere/shared";
 import {
   projectAppHostPortSchema,
   projectAppRedirectSchema,
@@ -35,6 +39,7 @@ import {
 } from "../projects/ProjectServiceManager.js";
 import type { ProjectAppHostPorts } from "../projects/ProjectAppHostPorts.js";
 import type { TailscaleFunnel } from "../projects/TailscaleFunnel.js";
+import { encodeProjectId } from "../projects/paths.js";
 import type { GetProjectOptions, ProjectScanner } from "../projects/scanner.js";
 import type { Principal } from "../auth/principal.js";
 import type { Project } from "../supervisor/types.js";
@@ -52,12 +57,17 @@ const openRequest = z.strictObject({
 
 /** Project authorization is refreshed at entry and again when queued work executes. */
 export function createProjectAppRoutes(deps: {
-  scanner: Pick<ProjectScanner, "getProject" | "listProjects">;
+  scanner: Pick<
+    ProjectScanner,
+    "getProject" | "listProjects" | "readRetainedProjects"
+  >;
   store: ProjectAppStore;
   services: ProjectServices;
   artifacts: ArtifactServer;
   sessionAccess: SessionAccessResolver;
   sessionPathScope: SessionPathScopeResolver;
+  /** The worktree folders whose artifacts are kept with their project. */
+  worktreesOf?: (projectId: UrlProjectId) => readonly string[];
   activeGrants: (username: string) => LimitedUserGrants | null;
   onVisibilityChanged?: (projectId: string) => void;
   delivery?: ProjectAppDelivery;
@@ -308,7 +318,14 @@ export function createProjectAppRoutes(deps: {
     const reservedProjects = new Set(reservations.map((row) => row.projectId));
     const inventory: ProjectAppInventory = { projects: [], reservations };
     // Bound filesystem work; opening Settings must not start a service or watcher.
-    const projects = await deps.scanner.listProjects();
+    // A complete saved list may still lack a project found since, which shows
+    // the next time Settings opens; an incomplete one could omit most.
+    const folders = { worktrees: "separate" } as const;
+    const retained = await deps.scanner.readRetainedProjects(folders);
+    const projects =
+      retained.complete && !retained.refreshError
+        ? retained.projects
+        : await deps.scanner.listProjects(folders);
     for (let offset = 0; offset < projects.length; offset += 8) {
       const batch = await Promise.all(
         projects.slice(offset, offset + 8).map(async (project) => {
@@ -518,6 +535,23 @@ export function createProjectAppRoutes(deps: {
     return c.json({ stopped: true });
   });
 
+  /**
+   * The folders an artifact made outside any session may be in. Access to a
+   * project is not access to the files of its worktrees.
+   */
+  const artifactFolders = (c: Context, project: Project): string[] => {
+    const principal = principalFor(c);
+    const worktrees = deps.worktreesOf?.(project.id) ?? [];
+    return [
+      project.path,
+      ...worktrees.filter(
+        (path) =>
+          principal.kind !== "limited" ||
+          levelFor(principal.grants, encodeProjectId(path)) !== "none",
+      ),
+    ];
+  };
+
   /** The named or latest associated artifact, if this reader may open its file. */
   const openableArtifact = async (
     c: Context,
@@ -533,7 +567,10 @@ export function createProjectAppRoutes(deps: {
       });
     const scope = association.sessionId
       ? await deps.sessionPathScope(c, association.path, association.sessionId)
-      : { allowedPaths: () => [project.path], includeProjects: () => false };
+      : {
+          allowedPaths: () => artifactFolders(c, project),
+          includeProjects: () => false,
+        };
     if ("status" in scope)
       throw new HTTPException(404, {
         message: "Artifact source session is unavailable",

@@ -1,4 +1,4 @@
-import { readFile, realpath, stat } from "node:fs/promises";
+import { type FileHandle, realpath, stat } from "node:fs/promises";
 import { basename, extname, resolve } from "node:path";
 import { type LinkedSite, linkedDocumentKind } from "@yep-anywhere/shared";
 import { getMimeType } from "hono/utils/mime";
@@ -6,18 +6,17 @@ import { renderMarkdownFilePreview } from "../augments/markdown-file-preview.js"
 import { renderMarkdownDocument } from "../routes/local-file.js";
 import {
   isPathInsideDirectory,
-  type createLocalResourcePathPolicy,
+  type LocalResourcePathPolicy,
+  type SettledResourcePathPolicy,
 } from "../routes/local-resource-policy.js";
-import { openMutableFileSnapshot } from "../routes/mutable-file-cache.js";
+import { openAdmittedFileSnapshot } from "../routes/mutable-file-cache.js";
 import {
   cachedLinkedSite,
   MAX_LINKED_DOCUMENT_BYTES,
-  readLinkedDocument,
+  inspectAdmittedFile,
 } from "../utils/linkedSiteCache.js";
 import { fileBytesResponse } from "./fileResponse.js";
 import type { ArtifactVhostSite } from "./vhosts.js";
-
-type PathPolicy = ReturnType<typeof createLocalResourcePathPolicy>;
 
 const MAX_FILE_BYTES = 64 * 1024 * 1024;
 
@@ -69,12 +68,13 @@ async function canonicalWithin(
  * transitively (`linkedVhostSite`); a Markdown file opened as a page is
  * rendered, and `?raw` gives its bytes. A directory serves the files under
  * it, `index.html` for a folder. Every served path must also pass the local
- * file policy. Access was decided by the caller.
+ * file policy, settled because the reader is no YA principal. Access was
+ * decided by the caller.
  */
 export async function serveVhostSite(
   request: Request,
   site: ArtifactVhostSite,
-  policy: PathPolicy,
+  policy: SettledResourcePathPolicy,
 ): Promise<Response> {
   if (request.method !== "GET" && request.method !== "HEAD")
     return text("Read only", 405);
@@ -92,19 +92,31 @@ export async function serveVhostSite(
   )
     return text("File is outside this project", 403);
   const rootStats = await stat(root);
+  const directoryRoot = rootStats.isDirectory() ? root : null;
   let target: string | null;
-  if (rootStats.isDirectory()) {
+  if (directoryRoot) {
     const segments = requestSegments(url.pathname);
     if (!segments) return text("Invalid path", 400);
     target = await canonicalWithin(resolve(root, ...segments), root);
     if (target && (await stat(target)).isDirectory()) {
+      // Even a redirect says the folder exists.
+      const folder = await policy.resolveAllowedDirectory(target);
+      if (!folder.ok) return text(folder.error, folder.status);
+      if (
+        folder.directory !== root &&
+        !isPathInsideDirectory(folder.directory, root)
+      )
+        return text("Not found", 404);
       // Relative asset URLs resolve against the folder only with its slash.
       if (!url.pathname.endsWith("/"))
         return new Response(null, {
           status: 308,
           headers: { Location: `${url.pathname}/${url.search}` },
         });
-      target = await canonicalWithin(resolve(target, "index.html"), root);
+      target = await canonicalWithin(
+        resolve(folder.directory, "index.html"),
+        root,
+      );
     }
   } else {
     let pathname: string;
@@ -123,27 +135,33 @@ export async function serveVhostSite(
   if (!target) return text("Not found", 404);
   const allowed = await policy.resolveAllowedFilePath(target);
   if (!allowed.ok) return text(allowed.error, allowed.status);
+  // The policy may have waited, and answers for what the path names now.
+  const { resolvedPath } = allowed.file;
+  if (directoryRoot && !isPathInsideDirectory(resolvedPath, directoryRoot))
+    return text("Not found", 404);
   if (
     site.projectRoot &&
-    !isPathInsideDirectory(allowed.file.resolvedPath, site.projectRoot)
+    !isPathInsideDirectory(resolvedPath, site.projectRoot)
   )
     return text("File is outside this project", 403);
-  if (
-    linkedDocumentKind(target) === "markdown" &&
-    opensAsPage(request, url) &&
-    allowed.file.stats.size <= MAX_LINKED_DOCUMENT_BYTES
-  )
-    return renderedMarkdownPage(request, allowed.file.resolvedPath, url);
-  const snapshot = await openMutableFileSnapshot(target);
+  const snapshot = await openAdmittedFileSnapshot(allowed.file);
   if (!snapshot) return text("Not found", 404);
+  // A linked file keeps the type of the name it was linked by.
+  const named = directoryRoot ? resolvedPath : target;
+  if (
+    linkedDocumentKind(named) === "markdown" &&
+    opensAsPage(request, url) &&
+    snapshot.stats.size <= MAX_LINKED_DOCUMENT_BYTES
+  )
+    return renderedMarkdownPage(request, resolvedPath, snapshot.handle, url);
   if (snapshot.stats.size > MAX_FILE_BYTES) {
     await snapshot.handle.close();
     return text("File exceeds 64 MiB", 413);
   }
   const mime =
-    linkedDocumentKind(target) === "markdown"
+    linkedDocumentKind(named) === "markdown"
       ? "text/plain; charset=utf-8"
-      : (getMimeType(target) ?? "application/octet-stream");
+      : (getMimeType(named) ?? "application/octet-stream");
   return fileBytesResponse(request, snapshot.handle, snapshot.stats, mime);
 }
 
@@ -159,9 +177,15 @@ function opensAsPage(request: Request, url: URL): boolean {
 async function renderedMarkdownPage(
   request: Request,
   path: string,
+  handle: FileHandle,
   url: URL,
 ): Promise<Response> {
-  const markdown = await readFile(path, "utf8");
+  let markdown: string;
+  try {
+    markdown = await handle.readFile("utf8");
+  } finally {
+    await handle.close();
+  }
   const body = await renderMarkdownFilePreview(
     markdown,
     {
@@ -185,23 +209,30 @@ async function renderedMarkdownPage(
 
 /**
  * What a file vhost rooted at `rootPath` serves: everything the file links
- * to, transitively, that the local file policy admits.
+ * to, transitively, that the local file policy admits. An owner's view of the
+ * list may come from retained projects, so it is kept apart from the one
+ * readers are served from.
  */
 export async function linkedVhostSite(
   rootPath: string,
-  policy: PathPolicy,
+  policy: Pick<
+    LocalResourcePathPolicy | SettledResourcePathPolicy,
+    "discovery" | "resolveAllowedFilePath"
+  >,
   projectRoot?: string,
 ): Promise<LinkedSite> {
   return cachedLinkedSite(
-    `vhost:${projectRoot ?? ""}`,
+    `vhost:${policy.discovery}:${projectRoot ?? ""}`,
     rootPath,
-    async (path, document) => {
+    async (path, document, keepUncached) => {
       const allowed = await policy.resolveAllowedFilePath(path);
-      if (!allowed.ok) return null;
-      const { resolvedPath, stats } = allowed.file;
-      if (projectRoot && !isPathInsideDirectory(resolvedPath, projectRoot))
+      if (
+        allowed.ok &&
+        projectRoot &&
+        !isPathInsideDirectory(allowed.file.resolvedPath, projectRoot)
+      )
         return null;
-      return document ? await readLinkedDocument(resolvedPath, stats.size) : {};
+      return inspectAdmittedFile(allowed, document, keepUncached);
     },
   );
 }

@@ -53,9 +53,9 @@ has an explicit status under this contract:
 | Restart with nothing changed (~1 s usable lists; 0 rescan) | **Retained** as controlled-host target, alongside a separate **under 4 s recovery budget** for already-known facts under load. |
 | Idle server memory (~300 MiB at 50,000 sessions) | **Diagnostic RSS baseline** on the controlled-host fixture; separated from enforceable cache/DOM retention bounds below. |
 
-Legacy pass/fail threshold checks (including the four CPU targets and idle RSS)
-remain in the opt-in Plan 190 metrics helper until updated by
-[Plan 204](../docs/tactical/204-performance-lock-in-and-cleanup.md).
+The opt-in Plan 190 profile (`active-session.mjs --check-targets`) judges only
+the retained targets. It reports the four CPU figures and idle RSS under
+`diagnostics` and never fails a run on them.
 
 ## Provider tiers
 
@@ -138,7 +138,7 @@ measurable criteria below hold simultaneously:
 | **Session open and switch** | Retained sidebar switch stays `<= 200 ms` p95 with reused retained layer identity. Warm paged list and Inbox server time stays `<= 10 ms` on controlled hosts. Eligible Tier-1 cold-process open stays `<= 300 ms` server time on controlled hosts and maintains a `<= 1.2×` native-byte scaling ratio across 1× vs. 10× backing history length. |
 | **Active streaming, typing, and retention** | Controlled-host write-to-visible stays `<= 250 ms` p95 with zero missed or duplicate markers, zero list reloads, at most one incremental fetch or pushed update per write, and event-loop p99 `<= 50 ms`. Sequential typing stays `<= 100 ms` per keystroke on controlled hosts with zero dropped or corrupted prefixes, stable focus, and stable input identity in all environments. Enforceable retention bounds (distinct from the ~300 MiB diagnostic RSS baseline): on the fixed qualification fixture across `>= 3` repeated open/append/evict cycles, process caches stay within declared entry/byte ceilings with flat post-GC retention (zero monotonic growth), active-window trimming keeps mounted DOM rows within the render-window ceiling, and repeated identical catch-up reads produce zero unexpected augment cache misses. |
 | **Idle quiescence** | Over a settled 30–60 s idle observation window with zero file or client activity: zero full-store scans, zero SQLite write transactions, zero per-session or per-project timers ([architecture mandates](architecture-mandates.md)), zero self-induced periodic profiler stalls, and quiet-host maximum event-loop delay `< 50 ms`. |
-| **Hostile or slow storage** | While one provider discovery pass or provider-SQLite query is held behind an explicit barrier, the **main event loop and all non-provider-DB / retained list and detail requests** still complete before barrier release without event-loop freeze. Because provider-owned SQLite currently shares a single-worker FIFO with a 15 s stall recycle, distinct queued provider-DB jobs complete cleanly after barrier release or worker recycle (cross-provider-DB worker isolation is not claimed today and remains an explicit follow-up only if measured contention warrants it). Once storage unblocks, queued updates drain to fresh state within a `<= 5 s` starting deadline (calibrated from hosted samples) with zero leaked processes or handles. |
+| **Hostile or slow storage** | While one provider discovery pass or provider-SQLite query is held behind an explicit barrier, the **main event loop and all non-provider-DB / retained list and detail requests** still complete before barrier release without event-loop freeze. Because provider-owned SQLite currently shares a single-worker FIFO with a 15 s stall recycle, distinct queued provider-DB jobs complete cleanly after barrier release or worker recycle (cross-provider-DB worker isolation is not claimed today and remains an explicit follow-up only if measured contention warrants it). Once storage unblocks, queued updates drain to fresh state within a `<= 5 s` deadline (784 ms at most in the first hosted run) with zero leaked processes or handles. |
 
 Every controlled-host qualification run must use a fixed, versioned fixture and
 record host capacity, CPU pressure, memory/swap headroom, phase work counts,
@@ -242,9 +242,10 @@ what is **enforced today** separately from **pending work tracked in
       recovery), `antigravity-catalog-change-budget.test.ts`, and
       `antigravity-live-window-budget.test.ts`.
     - `tier2-non-toxicity-budget.test.ts` (Grok, OpenCode and Copilot with 50
-      sessions per store and 20 empty projects: zero provider file calls and
-      database queries on warm retained sidebar/Inbox reads, one Grok store
-      walk for all project readers and one more for ids it does not have,
+      sessions per store and 20 empty projects: zero provider file calls,
+      database queries and repeated row resolutions on warm retained
+      sidebar/Inbox reads, one Grok store walk for all project readers and one
+      more for ids it does not have,
       bounded Copilot scan concurrency, and reported single-session changes
       that equal a full rebuild and cost the same in a store of 5 sessions as
       of 50, except that an OpenCode database change compares every session one
@@ -260,23 +261,29 @@ what is **enforced today** separately from **pending work tracked in
 ### Layer 2 — Nightly GitHub Actions free runners and manual dispatch
 
 - **Enforced today:**
-  - Manual dispatch runs of the performance workflow across the existing four
-    timing legs, plus opt-in controlled-host qualification runs on registered
+  - The [nightly profile](performance-regression-suite.md#layer-2-nightly-profile),
+    scheduled daily and available as `profile: nightly-scale`. All five jobs
+    passed on their first hosted run,
+    [52008652775](https://github.com/kzahel/yepanywhere/actions/runs/52008652775)
+    (2026-12-26), which set their hang ceilings:
+    - Mixed-provider scale across all Tier-1 and Tier-2 providers with fixed
+      offered work across 1k→10k sessions and 1→100 MiB history, a genuine
+      persisted-state backend restart with a 20-client reconnect herd, an explicit
+      slow-storage barrier with `<= 5 s` queue-drain verification, `>= 3`
+      repeated retention cycles, and a compact built-client Chromium leg.
+    - Noise-tolerant gating: **hard-fail** on correctness, missed/duplicate
+      updates, work counts, retention bounds, surviving processes, missing
+      evidence, and coarse hang ceilings, whether or not the runner qualifies for
+      timing; record wall-clock latency, CPU, event-loop delay, capacity, and RSS
+      as **trend/advisory telemetry**.
+    - Focused runtime and platform qualification covering Node and Bun SQLite
+      parity, macOS focused-watch behavior, and Windows watcher/locking behavior.
+  - Manual dispatch runs of the performance workflow's four timing ratchets
+    (`profile: manual-ratchets`), plus opt-in controlled-host qualification
+    runs on registered
     [performance measurement hosts](performance-regression-suite.md#performance-measurement-hosts).
-- **Pending in Plan 204 (Stage 6):**
-  - Daily scheduled runs on free Linux GitHub Actions runners covering
-    mixed-provider scale (all Tier-1 and Tier-2 providers),
-    fixed offered work across 1k→10k sessions and 1→100 MiB history, a genuine
-    persisted-state backend restart with a 20-client reconnect herd, an explicit
-    slow-storage barrier with `<= 5 s` queue-drain verification, `>= 3`
-    repeated retention cycles, and a compact built-client Chromium leg.
-  - Noise-tolerant gating: **hard-fail** on correctness, missed/duplicate
-    updates, work counts, retention bounds, surviving processes, missing
-    evidence, and coarse hang ceilings, decoupled from noisy-runner timing
-    eligibility; record wall-clock latency, CPU, event-loop delay, capacity, and
-    RSS as **trend/advisory telemetry**.
-  - Focused runtime and platform qualification covering Bun SQLite worker
-    parity, macOS focused-watch behavior, and Windows watcher/locking behavior.
+- **Pending in Plan 204 (Stage 6):** controlled-host restart verification.
+  Hosted timings do not certify the restart budgets.
 
 ### Layer 3 — Live-host dogfood and production tripwires
 

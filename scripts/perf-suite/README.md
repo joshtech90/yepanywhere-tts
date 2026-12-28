@@ -1,6 +1,8 @@
 # YA performance regression suite
 
-This checkout-independent harness imports no measured-tree code. Each run
+This checkout-independent harness imports no measured-tree code, except in one
+[module its drivers do not use](#harness-modules). Everything below describes
+the timing drivers unless it names the nightly ones. Each run
 creates detached project worktrees from an immutable repository revision,
 generates a deterministic Claude store whose sessions use those worktrees,
 starts one isolated YA instance from the named execution checkout, drives
@@ -28,6 +30,46 @@ and owns final cleanup. Implementation seams are separate modules:
 - `aggregation.mjs` — repetition-to-result aggregation; and
 - `ratchet-evaluation.mjs` — host policy and independent server/browser target
   evaluation.
+
+The nightly drivers (`nightly-headless`, `nightly-browser`) judge work counts
+rather than times and share none of the timing drivers' aggregation:
+
+- `layer2-run.mjs` — the lifecycle of a nightly run, from host baseline to
+  written result; `run.mjs` hands over to it;
+- `layer2-fixture.mjs` and `layer2-native-stores.mjs` — what a population holds,
+  and how each provider stores it;
+- `layer2-server.mjs`, `layer2-probe.mjs` and `layer2-work-counts.mjs` — the
+  measured server, the counters preloaded into it, and their arithmetic;
+- `layer2-sql-counts.mjs` — SQL counting that notices whole-table walks;
+- `layer2-sqlite-worker.mjs` and `sqlite-barrier.mjs` — what the preload starts
+  in place of the provider SQLite worker, and the barrier that can hold it;
+- `layer2-clients.mjs` and `layer2-phases.mjs` — clients that notice a missed or
+  repeated update, and the phases they take part in;
+- `layer2-headless-driver.mjs` and `layer2-browser-driver.mjs` — the order of
+  the phases;
+- `layer2-browser-page.mjs`, `layer2-transcript-window.mjs` and
+  `layer2-browser-typing.mjs` — finding things in the built client, outgrowing
+  its transcript window, and typing into it; and
+- `layer2-evaluation.mjs` — evidence in, verdict out.
+
+The `runtime-*.mjs` scripts are separate checks for Bun, macOS and Windows;
+`runtime-cleanup.mjs` closes what they open, however they end.
+[The nightly profile](../../topics/performance-regression-suite.md#layer-2-nightly-profile)
+says what all of these must prove.
+
+The controlled-host profiles in `scripts/perf-repro/` (`active-session.mjs`,
+`mixed-navigation.mjs`, `v0-scale.mjs` and `transcript-browser.mjs`) share the
+modules below. No driver above imports them, so they are outside the harness
+identity; each profile records its own hashes:
+
+- `scenario-transcripts.mjs` — synthetic Claude transcripts and Codex rollouts;
+- `active-session-build.mjs` and `active-session-metrics.mjs` — which build ran,
+  host windows, page traffic, typing and the numeric targets;
+- `mixed-navigation-fixture.mjs` — a mixed Claude and Codex profile. Unlike the
+  rest of this directory it imports server source; and
+- `transcript-browser-probe.mjs`, `transcript-browser-metrics.mjs` and
+  `transcript-browser-integrity.mjs` — the in-page sampler, its summary, and a
+  check that it notices a stall.
 
 `runner-modules.test.mjs` exercises these boundaries without launching a YA
 measurement. A real suite invocation remains the end-to-end process/fixture
@@ -278,8 +320,8 @@ baseline must show the configured CPU and effective-memory headroom. Treat a
 diagnostic-grade result as a sampling lead and rerun before changing history or
 a ratchet.
 
-The manual GitHub performance workflow runs server and built-client
-`fleet-small` arms, a browser `focused-append` arm, and the
+The GitHub performance workflow's `manual-ratchets` profile runs server and
+built-client `fleet-small` arms, a browser `focused-append` arm, and the
 `specialized-contracts` arm. Only browser-capable arms install Chromium; every
 matrix arm receives a fresh runner and its own driver/scenario-keyed history.
 It uploads `result.json`, `history.jsonl`, and the complete run log on success

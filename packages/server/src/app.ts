@@ -91,6 +91,9 @@ import {
   decodeProjectId,
 } from "./projects/paths.js";
 import { ProjectScanner } from "./projects/scanner.js";
+import { worktreeFoldPolicy } from "./auth/limitedProjectPolicy.js";
+import { listedProjectId } from "./metadata/session-working-project.js";
+import { isContainedOnDisk } from "./routes/project-creation.js";
 import type { InactivityPushNotifier, PushNotifier } from "./push/index.js";
 import { ProjectStoragePolicy } from "./projects/projectStoragePolicy.js";
 import { settleGitAuthorPaletteRefreshes } from "./git/authorPalette.js";
@@ -194,6 +197,8 @@ export function createApp(options: AppOptions): AppResult {
     const dispatched = await artifactServer?.dispatchHost(
       c.req.raw,
       c.env?.incoming?.socket?.remoteAddress,
+      undefined,
+      "local",
     );
     if (dispatched) return dispatched;
     if (
@@ -423,6 +428,11 @@ export function createApp(options: AppOptions): AppResult {
       piSessionsDir,
       antigravitySessionsDir: options.antigravitySessionsDir,
     });
+  const mayFoldWorktree = worktreeFoldPolicy({
+    users: options.limitedUsersService,
+    projects: options.projectMetadataService,
+    isContained: isContainedOnDisk,
+  });
   const scanner = new ProjectScanner({
     catalogProjects: {
       read: (refresh) =>
@@ -446,6 +456,8 @@ export function createApp(options: AppOptions): AppResult {
     getProviderObservationEpoch: options.getProviderObservationEpoch,
     projectFactsDatabase: discoverySqlite.getDatabase(),
     projectMetadataService: options.projectMetadataService,
+    worktreeLinks: options.sessionMetadataService?.worktreeLinks,
+    mayFoldWorktree,
     eventBus: options.eventBus,
     cacheTtlMs: options.projectScanCacheTtlMs,
   });
@@ -512,9 +524,11 @@ export function createApp(options: AppOptions): AppResult {
       options.serverSettingsService?.getSetting(
         "toolResultMediaPreservation",
       ) === "preserve",
-    resolveSourcePath: async (absolutePath) => {
+    resolveSourcePath: async (absolutePath, discovery) => {
       const resolved =
-        await localResourcePathPolicy.resolveAllowedFilePath(absolutePath);
+        discovery === "known"
+          ? await localResourcePathPolicy.resolveKnownFilePath(absolutePath)
+          : await localResourcePathPolicy.resolveAllowedFilePath(absolutePath);
       return resolved.ok ? resolved.file.resolvedPath : null;
     },
     providerSourceRoots,
@@ -598,6 +612,7 @@ export function createApp(options: AppOptions): AppResult {
     await rendezDraftDelivery?.close();
     await rendezWatch?.close();
     await projectApps.close();
+    await artifactDelivery.artifactAssociation.dispose();
     await projectAppStore.close();
     await templateCreations.close();
     await legacyRetirement;
@@ -834,6 +849,8 @@ export function createApp(options: AppOptions): AppResult {
           supervisor,
           scanner,
           projectDisplayName,
+          listedProjectId: (id) =>
+            listedProjectId(options.sessionMetadataService, id),
           focusedChanges: focusedSessionWatchManager,
           resolveObservedSession: createObservedSessionResolver({
             sessionMetadataService: options.sessionMetadataService,
@@ -925,6 +942,7 @@ export function createApp(options: AppOptions): AppResult {
       sessionMetadataService: options.sessionMetadataService,
       projectMetadataService: options.projectMetadataService,
       limitedUsersService,
+      mayFoldWorktree,
       eventBus: options.eventBus,
       projectQueueService: options.projectQueueService,
       sessionIndexService: options.sessionIndexService,
@@ -1156,6 +1174,7 @@ export function createApp(options: AppOptions): AppResult {
     agentAuthRouter,
     supervisor,
     scanner,
+    mayFoldWorktree,
     retainedCollections,
     retainedQueryDeps,
     conversationSubscriptions,

@@ -10,6 +10,7 @@ import {
   ANTIGRAVITY_SESSION_ID,
   AntigravitySummariesReader,
   antigravitySummariesVersion,
+  type AntigravitySummariesVersion,
   type AntigravitySummaryRow,
 } from "./antigravity-summaries.js";
 import { catalogFileVersion } from "./catalog-adapters/row.js";
@@ -51,7 +52,8 @@ export async function isAntigravityModelProbeCwd(
 }
 
 interface SummaryCacheEntry {
-  version: string;
+  reader: AntigravitySummariesReader;
+  version: AntigravitySummariesVersion;
   /** Rows already point-read at this version. */
   points: Map<string, AntigravitySummaryRow>;
   /** The whole index (up to a limit), read only for a many-conversation pass. */
@@ -62,16 +64,51 @@ interface SummaryCacheEntry {
 // version per path, shared across catalog scans and readers in the process.
 const summaryCache = new Map<string, SummaryCacheEntry>();
 
-async function withSummariesReader<T>(
-  path: string,
-  read: (reader: AntigravitySummariesReader) => Promise<T>,
-): Promise<T> {
-  const reader = new AntigravitySummariesReader(path);
-  try {
-    return await read(reader);
-  } finally {
-    await reader.close();
+function touchSummaryCache(path: string, entry: SummaryCacheEntry): void {
+  summaryCache.delete(path);
+  summaryCache.set(path, entry);
+  if (summaryCache.size > MAX_SUMMARY_CACHE_PATHS) {
+    const oldest = summaryCache.entries().next().value;
+    if (oldest) {
+      summaryCache.delete(oldest[0]);
+      void oldest[1].reader.close();
+    }
   }
+}
+
+async function evictSummaryCachePath(path: string): Promise<void> {
+  const existing = summaryCache.get(path);
+  summaryCache.delete(path);
+  if (existing) await existing.reader.close();
+}
+
+/**
+ * Release cached summary readers and their worker handles for one summaries
+ * database path or all cached paths. Intended for test cleanup and teardown
+ * (especially on Windows where open handles block directory removal).
+ */
+export async function closeAntigravitySummaryReaders(
+  databasePath?: string,
+): Promise<void> {
+  if (summaryCache.size === 0) return;
+  if (databasePath !== undefined) {
+    const targets = new Set<string>([databasePath]);
+    const physical = await realpath(databasePath).catch(() => undefined);
+    if (physical) targets.add(physical);
+    const toClose: AntigravitySummariesReader[] = [];
+    for (const target of targets) {
+      const entry = summaryCache.get(target);
+      if (entry) {
+        summaryCache.delete(target);
+        toClose.push(entry.reader);
+      }
+    }
+    await Promise.all(toClose.map((reader) => reader.close()));
+    return;
+  }
+  const entries = [...summaryCache.values()];
+  summaryCache.clear();
+  await Promise.all(entries.map((entry) => entry.reader.close()));
 }
 
 /** `agy` records each conversation's workspace and lineage in its
@@ -88,25 +125,64 @@ async function cliSummary(
   bulkLimit?: number,
 ): Promise<AntigravitySummaryRow | undefined> {
   const path = antigravitySummariesPath(scope);
-  const version = await antigravitySummariesVersion(path);
-  if (!version) return undefined;
-  let cached = summaryCache.get(path);
-  if (cached?.version !== version) {
-    cached = { version, points: new Map() };
+  let version: AntigravitySummariesVersion | undefined;
+  try {
+    version = await antigravitySummariesVersion(path);
+  } catch (error) {
+    // Drop the cached snapshot without closing the shared reader so concurrent
+    // calls on a transient stat error (e.g. Windows delete-pending sidecar) do
+    // not fail or evict the tracker's open worker handle.
     summaryCache.delete(path);
-    summaryCache.set(path, cached);
-    if (summaryCache.size > MAX_SUMMARY_CACHE_PATHS) {
-      const oldest = summaryCache.keys().next().value;
-      if (oldest !== undefined) summaryCache.delete(oldest);
+    throw error;
+  }
+  if (!version) {
+    await evictSummaryCachePath(path);
+    return undefined;
+  }
+  let cached = summaryCache.get(path);
+  if (
+    cached?.bulk &&
+    cached.version.key !== version.key &&
+    cached.version.withoutWalCtime === version.withoutWalCtime
+  ) {
+    // This stat may overlap a bulk read that touches the WAL. Sample again
+    // after that read has checked and published its version.
+    await cached.bulk;
+    try {
+      version = await antigravitySummariesVersion(path);
+    } catch (error) {
+      summaryCache.delete(path);
+      throw error;
     }
+    if (!version) {
+      await evictSummaryCachePath(path);
+      return undefined;
+    }
+    cached = summaryCache.get(path);
+  }
+  if (cached?.version.key !== version.key) {
+    const reader = cached?.reader ?? new AntigravitySummariesReader(path);
+    cached = { reader, version, points: new Map() };
+    touchSummaryCache(path, cached);
+  } else {
+    touchSummaryCache(path, cached);
   }
   const entry = cached;
   const point = entry.points.get(id);
   if (point) return point;
   if (bulkLimit !== undefined && !entry.bulk) {
-    const bulk = withSummariesReader(path, (reader) =>
-      reader.readAllRowsAsync(bulkLimit, { keepOpen: false }),
-    );
+    const before = version;
+    const bulk = entry.reader
+      .readAllRowsAsync(bulkLimit, { keepOpen: true })
+      .then(async (result) => {
+        const after = await antigravitySummariesVersion(path);
+        // SQLite fchowns the WAL when opened as root on Linux. Absorb its
+        // ctime bump only if the DB and WAL otherwise stayed put.
+        if (after?.withoutWalCtime === before.withoutWalCtime) {
+          entry.version = after;
+        }
+        return result;
+      });
     entry.bulk = bulk;
     // A failed read reaches everyone sharing it, and is not kept.
     bulk.catch(() => {
@@ -120,9 +196,7 @@ async function cliSummary(
   }
   // Strict point read: an unreadable/poisoned DB must throw so callers
   // preserve prior catalog state instead of promoting a child.
-  const row = await withSummariesReader(path, (reader) =>
-    reader.readRowStrictAsync(id, { keepOpen: false }),
-  );
+  const row = await entry.reader.readRowStrictAsync(id, { keepOpen: true });
   if (row) entry.points.set(id, row);
   return row;
 }

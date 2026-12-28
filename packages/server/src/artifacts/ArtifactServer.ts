@@ -13,10 +13,14 @@ import { HTTPException } from "hono/http-exception";
 import { getMimeType } from "hono/utils/mime";
 import {
   isPathInsideDirectory,
-  type createLocalResourcePathPolicy,
+  type LocalResourcePathPolicy,
 } from "../routes/local-resource-policy.js";
-import { openMutableFileSnapshot } from "../routes/mutable-file-cache.js";
-import { validateArtifactConfig, type ArtifactConfig } from "./config.js";
+import { openAdmittedFileSnapshot } from "../routes/mutable-file-cache.js";
+import {
+  hasPublicIngress,
+  validateArtifactConfig,
+  type ArtifactConfig,
+} from "./config.js";
 import {
   deletableDirectory,
   GrantStore,
@@ -53,9 +57,11 @@ const MAX_FILE_BYTES = 64 * 1024 * 1024;
 /**
  * Appended to HTML framed by a YA viewer so the viewer's find field can search
  * that document alone. Content after `</html>` still parses into the body.
+ * A visible frameElement means the parent is same-origin (an artifact, not
+ * YA). Leave browser find alone there: that parent cannot handle shortcuts.
  */
 const FIND_AGENT_TAIL = Buffer.from(
-  `\n<script data-yep-find-agent>${FRAME_FIND_AGENT_SCRIPT}</script>\n`,
+  `\n<script data-yep-find-agent>if(!window.frameElement){(()=>{${FRAME_FIND_AGENT_SCRIPT}})()}</script>\n`,
 );
 const ARTIFACT_CSP = [
   `sandbox ${ARTIFACT_SANDBOX}`,
@@ -137,10 +143,20 @@ export interface ProjectAppDispatcher {
 
 const MAX_SESSION_APPS = 256;
 
+/**
+ * Which listener took a request, as its owner states it: `local` for YA's main
+ * one, `public` for the artifact listener a tunnel or proxy reaches. The
+ * request's own headers cannot say.
+ */
+type ArtifactIngress = "local" | "public";
+
 export class ArtifactServer {
   readonly vhostAccess: VhostAccess;
   readonly vhostOauth: VhostOauth;
-  readonly app = new Hono();
+  readonly app = new Hono<{
+    Bindings: { ingress?: ArtifactIngress };
+    Variables: { grantFramePath?: string };
+  }>();
   /** Expired grants are deleted on access and on each new grant; revoked ones at once. */
   private readonly grants = new Map<string, Grant>();
   /** Bounded by `MAX_SESSION_APPS`. */
@@ -157,7 +173,6 @@ export class ArtifactServer {
   /** One host per served project. */
   private readonly projectHosts = new Set<string>();
   private listener: Server | undefined;
-  private listening = false;
   private readonly appSockets = new AppWebSocketProxy();
 
   private readonly store: GrantStore;
@@ -170,7 +185,7 @@ export class ArtifactServer {
 
   constructor(
     public config: ArtifactConfig,
-    private readonly policy: ReturnType<typeof createLocalResourcePathPolicy>,
+    private readonly policy: LocalResourcePathPolicy,
     options: ArtifactServerOptions = {},
   ) {
     this.config = validateArtifactConfig(config);
@@ -203,8 +218,10 @@ export class ArtifactServer {
     this.registerHosts(this.config);
     this.app.use("*", async (c, next) => {
       await this.ready;
-      if (!this.matchesHost(c.req.header("Host") ?? new URL(c.req.url).host))
-        return c.text("Unknown artifact host", 421);
+      const origin = this.artifactOrigin(
+        c.req.header("Host") ?? new URL(c.req.url).host,
+      );
+      if (!origin) return c.text("Unknown artifact host", 421);
       for (const [name, value] of Object.entries(ARTIFACT_RESPONSE_HEADERS))
         c.header(name, value);
       if (
@@ -218,6 +235,17 @@ export class ArtifactServer {
       // isolated-origin policy after dispatch so they cannot replace it.
       for (const [name, value] of Object.entries(ARTIFACT_RESPONSE_HEADERS))
         c.res.headers.set(name, value);
+      // 'self' would also admit unrelated grants and proxy routes. Use the
+      // configured origin (TLS may terminate upstream) and a directory prefix.
+      const framePath = c.get("grantFramePath");
+      if (framePath && c.res.ok)
+        c.res.headers.set(
+          "Content-Security-Policy",
+          ARTIFACT_CSP.replace(
+            "frame-src 'none'",
+            `frame-src ${origin}${framePath}`,
+          ),
+        );
       if (c.req.path.startsWith("/p/"))
         c.res.headers.set(
           "Content-Security-Policy",
@@ -283,11 +311,23 @@ export class ArtifactServer {
         throw error;
       }
       if (!isPathInsideDirectory(canonical, grant.root)) return c.notFound();
-      const allowed = await this.policy.resolveAllowedFilePath(canonical);
+      const policy = this.policyFor(
+        // The reader chooses the Host header, so it can only narrow what the
+        // grant and the listener allow.
+        grant.audience === "local" &&
+          c.env?.ingress === "local" &&
+          this.isLocalHost(c.req.header("Host") ?? new URL(c.req.url).host)
+          ? "local"
+          : "public",
+      );
+      const allowed = await policy.resolveAllowedFilePath(canonical);
       if (!allowed.ok) return c.text(allowed.error, allowed.status);
+      // The policy may have waited, and answers for what the path names now.
+      canonical = allowed.file.resolvedPath;
+      if (!isPathInsideDirectory(canonical, grant.root)) return c.notFound();
       if (!grant.files.has(canonical) && grant.files.size >= 1024)
         return c.text("Artifact file limit reached", 413);
-      const snapshot = await openMutableFileSnapshot(canonical);
+      const snapshot = await openAdmittedFileSnapshot(allowed.file);
       if (!snapshot) return c.notFound();
       const { handle, stats } = snapshot;
       if (stats.size > MAX_FILE_BYTES) {
@@ -296,6 +336,7 @@ export class ArtifactServer {
       }
       grant.files.add(canonical);
       const mime = getMimeType(canonical) ?? "application/octet-stream";
+      if (mime.startsWith("text/html")) c.set("grantFramePath", prefix);
       if (isFramePdfNavigation(c.req.raw, mime)) {
         await handle.close();
         return c.html(pdfInFrameDocument(basename(canonical)));
@@ -402,10 +443,6 @@ export class ArtifactServer {
     );
   }
 
-  private shouldListen(config = this.config): boolean {
-    return Boolean(config.publicOrigin) || Boolean(config.vhostPublicRoot);
-  }
-
   private registerHosts(config: ArtifactConfig): void {
     registerArtifactOrigins([config.localOrigin, config.publicOrigin]);
     const minted = [...this.mintedSessionAppHosts].map((name) => ({
@@ -461,6 +498,15 @@ export class ArtifactServer {
     return app;
   }
 
+  /**
+   * The local origin serves the owner's own viewer, which opens from the
+   * projects already known. Anyone may hold a public link, so its reads wait
+   * for discovery to settle.
+   */
+  private policyFor(audience: "local" | "public") {
+    return audience === "local" ? this.policy : this.policy.settled;
+  }
+
   /** What a file vhost rooted at the file `path` serves now. */
   async linkedSite(path: string, projectRoot?: string) {
     return linkedVhostSite(await realpath(path), this.policy, projectRoot);
@@ -470,22 +516,34 @@ export class ArtifactServer {
     this.fileSiteAdmitted = admitted;
   }
 
-  /** Whether the local file policy admits `path`, a file or directory. */
+  /** Whether `path`, a file or directory, may be published at an address. */
   async allowsPath(
     path: string,
   ): Promise<
     { ok: true } | { ok: false; error: string; status: 400 | 403 | 404 }
   > {
-    const result = await this.policy.resolveAllowedDirectory(path);
+    const result = await this.policy.settled.resolveAllowedDirectory(path);
     return result.ok
       ? { ok: true }
       : { ok: false, error: result.error, status: result.status };
   }
 
-  matchesHost(host: string): boolean {
-    return [this.config.localOrigin, this.config.publicOrigin].some(
+  private artifactOrigin(host: string) {
+    return [this.config.localOrigin, this.config.publicOrigin].find(
       (origin) => origin && new URL(origin).host === host.toLowerCase(),
     );
+  }
+
+  matchesHost(host: string): boolean {
+    return Boolean(this.artifactOrigin(host));
+  }
+
+  /** A host that is the local origin's and not also the public one's. */
+  private isLocalHost(host: string): boolean {
+    const { localOrigin, publicOrigin } = this.config;
+    const names = (origin: string | undefined) =>
+      !!origin && new URL(origin).host === host.toLowerCase();
+    return names(localOrigin) && !names(publicOrigin);
   }
 
   matchesVhost(host: string | undefined) {
@@ -506,10 +564,12 @@ export class ArtifactServer {
     return matched ? this.sessionApps.get(matched.name) : undefined;
   }
 
+  /** Unless its caller vouches for a `local` ingress, a request is public. */
   async dispatchHost(
     request: Request,
     clientAddress?: string,
     proxy = proxyLoopbackVhost,
+    ingress: ArtifactIngress = "public",
   ): Promise<Response | null> {
     const host = request.headers.get("host") ?? new URL(request.url).host;
     const callback = await this.vhostOauth.callback(request);
@@ -547,7 +607,7 @@ export class ArtifactServer {
         !!admission,
       );
       const response = authorized
-        ? await serveVhostSite(authorized.request, site, this.policy)
+        ? await serveVhostSite(authorized.request, site, this.policy.settled)
         : site.public && site.passwordHash
           ? new Response("Password required", {
               status: 401,
@@ -628,7 +688,7 @@ export class ArtifactServer {
           ? this.projectAppDelivery.dispatchPath(request, token, proxy)
           : new Response("No app WebSocket target", { status: 404 });
       }
-      return this.app.fetch(request);
+      return this.app.fetch(request, { ingress });
     }
     return null;
   }
@@ -639,53 +699,60 @@ export class ArtifactServer {
     );
   }
 
-  async configure(config: ArtifactConfig): Promise<void> {
-    config = validateArtifactConfig(config, this.config.expiryDays, {
-      ...this.config,
-      vhostSites:
-        config.vhostSites === undefined ? this.config.vhostSites : undefined,
-    });
+  async configure(
+    config: ArtifactConfig,
+    mode: "update" | "replace" = "update",
+  ): Promise<void> {
     const previous = this.config;
+    config = validateArtifactConfig(
+      config,
+      mode === "replace" ? undefined : previous.expiryDays,
+      mode === "replace"
+        ? undefined
+        : {
+            ...previous,
+            vhostSites:
+              config.vhostSites === undefined ? previous.vhostSites : undefined,
+          },
+    );
+    await this.ready;
     await this.projectAppDelivery?.validateConfig(config);
     this.vhostOauth.validateConfig(config);
+
+    const oldListener = this.listener;
+    // A failed bind leaves the current listener, hosts and app sessions intact.
+    let listener: Server | undefined;
+    if (hasPublicIngress(config)) {
+      if (config.port === previous.port) listener = oldListener;
+      listener ??= await this.openListener(config.port);
+    }
+
+    this.config = config;
+    this.listener = listener;
+    this.registerHosts(config);
     this.vhostOauth.invalidate();
-    this.appSockets.close();
-    const deliveryChanged =
-      config.port !== previous.port ||
-      config.localOrigin !== previous.localOrigin ||
-      config.publicOrigin !== previous.publicOrigin;
-    const wasListening = this.listening;
+
     if (
       config.port !== previous.port ||
-      (this.listening && !this.shouldListen(config))
-    )
-      await this.close();
-    this.config = config;
-    this.registerHosts(config);
-    try {
-      if (!this.listening && this.shouldListen(config)) await this.start();
-      if (deliveryChanged) {
-        // Changing where artifacts are served revokes outstanding links, and
-        // an owning grant pays its deletion on revocation.
-        for (const [token, grant] of this.grants) {
-          this.grants.delete(token);
-          this.grantStateDirty = true;
-          if (grant.owned)
-            this.owe(grant.root, grant.ownedFiles ?? [], Date.now());
-        }
-        void this.sweep();
+      config.localOrigin !== previous.localOrigin ||
+      config.publicOrigin !== previous.publicOrigin
+    ) {
+      // Changing where artifacts are served revokes outstanding links, and
+      // an owning grant pays its deletion on revocation.
+      for (const [token, grant] of this.grants) {
+        this.grants.delete(token);
+        this.grantStateDirty = true;
+        if (grant.owned)
+          this.owe(grant.root, grant.ownedFiles ?? [], Date.now());
       }
-    } catch (error) {
-      this.listener = undefined;
-      this.config = previous;
-      if (wasListening && !this.listening) await this.start();
-      throw error;
+      void this.sweep();
     }
+    if (oldListener && oldListener !== listener)
+      await this.stopListener(oldListener);
   }
 
-  async start(): Promise<void> {
-    if (this.listener) throw new Error("Artifact server already started");
-    await new Promise<void>((resolveReady, reject) => {
+  private openListener(port: number): Promise<Server> {
+    return new Promise((resolveReady, reject) => {
       const listener = createServer(
         getRequestListener(async (request, env) => {
           return (
@@ -696,16 +763,21 @@ export class ArtifactServer {
           );
         }),
       );
-      this.listener = listener;
       listener.on("upgrade", (request, socket, head) =>
         this.handleUpgrade(request, socket, head),
       );
       listener.once("error", reject);
-      listener.listen(this.config.port, "127.0.0.1", () => {
+      listener.listen(port, "127.0.0.1", () => {
         listener.removeListener("error", reject);
-        this.listening = true;
-        resolveReady();
+        resolveReady(listener);
       });
+    });
+  }
+
+  private stopListener(listener: Server): Promise<void> {
+    return new Promise((resolveClosed) => {
+      listener.close(() => resolveClosed());
+      listener.closeAllConnections();
     });
   }
 
@@ -715,39 +787,40 @@ export class ArtifactServer {
     // settles lets a caller remove the directory mid-write. Its failure is
     // already reported by the constructor.
     await this.ready.catch(() => {});
+    const listener = this.listener;
+    this.listener = undefined;
     this.vhostOauth.invalidate();
+    if (listener) await this.stopListener(listener);
     await this.vhostOauth.settled();
-    this.listening = false;
-    // Persisted grants outlive the process; only this listener stops here.
+    // Persisted grants outlive the process.
     clearInterval(this.sweepTimer);
     this.sweepTimer = undefined;
     // A half-written state file would lose grants a caller already holds.
     await this.store.settled();
     this.grants.clear();
-    const listener = this.listener;
-    this.listener = undefined;
-    if (listener) {
-      listener.closeAllConnections();
-      await new Promise<void>((resolveClosed, reject) =>
-        listener.close((error) => (error ? reject(error) : resolveClosed())),
-      );
-    }
   }
 
   async createGrant(
     filePath: string,
-    audience: "local" | "public",
+    requestedAudience: "local" | "public",
     owned?: boolean,
     declaredRoot?: string,
   ) {
     await this.ready;
     const origin =
-      audience === "local" ? this.config.localOrigin : this.config.publicOrigin;
+      requestedAudience === "local"
+        ? this.config.localOrigin
+        : this.config.publicOrigin;
     if (!origin)
       throw new HTTPException(409, {
-        message: `No ${audience} artifact origin configured`,
+        message: `No ${requestedAudience} artifact origin configured`,
       });
-    const allowed = await this.policy.resolveAllowedFilePath(filePath);
+    // A local origin that is also the public one has no local reader.
+    const audience = this.isLocalHost(new URL(origin).host)
+      ? "local"
+      : "public";
+    const allowed =
+      await this.policyFor(audience).resolveAllowedFilePath(filePath);
     if (!allowed.ok)
       throw new HTTPException(allowed.status, { message: allowed.error });
     if (
@@ -784,7 +857,7 @@ export class ArtifactServer {
     // mint another one each time or the grant cap fills with duplicates.
     const live = wants
       ? undefined
-      : this.reusableGrant(root, entry, now, lifetimeMs);
+      : this.reusableGrant({ root, entry, audience }, now, lifetimeMs);
     if (live) return this.issue(live, origin, true);
     if (this.grants.size >= MAX_GRANTS) {
       const nextExpiry = Math.min(
@@ -807,6 +880,7 @@ export class ArtifactServer {
       token,
       root,
       entry,
+      audience,
       expiresAt: now + lifetimeMs,
       owned: frozen !== null,
       ...(frozen ? { ownedFiles: frozen } : {}),
@@ -819,20 +893,26 @@ export class ArtifactServer {
   }
 
   /**
-   * A live borrowed grant for the same entry file, if one still has at least
+   * A live borrowed grant for the same entry file and audience, so that a
+   * public link never carries a local one's token, if one still has at least
    * half the configured lifetime left and no more than all of it: a viewer
    * opened on it is not cut off soon after, and shortening the expiry setting
    * is not undone by handing out an older, longer-lived link.
    */
   private reusableGrant(
-    root: string,
-    entry: string,
+    wanted: Pick<Grant, "root" | "entry" | "audience">,
     now: number,
     lifetimeMs: number,
   ): Grant | undefined {
     let best: Grant | undefined;
     for (const grant of this.grants.values()) {
-      if (grant.owned || grant.root !== root || grant.entry !== entry) continue;
+      if (
+        grant.owned ||
+        grant.root !== wanted.root ||
+        grant.entry !== wanted.entry ||
+        grant.audience !== wanted.audience
+      )
+        continue;
       if (grant.expiresAt < now + lifetimeMs / 2) continue;
       if (grant.expiresAt > now + lifetimeMs) continue;
       if (!best || grant.expiresAt > best.expiresAt) best = grant;

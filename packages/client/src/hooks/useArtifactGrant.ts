@@ -13,12 +13,16 @@ import {
   artifactOrigin,
   probeArtifactOrigin,
 } from "../lib/artifactPreview";
+import { getProjectPath } from "../lib/projectViewerFilePath";
 import { useRetainedVersionInfo } from "./useVersion";
+import { isLocalHtmlPreview } from "../lib/localHtmlPreview";
 
 export interface ArtifactGrantState {
   /** Configured artifact origin for this client, or undefined when unusable. */
   origin: string | undefined;
   grant: ArtifactViewerGrant | null;
+  /** Direct new-tab target for the current local preview only. */
+  localUrl?: string;
   busy: boolean;
   failed: boolean;
   /** The page's frame-src policy rejected the artifact origin. */
@@ -27,13 +31,14 @@ export interface ArtifactGrantState {
 
 /**
  * Resolve an artifact grant for one file on the configured artifact origin.
- * `attempt` 0 holds no grant; each increment probes the origin and admits a
- * fresh grant. Public shares and servers without the capability never resolve.
+ * Zero holds no grant. Each increment probes the origin and requests a grant.
+ * "auto" can only start on the isolated local host. Public shares and servers
+ * without the capability never resolve.
  */
 export function useArtifactGrant(
   path: string,
   projectId: string | undefined,
-  attempt: number,
+  requestedAttempt: number | "auto",
 ): ArtifactGrantState {
   const runtime = useCurrentSourceRuntime();
   const version = useRetainedVersionInfo(runtime.sourceKey);
@@ -46,17 +51,22 @@ export function useArtifactGrant(
     serverHasCapability(version, SERVER_CAPABILITIES.artifactViewer.name)
       ? artifactOrigin(config, audience, window.location.href)
       : undefined;
+  const local = !!origin && isLocalHtmlPreview(runtime.transport, config);
+  const attempt =
+    requestedAttempt === "auto" ? Number(local) : requestedAttempt;
   // Inside a session, preview the file as that session names it (a sandboxed
   // session's /tmp is its own, and a limited user may preview only through a
   // session); the session route takes the absolute path.
   const fileScope = useLocalFileScope();
-  const sessionProjectPath = useOptionalSessionMetadata()?.projectPath;
+  const sessionFolder = useOptionalSessionMetadata()?.files.projectPath;
+  // A viewer open on the main checkout names files there, not in the worktree.
+  const folder = (projectId && getProjectPath(projectId)) || sessionFolder;
   const sessionPath = !fileScope
     ? undefined
     : path.startsWith("/") || path.startsWith("~")
       ? path
-      : sessionProjectPath
-        ? `${sessionProjectPath.replace(/\/+$/, "")}/${path}`
+      : folder
+        ? `${folder.replace(/\/+$/, "")}/${path}`
         : undefined;
   const [grant, setGrant] = useState<ArtifactViewerGrant | null>(null);
   const [failed, setFailed] = useState(false);
@@ -150,5 +160,9 @@ export function useArtifactGrant(
     fileScope,
   ]);
 
-  return { origin, grant, busy, failed, frameBlocked };
+  const localUrl =
+    local && grant && new URL(grant.url).origin === origin
+      ? grant.url
+      : undefined;
+  return { origin, grant, localUrl, busy, failed, frameBlocked };
 }

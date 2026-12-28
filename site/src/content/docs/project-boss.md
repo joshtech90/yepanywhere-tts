@@ -18,6 +18,21 @@ while keeping each worker's conversation open for direct follow-up.
    Starting and messaging sessions requires [Agent API access](/docs/multi-server-and-agent-api).
    Making a session boss grants no additional permissions.
 
+## Use one boss for all your projects
+
+A boss belongs to the project it was started in, and each project can have one.
+That doesn't limit what it coordinates. You can keep a boss per project or use a
+single boss for everything.
+
+- To add a session from another project, open that session's menu and choose
+  **Assign boss…**, then pick the boss. **Add session…** in the boss lists only
+  recent sessions from the boss's own project.
+- Ask the boss to start a worker in another project. It joins the roster
+  automatically.
+- The default prompt describes the boss's own project. To widen its role, add a
+  line such as “Coordinate my work in every project” to **Your additions to the
+  boss prompt** in **Settings → Agent Context → Project boss**.
+
 ## Read the roster
 
 When a worker runs in another project, **Boss of** shows that project's
@@ -47,7 +62,12 @@ Select **×** beside **Boss of** to hide the current Done workers in this
 browser. They stay on the roster and reappear when they resume. Active
 and idle workers stay visible.
 
-**Remove from boss** leaves the worker running independently.
+Select **×** beside **Detach** to hide the boss banner across sessions in
+this browser. The worker stays on the roster. In the worker’s **…** menu,
+choose **Open boss** to visit the boss or **Show boss banner** to bring
+the banner back.
+
+**Detach from boss** leaves the worker running independently.
 **Stop being boss** ends coordination for the project.
 
 ## Control when the boss gets updates

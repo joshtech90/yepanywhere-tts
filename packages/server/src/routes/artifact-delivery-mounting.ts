@@ -29,15 +29,13 @@ import type { DirtyFileEditorService } from "../services/DirtyFileEditorService.
 import type { ServerSettingsService } from "../services/ServerSettingsService.js";
 import { listSandboxPrivateTempRoots } from "../session-sandbox.js";
 import type { EventBus } from "../watcher/index.js";
+import { createArtifactAssociation } from "./artifact-association.js";
 import { createArtifactFilesRoutes } from "./artifact-files.js";
 import { mountArtifactPreviewRoutes } from "./artifact-previews.js";
 import { createArtifactConfigWriter } from "./artifactConfigWriter.js";
 import { createArtifactRoutes } from "./artifacts.js";
 import { createFileEditRoutes } from "./file-edit.js";
-import {
-  createLocalResourcePathPolicy,
-  isPathInsideDirectory,
-} from "./local-resource-policy.js";
+import { createLocalResourcePathPolicy } from "./local-resource-policy.js";
 import { createProjectAccessRoutes } from "./project-access.js";
 import { createProjectAppRoutes } from "./project-app.js";
 import { createSessionLocalFileRoutes } from "./session-local-files.js";
@@ -73,7 +71,7 @@ interface ArtifactDeliveryMountDeps {
  * Builds the artifact server and project app runtime, and mounts the routes
  * that serve through them: previews, project apps, vhosts, artifact files,
  * session-scoped local files and file edits. The caller closes the previews,
- * the project apps and the server.
+ * the project apps, the artifact association and the server.
  */
 export function mountArtifactDeliveryRoutes(
   app: Hono<{ Bindings: HttpBindings }>,
@@ -131,7 +129,7 @@ export function mountArtifactDeliveryRoutes(
   });
   const projectApps = createProjectAppRuntime({
     dataDir: effectiveDataDir,
-    hosted: isProviderRuntimeHostAvailable(),
+    hosted: process.platform !== "win32" && isProviderRuntimeHostAvailable(),
     scanner,
     store: projectAppStore,
     artifacts: artifactServer,
@@ -147,6 +145,9 @@ export function mountArtifactDeliveryRoutes(
       artifacts: artifactServer,
       sessionAccess: sessionAccessResolver,
       sessionPathScope,
+      worktreesOf: (projectId) =>
+        options.sessionMetadataService?.worktreeLinks.worktreesOf(projectId) ??
+        [],
       activeGrants: getActiveLimitedGrants,
       delivery: projectApps.delivery,
       autoStart: projectApps.autoStart,
@@ -206,6 +207,11 @@ export function mountArtifactDeliveryRoutes(
       policy: localResourcePathPolicy,
     }),
   );
+  const artifactAssociation = createArtifactAssociation({
+    scanner,
+    store: projectAppStore,
+    filing: options.sessionMetadataService,
+  });
   app.route(
     "/api",
     createArtifactRoutes({
@@ -214,16 +220,7 @@ export function mountArtifactDeliveryRoutes(
       settings: options.serverSettingsService,
       locked: options.artifacts !== undefined,
       writer: artifactConfigWriter,
-      onArtifactCreated: async (path, projectId) => {
-        const candidates = projectId
-          ? [await scanner.getProject(projectId)]
-          : await scanner.listProjects();
-        const project = candidates
-          .filter((candidate) => candidate !== null)
-          .filter((candidate) => isPathInsideDirectory(path, candidate.path))
-          .sort((left, right) => right.path.length - left.path.length)[0];
-        if (project) await projectAppStore.associate(project.id, path);
-      },
+      onArtifactCreated: artifactAssociation.associate,
     }),
   );
   app.route(
@@ -261,5 +258,11 @@ export function mountArtifactDeliveryRoutes(
   app.route("/api", createVhostAppRoutes(vhostAppControl));
   app.route("/api", createVhostAccessRoutes(artifactServer));
   app.route("/api", createVhostOauthRoutes(artifactServer));
-  return { artifactServer, sessionPathScope, artifactPreviews, projectApps };
+  return {
+    artifactServer,
+    artifactAssociation,
+    sessionPathScope,
+    artifactPreviews,
+    projectApps,
+  };
 }

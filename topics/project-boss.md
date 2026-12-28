@@ -1,9 +1,10 @@
 # Project Boss
 
-> A project can have one boss session: an ordinary session the user brings the
-> project's work to, which coordinates the project's other sessions. YA records
-> which session that is and which sessions are under it, tells the boss when
-> that changes, and shows the relation. It grants the boss nothing.
+> A boss is an ordinary session the user brings work to, which coordinates other
+> sessions. It is filed under one project, but the sessions under it can be in
+> any project, so one boss can serve them all. YA records which session is boss
+> and which sessions are under it, tells the boss when that changes, and shows
+> the relation. It grants the boss nothing.
 
 Topic: project-boss
 
@@ -29,6 +30,14 @@ See also:
   the user stops the first one. Archiving a boss frees the place, and making a
   new one clears the archived session's part so restoring it cannot leave two.
   The sessions the former boss created stay on the project's roster.
+- **A boss's project is where it is filed, not a limit** (graehl, 2026-12-27).
+  One boss can coordinate every project, or each project can have its own.
+  Managing only its own project is advice: the default first prompt speaks of
+  the project's sessions, and nothing enforces it. To add a session from another
+  project, use **Assign boss…** in that session's menu, or have the boss start
+  it. The boss's own **Add session…** list offers only its project's recent
+  sessions. For a boss over everything, say so in the user's additions to the
+  prompt.
 - **The roster belongs to the project.** It holds the sessions the user added
   and the sessions the boss created through the API. It can have members while
   the project has no boss, and the next boss gets them. A member may run in
@@ -56,7 +65,12 @@ YA sends five prompts, edited in Settings → Agent Context: becoming boss (with
 the roster), sessions added, sessions removed, news of its sessions, no longer
 boss. No skill has to
 be installed. The first prompt also says how to read what a session is about and
-how to start a session the user can open and type in.
+how to start a session the user can open and type in. The default start prompt
+explains how to triage news (including staying silent when the user is clearly
+already active in an over-reporting session). Later digests carry only a light
+one-line reminder. Custom prompts replace their respective defaults. If you
+customize the start prompt and use the default news reminder, include any
+triage rules you want the boss to follow in your start prompt.
 
 **How it reaches other sessions** is written by YA for that one session, where
 the prompt says `{{api}}` (`agent-api/command-instructions.ts`), so that what
@@ -146,7 +160,8 @@ receipt says was used.
   rereads the boss's context. "At once" is 5 seconds, so that what happens
   together goes together. The transcript shows the message as the folded note
   alone, with no user message. A single task or step report folds to a
-  worker name and status. Expand it to read the summary.
+  worker name and status. Expand it to read the summary. Where the note lists
+  sessions, expand `…` to read the instructions that preceded the list.
 - **YA's own message waits for the boss to be at rest.** It is not queued behind
   a working boss, so a message the user has queued is read first and brings the
   news. It is an automatic turn, not a word from the user: it does not end a
@@ -202,7 +217,7 @@ reported its commands; a session's first message goes out before that, so there
 
 - **Session menu**, in sidebar rows, session lists and the session header. A
   session with no part offers **Make project boss** and **Assign boss…**, or
-  **Add to boss** where the project's is the only one; otherwise **Remove from
+  **Add to boss** where the project's is the only one; otherwise **Detach from
   boss** or **Stop being boss**.
 - **Assign boss… → New session** puts the session on the roster and starts a
   boss at once with the saved launch choices, which fall back to new-session
@@ -230,8 +245,12 @@ reported its commands; a session's first message goes out before that, so there
   they do the user's own change (graehl, 2026-12-25). Its prompt says to do this
   when the user asks, and otherwise only to offer. It cannot take a session from
   another boss. It gets no note about a change it made.
-- **An added session** shows **Boss:** in its header, with a link and Remove.
-- **The sidebar** has a collapsible **Boss sessions** section above Starred. A
+- **An added session** shows **Boss:** in its header with a link and **Detach**.
+  **×** hides this banner across sessions in this browser. The session menu
+  then offers **Open boss** and **Show boss banner**.
+- **The sidebar** has a collapsible **Boss sessions** section above Starred
+  (with [nesting under creators](session-relationships.md#sidebar-nesting-for-created-sessions)
+  turned on, each boss is instead listed where its own row would be). A
   boss is listed there only, however old it is. Its row is a folder: it opens to
   the sessions under it, which are listed there instead of in their usual
   sections, as ordinary rows with their own menus and badges. The rows keep the

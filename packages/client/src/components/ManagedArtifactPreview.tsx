@@ -18,7 +18,7 @@ import {
   connectManagedArtifactViewer,
   managedArtifactUrl,
 } from "../lib/managedArtifactViewer";
-import { createScriptlessHtmlPreviewDocument } from "../lib/scriptlessHtmlPreview";
+import { prepareScriptlessHtmlPreview } from "../lib/scriptlessHtmlPreview";
 import type { ArtifactPreviewProps } from "./artifactPreviewTypes";
 import { SCRIPTLESS_PREVIEW_SANDBOX } from "../lib/scriptlessHtmlPreview";
 import { ViewerModeToggle } from "./ViewerModeToggle";
@@ -33,7 +33,7 @@ export function ManagedArtifactPreview(props: ArtifactPreviewProps) {
   const { t } = useI18n();
   const runtime = useCurrentSourceRuntime();
   const sessionId = useLocalFileScope()?.sessionId;
-  const projectPath = useOptionalSessionMetadata()?.projectPath;
+  const projectPath = useOptionalSessionMetadata()?.files.projectPath;
   const insert = useContext(ComposerInsertContext);
   const identity = `${runtime.sourceKey}:${sessionId ?? ""}:${props.path}`;
   const callbacks = useRef({
@@ -68,7 +68,7 @@ export function ManagedArtifactPreview(props: ArtifactPreviewProps) {
   const path = props.documentPath ?? props.path;
   const entry = artifactPreviewEntry(path, sessionId, projectPath);
   const scriptless = useMemo(
-    () => createScriptlessHtmlPreviewDocument(props.html, props.documentPath),
+    () => prepareScriptlessHtmlPreview(props.html, props.documentPath),
     [props.html, props.documentPath],
   );
   useEffect(() => {
@@ -188,6 +188,7 @@ export function ManagedArtifactPreview(props: ArtifactPreviewProps) {
         source={{ path: props.path, projectId: props.projectId }}
         artifact
         active={running}
+        scriptsPaused={!running && !preparing && scriptless.hasScripts}
         disabled={busy}
         onToggle={() => {
           if (running) setStoppedIdentity(identity);
@@ -236,7 +237,7 @@ export function ManagedArtifactPreview(props: ArtifactPreviewProps) {
           aria-label={props.title}
           sandbox={SCRIPTLESS_PREVIEW_SANDBOX}
           referrerPolicy="no-referrer"
-          srcDoc={scriptless}
+          srcDoc={scriptless.srcDoc}
         />
       )}
     </div>

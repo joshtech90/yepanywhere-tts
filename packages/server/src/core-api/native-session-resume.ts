@@ -1,5 +1,6 @@
 import {
   ALL_PROVIDERS,
+  isYaSessionId,
   parseTaskBoundary,
   type UrlProjectId,
 } from "@yep-anywhere/shared";
@@ -8,6 +9,8 @@ import {
   TaskLaunchUncertain,
 } from "../routes/task-boundary.js";
 import type { SessionMetadataService } from "../metadata/SessionMetadataService.js";
+import { decodeProjectId } from "../projects/paths.js";
+import type { WorktreeFoldPolicy } from "../projects/project-worktree-links.js";
 import type { ProjectStoragePolicy } from "../projects/projectStoragePolicy.js";
 import { ProviderMemoryCapacityError } from "../sdk/providers/provider-memory-budget.mjs";
 import { hasHostedProviderRuntime } from "../sdk/providers/provider-runtime-host.js";
@@ -17,6 +20,7 @@ import {
 } from "../sdk/providers/unsupported-provider.js";
 import type { UserMessage } from "../sdk/types.js";
 import { RouterRefusedBeforeProvider } from "../services/agent-auth-router-control.js";
+import type { SessionCreationStore } from "../sessions/SessionCreationStore.js";
 import type { Process } from "../supervisor/Process.js";
 import type { Supervisor } from "../supervisor/Supervisor.js";
 import { SessionMessageRejectedError } from "../supervisor/session-launch-contract.js";
@@ -31,6 +35,7 @@ import {
   ProviderStartupUnavailable,
 } from "../supervisor/provider-launch-admission.js";
 import {
+  currentListedProjectId,
   sessionLaunchPlace,
   type SessionLaunchFolderSource,
 } from "../supervisor/session-launch-folder.js";
@@ -40,6 +45,11 @@ import type {
   NativeResumeRequest,
   SessionCommandOwner,
 } from "./session-commands.js";
+import {
+  assertWorktreeTarget,
+  authorizeCreation,
+  WorktreeUnavailable,
+} from "./worktree-target.js";
 
 class ResumeAdmissionError extends Error {}
 
@@ -53,6 +63,8 @@ function resumeFailure(
     error instanceof ResumeWorkerCapacityError
   )
     return { code: "admission_rejected", message: error.message };
+  if (error instanceof WorktreeUnavailable)
+    return { code: error.code, message: error.message };
   if (
     error instanceof CoreApiError &&
     ["forbidden", "unauthorized", "controller_unavailable"].includes(error.code)
@@ -126,6 +138,8 @@ export function nativeSessionResume(
       Partial<Pick<SessionMetadataService, "getProvider">>;
     attachmentStoragePolicy?: ProjectStoragePolicy;
     projectDirectoryExists?: (path: string) => Promise<boolean>;
+    creations?: Pick<SessionCreationStore, "getForSession">;
+    mayFoldWorktree?: WorktreeFoldPolicy;
     globalInstructions: () => string | undefined;
     taskDelivery?: TaskDelivery;
   },
@@ -189,6 +203,13 @@ export function nativeSessionResume(
           failed(error, failure);
         }
       };
+      const failedInQueue = (_reason: string, error?: unknown) =>
+        fail(
+          error ??
+            new ResumeAdmissionError(
+              "The queued resume was cancelled before launch.",
+            ),
+        );
       try {
         authorize();
         checkStopped(session.id);
@@ -201,18 +222,41 @@ export function nativeSessionResume(
           throw new ResumeAdmissionError(
             "The session's saved provider is not configured on this server.",
           );
-        const { folder: launchFolder } = sessionLaunchPlace(
-          deps.sessionMetadataService,
-          session.id,
-          project.path,
-        );
+        const launchPlace = () =>
+          sessionLaunchPlace(
+            deps.sessionMetadataService,
+            session.id,
+            project.path,
+          );
+        const { folder: launchFolder, projectId: launchProjectId } =
+          launchPlace();
         const directoryExists = deps.projectDirectoryExists;
+        // The session names its project itself, so no link that changed shows
+        // that this folder has stopped being the project's worktree.
+        const authorizeWorktree = async () => {
+          if (
+            launchFolder === project.path ||
+            !deps.sessionMetadataService?.getMetadata(session.id)?.worktreePath
+          )
+            return;
+          const created = isYaSessionId(session.id)
+            ? deps.creations?.getForSession(session.id)?.request
+            : undefined;
+          // Filed under another project since, it still runs in the worktree
+          // of the one it was created in.
+          const owner =
+            created?.worktreePath === launchFolder
+              ? decodeProjectId(created.projectId)
+              : project.path;
+          await assertWorktreeTarget(owner, launchFolder, deps.mayFoldWorktree);
+        };
         const authorizeResume = async () => {
           authorize();
           if (directoryExists && !(await directoryExists(launchFolder)))
             throw new ResumeAdmissionError(
               `The session's directory no longer exists on this server (project-folder-missing): ${launchFolder}. Its history is still available. Restore the directory to continue here.`,
             );
+          await authorizeWorktree();
           authorize();
           checkStopped(session.id);
           const current = deps.sessionMetadataService?.getMetadata(session.id);
@@ -220,12 +264,21 @@ export function nativeSessionResume(
             throw new ResumeAdmissionError(
               "SSH executors were removed. This session cannot resume locally.",
             );
+          // The caller was authorized for this project. While a resume waits,
+          // a worktree can come to belong to another one, or to none.
           if (
-            current?.workingProjectId &&
-            current.workingProjectId !== session.projectId
+            currentListedProjectId(
+              deps.sessionMetadataService,
+              session.id,
+              session.projectId as UrlProjectId,
+            ) !== session.projectId
           )
             throw new ResumeAdmissionError(
               "The session's working project changed before resume.",
+            );
+          if (launchPlace().folder !== launchFolder)
+            throw new ResumeAdmissionError(
+              "The session's working directory changed before resume.",
             );
         };
         await authorizeResume();
@@ -294,6 +347,7 @@ export function nativeSessionResume(
               task,
               message,
               authorize,
+              authorizeFolder: authorizeCreation(authorizeWorktree),
               allowClear: receipt.creator.principal.kind === "superuser",
               onStarted: (process) => {
                 started(process.sessionId);
@@ -303,7 +357,10 @@ export function nativeSessionResume(
                   ended();
                 }
               },
+              onFailed: failedInQueue,
             });
+            // Until it starts, the receipt keeps naming the cleared session.
+            if (result.queueId) return { queueId: result.queueId };
             if (!result.process) started(result.sessionId);
           } catch (error) {
             if (error instanceof TaskLaunchUncertain) {
@@ -327,7 +384,9 @@ export function nativeSessionResume(
             globalInstructions: deps.globalInstructions(),
           },
           {
-            projectId: project.id as UrlProjectId,
+            // The process looks up the listed project from this one, so it
+            // follows a worktree link that changes while it runs.
+            projectId: launchProjectId,
             authorizeResume,
             requireProviderSessionId: true,
             onStarted: (sessionId, process) => {
@@ -338,13 +397,7 @@ export function nativeSessionResume(
                 ended();
               }
             },
-            onFailed: (_reason, error) =>
-              fail(
-                error ??
-                  new ResumeAdmissionError(
-                    "The queued resume was cancelled before launch.",
-                  ),
-              ),
+            onFailed: failedInQueue,
             onRetryableFailure: (_reason, error) =>
               fail(error ?? new RetryableSessionLaunchError(undefined)),
           },

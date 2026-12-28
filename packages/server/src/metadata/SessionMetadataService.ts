@@ -40,6 +40,7 @@ import {
   sanitizeSessionTitle,
 } from "@yep-anywhere/shared";
 import { createCoalescingSaver } from "../lib/coalescingSaver.js";
+import { ProjectWorktreeLinks } from "../projects/project-worktree-links.js";
 import { SessionCreationStore } from "../sessions/SessionCreationStore.js";
 import { SessionIdentityStore } from "../sessions/SessionIdentityStore.js";
 import {
@@ -129,6 +130,7 @@ export class SessionMetadataService {
 
   private identityStore?: SessionIdentityStore;
   private creationStore?: SessionCreationStore;
+  private worktreeLinkStore?: ProjectWorktreeLinks;
   private relationshipWriter?: SessionRelationshipWriter;
 
   /** Admission, receipts and native acquisition share one profile SQL index. */
@@ -153,6 +155,12 @@ export class SessionMetadataService {
   get identities(): SessionIdentityStore {
     this.identityStore ??= new SessionIdentityStore(this.database);
     return this.identityStore;
+  }
+
+  /** Which worktree folders are filed under which project, for this profile. */
+  get worktreeLinks(): ProjectWorktreeLinks {
+    this.worktreeLinkStore ??= new ProjectWorktreeLinks(this.database);
+    return this.worktreeLinkStore;
   }
 
   /**

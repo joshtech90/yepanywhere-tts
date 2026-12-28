@@ -18,12 +18,15 @@ import {
 } from "../sessions/provider-resolution.js";
 import { resolveInheritedForkModel } from "../sdk/providers/types.js";
 import type { Supervisor } from "../supervisor/Supervisor.js";
+import { lostWorktree } from "../core-api/worktree-target.js";
+import { successorWorktreeOwner } from "../supervisor/session-launch-folder.js";
 import { routedSessionUnsupportedMessage } from "../supervisor/routed-session-copies.js";
 import { forkSummarySource } from "../supervisor/fork-summary-source.js";
 import {
   providerResolutionDeps,
   type SessionProviderResolutionDeps,
 } from "./session-provider-resolution.js";
+import { openSessionWorkProject } from "./session-work-project.js";
 
 /** What the retitle route reads from the sessions route deps. */
 export interface SessionRetitleRouteDeps extends SessionProviderResolutionDeps {
@@ -55,7 +58,7 @@ export function registerSessionRetitleRoute(
   // never updates the source session title; the client must explicitly accept
   // the returned proposal through the ordinary metadata update route.
   routes.post("/projects/:projectId/sessions/:sessionId/retitle", async (c) => {
-    const projectId = c.req.param("projectId");
+    const requestedProjectId = c.req.param("projectId");
     const sessionId = c.req.param("sessionId");
     if (isRoutedSession(sessionId)) {
       return c.json(
@@ -64,13 +67,18 @@ export function registerSessionRetitleRoute(
       );
     }
 
-    if (!isUrlProjectId(projectId)) {
+    if (!isUrlProjectId(requestedProjectId)) {
       return c.json({ error: "Invalid project ID format" }, 400);
     }
-    const project = await deps.scanner.getOrCreateProject(projectId);
-    if (!project) {
-      return c.json({ error: "Project not found or path does not exist" }, 404);
+    const work = await openSessionWorkProject(
+      deps,
+      sessionId,
+      requestedProjectId,
+    );
+    if ("refusal" in work) {
+      return c.json(work.refusal.body, work.refusal.status);
     }
+    const { projectId, project } = work;
     if (!deps.sessionMetadataService) {
       return c.json({ error: "Session metadata service not available" }, 503);
     }
@@ -203,6 +211,12 @@ export function registerSessionRetitleRoute(
         },
         sessionId,
         projectPath: sourceProjectPath,
+        worktreeOf: successorWorktreeOwner(
+          sourceMetadata,
+          projectId,
+          sourceProjectPath,
+        ),
+        worktreeOwner: work.worktreeOwner,
         workingProjectId: inheritedWorkingProject(sourceMetadata, projectId),
         providerName,
         title: "Retitle generator",
@@ -224,16 +238,20 @@ export function registerSessionRetitleRoute(
         throw new DOMException("Retitle cancelled", "AbortError");
       }
 
-      const generated = await deps.supervisor.generateSummary(providerName, {
-        purpose: "session-retitle",
-        strategy: "fork",
-        ...forkSummarySource(generator),
-        cwd: sourceProjectPath,
-        model: requestedModel,
-        currentTitle,
-        lengthTarget,
-        signal: abortController.signal,
-      });
+      const generated = await deps.supervisor.generateSummary(
+        providerName,
+        {
+          purpose: "session-retitle",
+          strategy: "fork",
+          ...forkSummarySource(generator),
+          cwd: sourceProjectPath,
+          model: requestedModel,
+          currentTitle,
+          lengthTarget,
+          signal: abortController.signal,
+        },
+        work.worktreeOwner,
+      );
       const title = generatedRetitleCandidate(generated.text);
       if (!title) {
         throw new Error("Retitle generation returned empty title");
@@ -258,7 +276,10 @@ export function registerSessionRetitleRoute(
         },
         cancelled ? "Session retitle cancelled" : "Session retitle failed",
       );
-      return c.json({ error: message }, cancelled ? 400 : 500);
+      return c.json(
+        { error: message },
+        cancelled ? 400 : lostWorktree(error) ? 409 : 500,
+      );
     } finally {
       c.req.raw.signal.removeEventListener("abort", abortFromRequest);
       abortController.abort();

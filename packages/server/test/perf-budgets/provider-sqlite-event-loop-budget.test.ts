@@ -317,7 +317,17 @@ it("serves retained sidebar and detail while provider reads wait in the shared F
   expect(changed).toEqual([rollout]);
   expect(background.activeSubagentIds()).toEqual([child]);
   expect(background.snapshot().detachedReply?.status).toBe("settled");
-  expect(order.slice(0, 4)).toEqual(["opencode", "spawn", "ranges", "latest"]);
+  expect(order.slice(0, 3)).toEqual(["opencode", "spawn", "ranges"]);
+  expect(order).toEqual(
+    expect.arrayContaining([
+      "opencode",
+      "spawn",
+      "ranges",
+      "latest",
+      "hints",
+      "tracker",
+    ]),
+  );
   expect(f.host.getStats()).toMatchObject({
     pendingJobs: 0,
     workersStarted: 1,
@@ -335,6 +345,8 @@ it("recycles only the held job at 15 seconds and drains queued reads on the repl
   await f.entered;
   const project = f.openCode.getProjectId("worktree");
   const latest = readAntigravityLatestStepError(f.scope, parent, f.host);
+  // Wait for latest's async stat stamp check to enqueue on the worker host.
+  while (f.host.getStats().pendingJobs < 3) await setImmediate();
   vi.advanceTimersByTime(14_999);
   expect(f.host.getStats()).toMatchObject({ pendingJobs: 3, workersFailed: 0 });
   vi.advanceTimersByTime(1);

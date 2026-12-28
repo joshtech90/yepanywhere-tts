@@ -7,12 +7,14 @@ import type {
 import { createHash } from "node:crypto";
 import { createReadStream } from "node:fs";
 import { lstat, mkdir, readFile, realpath, stat } from "node:fs/promises";
-import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import path, { dirname, isAbsolute, join, resolve } from "node:path";
 import { registerIdleSweep } from "../lib/processIdleSweep.js";
+import { encodeProjectId } from "../projects/paths.js";
 import type { ProjectStoragePolicy } from "../projects/projectStoragePolicy.js";
 import type { ProcessEvent } from "../supervisor/types.js";
 import type { ToolResultMediaCandidate } from "./inlineImageData.js";
 import {
+  type ToolResultMediaCaptureOptions,
   type ToolResultMediaContext,
   ToolResultMediaMessageMaterializer,
 } from "./ToolResultMediaMessageMaterializer.js";
@@ -57,6 +59,8 @@ interface ToolResultMediaCatalogEntry {
   originalPath?: string;
   claimedMimeType?: string;
   contentHash: string;
+  /** For bytes read from a file: the folder the session ran in. */
+  fileFolder?: UrlProjectId;
 }
 
 export interface ToolResultMediaFile {
@@ -65,13 +69,18 @@ export interface ToolResultMediaFile {
   mimeType: string;
   byteLength: number;
   persistent: boolean;
+  /** Set when the bytes came from a file, for whoever may read this folder. */
+  fileFolder?: UrlProjectId;
 }
 
 export interface ToolResultMediaStoreOptions {
   dataDir?: string;
   maxImageBytes?: number;
   maxVideoBytes?: number;
-  resolveSourcePath?: (absolutePath: string) => Promise<string | null>;
+  resolveSourcePath?: (
+    absolutePath: string,
+    discovery: "known" | "complete",
+  ) => Promise<string | null>;
   providerSourceRoots?: (
     context: ToolResultMediaProviderSourceContext,
   ) => readonly string[] | Promise<readonly string[]>;
@@ -99,9 +108,7 @@ export class ToolResultMediaStore {
   private readonly dataDir: string | undefined;
   private readonly maxImageBytes: number;
   private readonly maxVideoBytes: number;
-  private readonly resolveSourcePath:
-    | ((absolutePath: string) => Promise<string | null>)
-    | undefined;
+  private readonly resolveSourcePath: ToolResultMediaStoreOptions["resolveSourcePath"];
   private readonly providerSourceRoots: ToolResultMediaStoreOptions["providerSourceRoots"];
   private readonly storagePolicy: ProjectStoragePolicy | undefined;
   private readonly shouldPreserveLiveMediaValue: () => boolean;
@@ -207,19 +214,24 @@ export class ToolResultMediaStore {
     context: ToolResultMediaContext,
     toolCallId: string,
     mediaIndex: number,
-    options: { preserve: boolean } = { preserve: false },
+    options: ToolResultMediaCaptureOptions = { preserve: false },
   ): Promise<ToolResultMedia> {
     const sessionId = context.getSessionId();
     const filename =
       safeDisplayFilename(candidate.filename) ??
       safeDisplayFilename(candidate.originalPath);
     const claimedMimeType = safeClaimedMimeType(candidate.claimedMimeType);
+    const origin =
+      !candidate.dataUrl && candidate.originalPath
+        ? { fileBacked: true as const }
+        : {};
     const rejected = (
       reason: ToolResultMediaRejectionReason,
     ): ToolResultMedia => ({
       state: "rejected",
       toolCallId,
       reason,
+      ...origin,
       ...(filename ? { filename } : {}),
       ...(claimedMimeType ? { claimedMimeType } : {}),
     });
@@ -235,11 +247,16 @@ export class ToolResultMediaStore {
       if ("reason" in decoded) return rejected(decoded.reason);
       bytes = decoded.bytes;
     } else if (originalPath) {
-      const sourcePath = await this.resolvePermittedSourcePath(originalPath, {
-        provider: context.provider,
-        projectPath: context.projectPath,
-        sessionId,
-      });
+      if (context.unreadable) return rejected("source-unavailable");
+      const sourcePath = await this.resolvePermittedSourcePath(
+        originalPath,
+        {
+          provider: context.provider,
+          projectPath: context.projectPath,
+          sessionId,
+        },
+        options.live === true || options.preserve,
+      );
       if (!sourcePath) return rejected("source-unavailable");
       originalPath = sourcePath;
       const sourceStats = await stat(sourcePath).catch(() => null);
@@ -283,6 +300,9 @@ export class ToolResultMediaStore {
       ...(originalPath ? { originalPath } : {}),
       ...(claimedMimeType ? { claimedMimeType } : {}),
       contentHash: validated.contentHash,
+      ...(origin.fileBacked
+        ? { fileFolder: encodeProjectId(context.projectPath) }
+        : {}),
     };
 
     this.rememberTransient(entry, validated.bytes);
@@ -318,6 +338,7 @@ export class ToolResultMediaStore {
       ...(validated.width !== undefined ? { width: validated.width } : {}),
       ...(validated.height !== undefined ? { height: validated.height } : {}),
       filename: storedFilename,
+      ...origin,
     };
   }
 
@@ -343,6 +364,7 @@ export class ToolResultMediaStore {
         mimeType: transient.mimeType,
         byteLength: transient.byteLength,
         persistent: false,
+        fileFolder: transient.fileFolder,
       };
     }
 
@@ -374,6 +396,7 @@ export class ToolResultMediaStore {
         mimeType: entry.mimeType,
         byteLength: entry.byteLength,
         persistent: true,
+        fileFolder: entry.fileFolder,
       };
     }
     return null;
@@ -382,33 +405,41 @@ export class ToolResultMediaStore {
   private async resolvePermittedSourcePath(
     sourcePath: string,
     context: ToolResultMediaProviderSourceContext,
+    waitForDiscovery: boolean,
   ): Promise<string | null> {
     const absolutePath = isAbsolute(sourcePath)
       ? sourcePath
       : resolve(context.projectPath, sourcePath);
     if (this.resolveSourcePath) {
-      const generallyAllowed = await this.resolveSourcePath(absolutePath).catch(
-        () => null,
-      );
+      const generallyAllowed = await this.resolveSourcePath(
+        absolutePath,
+        "known",
+      ).catch(() => null);
       if (generallyAllowed) return generallyAllowed;
     }
 
     const resolvedSource = await realpath(absolutePath).catch(() => null);
-    if (!resolvedSource) return null;
-
-    const providerRoots = (await this.providerSourceRoots?.(context)) ?? [];
-    for (const root of providerRoots) {
-      const resolvedRoot = await realpath(root).catch(() => null);
-      if (resolvedRoot && isWithin(resolvedSource, resolvedRoot)) {
-        return resolvedSource;
+    if (resolvedSource && this.providerSourceRoots) {
+      for (const root of await this.providerSourceRoots(context)) {
+        const resolvedRoot = await realpath(root).catch(() => null);
+        if (resolvedRoot && isWithinMediaRoot(resolvedSource, resolvedRoot)) {
+          return resolvedSource;
+        }
       }
     }
 
-    if (this.resolveSourcePath) return null;
+    // Transcript projections retry from the source on the next read. Live
+    // capture gets one chance before the result goes into replay.
+    // The policy normalizes Windows drive pathnames before resolving them.
+    if (this.resolveSourcePath)
+      return waitForDiscovery
+        ? this.resolveSourcePath(absolutePath, "complete").catch(() => null)
+        : null;
+    if (!resolvedSource) return null;
     const resolvedProject = await realpath(context.projectPath).catch(
       () => null,
     );
-    return resolvedProject && isWithin(resolvedSource, resolvedProject)
+    return resolvedProject && isWithinMediaRoot(resolvedSource, resolvedProject)
       ? resolvedSource
       : null;
   }
@@ -445,7 +476,7 @@ export class ToolResultMediaStore {
         "tool-results",
         sessionId,
       )) {
-        const boundary = isWithin(root, this.storagePolicy.dataDir)
+        const boundary = isWithinMediaRoot(root, this.storagePolicy.dataDir)
           ? this.storagePolicy.dataDir
           : projectPath;
         if (await isSafeMediaRoot(boundary, root)) roots.push(root);
@@ -826,18 +857,26 @@ async function isSafeMediaRoot(
         realpath(join(root, "records")),
       ]);
     return (
-      isWithin(resolvedRoot, resolvedContaining) &&
-      isWithin(resolvedBlobs, resolvedRoot) &&
-      isWithin(resolvedRecords, resolvedRoot)
+      isWithinMediaRoot(resolvedRoot, resolvedContaining) &&
+      isWithinMediaRoot(resolvedBlobs, resolvedRoot) &&
+      isWithinMediaRoot(resolvedRecords, resolvedRoot)
     );
   } catch {
     return false;
   }
 }
 
-function isWithin(path: string, directory: string): boolean {
-  const rel = relative(directory, path);
-  return rel === "" || (rel !== ".." && !rel.startsWith(`..${sep}`));
+export function isWithinMediaRoot(
+  filePath: string,
+  directory: string,
+  paths = path,
+): boolean {
+  const relative = paths.relative(directory, filePath);
+  return (
+    relative !== ".." &&
+    !relative.startsWith(`..${paths.sep}`) &&
+    !paths.isAbsolute(relative)
+  );
 }
 
 function isSafeSegment(value: string): boolean {

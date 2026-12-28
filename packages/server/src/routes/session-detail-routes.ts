@@ -49,6 +49,7 @@ import {
   savedCreationView,
 } from "../sessions/session-creation-view.js";
 import { sessionOwnershipFromProcess } from "../sessions/session-runtime-overlay.js";
+import { sessionFileFolder } from "../sessions/session-file-folder.js";
 import type { SessionIdentity } from "../sessions/SessionIdentityStore.js";
 import type { LoadedSession } from "../sessions/types.js";
 import type { Process } from "../supervisor/Process.js";
@@ -91,9 +92,9 @@ import {
   sessionDetailTimings,
   warnAboutCostlySessionDetail,
 } from "./session-detail-timing.js";
-import { snapshotReusingScanner } from "./session-project-routing.js";
 import { registerSessionHydrationRoute } from "./session-hydration-routes.js";
 import { extractContextUsageFromSDKMessages } from "./session-sdk-history.js";
+import { sessionWorktreePath } from "../metadata/session-working-project.js";
 
 export function effectiveModelSettingsFromMetadata(
   metadata: SessionMetadata | undefined,
@@ -429,11 +430,20 @@ async function readRelationshipFields(
 
 /** Session fields YA stores itself, over what the transcript recorded. */
 function storedSessionFields(
-  { deps, routing, sessionId }: SessionDetailRead,
+  { deps, routing, sessionId, query, projects }: SessionDetailRead,
   metadata: SessionMetadata | undefined,
   transcript?: Session,
 ) {
+  const identity = routing.storedIdentityFor(sessionId);
   return {
+    // A public viewer is not told where the session's files are.
+    worktreePath: query.publicShare
+      ? undefined
+      : sessionWorktreePath(
+          deps.sessionMetadataService,
+          metadata,
+          projects.transcriptProjectId,
+        ),
     customTitle: metadata?.customTitle,
     isArchived: metadata?.isArchived,
     isStarred: metadata?.isStarred,
@@ -456,7 +466,7 @@ function storedSessionFields(
     sandboxLevel: metadata?.sandboxLevel,
     sandboxNetworkFirewall: metadata?.sandboxNetworkFirewall,
     initialPrompt: metadata?.initialPrompt ?? transcript?.fullTitle,
-    ...nativeViewerFields(routing.storedIdentityFor(sessionId)?.native),
+    ...nativeViewerFields(identity?.native),
     wakeTurnsEnabled: metadata?.wakeTurnsEnabled,
     ownModelOnly: metadata?.ownModelOnly,
     promptSuggestionMode: metadata?.promptSuggestionMode,
@@ -859,10 +869,6 @@ export function registerSessionDetailRoute(
     deps,
     storedIdentityFor,
   );
-  const loadFromProjectSnapshot = createProviderSessionLoader(
-    { ...deps, scanner: snapshotReusingScanner(deps.scanner) },
-    storedIdentityFor,
-  );
 
   // GET /api/projects/:projectId/sessions/:sessionId - Get session detail
   // Optional query params:
@@ -944,9 +950,7 @@ export function registerSessionDetailRoute(
     ]);
     const providerAfterMessageId = overlayCursor ? undefined : afterMessageId;
 
-    const loaded = await (reuseProjectSnapshot
-      ? loadFromProjectSnapshot
-      : loadProviderSession)(
+    const loaded = await loadProviderSession(
       projects.transcriptProject,
       sessionId,
       projects.transcriptProjectId,
@@ -1058,6 +1062,12 @@ export function registerSessionDetailRoute(
       principal: principalFor(c),
       publicShare,
     };
+    const fileFolder = sessionFileFolder(
+      deps.sessionMetadataService,
+      deps.sessionMetadataService?.getMetadata(sessionId),
+      projects,
+      principalFor(c),
+    );
     const metadataMs = performance.now() - metadataStart;
 
     const read: SessionDetailRead = {
@@ -1076,8 +1086,8 @@ export function registerSessionDetailRoute(
       projectionContext: (provider) => ({
         provider,
         sessionId,
-        projectId: projects.workingProjectId,
-        projectPath: workingProject.path,
+        listedProjectId: projects.workingProjectId,
+        ...fileFolder,
         publicShare,
         turnSenders,
         toolResultMediaStore: deps.toolResultMediaStore,

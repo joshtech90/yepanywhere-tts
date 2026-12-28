@@ -4,6 +4,7 @@ import type {
   PermissionRules,
   ProjectQueueDispatchState,
 } from "@yep-anywhere/shared";
+import { retryWindowsFileContention } from "../utils/windows-file-contention.js";
 import type { Process } from "../supervisor/Process.js";
 import type { ProjectQueueService } from "./ProjectQueueService.js";
 import type { SessionQueuePersistenceService } from "./SessionQueuePersistenceService.js";
@@ -11,9 +12,51 @@ import type { SessionQueuePersistenceService } from "./SessionQueuePersistenceSe
 const MAX_HANDOFF_AGE_MS = 5 * 60_000;
 const FILE_NAME = "queue-restart-handoff.json";
 
+type ProcessIdentityModule = Pick<
+  typeof import("../../../../scripts/provider-process-identity.mjs"),
+  "isSameProviderProcess" | "readProcessStartTimeAsync"
+>;
+let windowsIdentityModule: Promise<ProcessIdentityModule | null> | undefined;
+
+function loadWindowsIdentity(): Promise<ProcessIdentityModule | null> {
+  if (process.platform !== "win32" || process.versions.bun)
+    return Promise.resolve(null);
+  if (!windowsIdentityModule) {
+    const script = new URL(
+      "../../../../scripts/provider-process-identity.mjs",
+      import.meta.url,
+    );
+    // Only look for checkout scripts from the workspace server package.
+    windowsIdentityModule =
+      /\/packages\/server\/(?:src|dist)\/services\/QueueRestartHandoff\.[jt]s$/.test(
+        import.meta.url,
+      ) && fs.existsSync(script)
+        ? import(script.href)
+        : Promise.resolve(null);
+  }
+  return windowsIdentityModule;
+}
+
+async function captureControllerStartTime(): Promise<string | undefined> {
+  try {
+    const identity = await loadWindowsIdentity();
+    return (
+      (await identity?.readProcessStartTimeAsync(process.pid)) ?? undefined
+    );
+  } catch (error) {
+    console.warn(
+      "[QueueRestart] Could not capture controller identity:",
+      error,
+    );
+    return undefined;
+  }
+}
+
 export interface QueueRestartRecord {
   version: 1;
   pid: number;
+  pidStartTime?: string;
+  serverGeneration?: string;
   createdAt: number;
   projectPause: ProjectQueueDispatchState;
   resumeProjectQueue: boolean;
@@ -24,6 +67,8 @@ export interface QueueRestartRecord {
 /** One-use permission to continue waiting work after an orderly owner handoff. */
 export class QueueRestartHandoff {
   private readonly filePath: string;
+  private readonly pendingPidStartTime: Promise<string | undefined> | undefined;
+  private pidStartTime: string | undefined;
   // Bounded by live patient backlog; cleared when scheduling is cancelled.
   private readonly scheduledPatientIds = new Set<string>();
   private readonly blockedPatientIds = new Set<string>();
@@ -39,7 +84,13 @@ export class QueueRestartHandoff {
   private drainProjects: (() => void | Promise<void>) | undefined;
   private scheduledProjectPause: string | undefined;
   private pending:
-    | Omit<QueueRestartRecord, "version" | "pid" | "createdAt">
+    | Pick<
+        QueueRestartRecord,
+        | "resumeProjectQueue"
+        | "projectPause"
+        | "patientIds"
+        | "sessionPermissions"
+      >
     | undefined;
 
   constructor(
@@ -48,13 +99,20 @@ export class QueueRestartHandoff {
     private readonly sessions: SessionQueuePersistenceService,
   ) {
     this.filePath = path.join(dataDir, FILE_NAME);
+    if (
+      process.platform === "win32" &&
+      !process.versions.bun &&
+      process.env.YEP_DEV_WRAPPER_PORT
+    ) {
+      this.pendingPidStartTime = captureControllerStartTime();
+    }
   }
 
   /** Consume before startup can fail; a failed generation cannot reuse it. */
-  consume(): QueueRestartRecord | undefined {
+  async consume(): Promise<QueueRestartRecord | undefined> {
     try {
       const content = fs.readFileSync(this.filePath, "utf8");
-      fs.unlinkSync(this.filePath);
+      retryWindowsFileContention(() => fs.unlinkSync(this.filePath));
       const value = JSON.parse(content) as QueueRestartRecord;
       const age = Date.now() - value.createdAt;
       if (
@@ -78,13 +136,7 @@ export class QueueRestartHandoff {
           ))
       )
         return undefined;
-      // A live prior controller (or reused PID) is never a clean handoff.
-      try {
-        process.kill(value.pid, 0);
-        return undefined;
-      } catch (error) {
-        if ((error as NodeJS.ErrnoException).code !== "ESRCH") return undefined;
-      }
+      if (!(await priorControllerExited(value))) return undefined;
       for (const [id, rules] of value.sessionPermissions)
         this.restoredPermissions.set(id, rules);
       return value;
@@ -222,6 +274,7 @@ export class QueueRestartHandoff {
       await this.projects.pauseDispatch("restart");
     }
     await this.drainProjects?.();
+    this.pidStartTime = await this.pendingPidStartTime;
     this.pending = {
       resumeProjectQueue,
       projectPause: this.projects.getDispatchState(),
@@ -252,17 +305,52 @@ export class QueueRestartHandoff {
       ),
       version: 1,
       pid: process.pid,
+      pidStartTime: this.pidStartTime,
+      serverGeneration: process.env.YEP_SERVER_GENERATION?.trim() || undefined,
       createdAt: Date.now(),
     };
     const temporary = `${this.filePath}.${process.pid}.tmp`;
     try {
       fs.writeFileSync(temporary, JSON.stringify(record), { mode: 0o600 });
-      fs.renameSync(temporary, this.filePath);
+      retryWindowsFileContention(() => fs.renameSync(temporary, this.filePath));
     } catch (error) {
       console.error("[QueueRestart] Could not preserve queue handoff:", error);
     } finally {
-      fs.rmSync(temporary, { force: true });
+      try {
+        retryWindowsFileContention(() => fs.rmSync(temporary, { force: true }));
+      } catch (error) {
+        console.error(
+          "[QueueRestart] Could not remove temporary handoff:",
+          error,
+        );
+      }
     }
+  }
+}
+
+async function priorControllerExited(
+  record: QueueRestartRecord,
+): Promise<boolean> {
+  const { pid, pidStartTime } = record;
+  if (process.platform === "win32" && pidStartTime !== undefined) {
+    if (
+      typeof pidStartTime !== "string" ||
+      !/^win32:(?:0|[1-9][0-9]{0,19})$/.test(pidStartTime) ||
+      BigInt(pidStartTime.slice(6)) > 0xffffffffffffffffn
+    )
+      return false;
+    const identity = await loadWindowsIdentity();
+    if (identity)
+      return !(await identity.isSameProviderProcess({
+        pid,
+        startTime: pidStartTime,
+      }));
+  }
+  try {
+    process.kill(pid, 0);
+    return false;
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === "ESRCH";
   }
 }
 
