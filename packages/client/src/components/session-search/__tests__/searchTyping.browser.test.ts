@@ -59,6 +59,7 @@ interface KeySample {
 
 it("keeps every key within the typing target while turn matches stream in", async () => {
   const page = await browser!.newPage({
+    locale: "en-US",
     viewport: { width: 1200, height: 800 },
   });
   try {
