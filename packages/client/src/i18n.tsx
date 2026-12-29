@@ -115,9 +115,10 @@ export function I18nProvider({ children }: { children: ReactNode }) {
       },
       t: (key, vars) => {
         const activeMessages = messages[locale] ?? defaultMessages;
-        let text = String(
-          activeMessages[key] ?? defaultMessages[key],
-        ).replace(UPSTREAM_NAME, "Matrix");
+        let text = String(activeMessages[key] ?? defaultMessages[key]).replace(
+          UPSTREAM_NAME,
+          "Matrix",
+        );
         if (!vars) return text;
         for (const [name, value] of Object.entries(vars)) {
           text = text.replaceAll(`{${name}}`, String(value));

@@ -1,5 +1,5 @@
 #!/bin/zsh
-# Baut "Yep Cockpit.app" und legt sie nach /Applications (oder ~/Applications,
+# Baut "Matrix.app" und legt sie nach /Applications (oder ~/Applications,
 # falls /Applications nicht beschreibbar ist).
 #
 #   packages/mac-cockpit/build.sh            bauen und installieren
@@ -14,7 +14,7 @@ AIW="$HOME/Projects/AI Worker"
 ROLLEN="$AIW/hosts/rollen.json"
 SYMBOL="$AIW/hosts/cockpit-icons/mac/mac-app-1024.png"
 AUSGABE="$HIER/build"
-APP="$AUSGABE/Yep Cockpit.app"
+APP="$AUSGABE/Matrix.app"
 
 [[ -f $ROLLEN ]] || { echo "Fehlt: $ROLLEN" >&2; exit 1; }
 [[ -f $SYMBOL ]] || { echo "Fehlt: $SYMBOL (zeichen.py ausfuehren)" >&2; exit 1; }
@@ -59,6 +59,6 @@ ZIEL=/Applications
 [[ -w $ZIEL ]] || ZIEL="$HOME/Applications"
 mkdir -p "$ZIEL"
 osascript -e 'tell application id "de.smartzone.yep-cockpit" to quit' >/dev/null 2>&1 || true
-rm -rf "$ZIEL/Yep Cockpit.app"
-ditto "$APP" "$ZIEL/Yep Cockpit.app"
-echo "Installiert: $ZIEL/Yep Cockpit.app"
+rm -rf "$ZIEL/Matrix.app"
+ditto "$APP" "$ZIEL/Matrix.app"
+echo "Installiert: $ZIEL/Matrix.app"

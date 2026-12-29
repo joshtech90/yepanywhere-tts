@@ -7,7 +7,7 @@ import android.net.Uri
 import android.os.Bundle
 import android.widget.Toast
 
-/** "Teilen → An Yep Cockpit": Rechner waehlen, Inhalt sichern, Neue Sitzung oeffnen. */
+/** "Teilen → An Matrix": Rechner waehlen, Inhalt sichern, Neue Sitzung oeffnen. */
 class TeilenActivity : Activity() {
     @Suppress("DEPRECATION")
     override fun onCreate(savedInstanceState: Bundle?) {

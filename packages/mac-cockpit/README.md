@@ -48,5 +48,5 @@ Cookie-Speicher und folgt keinen Weiterleitungen, damit die von Hand gesetzten
 Cookies nie ein anderes Ziel erreichen.
 
 Prüfhilfe ohne Bildschirmfreigabe:
-`open --env YEP_SCHNAPPSCHUSS=/tmp/yep -a "Yep Cockpit"` legt nach dem Laden
+`open --env YEP_SCHNAPPSCHUSS=/tmp/yep -a Matrix` legt nach dem Laden
 `/tmp/yep-<Rechner>.png` ab.

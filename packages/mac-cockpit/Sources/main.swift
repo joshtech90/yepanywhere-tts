@@ -1,4 +1,4 @@
-// Yep Cockpit fuer macOS: ein natives Fenster um die beiden Cockpits (Mac und
+// Matrix fuer macOS: ein natives Fenster um die beiden Cockpits (Mac und
 // aihub) mit Mitteilungen, wenn ein Auftrag fertig ist oder auf Joscha wartet.
 //
 // Die Web-Oberflaeche bleibt unveraendert; die App bettet sie in je eine

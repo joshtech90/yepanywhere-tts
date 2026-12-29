@@ -14,7 +14,7 @@ settings stay in the native WebView, preserving their app-local preferences.
 Mailto links use the system handler. Other external schemes are not opened
 by the native new-window delegate.
 
-A macOS app can explicitly open a Cockpit HTTPS session link with Yep Cockpit.
+A macOS app can explicitly open a Cockpit HTTPS session link with Matrix.
 Both a cold launch and an already running app select the configured computer
 and bring the linked session to the front. Opening the same session again
 preserves the loaded page. Other origins, queries, fragments and non-session
@@ -24,7 +24,7 @@ If the external browser needs a fresh login, successful authentication returns
 to the complete requested viewer URL, including its file query and fragment.
 Authentication credentials, principals and server-side file grants are unchanged.
 
-The classic navigation shell always displays a visible **Yep Cockpit** link
+The classic navigation shell always displays a visible **Matrix** link
 above the content, on desktop and phone, including standalone file pages.
 It returns to the stored Cockpit destination for the same direct/relay base,
 or to that base's Cockpit entry when no matching destination is stored.
