@@ -7,6 +7,7 @@ import {
   COCKPIT_PALETTES,
   COCKPIT_THEMES,
   type CockpitAppearance,
+  type CockpitDesign,
   type CockpitPalette,
   type CockpitResolvedTheme,
   type CockpitTheme,
@@ -14,6 +15,7 @@ import {
 import paletteStyles from "./pocketclot/palettes.module.css";
 
 export interface CockpitAppearanceControlsProps extends CockpitAppearance {
+  onDesignChange: (design: CockpitDesign) => void;
   onPaletteChange: (
     mode: CockpitResolvedTheme,
     palette: CockpitPalette,
@@ -22,6 +24,8 @@ export interface CockpitAppearanceControlsProps extends CockpitAppearance {
 }
 
 export function CockpitAppearanceControls({
+  design,
+  onDesignChange,
   palettes,
   theme,
   onPaletteChange,
@@ -37,6 +41,19 @@ export function CockpitAppearanceControls({
 
   return (
     <div className={styles.root}>
+      <fieldset className={styles.controlGroup}>
+        <legend className={styles.controlLabel}>{t("cockpitDesign")}</legend>
+        <SegmentedControl
+          aria-label={t("cockpitDesign")}
+          layout="fill"
+          onChange={onDesignChange}
+          options={[
+            { value: "standard", label: t("cockpitDesignStandard") },
+            { value: "studio", label: t("cockpitDesignStudio") },
+          ]}
+          value={design}
+        />
+      </fieldset>
       <fieldset className={styles.controlGroup}>
         <legend className={styles.controlLabel}>{appearanceLabel}</legend>
         <SegmentedControl

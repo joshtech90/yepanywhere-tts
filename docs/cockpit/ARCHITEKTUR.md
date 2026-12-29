@@ -11,7 +11,7 @@ Basis dieses Umsetzungsschritts:
 ## Ziel und Leitplanken
 
 Dokumentlinks lassen den Chat offen und oeffnen eine separate Browseransicht.
-Die klassische Oberflaeche bietet oben dauerhaft „Yep Cockpit“ als Rueckweg.
+Die klassische Oberflaeche bietet oben dauerhaft „Matrix“ als Rueckweg.
 Vertrag: [Cockpit-Navigation](../../topics/cockpit-navigation.md).
 
 Das Cockpit ist eine neue, ruhige Bedienoberflaeche fuer Joschas persoenlichen
@@ -982,6 +982,15 @@ zugaenglicher Name und Tooltip erhalten.
   des sichtbaren Bereichs danach (die Tastatur faehrt ein) kommt diese Zeile
   mit etwas Abstand ins Bild. Startfehler stehen direkt darunter, vor den
   Anhaengen.
+- **Designwahl in Matrix (29.12.2026).** In den Cockpit-Einstellungen
+  wechselt „Design“ sofort zwischen Standard und Studio. Standard bleibt
+  die Vorgabe, auch fuer bestehende Profile. Die Wahl liegt als `design`
+  im vorhandenen lokalen Darstellungsprofil (Version 2) je Browser und
+  Serveradresse. Sie gilt auch fuer weitere Tabs derselben Adresse.
+  Beide Designs teilen Modus und Paletten. Studio verwendet eigene
+  Regeln unter `data-cockpit-design="studio"` in den Cockpit-Modulen.
+  Beim Verlassen des Cockpits wird das Attribut entfernt. Die folgenden
+  Vorgaben zu Formen, Schrift und Abstaenden beschreiben Standard.
 - **PocketClot-Design als Quelle (02.12.2026).** Designaenderungen entstehen
   in PocketClot. `pnpm design:pocketclot` uebernimmt die Paletten aus
   `palettes.css`, die Groessen, Formen und Schatten aus `style.css` sowie
@@ -1147,7 +1156,7 @@ den Eintrag.
 - Eingeschraenkte Nutzer sehen keine `launchAccounts` und koennen kein Konto
   waehlen (403 wie bei Router-Auswahl).
 
-### Android-App „Yep Cockpit“ (22.10.2026)
+### Android-App „Matrix“ (22.10.2026)
 
 `packages/android-cockpit` ist wie die Mac-App eine schlanke native Huelle:
 je Rechner (Mac, aihub) eine WebView auf `/cockpit`, Adressen beim Bauen aus

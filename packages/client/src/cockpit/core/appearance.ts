@@ -10,11 +10,13 @@ export const COCKPIT_PALETTES = [
   { id: "chatgpt", name: "ChatGPT" },
 ] as const;
 
+export type CockpitDesign = "standard" | "studio";
 export type CockpitTheme = (typeof COCKPIT_THEMES)[number];
 export type CockpitResolvedTheme = Exclude<CockpitTheme, "auto">;
 export type CockpitPalette = (typeof COCKPIT_PALETTES)[number]["id"];
 
 export interface CockpitAppearance {
+  design: CockpitDesign;
   theme: CockpitTheme;
   palettes: Record<CockpitResolvedTheme, CockpitPalette>;
 }
@@ -24,6 +26,7 @@ interface StoredCockpitAppearance extends CockpitAppearance {
 }
 
 export const DEFAULT_COCKPIT_APPEARANCE: CockpitAppearance = {
+  design: "standard",
   theme: "auto",
   palettes: { light: "nordic_blue", dark: "midnight_atelier" },
 };
@@ -41,6 +44,7 @@ export function parseCockpitAppearance(raw: string | null): CockpitAppearance {
   try {
     const parsed = JSON.parse(raw) as {
       version?: unknown;
+      design?: unknown;
       theme?: unknown;
       palettes?: { light?: unknown; dark?: unknown };
     } | null;
@@ -51,6 +55,10 @@ export function parseCockpitAppearance(raw: string | null): CockpitAppearance {
     const paletteIds = COCKPIT_PALETTES.map(({ id }) => id);
     const palettes = parsed.version === 2 ? parsed.palettes : undefined;
     return {
+      design:
+        parsed.version === 2 && parsed.design === "studio"
+          ? "studio"
+          : defaults.design,
       theme: includesValue(COCKPIT_THEMES, parsed.theme)
         ? parsed.theme
         : defaults.theme,

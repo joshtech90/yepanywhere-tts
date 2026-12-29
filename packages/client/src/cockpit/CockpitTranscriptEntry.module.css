@@ -145,3 +145,16 @@ html[data-pc-theme="light"] .userBubble {
   height: 1px;
   background: var(--pc-border);
 }
+
+html[data-cockpit-design="studio"] .userBubble {
+  padding: 12px 18px;
+  border-end-end-radius: var(--radius-cockpit-inner);
+  background: var(--pc-selected-bg);
+  color: var(--pc-text);
+}
+
+[data-cockpit-design="studio"] .assistantIdentity {
+  margin-bottom: 12px;
+  gap: 8px;
+  font-size: var(--font-size-cockpit-md);
+}

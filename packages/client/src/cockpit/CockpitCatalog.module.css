@@ -80,3 +80,12 @@
     overflow: visible;
   }
 }
+
+[data-cockpit-design="studio"] .sectionTitle {
+  padding: 14px 12px 6px;
+  letter-spacing: 0.02em;
+}
+
+[data-cockpit-design="studio"] .sessionList {
+  gap: 0;
+}

@@ -173,3 +173,11 @@
 .providerNotice[data-severity="error"] {
   color: var(--cockpit-danger);
 }
+
+[data-cockpit-design="studio"] .renderedMarkdown :where(h1, h2, h3) {
+  font-size: var(--font-size-cockpit-heading);
+}
+
+[data-cockpit-design="studio"] .renderedMarkdown th {
+  background: var(--pc-surface-2);
+}

@@ -214,3 +214,57 @@ html[data-pc-theme="dark"]:has(.root) {
     --font-size-sm: var(--font-size-cockpit-chat);
   }
 }
+
+/* Studio uses the chosen palette's ink and accent on quieter paper.
+   Set the surface tokens here so menus outside the shell match it. */
+html[data-cockpit-design="studio"][data-pc-theme]:has(.root) {
+  --pc-topbar-h: 64px;
+  --pc-control-h: 42px;
+  --pc-column: 744px;
+  --pc-radius-sm: 7px;
+  --pc-radius: 10px;
+  --pc-radius-lg: 14px;
+  --pc-radius-xl: 16px;
+  --pc-radius-composer: 18px;
+  --pc-shadow-sm: none;
+  --pc-shadow: none;
+  --pc-shadow-lg: none;
+  --pc-menu-shadow: 0 0 0 1px var(--pc-border-strong);
+  --pc-composer-shadow: none;
+  --pc-text-muted: var(--pc-text-soft);
+  --pc-selected-bg: color-mix(in srgb, var(--pc-accent) 12%, var(--pc-surface));
+  --pc-selected-fg: var(--pc-text);
+  --pc-sidebar-bg: color-mix(in srgb, var(--pc-accent) 4%, var(--pc-surface));
+  --pc-surface-2: color-mix(in srgb, var(--pc-text) 6%, var(--pc-surface));
+  --pc-border: color-mix(in srgb, var(--pc-text) 12%, var(--pc-surface));
+  --pc-border-strong: color-mix(in srgb, var(--pc-text) 24%, var(--pc-surface));
+  --pc-composer-bg: var(--pc-surface);
+  --font-size-cockpit-sm: var(--pc-fs-md);
+  --font-size-cockpit-xs: var(--pc-fs-sm);
+  --cockpit-tracking-tight: -0.035em;
+  --pc-code-bg: var(--pc-surface-2);
+}
+
+html[data-cockpit-design="studio"][data-pc-theme="light"]:has(.root) {
+  --pc-bg: color-mix(in srgb, var(--pc-accent) 2%, white);
+  --pc-surface: #fff;
+  --pc-warning: #9c570e;
+}
+
+html[data-cockpit-design="studio"][data-pc-theme="dark"]:has(.root) {
+  --pc-bg: #121518;
+  --pc-surface: #1b2025;
+  --pc-sidebar-bg: #171b1d;
+  --pc-warning: #edb366;
+}
+
+[data-cockpit-design="studio"] .root {
+  --cockpit-gutter: clamp(18px, 3.5vw, 48px);
+  --segmented-selected-bg: var(--pc-selected-bg);
+  --segmented-selected-fg: var(--pc-accent);
+  --segmented-padding: 4px;
+  --segmented-gap: 4px;
+  --outline-pressed-border: var(--pc-accent);
+  --outline-pressed-fg: var(--pc-accent);
+  font-family: var(--font-output-inter);
+}

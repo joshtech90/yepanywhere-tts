@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { getLocalStorage } from "../lib/localStorageValue";
 import {
   COCKPIT_APPEARANCE_STORAGE_KEY,
+  type CockpitDesign,
   type CockpitPalette,
   type CockpitResolvedTheme,
   type CockpitAppearance,
@@ -54,6 +55,11 @@ export function useCockpitAppearance() {
     [],
   );
 
+  const setDesign = useCallback(
+    (design: CockpitDesign) =>
+      updateAppearance((current) => ({ ...current, design })),
+    [updateAppearance],
+  );
   const setTheme = useCallback(
     (theme: CockpitTheme) =>
       updateAppearance((current) => ({ ...current, theme })),
@@ -71,6 +77,7 @@ export function useCockpitAppearance() {
   return {
     ...appearance,
     resolvedTheme: resolveCockpitTheme(appearance.theme, prefersDark),
+    setDesign,
     setTheme,
     setPalette,
   };

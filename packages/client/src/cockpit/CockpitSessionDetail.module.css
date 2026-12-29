@@ -422,3 +422,70 @@
 .foldToggle[aria-expanded="true"] svg {
   transform: none;
 }
+
+[data-cockpit-design="studio"] .sessionHeader {
+  padding-inline: 16px;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  gap: 16px;
+  border-bottom: 1px solid var(--pc-border);
+  background: var(--pc-bg);
+  box-shadow: none;
+}
+
+[data-cockpit-design="studio"] .infoAction {
+  padding-inline: 8px;
+  background: var(--pc-surface-2);
+  border-radius: var(--radius-cockpit-inner);
+}
+
+[data-cockpit-design="studio"] .titleGroup {
+  justify-content: flex-start;
+}
+
+[data-cockpit-design="studio"] .titleStack {
+  gap: 3px;
+}
+
+[data-cockpit-design="studio"] .title {
+  font-size: var(--font-size-cockpit-chat);
+  font-weight: var(--cockpit-weight-strong);
+  letter-spacing: -0.02em;
+}
+
+@media (width <= 700px) {
+  [data-cockpit-design="studio"] .sessionHeader {
+    padding: 4px 10px 12px;
+    height: auto;
+    gap: 6px;
+    pointer-events: auto;
+  }
+
+  [data-cockpit-design="studio"] .titleGroup {
+    grid-column: 1 / -1;
+    grid-row: 2;
+    padding-inline: 8px;
+    gap: 10px;
+  }
+
+  [data-cockpit-design="studio"] .drawerButton,
+  [data-cockpit-design="studio"] .sessionActions {
+    background: transparent;
+  }
+
+  [data-cockpit-design="studio"] .sessionActions {
+    grid-column: 2 / -1;
+    justify-content: space-between;
+    padding-inline: 0;
+  }
+
+  [data-cockpit-design="studio"] .sessionHeader + .transcriptArea {
+    margin-top: 0;
+  }
+
+  [data-cockpit-design="studio"]
+    .sessionHeader
+    + .transcriptArea
+    .transcriptInner {
+    padding: 16px;
+  }
+}

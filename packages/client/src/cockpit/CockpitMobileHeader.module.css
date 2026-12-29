@@ -32,3 +32,16 @@
 .newSession:hover {
   background: var(--pc-hover);
 }
+
+[data-cockpit-design="studio"] .circle,
+[data-cockpit-design="studio"] .pill {
+  border-radius: var(--radius-cockpit-control);
+  box-shadow: none;
+  background: transparent;
+}
+
+[data-cockpit-design="studio"] .newSession {
+  border-radius: var(--radius-cockpit-control);
+  color: var(--pc-on-accent);
+  background: var(--pc-accent);
+}

@@ -280,3 +280,26 @@
     font-size: var(--font-size-cockpit-md);
   }
 }
+
+[data-cockpit-design="studio"] .favorites {
+  padding-bottom: 0;
+  border-bottom: none;
+}
+
+[data-cockpit-design="studio"] .list {
+  gap: 0;
+  padding: 4px;
+  border: 1px solid var(--pc-border);
+  border-radius: var(--radius-cockpit-card);
+  background: var(--pc-surface);
+}
+
+[data-cockpit-design="studio"] .list > li + li {
+  border-top: 1px solid var(--pc-border);
+}
+
+[data-cockpit-design="studio"] .projectLink {
+  min-height: 62px;
+  align-content: center;
+  gap: 5px;
+}

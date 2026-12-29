@@ -369,3 +369,12 @@
   display: flex;
   flex-wrap: wrap;
 }
+
+[data-cockpit-design="studio"] .searchBox,
+[data-cockpit-design="studio"] .result {
+  background: var(--pc-surface);
+}
+
+[data-cockpit-design="studio"] .drawerField {
+  --radius-md: var(--radius-cockpit-control);
+}

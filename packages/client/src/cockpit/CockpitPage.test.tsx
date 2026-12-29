@@ -178,6 +178,8 @@ function renderShell(
     <MemoryRouter initialEntries={[entry]}>
       <I18nProvider>
         <CockpitShell
+          design="standard"
+          onDesignChange={vi.fn()}
           palettes={DEFAULT_COCKPIT_APPEARANCE.palettes}
           basePath="/-/relay/studio/"
           catalogData={pageMocks.catalogData as CockpitCatalogData}
@@ -225,6 +227,8 @@ describe("Cockpit shell", () => {
         >
           <I18nProvider>
             <CockpitShell
+              design="standard"
+              onDesignChange={vi.fn()}
               palettes={DEFAULT_COCKPIT_APPEARANCE.palettes}
               basePath=""
               catalogData={pageMocks.catalogData as CockpitCatalogData}
@@ -618,10 +622,13 @@ describe("Cockpit shell", () => {
       );
     const html = document.documentElement;
     const { unmount } = mountCockpit();
+    expect(html.dataset.cockpitDesign).toBe("standard");
     expect(html.dataset.pcTheme).toBe("light");
     expect(html.dataset.pcPalette).toBe("nordic_blue");
 
     fireEvent.click(screen.getByRole("link", { name: "Cockpit settings" }));
+    fireEvent.click(screen.getByRole("radio", { name: "Studio" }));
+    expect(html.dataset.cockpitDesign).toBe("studio");
     const [light] = screen.getAllByRole("group", {
       name: "Colour scheme, light",
     });
@@ -650,12 +657,16 @@ describe("Cockpit shell", () => {
 
     unmount();
     expect(html.hasAttribute("data-pc-theme")).toBe(false);
+    expect(html.hasAttribute("data-cockpit-design")).toBe(false);
     expect(html.hasAttribute("data-pc-palette")).toBe(false);
 
     mountCockpit();
     expect(html.dataset.pcTheme).toBe("dark");
     expect(html.dataset.pcPalette).toBe("plum_dusk");
     fireEvent.click(screen.getByRole("link", { name: "Cockpit settings" }));
+    expect(html.dataset.cockpitDesign).toBe("studio");
+    fireEvent.click(screen.getByRole("radio", { name: "Standard" }));
+    expect(html.dataset.cockpitDesign).toBe("standard");
     const [lightTheme] = screen.getAllByRole("radio", { name: "Light" });
     if (!lightTheme) throw new Error("Missing light theme control");
     fireEvent.click(lightTheme);

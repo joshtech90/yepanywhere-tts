@@ -186,3 +186,28 @@
     height: 44px;
   }
 }
+
+[data-cockpit-design="studio"] .root {
+  gap: 24px;
+}
+
+[data-cockpit-design="studio"] .card {
+  gap: 22px;
+}
+
+[data-cockpit-design="studio"] .startButton {
+  border-radius: var(--radius-cockpit-control);
+}
+
+@media (width <= 700px) {
+  [data-cockpit-design="studio"] .root {
+    gap: 16px;
+    padding-top: 10px;
+  }
+
+  [data-cockpit-design="studio"] .card {
+    border: none;
+    padding: 0 2px 12px;
+    background: transparent;
+  }
+}

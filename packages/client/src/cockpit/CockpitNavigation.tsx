@@ -12,6 +12,7 @@ interface CockpitNavigationProps {
   hostSwitch: ReactNode;
   isCurrentView: (href: string) => boolean;
   mobile: boolean;
+  studio: boolean;
   navigation: ReturnType<typeof createCockpitNavigation>;
   onNavigate: () => void;
   onSearch: () => void;
@@ -28,6 +29,7 @@ export function CockpitNavigation({
   hostSwitch,
   isCurrentView,
   mobile,
+  studio,
   navigation,
   onNavigate,
   onSearch,
@@ -104,16 +106,22 @@ export function CockpitNavigation({
           onClick={onNavigate}
           to={navigation.cockpit}
         >
-          {!mobile && (
+          {(!mobile || studio) && (
             <svg
               aria-hidden="true"
               className={styles.brandIcon}
               viewBox="0 0 64 64"
             >
-              <path d="M20.5 22.5 11 32l9.5 9.5M37 16.5l-10 31M43.5 22.5 53 32l-9.5 9.5" />
+              <path
+                d={
+                  studio
+                    ? "M14 47V17l18 20 18-20v30"
+                    : "M20.5 22.5 11 32l9.5 9.5M37 16.5l-10 31M43.5 22.5 53 32l-9.5 9.5"
+                }
+              />
             </svg>
           )}
-          Cockpit
+          Matrix
         </Link>
         {hostSwitch}
       </div>

@@ -148,3 +148,32 @@
     width: 100%;
   }
 }
+
+[data-cockpit-design="studio"] .header {
+  min-height: var(--pc-topbar-h);
+  padding: 8px var(--cockpit-gutter);
+  background: var(--pc-bg);
+  backdrop-filter: none;
+}
+
+[data-cockpit-design="studio"] .header h1 {
+  font-size: var(--font-size-cockpit-xl);
+}
+
+[data-cockpit-design="studio"] .canvas[data-view="home"] {
+  padding: 0 var(--cockpit-gutter) max(16px, env(safe-area-inset-bottom));
+}
+
+@media (width <= 700px) {
+  [data-cockpit-design="studio"] .header {
+    padding-inline: 12px;
+  }
+
+  [data-cockpit-design="studio"] .header h1 {
+    text-align: center;
+  }
+
+  [data-cockpit-design="studio"] .canvas[data-view="home"] {
+    padding-inline: 14px;
+  }
+}

@@ -69,3 +69,15 @@
     animation: none;
   }
 }
+
+[data-cockpit-design="studio"] .led[data-tone] {
+  width: 8px;
+  height: 8px;
+  animation: none;
+  box-shadow: none;
+}
+
+[data-cockpit-design="studio"] .led[data-tone="idle"] {
+  border: 1px solid var(--pc-border-strong);
+  background: transparent;
+}

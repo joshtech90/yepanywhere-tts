@@ -119,6 +119,8 @@ interface CockpitShellProps extends CockpitAppearanceControlsProps {
 }
 
 export function CockpitShell({
+  design,
+  onDesignChange,
   palettes,
   basePath,
   catalogData,
@@ -137,13 +139,15 @@ export function CockpitShell({
   const palette = palettes[resolvedTheme];
   useLayoutEffect(() => {
     const html = document.documentElement;
+    html.dataset.cockpitDesign = design;
     html.dataset.pcTheme = resolvedTheme;
     html.dataset.pcPalette = palette;
     return () => {
+      delete html.dataset.cockpitDesign;
       delete html.dataset.pcTheme;
       delete html.dataset.pcPalette;
     };
-  }, [resolvedTheme, palette]);
+  }, [design, resolvedTheme, palette]);
 
   const [searchOpen, setSearchOpen] = useState(false);
   const [searchFocusRequested, setSearchFocusRequested] = useState(false);
@@ -296,6 +300,7 @@ export function CockpitShell({
   };
   const navigationContent = (
     <CockpitNavigation
+      studio={design === "studio"}
       basePath={basePath}
       catalog={<CockpitCatalog {...catalogProps} />}
       footerRef={footerRef}
@@ -452,7 +457,9 @@ export function CockpitShell({
           {!hasDetail && !searchOpen && (
             <header className={styles.header}>
               <CockpitMobileHeader newSessionHref={navigation.newSession}>
-                <h1 id="cockpit-title">Cockpit</h1>
+                <h1 id="cockpit-title">
+                  {mobileLayout ? "Matrix" : "Cockpit"}
+                </h1>
               </CockpitMobileHeader>
               <div className={styles.headerActions}>
                 {/* Connected is a quiet dot; only a disturbance shows words. */}
@@ -491,7 +498,14 @@ export function CockpitShell({
               />
             ) : settingsOpen ? (
               <CockpitSettings
-                appearance={{ palettes, theme, onPaletteChange, onThemeChange }}
+                appearance={{
+                  design,
+                  palettes,
+                  theme,
+                  onDesignChange,
+                  onPaletteChange,
+                  onThemeChange,
+                }}
                 mobile={mobileLayout}
                 navigation={navigation}
                 onLeave={leaveCockpit}
@@ -611,6 +625,8 @@ function CockpitSourcePage() {
 
   return (
     <CockpitShell
+      design={appearance.design}
+      onDesignChange={appearance.setDesign}
       palettes={appearance.palettes}
       basePath={basePath}
       catalogData={catalogData}

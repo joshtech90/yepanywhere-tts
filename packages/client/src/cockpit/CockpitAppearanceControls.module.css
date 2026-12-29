@@ -42,3 +42,15 @@
   border-radius: var(--radius-cockpit-inner);
   background: var(--pc-accent);
 }
+
+[data-cockpit-design="studio"] .root {
+  gap: 24px;
+}
+
+[data-cockpit-design="studio"] .controlLabel {
+  color: var(--pc-text);
+}
+
+[data-cockpit-design="studio"] .paletteChoices {
+  gap: 8px;
+}

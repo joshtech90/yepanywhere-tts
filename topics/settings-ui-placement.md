@@ -24,6 +24,10 @@ below the global one that § Server-definitive settings and constants defines),
 and capability gating that § Server-definitive settings and constants reasons
 about).
 
+Matrix Cockpit has a separate **Cockpit settings → Design** control.
+Standard is the default. Studio is a browser-local choice stored alongside
+the Cockpit theme and palettes. See [Cockpit appearance](../docs/cockpit/ARCHITEKTUR.md#design-runde-symbole-statt-erklaertext-tastatur-am-handy-01122026).
+
 ## Settings Pane Conventions
 
 Toggles, sliders, and selects apply changes immediately; continuous controls

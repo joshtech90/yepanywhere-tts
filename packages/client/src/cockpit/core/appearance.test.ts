@@ -33,6 +33,7 @@ describe("Cockpit appearance", () => {
         }),
       ),
     ).toEqual({
+      design: "standard",
       theme: "light",
       palettes: { light: "forest_sage", dark: "midnight_atelier" },
     });
