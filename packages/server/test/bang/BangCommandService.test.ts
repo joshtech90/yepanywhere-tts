@@ -493,7 +493,7 @@ describe("BangCommandService", () => {
     const { completion } = await service.run({
       sessionId: SESSION,
       projectPath: projectDir,
-      command: `PATH="${path.join(fixtures, "bin")}:$PATH" harness-check --md --registry ${path.join(fixtures, "registry.json")} --harnesses claude,codex`,
+      command: `PATH="${path.join(fixtures, "bin")}:$PATH" harness-check --md --registry "${path.join(fixtures, "registry.json")}" --harnesses claude,codex`,
       placementAfterMessageId: "",
     });
     const final = await completion;
