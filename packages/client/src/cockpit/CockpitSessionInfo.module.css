@@ -109,3 +109,31 @@
     width: 100%;
   }
 }
+
+[data-cockpit-design="studio"] .trigger {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  padding-inline: 8px;
+  border-radius: var(--radius-full);
+  color: var(--pc-text-soft);
+  font-size: var(--font-size-cockpit-xs);
+}
+
+[data-cockpit-design="studio"] .trigger:is(:hover, [aria-expanded="true"]) {
+  color: var(--pc-text);
+}
+
+.meter {
+  width: 20px;
+  height: 20px;
+  fill: none;
+  stroke: var(--pc-border-strong);
+  stroke-width: 3;
+  transform: rotate(-90deg);
+}
+
+.meter circle + circle {
+  stroke: var(--pc-accent);
+}

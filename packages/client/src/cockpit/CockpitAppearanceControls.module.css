@@ -44,7 +44,8 @@
 }
 
 [data-cockpit-design="studio"] .root {
-  gap: 24px;
+  gap: 24px 32px;
+  min-width: 0;
 }
 
 [data-cockpit-design="studio"] .controlLabel {
@@ -53,4 +54,17 @@
 
 [data-cockpit-design="studio"] .paletteChoices {
   gap: 8px;
+}
+
+[data-cockpit-design="studio"] .paletteSwatch {
+  width: 18px;
+  height: 18px;
+  border-radius: var(--radius-full);
+  box-shadow: inset 6px 0 var(--pc-surface);
+}
+
+@container (width >= 850px) {
+  [data-cockpit-design="studio"] .root {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
 }

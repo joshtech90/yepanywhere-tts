@@ -81,11 +81,14 @@
   }
 }
 
-[data-cockpit-design="studio"] .sectionTitle {
-  padding: 14px 12px 6px;
-  letter-spacing: 0.02em;
-}
-
 [data-cockpit-design="studio"] .sessionList {
   gap: 0;
+}
+
+[data-cockpit-design="studio"] .sectionTitle {
+  padding: 10px 8px 5px;
+  font-size: var(--font-size-fixed-xs);
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
 }

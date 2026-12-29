@@ -168,21 +168,40 @@
 
 [data-cockpit-design="studio"] .composerBox {
   min-height: 62px;
-  border: 1px solid var(--pc-border-strong);
-  padding-inline: 10px;
+  border: 1px solid var(--pc-border);
+  padding-inline: 8px;
 }
 
 [data-cockpit-design="studio"] .composerBox:focus-within {
-  outline: 2px solid var(--pc-accent);
-  outline-offset: -2px;
+  outline: 1px solid var(--pc-accent);
+  outline-offset: -1px;
 }
 
-[data-cockpit-design="studio"] .roundAction {
-  border-radius: var(--radius-cockpit-control);
+[data-cockpit-design="studio"] .roundAction:disabled {
+  color: var(--pc-accent);
+  background: var(--pc-selected-bg);
 }
 
 @media (width > 700px) {
   [data-cockpit-design="studio"] .root {
-    padding-bottom: 18px;
+    padding-bottom: 22px;
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  [data-cockpit-design="studio"] .roundAction {
+    transition:
+      background-color 160ms ease,
+      color 160ms ease;
+  }
+
+  [data-cockpit-design="studio"] .roundAction:enabled svg {
+    animation: ready 220ms ease-out;
+  }
+}
+
+@keyframes ready {
+  from {
+    transform: translateY(3px);
   }
 }

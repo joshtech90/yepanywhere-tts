@@ -41,10 +41,19 @@ the same window, and the Cockpit return link leads back to the Cockpit
 settings page on the same source. The gear identifies the current page while
 the settings page is open.
 
+Standard remains the default design. Studio uses the same local appearance
+profile, colours and routes. Its desktop toolbar sits beside the session list,
+leaving the full sidebar height for sessions. On phones the drawer keeps
+text labels. The home view puts waiting and active sessions side by side
+when space permits. A wide New session view pairs the message with its
+settings. With reduced motion enabled Studio skips its entrance and press
+animations.
+
 ## Session info and sidebar search
 
-The open session header shows context usage as a plain percentage on a
-button with a target at least 44 px high and wide. When a reliable
+The open session header shows context usage as a percentage on a button
+at least 44 px high and wide. Standard uses plain text. Studio adds a ring
+only for a known percentage and labels Next when space permits. When a reliable
 percentage is unavailable, the button shows the compact token count if
 known, or a dash. It opens Session info in a phone sheet or an anchored
 desktop popover. The panel shows the session name, model, thinking, project
@@ -63,7 +72,8 @@ name once. Escape abandons the edit and leaves Session info open.
 
 Search keeps the label “Search” (“Suchen” in German) in the desktop sidebar
 and phone drawer. Its icon and text use the same size and alignment as the
-session and project links.
+session and project links. The Studio desktop toolbar exposes these labels
+as accessible names and tooltips on its icons.
 
 ## Cockpit dictation
 

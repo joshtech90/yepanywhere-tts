@@ -15,6 +15,7 @@ import styles from "./CockpitSessionInfo.module.css";
 import { PcIcon } from "./pocketclot/PcIcon";
 
 interface CockpitSessionInfoProps {
+  studio?: boolean;
   projectId: string;
   sessionId: string;
   processId?: string;
@@ -46,6 +47,7 @@ function sessionHost(
 }
 
 export function CockpitSessionInfo({
+  studio,
   title,
   session,
   projectId,
@@ -204,6 +206,18 @@ export function CockpitSessionInfo({
         }}
         ref={triggerRef}
       >
+        {studio && usage?.percent != null && (
+          <svg aria-hidden="true" className={styles.meter} viewBox="0 0 24 24">
+            <circle cx="12" cy="12" r="9" />
+            <circle
+              cx="12"
+              cy="12"
+              r="9"
+              pathLength="100"
+              strokeDasharray={`${usage.percent} 100`}
+            />
+          </svg>
+        )}
         {badge}
       </ButtonBase>
       <Popover

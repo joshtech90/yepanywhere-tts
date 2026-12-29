@@ -370,11 +370,65 @@
   flex-wrap: wrap;
 }
 
-[data-cockpit-design="studio"] .searchBox,
-[data-cockpit-design="studio"] .result {
+[data-cockpit-design="studio"] .header h1 {
+  font-family: var(--studio-heading);
+  font-size: var(--font-size-studio-title);
+  font-weight: 550;
+}
+
+[data-cockpit-design="studio"] .searchBox {
+  border: none;
+  border-radius: var(--radius-cockpit-card);
   background: var(--pc-surface);
+  box-shadow: var(--pc-shadow);
+  gap: 8px;
+}
+
+[data-cockpit-design="studio"] .coverage {
+  font-size: var(--font-size-cockpit-xs);
+}
+
+[data-cockpit-design="studio"] .resultSummary {
+  padding: 24px 2px 8px;
+  font-weight: 600;
+  color: var(--pc-text);
+}
+
+[data-cockpit-design="studio"] .results {
+  gap: 4px;
+}
+
+[data-cockpit-design="studio"] .result {
+  background: transparent;
+  box-shadow: none;
+  border-color: transparent;
+}
+
+[data-cockpit-design="studio"] .result[data-selected="true"] {
+  background: var(--pc-surface);
+  box-shadow: var(--pc-shadow-sm);
+  border-color: var(--pc-border);
+}
+
+[data-cockpit-design="studio"] .resultLink:hover {
+  background: var(--pc-selected-bg);
+}
+
+[data-cockpit-design="studio"] .resultHeading strong {
+  font-weight: 600;
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+
+[data-cockpit-design="studio"] .drawerResults .resultLink {
+  padding: 10px;
+  gap: 6px;
 }
 
 [data-cockpit-design="studio"] .drawerField {
   --radius-md: var(--radius-cockpit-control);
+}
+
+[data-cockpit-design="studio"] .drawerOptions .fields {
+  gap: 0 10px;
 }

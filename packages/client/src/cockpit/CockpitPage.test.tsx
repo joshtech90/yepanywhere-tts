@@ -629,6 +629,11 @@ describe("Cockpit shell", () => {
     fireEvent.click(screen.getByRole("link", { name: "Cockpit settings" }));
     fireEvent.click(screen.getByRole("radio", { name: "Studio" }));
     expect(html.dataset.cockpitDesign).toBe("studio");
+    // Icon-only navigation retains the same accessible names and destinations.
+    expect(screen.getByRole("button", { name: "Search" }).title).toBe("Search");
+    expect(
+      screen.getByRole("link", { name: "All Sessions" }).getAttribute("href"),
+    ).toBe("/cockpit?view=sessions");
     const [light] = screen.getAllByRole("group", {
       name: "Colour scheme, light",
     });

@@ -29,3 +29,21 @@
   gap: 8px;
   border-top: 1px solid var(--pc-border);
 }
+
+[data-cockpit-design="studio"] .root {
+  width: min(100%, 890px);
+  padding: var(--cockpit-gutter);
+  gap: 28px;
+}
+
+[data-cockpit-design="studio"] .root h1 {
+  font-family: var(--studio-heading);
+  font-size: var(--font-size-studio-title);
+  font-weight: 550;
+}
+
+@media (width <= 700px) {
+  [data-cockpit-design="studio"] .root {
+    padding-top: 8px;
+  }
+}

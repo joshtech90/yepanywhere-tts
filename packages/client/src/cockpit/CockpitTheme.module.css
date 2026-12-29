@@ -218,25 +218,30 @@ html[data-pc-theme="dark"]:has(.root) {
 /* Studio uses the chosen palette's ink and accent on quieter paper.
    Set the surface tokens here so menus outside the shell match it. */
 html[data-cockpit-design="studio"][data-pc-theme]:has(.root) {
-  --pc-topbar-h: 64px;
+  --pc-topbar-h: 68px;
   --pc-control-h: 42px;
-  --pc-column: 744px;
+  --pc-column: 760px;
   --pc-radius-sm: 7px;
   --pc-radius: 10px;
-  --pc-radius-lg: 14px;
+  --pc-radius-lg: 18px;
   --pc-radius-xl: 16px;
-  --pc-radius-composer: 18px;
-  --pc-shadow-sm: none;
-  --pc-shadow: none;
-  --pc-shadow-lg: none;
-  --pc-menu-shadow: 0 0 0 1px var(--pc-border-strong);
-  --pc-composer-shadow: none;
+  --pc-radius-composer: 24px;
+  --pc-shadow-sm:
+    0 2px 4px var(--studio-shade), 0 8px 22px -8px var(--studio-shade);
+  --pc-shadow:
+    0 3px 8px var(--studio-shade), 0 14px 36px -10px var(--studio-shade);
+  --pc-composer-shadow: var(--pc-shadow);
+  --pc-menu-shadow: 0 0 0 1px var(--pc-border), var(--pc-shadow-lg);
+  --studio-rail: color-mix(in srgb, var(--pc-accent) 28%, #101a28);
+  --studio-heading: var(--font-output-serif);
+  --studio-width: 1024px;
+  --studio-shade: rgb(25 46 72 / 9%);
   --pc-text-muted: var(--pc-text-soft);
   --pc-selected-bg: color-mix(in srgb, var(--pc-accent) 12%, var(--pc-surface));
   --pc-selected-fg: var(--pc-text);
-  --pc-sidebar-bg: color-mix(in srgb, var(--pc-accent) 4%, var(--pc-surface));
+  --pc-sidebar-bg: color-mix(in srgb, var(--pc-accent) 6%, var(--pc-surface));
   --pc-surface-2: color-mix(in srgb, var(--pc-text) 6%, var(--pc-surface));
-  --pc-border: color-mix(in srgb, var(--pc-text) 12%, var(--pc-surface));
+  --pc-border: color-mix(in srgb, var(--pc-text) 10%, var(--pc-surface));
   --pc-border-strong: color-mix(in srgb, var(--pc-text) 24%, var(--pc-surface));
   --pc-composer-bg: var(--pc-surface);
   --font-size-cockpit-sm: var(--pc-fs-md);
@@ -252,14 +257,17 @@ html[data-cockpit-design="studio"][data-pc-theme="light"]:has(.root) {
 }
 
 html[data-cockpit-design="studio"][data-pc-theme="dark"]:has(.root) {
-  --pc-bg: #121518;
-  --pc-surface: #1b2025;
-  --pc-sidebar-bg: #171b1d;
+  --pc-bg: #12161d;
+  --studio-shade: rgb(0 0 0 / 28%);
+  --studio-rail: #0c0f15;
+  --pc-surface: #202630;
+  --pc-sidebar-bg: #191e27;
   --pc-warning: #edb366;
 }
 
 [data-cockpit-design="studio"] .root {
-  --cockpit-gutter: clamp(18px, 3.5vw, 48px);
+  --font-size-studio-title: calc(var(--font-size-cockpit-title) * 1.32);
+  --cockpit-gutter: clamp(16px, 3.2vw, 48px);
   --segmented-selected-bg: var(--pc-selected-bg);
   --segmented-selected-fg: var(--pc-accent);
   --segmented-padding: 4px;

@@ -188,26 +188,82 @@
 }
 
 [data-cockpit-design="studio"] .root {
-  gap: 24px;
+  width: min(100%, calc(var(--studio-width) + 2 * var(--cockpit-gutter)));
+  padding: var(--cockpit-gutter);
+  gap: 26px;
+}
+
+[data-cockpit-design="studio"] .header h2 {
+  font-family: var(--studio-heading);
+  font-size: var(--font-size-studio-title);
+  font-weight: 550;
 }
 
 [data-cockpit-design="studio"] .card {
-  gap: 22px;
+  gap: 20px;
+  border: 0;
+  box-shadow: none;
+  padding: 0;
+  background: transparent;
 }
 
-[data-cockpit-design="studio"] .startButton {
-  border-radius: var(--radius-cockpit-control);
+[data-cockpit-design="studio"] .messageField {
+  --bg-input: transparent;
+  --border-input: transparent;
+  --focus-border: transparent;
+}
+
+[data-cockpit-design="studio"] .card:has(.messageField) {
+  align-self: start;
+  gap: 12px;
+  padding: 10px;
+  border-radius: var(--radius-cockpit-composer);
+  background: var(--pc-surface);
+  box-shadow: var(--pc-shadow);
+}
+
+[data-cockpit-design="studio"] .card:has(.messageField:focus-within) {
+  outline: 1px solid var(--pc-accent);
+}
+
+[data-cockpit-design="studio"] .startButton:disabled:not([aria-busy="true"]) {
+  color: var(--pc-accent);
+  background: var(--pc-selected-bg);
+}
+
+[data-cockpit-design="studio"] .toolRow {
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  padding-top: 8px;
+  border-top: 1px solid var(--pc-border);
+}
+
+@container (width >= 980px) {
+  [data-cockpit-design="studio"] .root {
+    grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr);
+    column-gap: 40px;
+  }
+
+  [data-cockpit-design="studio"] .header {
+    grid-column: 1 / -1;
+  }
+
+  [data-cockpit-design="studio"] .messageField {
+    min-height: 220px;
+    display: grid;
+  }
 }
 
 @media (width <= 700px) {
   [data-cockpit-design="studio"] .root {
-    gap: 16px;
-    padding-top: 10px;
+    padding-top: 8px;
+    gap: 20px;
   }
+}
 
-  [data-cockpit-design="studio"] .card {
-    border: none;
-    padding: 0 2px 12px;
-    background: transparent;
+@container (width < 460px) {
+  [data-cockpit-design="studio"] .toolRow {
+    --space-3: 6px;
+    gap: 2px;
   }
 }

@@ -39,3 +39,9 @@
     animation: none;
   }
 }
+
+[data-cockpit-design="studio"] .drawer {
+  width: min(92dvw, 390px);
+  border-start-end-radius: var(--radius-cockpit-card);
+  border-end-end-radius: var(--radius-cockpit-card);
+}

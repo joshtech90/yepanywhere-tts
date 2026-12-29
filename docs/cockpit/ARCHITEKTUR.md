@@ -989,6 +989,11 @@ zugaenglicher Name und Tooltip erhalten.
   Serveradresse. Sie gilt auch fuer weitere Tabs derselben Adresse.
   Beide Designs teilen Modus und Paletten. Studio verwendet eigene
   Regeln unter `data-cockpit-design="studio"` in den Cockpit-Modulen.
+  Die Symbolleiste neben der Sitzungsliste und die Spalten fuer
+  Startseite und neue Sitzung verwenden dieselben Ziele und Eingaben
+  wie Standard. Die Spalten richten sich nach dem verfuegbaren Platz
+  neben der verstellbaren Seitenleiste. Das Kontextsymbol liest denselben
+  Prozentwert wie die Sitzungsinfo.
   Beim Verlassen des Cockpits wird das Attribut entfernt. Die folgenden
   Vorgaben zu Formen, Schrift und Abstaenden beschreiben Standard.
 - **PocketClot-Design als Quelle (02.12.2026).** Designaenderungen entstehen

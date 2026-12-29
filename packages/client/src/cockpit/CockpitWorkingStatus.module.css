@@ -51,3 +51,23 @@
     grid-column: 2;
   }
 }
+
+[data-cockpit-design="studio"] .row {
+  border: 0;
+  background: transparent;
+  padding-inline: 6px;
+  font-size: var(--font-size-cockpit-xs);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  [data-cockpit-design="studio"] .status [data-tone="working"] {
+    animation: working 1.8s ease-in-out infinite;
+  }
+}
+
+@keyframes working {
+  50% {
+    transform: scale(0.75);
+    opacity: 0.6;
+  }
+}

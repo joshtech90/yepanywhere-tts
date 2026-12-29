@@ -215,58 +215,92 @@
 }
 
 [data-cockpit-design="studio"] .root {
-  width: min(100%, var(--pc-column));
-  height: 100%;
-  gap: 20px;
-  padding: clamp(16px, 2.5vw, 32px) 2px 18px;
+  width: min(100%, var(--studio-width));
+  min-width: 0;
+  height: auto;
+  max-height: none;
+  padding: 0 0 28px;
+  gap: 28px 20px;
+  align-self: start;
+  overflow: visible;
   border: none;
-  border-radius: 0;
   background: transparent;
+  box-shadow: none;
+}
+
+[data-cockpit-design="studio"] .header h2 {
+  font-family: var(--studio-heading);
+  font-weight: 550;
+  font-size: calc(var(--font-size-cockpit-title) * 1.7);
+  line-height: 1.15;
 }
 
 [data-cockpit-design="studio"] .next {
   min-height: 44px;
+  padding-inline: 18px 12px;
   gap: 8px;
-  font-size: var(--font-size-cockpit-md);
+  border-radius: var(--radius-full);
+  box-shadow: var(--pc-shadow-sm);
 }
 
 [data-cockpit-design="studio"] .block {
-  gap: 10px;
+  min-width: 0;
+  align-content: start;
+  gap: 8px;
 }
 
 [data-cockpit-design="studio"] .blockTitle {
   padding: 0;
-  gap: 8px;
+  gap: 10px;
   align-items: center;
-  color: var(--cockpit-text);
+  color: var(--pc-text);
   font-size: var(--font-size-cockpit-md);
 }
 
 [data-cockpit-design="studio"] .count {
-  padding: 2px 8px;
-  border-radius: var(--radius-full);
-  color: var(--pc-accent);
-  background: var(--pc-selected-bg);
-  font-size: var(--font-size-cockpit-xs);
+  color: var(--pc-text-soft);
+  font-weight: 500;
+}
+
+[data-cockpit-design="studio"] .blockTitle::after {
+  content: "";
+  flex: 1;
+  height: 1px;
+  background: var(--pc-border);
 }
 
 [data-cockpit-design="studio"] .list {
   gap: 0;
-  border: 1px solid var(--cockpit-border);
-  border-radius: var(--radius-cockpit-card);
-  background: var(--cockpit-surface);
 }
 
 [data-cockpit-design="studio"] .list > li + li {
-  border-top: 1px solid var(--cockpit-border);
+  border-top: 1px solid var(--pc-border);
 }
 
-@media (width <= 700px) {
-  [data-cockpit-design="studio"] .root {
-    height: auto;
-    gap: 16px;
-    padding-top: 8px;
-  }
+[data-cockpit-design="studio"] .block[data-group="waiting"],
+[data-cockpit-design="studio"] .block[data-group="working"] {
+  padding: 15px 4px 4px;
+  background: var(--pc-surface);
+  border-radius: var(--radius-cockpit-card);
+  box-shadow: var(--pc-shadow);
+  gap: 2px;
+}
+
+[data-cockpit-design="studio"] .block[data-group="waiting"] {
+  --group-color: var(--cockpit-warning);
+  background: color-mix(in srgb, var(--cockpit-warning) 6%, var(--pc-surface));
+}
+
+[data-cockpit-design="studio"] .block[data-group="working"] {
+  --group-color: var(--cockpit-working);
+}
+
+[data-cockpit-design="studio"]
+  .block:is([data-group="waiting"], [data-group="working"])
+  .blockTitle {
+  color: var(--group-color);
+  padding-inline: 16px;
+  font-size: var(--font-size-cockpit-xs);
 }
 
 [data-cockpit-design="studio"] .run,
@@ -274,4 +308,34 @@
   gap: 5px 10px;
   min-height: 60px;
   padding: 12px;
+}
+
+@container (width >= 720px) {
+  [data-cockpit-design="studio"]
+    .root:has([data-group="waiting"] + [data-group="working"]) {
+    grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr);
+  }
+
+  [data-cockpit-design="studio"] .header,
+  [data-cockpit-design="studio"]
+    .block:not([data-group="waiting"], [data-group="working"]) {
+    grid-column: 1 / -1;
+  }
+}
+
+@media (width <= 700px) {
+  [data-cockpit-design="studio"] .root {
+    gap: 18px;
+    padding: 8px 0 0;
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  [data-cockpit-design="studio"] .next svg {
+    transition: transform 160ms ease;
+  }
+
+  [data-cockpit-design="studio"] .next:hover svg {
+    transform: translateX(3px);
+  }
 }

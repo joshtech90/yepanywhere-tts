@@ -181,3 +181,9 @@
 [data-cockpit-design="studio"] .renderedMarkdown th {
   background: var(--pc-surface-2);
 }
+
+[data-cockpit-design="studio"] .renderedMarkdown :where(h1, h2) {
+  font-family: var(--studio-heading);
+  font-size: calc(var(--font-size-cockpit-heading) * 1.4);
+  font-weight: 600;
+}

@@ -73,6 +73,7 @@ import { useProviderRuntimeStatusForSession } from "../lib/clientSummaryStore";
 
 export interface CockpitSessionDetailProps {
   basePath: string;
+  studio?: boolean;
   /** The next session that needs the user, offered as "Next" in the header. */
   nextSession?: { href: string; title: string };
   /** Tells the list that this session works in another program right now. */
@@ -496,6 +497,7 @@ const TranscriptEntry = memo(function TranscriptEntry({
 export function CockpitSessionDetail({
   basePath,
   nextSession,
+  studio,
   onWorkingElsewhereChange,
   projectId,
   projectPath,
@@ -1011,6 +1013,7 @@ export function CockpitSessionDetail({
         <div className={styles.sessionActions}>
           <div className={styles.infoAction}>
             <CockpitSessionInfo
+              studio={studio}
               onRename={
                 renameSession && detail.session
                   ? async (next) => {
@@ -1050,6 +1053,7 @@ export function CockpitSessionDetail({
                 })}
                 to={nextSession.href}
               >
+                {studio && <span>{t("cockpitNowNext")}</span>}
                 <PcIcon name="chevron-right" size="var(--pc-ic-lg)" />
               </Link>
             )}

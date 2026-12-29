@@ -424,22 +424,22 @@
 }
 
 [data-cockpit-design="studio"] .sessionHeader {
-  padding-inline: 16px;
-  grid-template-columns: auto minmax(0, 1fr) auto;
-  gap: 16px;
-  border-bottom: 1px solid var(--pc-border);
+  padding-inline: var(--cockpit-gutter);
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  gap: 12px;
   background: var(--pc-bg);
+  border-bottom: 1px solid var(--pc-border);
   box-shadow: none;
 }
 
-[data-cockpit-design="studio"] .infoAction {
-  padding-inline: 8px;
-  background: var(--pc-surface-2);
-  border-radius: var(--radius-cockpit-inner);
+[data-cockpit-design="studio"] .sessionHeader[data-scrolled] {
+  box-shadow: var(--pc-shadow-sm);
 }
 
 [data-cockpit-design="studio"] .titleGroup {
+  grid-column: 1;
   justify-content: flex-start;
+  gap: 10px;
 }
 
 [data-cockpit-design="studio"] .titleStack {
@@ -452,30 +452,59 @@
   letter-spacing: -0.02em;
 }
 
+[data-cockpit-design="studio"] .infoAction {
+  grid-column: 2;
+}
+
+[data-cockpit-design="studio"] .rightActions {
+  padding: 2px 6px;
+  border-radius: var(--radius-full);
+  background: var(--pc-surface);
+  box-shadow: var(--pc-shadow-sm);
+}
+
+[data-cockpit-design="studio"] .newSessionButton {
+  border-radius: var(--radius-full);
+}
+
+[data-cockpit-design="studio"] .nextButton {
+  display: flex;
+  width: auto;
+  padding-inline: 10px 4px;
+  color: var(--pc-accent);
+  font-size: var(--font-size-cockpit-xs);
+  font-weight: 600;
+}
+
+[data-cockpit-design="studio"] .foldToggle {
+  min-height: 40px;
+}
+
 @media (width <= 700px) {
-  [data-cockpit-design="studio"] .sessionHeader {
-    padding: 4px 10px 12px;
+  [data-cockpit-design="studio"] .sessionHeader,
+  [data-cockpit-design="studio"] .sessionHeader[data-scrolled] {
+    grid-template-columns: auto minmax(0, 1fr);
+    padding: 8px 10px 12px;
     height: auto;
-    gap: 6px;
+    gap: 8px 2px;
     pointer-events: auto;
+    background: var(--pc-bg);
   }
 
   [data-cockpit-design="studio"] .titleGroup {
     grid-column: 1 / -1;
     grid-row: 2;
     padding-inline: 8px;
-    gap: 10px;
   }
 
   [data-cockpit-design="studio"] .drawerButton,
   [data-cockpit-design="studio"] .sessionActions {
+    box-shadow: none;
     background: transparent;
   }
 
   [data-cockpit-design="studio"] .sessionActions {
-    grid-column: 2 / -1;
     justify-content: space-between;
-    padding-inline: 0;
   }
 
   [data-cockpit-design="studio"] .sessionHeader + .transcriptArea {
@@ -487,5 +516,20 @@
     + .transcriptArea
     .transcriptInner {
     padding: 16px;
+  }
+}
+
+@media (width <= 360px), (width > 700px) {
+  @container (width < 490px) {
+    [data-cockpit-design="studio"] .nextButton {
+      width: 44px;
+      justify-content: center;
+      padding: 0;
+      background: var(--pc-selected-bg);
+    }
+
+    [data-cockpit-design="studio"] .nextButton span {
+      display: none;
+    }
   }
 }

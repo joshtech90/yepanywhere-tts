@@ -412,3 +412,35 @@
     transition: none;
   }
 }
+
+[data-cockpit-design="studio"] .card {
+  border-color: transparent;
+  background: var(--pc-surface-2);
+}
+
+[data-cockpit-design="studio"] .card[open] {
+  background: var(--pc-surface);
+  box-shadow: var(--pc-shadow-sm);
+  border-color: var(--pc-border);
+  border-radius: var(--radius-cockpit-card);
+}
+
+[data-cockpit-design="studio"] .icon {
+  color: var(--pc-accent);
+  background: var(--pc-selected-bg);
+}
+
+[data-cockpit-design="studio"] .status[data-status="pending"] i {
+  background: var(--cockpit-working);
+  box-shadow: none;
+}
+
+[data-cockpit-design="studio"] .body {
+  background: transparent;
+}
+
+[data-cockpit-design="studio"] .codeSection pre {
+  border: 0;
+  background: var(--pc-code-bg);
+  font-size: var(--font-size-cockpit-xs);
+}

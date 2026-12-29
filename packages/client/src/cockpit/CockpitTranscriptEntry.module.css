@@ -147,6 +147,7 @@ html[data-pc-theme="light"] .userBubble {
 }
 
 html[data-cockpit-design="studio"] .userBubble {
+  box-shadow: var(--pc-shadow-sm);
   padding: 12px 18px;
   border-end-end-radius: var(--radius-cockpit-inner);
   background: var(--pc-selected-bg);
@@ -157,4 +158,12 @@ html[data-cockpit-design="studio"] .userBubble {
   margin-bottom: 12px;
   gap: 8px;
   font-size: var(--font-size-cockpit-md);
+}
+
+[data-cockpit-design="studio"] .assistantIdentity::after {
+  content: "";
+  flex: 1;
+  height: 1px;
+  margin-left: 6px;
+  background: var(--pc-border);
 }

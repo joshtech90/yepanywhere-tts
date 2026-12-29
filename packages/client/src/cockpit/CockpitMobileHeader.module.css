@@ -41,7 +41,8 @@
 }
 
 [data-cockpit-design="studio"] .newSession {
-  border-radius: var(--radius-cockpit-control);
-  color: var(--pc-on-accent);
-  background: var(--pc-accent);
+  color: var(--pc-text);
+  background: var(--pc-surface);
+  box-shadow: var(--pc-shadow-sm);
+  border-radius: var(--radius-full);
 }

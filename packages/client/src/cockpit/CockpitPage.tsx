@@ -135,7 +135,7 @@ export function CockpitShell({
   shellState,
   theme,
 }: CockpitShellProps) {
-  const { t } = useI18n();
+  const { locale, t } = useI18n();
   const palette = palettes[resolvedTheme];
   useLayoutEffect(() => {
     const html = document.documentElement;
@@ -458,7 +458,15 @@ export function CockpitShell({
             <header className={styles.header}>
               <CockpitMobileHeader newSessionHref={navigation.newSession}>
                 <h1 id="cockpit-title">
-                  {mobileLayout ? "Matrix" : "Cockpit"}
+                  {mobileLayout
+                    ? "Matrix"
+                    : design === "studio"
+                      ? new Date().toLocaleDateString(locale, {
+                          weekday: "long",
+                          day: "numeric",
+                          month: "long",
+                        })
+                      : "Cockpit"}
                 </h1>
               </CockpitMobileHeader>
               <div className={styles.headerActions}>
@@ -666,6 +674,7 @@ function CockpitSourcePage() {
         <CockpitSessionDetail
           basePath={basePath}
           key={`${projectId}\0${sessionId}`}
+          studio={appearance.design === "studio"}
           nextSession={nextSession}
           onWorkingElsewhereChange={reportWorkingElsewhere}
           projectId={projectId}

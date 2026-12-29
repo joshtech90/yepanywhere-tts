@@ -73,6 +73,7 @@ function SessionBlock({
   basePath,
   onOpenMenu,
   rows,
+  group,
   title,
   extra,
   showSince,
@@ -80,6 +81,7 @@ function SessionBlock({
   basePath: string;
   onOpenMenu: ReturnType<typeof useCockpitSessionMenu>["open"];
   rows: CockpitFavoriteSession[];
+  group: "waiting" | "working" | "fresh";
   title: string;
   extra?: string;
   showSince?: boolean;
@@ -88,7 +90,11 @@ function SessionBlock({
   const navigation = createCockpitNavigation(basePath);
   if (rows.length === 0) return null;
   return (
-    <section aria-labelledby={titleId} className={styles.block}>
+    <section
+      aria-labelledby={titleId}
+      className={styles.block}
+      data-group={group}
+    >
       <h3 className={styles.blockTitle} id={titleId}>
         <span>{title}</span>
         <span className={styles.count}>{rows.length}</span>
@@ -240,12 +246,14 @@ function CockpitNow({
       <SessionBlock
         basePath={basePath}
         onOpenMenu={menu.open}
+        group="waiting"
         rows={view.waiting}
         title={t("cockpitNowWaiting")}
       />
       <SessionBlock
         basePath={basePath}
         onOpenMenu={menu.open}
+        group="working"
         rows={view.working}
         showSince
         title={t("cockpitNowWorking")}
@@ -260,6 +268,7 @@ function CockpitNow({
             : undefined
         }
         onOpenMenu={menu.open}
+        group="fresh"
         rows={view.fresh}
         title={t("cockpitNowFresh")}
       />

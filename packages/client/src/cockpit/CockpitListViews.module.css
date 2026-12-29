@@ -281,17 +281,42 @@
   }
 }
 
+[data-cockpit-design="studio"] .root {
+  width: min(100%, calc(var(--studio-width) + 2 * var(--cockpit-gutter)));
+  padding: var(--cockpit-gutter);
+  gap: 22px;
+}
+
+[data-cockpit-design="studio"] .header h2 {
+  font-family: var(--studio-heading);
+  font-weight: 550;
+  font-size: var(--font-size-studio-title);
+}
+
+[data-cockpit-design="studio"] .header > :first-child {
+  min-width: 0;
+  max-width: 100%;
+}
+
+[data-cockpit-design="studio"] .filter {
+  max-width: 100%;
+}
+
 [data-cockpit-design="studio"] .favorites {
-  padding-bottom: 0;
-  border-bottom: none;
+  border: 0;
+  padding: 12px 14px 4px;
+  border-radius: var(--radius-cockpit-card);
+  background: var(--pc-surface);
+  box-shadow: var(--pc-shadow-sm);
+}
+
+[data-cockpit-design="studio"] .sectionTitle {
+  color: var(--pc-accent);
+  column-gap: 10px;
 }
 
 [data-cockpit-design="studio"] .list {
   gap: 0;
-  padding: 4px;
-  border: 1px solid var(--pc-border);
-  border-radius: var(--radius-cockpit-card);
-  background: var(--pc-surface);
 }
 
 [data-cockpit-design="studio"] .list > li + li {
@@ -299,7 +324,27 @@
 }
 
 [data-cockpit-design="studio"] .projectLink {
-  min-height: 62px;
+  min-height: 72px;
   align-content: center;
   gap: 5px;
+}
+
+[data-cockpit-design="studio"] .projectTitle strong {
+  font-size: var(--font-size-cockpit-chat);
+  font-weight: 600;
+}
+
+@media (width <= 700px) {
+  [data-cockpit-design="studio"] .header {
+    padding-bottom: 12px;
+    margin-bottom: -12px;
+  }
+
+  [data-cockpit-design="studio"] .root {
+    padding-top: 8px;
+  }
+
+  [data-cockpit-design="studio"] .favorites {
+    padding-inline: 5px;
+  }
 }

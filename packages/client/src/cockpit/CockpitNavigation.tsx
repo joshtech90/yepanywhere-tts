@@ -38,9 +38,13 @@ export function CockpitNavigation({
 }: CockpitNavigationProps) {
   const { t } = useI18n();
   const settingsLabel = t("cockpitSettingsTitle");
+  const rail = studio && !mobile;
+  const railLabel = (label: string) =>
+    rail ? { "aria-label": label, title: label } : {};
   const current = (href: string) => (isCurrentView(href) ? "page" : undefined);
   const newSessionLink = (className: string | undefined) => (
     <Link
+      {...railLabel(t("sidebarNewSession"))}
       aria-current={current(navigation.newSession)}
       aria-keyshortcuts="N"
       className={className}
@@ -48,7 +52,7 @@ export function CockpitNavigation({
       to={navigation.newSession}
     >
       <PcIcon name="new-chat" />
-      {t("sidebarNewSession")}
+      {!rail && t("sidebarNewSession")}
     </Link>
   );
 
@@ -57,6 +61,7 @@ export function CockpitNavigation({
       {!mobile && newSessionLink(styles.item)}
       {!mobile && (
         <ButtonBase
+          {...railLabel(t("cockpitSearchPlaceholder"))}
           aria-keyshortcuts="/"
           aria-pressed={searchOpen}
           className={styles.item}
@@ -64,7 +69,7 @@ export function CockpitNavigation({
           ref={searchRef}
         >
           <PcIcon name="search" />
-          {t("cockpitSearchPlaceholder")}
+          {!rail && t("cockpitSearchPlaceholder")}
           <span aria-hidden="true" className={styles.shortcut}>
             /
           </span>
@@ -75,22 +80,24 @@ export function CockpitNavigation({
         </ButtonBase>
       )}
       <Link
+        {...railLabel(t("sidebarAllSessions"))}
         aria-current={current(navigation.sessions)}
         className={styles.item}
         onClick={onNavigate}
         to={navigation.sessions}
       >
         <PcIcon name="forum" />
-        {t("sidebarAllSessions")}
+        {!rail && t("sidebarAllSessions")}
       </Link>
       <Link
+        {...railLabel(t("sidebarProjects"))}
         aria-current={current(navigation.projects)}
         className={styles.item}
         onClick={onNavigate}
         to={navigation.projects}
       >
         <PcIcon name="file" />
-        {t("sidebarProjects")}
+        {!rail && t("sidebarProjects")}
       </Link>
     </nav>
   );
