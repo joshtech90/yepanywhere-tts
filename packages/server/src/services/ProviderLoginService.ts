@@ -224,7 +224,7 @@ export class ProviderLoginService {
         "/d",
         "/c",
         "start",
-        '"Matrix sign-in"',
+        '"Yep Anywhere sign-in"',
         "cmd.exe",
         "/k",
         `"${launch.executable}"`,

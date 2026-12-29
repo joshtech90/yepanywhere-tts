@@ -83,7 +83,7 @@ export const __relayResponseSerializationTest = {
 export const RELAY_BINARY_RESPONSE_MAX_BYTES = TRANSPORT_REASSEMBLY_MAX_BYTES;
 
 export const RELAY_RESPONSE_TOO_LARGE_ERROR =
-  "This file is too large to transfer over a relay connection; open Matrix directly to download it";
+  "This file is too large to transfer over a relay connection; open Yep Anywhere directly to download it";
 
 /** Media types relayed as base64 bytes rather than decoded as text. */
 function isRelayBinaryMediaType(contentType: string): boolean {
@@ -171,7 +171,7 @@ const OVERFLOW_BODIES: Record<RelayResponseAudience, object> = {
   file: { error: RELAY_RESPONSE_TOO_LARGE_ERROR, retryable: false },
   "legacy-session": {
     error:
-      "This public share is too large for the legacy relay response; update the public viewer and Matrix server",
+      "This public share is too large for the legacy relay response; update the public viewer and YA server",
     retryable: false,
     updateRequired: true,
   },

@@ -128,7 +128,7 @@ export function Fields() {
   return (
     <div style={column}>
       <Field label="Name" hint="Shown in the sidebar and the title bar.">
-        <TextInput defaultValue="Matrix" />
+        <TextInput defaultValue="Yep Anywhere" />
       </Field>
       <Field
         label="Endpoint URL"

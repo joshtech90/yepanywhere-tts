@@ -7892,7 +7892,7 @@ describe("Sessions metadata route", () => {
         body: JSON.stringify({
           provider: "codex",
           model: "gpt-5.4",
-          reason: "Manual restart from Matrix",
+          reason: "Manual restart from Yep Anywhere",
           sourceUrl: "https://localhost:3400/projects/proj-1/sessions/sess-1",
         }),
       },

@@ -327,7 +327,7 @@ const readYaClientBaseUrl: SettingsFieldReader = (request) => {
       request,
       "yaClientBaseUrl",
       normalizeYaClientBaseUrl,
-      "Invalid Matrix URL",
+      "Invalid YA URL",
     );
   if ("publicShareViewerBaseUrl" in request.body)
     return readClientBaseUrlFrom(
@@ -410,7 +410,7 @@ const readGatewayServices: SettingsFieldReader = (request) => {
   if (loopbackViolation)
     return invalid(
       request,
-      `gatewayServices entry "${loopbackViolation.id}" has a service command but a non-loopback URL; Matrix only starts and stops services on localhost`,
+      `gatewayServices entry "${loopbackViolation.id}" has a service command but a non-loopback URL; YA only starts and stops services on localhost`,
     );
   request.updates.gatewayServices = services;
   return undefined;

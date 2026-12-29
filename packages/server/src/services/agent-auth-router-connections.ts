@@ -221,7 +221,7 @@ export class RouterConnections {
         await this.store.saveConnection(connection);
         await routerRequest(path, "/v1/pair", undefined, {
           id,
-          name: "Matrix",
+          name: "Yep Anywhere",
           tokenHash: createHash("sha256")
             .update(connection.token)
             .digest("hex"),

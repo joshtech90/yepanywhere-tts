@@ -161,7 +161,7 @@ function describeConnectionImpact(reasons: ConnectionImpactReason[]): string {
     .map(describeReason)
     .join(
       "; ",
-    )}. Apply it from a current Matrix client, which asks for confirmation.`;
+    )}. Apply it from a current Yep Anywhere client, which asks for confirmation.`;
 }
 
 function isConnectionImpactConfirmed(c: Context): boolean {

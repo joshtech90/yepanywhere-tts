@@ -540,7 +540,7 @@ test("a session gets a new boss, which hears what joins and leaves", async ({
     await page.keyboard.press("Enter");
     await expect.poll(() => model.requests.length).toBeGreaterThan(before);
     expect(model.requests.at(-1)).toContain(ids[QUERY]);
-    const notes = page.getByText("Matrix told the boss");
+    const notes = page.getByText("Yep Anywhere told the boss");
     await expect(notes).toHaveCount(2);
     await expect(
       page.getByText("What is in flight?", { exact: true }),

@@ -131,7 +131,7 @@ it("returns from classic pages to the remembered Cockpit chat", () => {
       </MemoryRouter>
     </I18nProvider>,
   );
-  fireEvent.click(screen.getByRole("link", { name: "Matrix" }));
+  fireEvent.click(screen.getByRole("link", { name: "Yep Cockpit" }));
   expect(screen.getByText("Original chat")).toBeTruthy();
 });
 

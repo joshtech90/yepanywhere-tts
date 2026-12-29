@@ -142,7 +142,7 @@ export async function runCodexGoalCommand(
       return {
         handled: true,
         error:
-          "Interactive /goal edit is unavailable in Matrix. Set the revised objective with /goal <objective>.",
+          "Interactive /goal edit is unavailable in YA. Set the revised objective with /goal <objective>.",
       };
     }
 

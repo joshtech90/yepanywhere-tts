@@ -159,7 +159,7 @@ it("reports a missing Claude executable as a known failure after saving the sess
       sessionId: "saved",
       failure: {
         code: "claude-executable-unavailable",
-        message: expect.stringContaining("reload the Matrix server"),
+        message: expect.stringContaining("reload the Yep Anywhere server"),
       },
     });
   } finally {

@@ -239,7 +239,7 @@ export function createPublicFileShareRoutes(
     } catch (error) {
       return c.json(
         {
-          error: error instanceof Error ? error.message : "Invalid Matrix URL",
+          error: error instanceof Error ? error.message : "Invalid YA URL",
         },
         400,
       );

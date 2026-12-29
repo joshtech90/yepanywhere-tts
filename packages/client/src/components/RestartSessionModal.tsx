@@ -214,7 +214,7 @@ export function RestartSessionModal({
           restartMode: isFork ? "fork" : undefined,
           // For fork the reason would become the forked session's first user
           // message; omit it so the server's neutral continuation text is used.
-          reason: isFork ? undefined : "Manual restart from Matrix",
+          reason: isFork ? undefined : "Manual restart from Yep Anywhere",
           sourceUrl: isFork ? undefined : window.location.href,
           handoffText: isFork ? undefined : message,
           expectedHandoffTarget: isFork ? undefined : handoffTarget,

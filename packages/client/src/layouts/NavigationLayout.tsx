@@ -418,9 +418,9 @@ function NavigationLayoutFrame({
       {({ onSessionNavigate, renderRouteStack }) => (
         <SidebarSessionFeedsProvider enabled={sidebarFeedsEnabled}>
           <div className={styles.shell}>
-            <nav className={styles.cockpitBar} aria-label="Matrix">
+            <nav className={styles.cockpitBar} aria-label="Yep Cockpit">
               <Link className={styles.cockpitLink} to={cockpitHref}>
-                Matrix
+                Yep Cockpit
               </Link>
             </nav>
             {banner}

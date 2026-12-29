@@ -636,7 +636,7 @@ Review restart persistence, provider-native resume and archive behavior on suppo
 
       // The panel's open button brings the app tab forward unchanged.
       const pages = context.pages().length;
-      await panel.getByRole("button", { name: "Open Matrix" }).click();
+      await panel.getByRole("button", { name: "Open Yep Anywhere" }).click();
       await expect
         .poll(() =>
           app.evaluate(

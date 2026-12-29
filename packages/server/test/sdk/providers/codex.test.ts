@@ -735,7 +735,7 @@ describe("CodexProvider", () => {
         ).resolves.toEqual({
           handled: true,
           error:
-            "Interactive /goal edit is unavailable in Matrix. Set the revised objective with /goal <objective>.",
+            "Interactive /goal edit is unavailable in YA. Set the revised objective with /goal <objective>.",
         });
 
         const beforeConcurrentCommands = readFakeCodexRequests(logPath).length;

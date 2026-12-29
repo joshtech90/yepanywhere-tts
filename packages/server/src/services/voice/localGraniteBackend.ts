@@ -3,7 +3,7 @@ import { WarmPixiSttBackend, workerScriptPath } from "./warmPixiSttBackend.js";
 const DEFAULT_GRANITE_MODEL = "ibm-granite/granite-speech-4.1-2b";
 
 const GRANITE_REPAIR_HINT =
-  "Run `pixi run -e stt stt-bootstrap-granite` from the Matrix checkout to install the Granite Speech extras (torchaudio, peft). If Hugging Face auth or a gated model is the problem, run `pixi run --frozen -e stt hf auth login` and accept the model terms on Hugging Face. If the error is ENOSPC, free the cache/tmp filesystem or set HF_HUB_CACHE, HF_XET_CACHE, and TMPDIR before starting Matrix.";
+  "Run `pixi run -e stt stt-bootstrap-granite` from the YA checkout to install the Granite Speech extras (torchaudio, peft). If Hugging Face auth or a gated model is the problem, run `pixi run --frozen -e stt hf auth login` and accept the model terms on Hugging Face. If the error is ENOSPC, free the cache/tmp filesystem or set HF_HUB_CACHE, HF_XET_CACHE, and TMPDIR before starting YA.";
 
 /**
  * IBM Granite Speech through Transformers, in the shared `stt` pixi

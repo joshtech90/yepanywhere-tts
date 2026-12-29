@@ -149,7 +149,7 @@ export function createArtifactConfigWriter(
           (origin) => origin && yaHosts.includes(new URL(origin).hostname),
         )
       ) {
-        throw new Error("Artifacts require a different hostname from Matrix");
+        throw new Error("Artifacts require a different hostname from YA");
       }
       // A vhost may not shadow YA's own client or artifact host.
       const taken = [
@@ -164,7 +164,7 @@ export function createArtifactConfigWriter(
           )
         : undefined;
       if (shadowed)
-        throw new Error(`The name "${shadowed}" is one of Matrix's own hosts`);
+        throw new Error(`The name "${shadowed}" is one of YA's own hosts`);
     } catch (error) {
       if (error instanceof HTTPException) throw error;
       return c.json(

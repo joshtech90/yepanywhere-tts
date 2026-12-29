@@ -5606,7 +5606,7 @@ describe("NewSessionForm voice input", () => {
     fireEvent.contextMenu(screen.getByText("voice"));
     expect(
       screen.queryByRole("radio", {
-        name: "Grok STT through Matrix batch",
+        name: "Grok STT through YA batch",
       }),
     ).toBeNull();
     expect(
@@ -5620,7 +5620,7 @@ describe("NewSessionForm voice input", () => {
 
     fireEvent.click(
       screen.getByRole("radio", {
-        name: "Grok STT through Matrix",
+        name: "Grok STT through YA",
       }),
     );
     expect(mockSetSpeechMethod).toHaveBeenCalledWith("ya-grok");

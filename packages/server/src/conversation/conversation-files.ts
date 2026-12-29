@@ -220,7 +220,7 @@ class ConversationFile {
 
   private header(paths: readonly string[]): string {
     const own = quoted(paths.at(-1) ?? "");
-    return `${this.title}: what the user and the agent said, in order. Copied by Matrix from the transcript, which has everything:
+    return `${this.title}: what the user and the agent said, in order. Copied by Yep Anywhere from the transcript, which has everything:
 ${TRANSCRIPT_LABEL}${paths.at(-1)}
 L120 below is its line 120: sed -n 120p ${own}
 Text the harness added is left out. Messages the user rewound can still appear.

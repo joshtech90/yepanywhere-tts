@@ -101,7 +101,7 @@ export function createRendezSessions(
             return {
               accepted: false,
               diagnostics:
-                "The target session is not owned by Matrix and no provider host is available",
+                "The target session is not owned by YA and no provider host is available",
             };
           },
         };

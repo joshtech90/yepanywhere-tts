@@ -174,7 +174,7 @@ export function getRemoteCompatibilityNotices(
       dismissal: "dismiss",
       floatingPlacement: "over-header",
       title: "Server update required soon",
-      body: "This server uses the older relay session-resume protocol. Remote login still works during the compatibility window, but update the Matrix server soon; future hosted clients will require the newer server-verification protocol for security.",
+      body: "This server uses the older relay session-resume protocol. Remote login still works during the compatibility window, but update the YA server soon; future hosted clients will require the newer server-verification protocol for security.",
       guidance: guidance.text,
       versionSummary: buildVersionSummary(
         input.currentVersion,
@@ -203,7 +203,7 @@ export function getRemoteCompatibilityNotices(
       dismissal: "dismiss",
       floatingPlacement: "over-header",
       title: "Server update required",
-      body: "This hosted client requires a newer Matrix server compatibility level for basic remote use. Update the local server, or use localhost, a tunnel, or a VPN with the old server.",
+      body: "This hosted client requires a newer YA server compatibility level for basic remote use. Update the local server, or use localhost, a tunnel, or a VPN with the old server.",
       guidance: guidance.text,
       versionSummary: buildCompatibilityLevelSummary(
         remoteCompatibilityLevel,
@@ -230,7 +230,7 @@ export function getRemoteCompatibilityNotices(
       dismissal: "dismiss",
       floatingPlacement: "over-header",
       title: "Update local server soon",
-      body: "This hosted client is newer than your local Matrix server. Basic remote use should still work, but update the server soon to avoid missing or unstable newer remote features.",
+      body: "This hosted client is newer than your local YA server. Basic remote use should still work, but update the server soon to avoid missing or unstable newer remote features.",
       guidance: guidance.text,
       versionSummary: buildCompatibilityLevelSummary(
         remoteCompatibilityLevel,
@@ -295,7 +295,7 @@ export function getRemoteCompatibilityNotices(
       dismissal: "dismiss",
       floatingPlacement: "over-header",
       title: "Update available",
-      body: `Matrix ${target} is available for this server.`,
+      body: `Yep Anywhere ${target} is available for this server.`,
       guidance: guidance.text,
       versionSummary: buildVersionSummary(
         input.currentVersion,
@@ -381,7 +381,7 @@ function buildUpdateGuidance(
 ): { text: string; action?: RemoteCompatibilityNoticeAction } {
   if (input.desktopRuntime) {
     return {
-      text: "This server is bundled with the Matrix desktop app. On its host, use Check for Updates in the menu bar or system tray to update the app.",
+      text: "This server is bundled with the Yep Anywhere desktop app. On its host, use Check for Updates in the menu bar or system tray to update the app.",
     };
   }
   const installSource = getEffectiveInstallSource(input);

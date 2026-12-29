@@ -765,10 +765,10 @@ describe("binding transport check", () => {
   it.each([
     ["a transport kind", { ...transport, kind: "local-http-v1" }],
     ["only auth methods", { ...transport, authMethods: ["a-later-method"] }],
-  ])("asks for a Matrix update for %s it predates", (_case, later) => {
+  ])("asks for a Yep Anywhere update for %s it predates", (_case, later) => {
     expect(() =>
       routerTransport(info, expected, { ...committed, transport: later }),
-    ).toThrow("Update Matrix");
+    ).toThrow("Update Yep Anywhere");
   });
   it("assumes the usual Antigravity route from a router that describes none, with or without the capability", () => {
     const antigravity = { ...expected, provider: "antigravity" } as const;
@@ -913,7 +913,7 @@ describe.skipIf(process.platform === "win32")(
       await f.connector.connect(f.socketPath);
       await expect(
         f.connector.launch("fresh", "codex", "fixture-model", undefined, pool),
-      ).rejects.toThrow("Update Matrix");
+      ).rejects.toThrow("Update Yep Anywhere");
       expect(paths(f)).not.toContain("/v1/bindings/commit");
       expect(paths(f)).toContain("/v1/bindings/cancel");
     });
@@ -936,7 +936,7 @@ describe.skipIf(process.platform === "win32")(
             undefined,
             pool,
           ),
-        ).rejects.toThrow(/Update Matrix|invalid binding/);
+        ).rejects.toThrow(/Update Yep Anywhere|invalid binding/);
         expect(paths(f).lastIndexOf("/v1/bindings/commit")).toBeLessThan(
           paths(f).lastIndexOf("/v1/bindings/cancel"),
         );
@@ -956,7 +956,7 @@ describe.skipIf(process.platform === "win32")(
       f.describeTransport(gateway, { transport: later });
       await expect(
         f.connector.launch("kept", "codex", undefined),
-      ).rejects.toThrow("Update Matrix");
+      ).rejects.toThrow("Update Yep Anywhere");
       f.describeTransport(gateway);
       f.loseCommit();
       await expect(

@@ -173,7 +173,7 @@ export function MultiHostMonitorPage() {
     <main className={styles.page} data-testid="multi-host-monitor">
       <div className={styles.shell}>
         <header className={styles.pageHeader}>
-          <Link className={styles.brand} to="/login" aria-label="Matrix">
+          <Link className={styles.brand} to="/login" aria-label="Yep Anywhere">
             <YepAnywhereLogo variant="monitor" />
           </Link>
           <div className={styles.heading}>

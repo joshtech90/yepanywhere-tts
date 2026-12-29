@@ -13,7 +13,7 @@ import { getSourceRuntimeRegistry } from "./sourceRuntime";
 
 export const BROWSER_DEBUG_LEASE_TTL_MS = 30 * 60 * 1000;
 export const BROWSER_DEBUG_PROMPT_LEAD =
-  "Paste into a Matrix session to give full JS debugging access to this tab for 30m.";
+  "Paste into a YA session to give full JS debugging access to this tab for 30m.";
 
 interface BrowserDebugLeaseDescriptor {
   leaseId: string;
@@ -298,24 +298,24 @@ function serializeForDiagnostics(
 function buildAgentPrompt(lease: BrowserDebugLeaseDescriptor): string {
   return `${BROWSER_DEBUG_PROMPT_LEAD}
 
-Purpose: improve Matrix by remotely debugging this connected browser tab while it represents real user work.
+Purpose: improve YA by remotely debugging this connected browser tab while it represents real user work.
 
-Paste this instruction into any Matrix session launched by this Matrix server boot. The present session can use it only when the credential preflight below passes.
+Paste this instruction into any YA session launched by this YA server boot. The present session can use it only when the credential preflight below passes.
 
 Access granted: full JavaScript evaluation in this tab, including DOM and application state inspection or mutation, console and performance events, browser storage, and same-origin requests. This access can change the tab. It is independently revocable and expires at ${lease.expiresAt}.
 
-This grant works only from a Matrix-launched agent process with the current browser-debug environment. Before using it, verify eligibility without printing either value:
+This grant works only from a YA-launched agent process with the current browser-debug environment. Before using it, verify eligibility without printing either value:
 
   test -n "\${YEP_BROWSER_DEBUG_AGENT_URL:-}" &&
     test -n "\${YEP_BROWSER_DEBUG_CALLER_TOKEN:-}"
 
-If that preflight fails, do not inspect other processes or files to recover credentials. Report that this provider process lacks the current browser-debug handshake. A full Matrix wrapper/provider-host restart and a newly launched or resumed eligible session may be required; the user must then activate the tab again and paste its new grant.
+If that preflight fails, do not inspect other processes or files to recover credentials. Report that this provider process lacks the current browser-debug handshake. A full YA wrapper/provider-host restart and a newly launched or resumed eligible session may be required; the user must then activate the tab again and paste its new grant.
 
-Use a CLI from the same Matrix generation as the server. A compatible help response contains the literal usage lines \`yepanywhere browser-debug info <grant-url>\` and \`yepanywhere browser-debug snapshot <grant-url>\`. First try:
+Use a CLI from the same YA generation as the server. A compatible help response contains the literal usage lines \`yepanywhere browser-debug info <grant-url>\` and \`yepanywhere browser-debug snapshot <grant-url>\`. First try:
 
   yepanywhere browser-debug --help
 
-Do not accept a zero exit status or generic yepanywhere help as proof of compatibility. If either required usage line is absent and the current working tree is the Matrix source checkout, try this source-checkout CLI and require both usage lines:
+Do not accept a zero exit status or generic yepanywhere help as proof of compatibility. If either required usage line is absent and the current working tree is the YA source checkout, try this source-checkout CLI and require both usage lines:
 
   pnpm --filter server exec tsx src/cli.ts browser-debug --help
 
@@ -325,7 +325,7 @@ Grant URL (bearer secret; use it as <grant-url> below and do not print it separa
 
   ${lease.grantUrl}
 
-With the working CLI path substituted for <ya-cli>, start with Matrix's built-in bounded performance snapshot and event stream:
+With the working CLI path substituted for <ya-cli>, start with YA's built-in bounded performance snapshot and event stream:
 
   <ya-cli> browser-debug info '<grant-url>'
   <ya-cli> browser-debug snapshot '<grant-url>'

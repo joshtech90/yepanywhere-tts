@@ -21,7 +21,7 @@ function notices(runtime?: ServerRuntimeInfo, sourceKey = "direct:one") {
 describe("advisory runtime notices", () => {
   it("warns honestly for absent metadata even when update checking is offline", () => {
     const notice = notices()[0];
-    expect(notice?.title).toBe("Check the runtime before updating Matrix");
+    expect(notice?.title).toBe("Check the runtime before updating YA");
     expect(notice?.body).toContain("You can keep using this server");
     expect(notice?.severity).toBe("recommended");
     expect(notice?.action?.command).toBeUndefined();
@@ -34,7 +34,7 @@ describe("advisory runtime notices", () => {
   );
   it("warns obsolete Node with the observed version", () => {
     const notice = notices({ kind: "node", version: "20.20.0" })[0];
-    expect(notice?.title).toBe("Upgrade Node.js before updating Matrix");
+    expect(notice?.title).toBe("Upgrade Node.js before updating YA");
     expect(notice?.versionSummary).toBe("Server runtime: Node.js 20.20.0");
   });
   it("uses Bun guidance without suggesting Node for an obsolete Bun", () => {

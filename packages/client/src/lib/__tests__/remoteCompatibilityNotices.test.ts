@@ -276,7 +276,7 @@ describe("remoteCompatibilityNotices", () => {
     ]);
     expect(notices[0]?.severity).toBe("recommended");
     expect(notices[0]?.title).toBe("Update local server soon");
-    expect(notices[0]?.body).toContain("newer than your local Matrix server");
+    expect(notices[0]?.body).toContain("newer than your local YA server");
     expect(notices[0]?.versionSummary).toBe(
       "Compatibility level 0; recommended 10",
     );

@@ -133,7 +133,7 @@ describe("ErrorBoundary", () => {
 
     fireEvent.click(screen.getByText("Diagnostic details"));
     const diagnostic = screen.getByText(
-      /Matrix client fatal error/,
+      /Yep Anywhere client fatal error/,
     ).textContent;
     expect(diagnostic).toContain("maximum update depth probe");
     expect(diagnostic).toContain("React component stack:");

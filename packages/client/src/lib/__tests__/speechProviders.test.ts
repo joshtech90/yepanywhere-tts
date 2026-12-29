@@ -125,7 +125,7 @@ describe("speech provider method selection", () => {
         .filter((method) => method.serverRouted)
         .map((method) => method.label),
     ).toEqual([
-      "Grok STT through Matrix",
+      "Grok STT through YA",
       "Deepgram STT",
       "Parakeet STT",
       "NeMo Parakeet STT",
@@ -137,7 +137,7 @@ describe("speech provider method selection", () => {
       getSpeechMethods(["ya-grok"]).map((method) => [method.id, method.label]),
     ).toEqual([
       [XAI_DIRECT_STREAMING_SPEECH_METHOD, "Grok STT direct"],
-      [YA_GROK_STREAMING_SPEECH_METHOD, "Grok STT through Matrix"],
+      [YA_GROK_STREAMING_SPEECH_METHOD, "Grok STT through YA"],
       [DEFAULT_SPEECH_METHOD, expect.stringContaining("Browser")],
     ]);
     expect(
@@ -3629,7 +3629,7 @@ describe("YA server speech provider", () => {
     });
 
     await expect(getSpeechMicStream({ keepWarm: true })).rejects.toThrow(
-      "Another visible Matrix tab owns the idle warm microphone",
+      "Another visible YA tab owns the idle warm microphone",
     );
     expect(getUserMedia).not.toHaveBeenCalled();
   });

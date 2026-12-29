@@ -22,7 +22,7 @@ export function HostedRouterControls({
   const { t } = useI18n();
   const [url, setUrl] = useState(status.origin ?? "");
   const [name, setName] = useState(
-    status.pairingName ?? status.defaultPairingName ?? "Matrix",
+    status.pairingName ?? status.defaultPairingName ?? "Yep Anywhere",
   );
   const [now, setNow] = useState(Date.now);
   const pairing = status.pairing;

@@ -16,7 +16,7 @@ import { runOutsideRequestContext } from "../lib/outsideRequestContext.js";
 
 type HostedConnection = Extract<RouterConnection, { kind: "hosted" }>;
 const MAX_DROPPED_PAIRINGS = 32;
-export const defaultRouterPairingName = () => `Matrix on ${hostname()}`;
+export const defaultRouterPairingName = () => `Yep Anywhere on ${hostname()}`;
 
 export class HostedRouterPairing {
   private readonly timers = new Map<string, NodeJS.Timeout>();

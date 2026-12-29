@@ -148,7 +148,7 @@ describe.skipIf(process.platform === "win32")("router account switch", () => {
         routerAccountId: "account",
       });
       expect(response.status).toBe(409);
-      expect(await response.text()).toContain("Update Matrix");
+      expect(await response.text()).toContain("Update Yep Anywhere");
       expect(f.metadata.getMetadata("s")?.routerBinding?.id).toBe(old.id);
       expect(abort).not.toHaveBeenCalled();
       expect(cancelled()).toHaveLength(1);

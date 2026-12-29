@@ -48,13 +48,7 @@ const revision = execFileSync("git", ["rev-parse", "HEAD"], {
 await rename(resolve(dist, "remote.html"), resolve(dist, "index.html"));
 // Web-host files the extension does not use. The web app manifest would also
 // collide with the extension's manifest.json.
-for (const name of [
-  "sw.js",
-  "_headers",
-  "debug-streaming.html",
-  // CockpitVisualization skips inline previews on chrome-extension: pages.
-  "inline-artifact.html",
-]) {
+for (const name of ["sw.js", "_headers", "debug-streaming.html"]) {
   await rm(resolve(dist, name), { force: true });
 }
 for (const name of ["options.html", "options.js"]) {
@@ -69,7 +63,7 @@ const icons = Object.fromEntries(
 
 const manifest = {
   manifest_version: 3,
-  name: development ? "Matrix (Dev)" : "Matrix",
+  name: development ? "Yep Anywhere (Dev)" : "Yep Anywhere",
   description:
     "Supervise coding agents on your servers and find related sessions beside GitHub issues, pull requests and Jira tickets.",
   version,
@@ -77,7 +71,7 @@ const manifest = {
   key: identity.key,
   icons,
   action: {
-    default_title: "Matrix",
+    default_title: "Yep Anywhere",
     default_icon: icons,
   },
   background: { service_worker: "background.js", type: "module" },

@@ -59,7 +59,7 @@ try {
   });
   expect(tab?.url).toBeUndefined();
   expect(tab?.id).toEqual(expect.any(Number));
-  const instructions = panel.getByText("Click the Matrix icon", {
+  const instructions = panel.getByText("Click the Yep Anywhere icon", {
     exact: true,
   });
   await expect(instructions).not.toBeVisible();

@@ -119,7 +119,7 @@ test.describe("hosted boot shell and stale-entrypoint recovery", () => {
 
     const recovery = page.locator("#yep-boot-recovery");
     await expect(recovery).toBeVisible();
-    await expect(recovery).toContainText("Couldn't load Matrix");
+    await expect(recovery).toContainText("Couldn't load Yep Anywhere");
 
     // Only one automatic reload should have occurred (initial + 1 auto retry).
     const autoReloads = docRequests.filter((u) =>

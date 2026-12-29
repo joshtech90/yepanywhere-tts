@@ -79,7 +79,7 @@ const invalid = () =>
 const unusable = () =>
   new RouterUnavailable(
     409,
-    "This router offers an inference transport this Matrix version cannot use. Update Matrix, then retry.",
+    "This router offers an inference transport this Yep Anywhere version cannot use. Update Yep Anywhere, then retry.",
     "unsupported",
   );
 

@@ -98,7 +98,7 @@ describe("site access invitation", () => {
         await screen.findByRole("button", { name: "Allow scanning this page" })
       ).getAttribute("aria-expanded"),
     ).toBe("true");
-    expect(screen.queryByText("Click the Matrix icon")).toBeNull();
+    expect(screen.queryByText("Click the Yep Anywhere icon")).toBeNull();
     api.request.mockRejectedValueOnce(new Error("request failed"));
     fireEvent.click(
       await screen.findByRole("button", {

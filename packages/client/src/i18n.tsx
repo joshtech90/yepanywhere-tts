@@ -22,6 +22,8 @@ export type Locale = (typeof SUPPORTED_LOCALES)[number];
 const DEFAULT_LOCALE: Locale = "en";
 
 const defaultMessages = enMessages;
+// This fork is called Matrix. Renaming here keeps the upstream catalogs unchanged.
+const UPSTREAM_NAME = /\b(?:Yep(?: Anywhere)?|YA)\b/g;
 type Messages = typeof defaultMessages;
 type LocaleMessages = Partial<Messages>;
 /** A key of the en catalog — the compile-checked namespace of `t`. */
@@ -113,7 +115,9 @@ export function I18nProvider({ children }: { children: ReactNode }) {
       },
       t: (key, vars) => {
         const activeMessages = messages[locale] ?? defaultMessages;
-        let text = String(activeMessages[key] ?? defaultMessages[key]);
+        let text = String(
+          activeMessages[key] ?? defaultMessages[key],
+        ).replace(UPSTREAM_NAME, "Matrix");
         if (!vars) return text;
         for (const [name, value] of Object.entries(vars)) {
           text = text.replaceAll(`{${name}}`, String(value));

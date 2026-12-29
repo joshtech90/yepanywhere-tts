@@ -123,8 +123,6 @@ export default defineConfig(({ command }) => ({
           "react-runtime": ["react", "react-dom/client"],
           "react-router": ["react-router-dom"],
           katex: ["katex"],
-          // Keep the English catalog separate as in the local client build.
-          "i18n-en": ["./src/i18n/en.json"],
         },
       },
     },

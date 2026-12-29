@@ -658,7 +658,7 @@ export function getSpeechMicStream({
   if (!hasActiveCapture) {
     if (!tryAcquireIdleLease()) {
       return Promise.reject(
-        new Error("Another visible Matrix tab owns the idle warm microphone"),
+        new Error("Another visible YA tab owns the idle warm microphone"),
       );
     }
   }

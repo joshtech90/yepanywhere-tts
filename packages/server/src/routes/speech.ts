@@ -1101,7 +1101,7 @@ export function createSpeechRoutes(deps: SpeechRouteDeps): Hono {
       return c.json(
         {
           error:
-            "Wait for the speech model install to finish before restarting Matrix.",
+            "Wait for the speech model install to finish before restarting YA.",
         },
         409,
       );
@@ -1110,7 +1110,7 @@ export function createSpeechRoutes(deps: SpeechRouteDeps): Hono {
       return c.json(
         {
           error:
-            "Safe restart is unavailable in this Matrix process. Restart the server from the host after enabling backends.",
+            "Safe restart is unavailable in this YA process. Restart the server from the host after enabling backends.",
         },
         409,
       );

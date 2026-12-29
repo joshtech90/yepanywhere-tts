@@ -157,7 +157,7 @@ describe("ProviderLoginService", () => {
       {
         command: "cmd.exe",
         args: [
-          '/d /c start "Matrix sign-in" cmd.exe /k "C:\\Users\\me\\AppData\\Local\\bin\\claude.exe" auth login --claudeai',
+          '/d /c start "Yep Anywhere sign-in" cmd.exe /k "C:\\Users\\me\\AppData\\Local\\bin\\claude.exe" auth login --claudeai',
         ],
       },
     ]);
