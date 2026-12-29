@@ -48,7 +48,13 @@ const revision = execFileSync("git", ["rev-parse", "HEAD"], {
 await rename(resolve(dist, "remote.html"), resolve(dist, "index.html"));
 // Web-host files the extension does not use. The web app manifest would also
 // collide with the extension's manifest.json.
-for (const name of ["sw.js", "_headers", "debug-streaming.html"]) {
+for (const name of [
+  "sw.js",
+  "_headers",
+  "debug-streaming.html",
+  // CockpitVisualization skips inline previews on chrome-extension: pages.
+  "inline-artifact.html",
+]) {
   await rm(resolve(dist, name), { force: true });
 }
 for (const name of ["options.html", "options.js"]) {
