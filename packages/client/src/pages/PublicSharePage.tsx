@@ -309,7 +309,7 @@ function PublicSharePageGeneration({ locationHash }: { locationHash: string }) {
       <header className={styles.header}>
         <div className={styles.headerInner}>
           <div className={styles.headerLeft}>
-            <BrandWordmark variant="full" className={styles.brandWordmark} />
+            <BrandWordmark className={styles.brandWordmark} />
             {projectName && (
               <span className={styles.project} title={projectName}>
                 {projectName}

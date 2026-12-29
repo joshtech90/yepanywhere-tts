@@ -403,7 +403,7 @@ describe("ContextThresholdQuickEdit", () => {
 
     fireEvent.contextMenu(screen.getByRole("button"));
     fireEvent.click(
-      screen.getByRole("checkbox", { name: "Have YA trigger /compact" }),
+      screen.getByRole("checkbox", { name: "Have Matrix trigger /compact" }),
     );
 
     expect(updateSetting).toHaveBeenCalledWith("clientDefaults", {

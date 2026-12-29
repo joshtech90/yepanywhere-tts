@@ -134,7 +134,7 @@ export function attachPiPermissionBridge(
     if (!call) {
       settleOnce({
         allow: false,
-        reason: "Yep Anywhere could not read the tool approval request",
+        reason: "Matrix could not read the tool approval request",
       });
       return;
     }
@@ -142,13 +142,13 @@ export function attachPiPermissionBridge(
     if (!onToolApproval || detached || signal.aborted) {
       settleOnce({
         allow: false,
-        reason: "Yep Anywhere is not accepting tool approvals for this session",
+        reason: "Matrix is not accepting tool approvals for this session",
       });
       return;
     }
     const tool = piToolForApproval(call.toolName, call.input);
     const onCancel = () => {
-      settleOnce({ allow: false, reason: "Yep Anywhere session ended" });
+      settleOnce({ allow: false, reason: "Matrix session ended" });
     };
     cancelPending.add(onCancel);
     signal.addEventListener("abort", onCancel, { once: true });
@@ -164,7 +164,7 @@ export function attachPiPermissionBridge(
       );
       decision = {
         allow: false,
-        reason: "Yep Anywhere could not decide on this tool call",
+        reason: "Matrix could not decide on this tool call",
       };
     } finally {
       cancelPending.delete(onCancel);
@@ -172,7 +172,7 @@ export function attachPiPermissionBridge(
     }
     // An abort or detach while the decision was pending wins over an allow.
     if ((detached || signal.aborted) && decision.allow) {
-      decision = { allow: false, reason: "Yep Anywhere session ended" };
+      decision = { allow: false, reason: "Matrix session ended" };
     }
     settleOnce(decision);
   };

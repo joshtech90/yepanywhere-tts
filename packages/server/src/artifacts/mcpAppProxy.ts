@@ -82,7 +82,7 @@ const PROXY_SCRIPT = `(function () {
     valid = (parsed.protocol === "http:" || parsed.protocol === "https:") && parsed.origin === host;
   } catch (error) {}
   if (window.top === window.self || !valid) {
-    document.body.textContent = "This page only runs inside a Yep Anywhere session.";
+    document.body.textContent = "This page only runs inside a Matrix session.";
     return;
   }
   var inner = document.createElement("iframe");

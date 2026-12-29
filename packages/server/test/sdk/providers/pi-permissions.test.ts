@@ -278,14 +278,14 @@ describe("YA pi extension tool gate", () => {
     for (const value of [undefined, "not json", JSON.stringify({})]) {
       expect(await gate(event, ctxAnswering(value).ctx)).toEqual({
         block: true,
-        reason: "Tool execution denied by Yep Anywhere",
+        reason: "Tool execution denied by Matrix",
       });
     }
 
     const headless = ctxAnswering(undefined, false);
     expect(await gate(event, headless.ctx)).toEqual({
       block: true,
-      reason: "Yep Anywhere permission approval channel is unavailable",
+      reason: "Matrix permission approval channel is unavailable",
     });
     expect(headless.input).not.toHaveBeenCalled();
   });

@@ -90,7 +90,7 @@ export function validateRouterSocket(socketPath: string): void {
     )
       throw new RouterUnavailable(
         409,
-        "Router socket must be private and owned by the YA server user. Fix its ownership and permissions, then retry.",
+        "Router socket must be private and owned by the Matrix server user. Fix its ownership and permissions, then retry.",
         "unsafe-socket",
       );
   }
@@ -98,7 +98,7 @@ export function validateRouterSocket(socketPath: string): void {
 export function routerOffline() {
   return new RouterUnavailable(
     503,
-    "Router unavailable. Start AAR on the YA server and check its socket in Settings → Providers, then retry. This session will keep its pinned account.",
+    "Router unavailable. Start AAR on the Matrix server and check its socket in Settings → Providers, then retry. This session will keep its pinned account.",
     "unavailable",
   );
 }

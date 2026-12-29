@@ -174,7 +174,7 @@ describe("SettingsClipboardTransfer", () => {
     fireEvent.change(field, { target: { value: "not settings" } });
     fireEvent.click(screen.getByRole("button", { name: "Review changes" }));
     expect(
-      await screen.findByText("The pasted text is not copied YA settings"),
+      await screen.findByText("The pasted text is not copied Matrix settings"),
     ).toBeTruthy();
 
     fireEvent.change(field, {

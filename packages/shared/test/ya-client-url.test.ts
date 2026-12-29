@@ -35,13 +35,13 @@ describe("normalizeYaClientBaseUrl", () => {
 
   it("rejects non-HTTP URLs and URL extras", () => {
     expect(() => normalizeYaClientBaseUrl("wss://example.com")).toThrow(
-      "YA URL must use http:// or https://",
+      "Matrix URL must use http:// or https://",
     );
     expect(() => normalizeYaClientBaseUrl("example.com?debug=1")).toThrow(
-      "YA URL must not include query or hash",
+      "Matrix URL must not include query or hash",
     );
     expect(() => normalizeYaClientBaseUrl("https://user@example.com")).toThrow(
-      "YA URL must not include credentials",
+      "Matrix URL must not include credentials",
     );
   });
 });

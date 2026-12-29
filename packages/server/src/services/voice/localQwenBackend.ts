@@ -15,7 +15,7 @@ export class LocalQwenBackend extends WarmPixiSttBackend {
         defaultModel: DEFAULT_QWEN_MODEL,
         modelLoadTimeoutMs: 300_000,
         repairHint:
-          "Run `pixi run -e stt stt-bootstrap-qwen` from the YA checkout to install Qwen3 ASR support.",
+          "Run `pixi run -e stt stt-bootstrap-qwen` from the Matrix checkout to install Qwen3 ASR support.",
         runtime: {
           backendLabel: "local Qwen3 ASR",
           checkPython:

@@ -70,7 +70,7 @@ export function EnvironmentSettings() {
       description={t("environmentSectionDescription")}
       doc={{
         path: "topics/ya-env-vars.md",
-        label: "YA environment variables",
+        label: "Matrix environment variables",
       }}
     >
       <HideInSettingsSearch>

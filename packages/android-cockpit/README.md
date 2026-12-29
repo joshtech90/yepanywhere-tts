@@ -1,14 +1,14 @@
-# Yep Cockpit für Android (Fork-eigen)
+# Matrix für Android (Fork-eigen)
 
 Schlanke Android-App um die beiden Cockpits dieses Forks (Mac und aihub), das
 Gegenstück zu `packages/mac-cockpit`. Sie ersetzt nicht `packages/android` von
 upstream: jene App zeigt die normale Yep-Oberfläche und pusht über den
 öffentlichen Upstream-Broker. Diese zeigt `/cockpit` der eigenen Server im
 Tailnet und bringt, was eine Browser-App nicht kann. Vertrag:
-[docs/cockpit/ARCHITEKTUR.md](../../docs/cockpit/ARCHITEKTUR.md#android-app-yep-cockpit-22102026).
+[docs/cockpit/ARCHITEKTUR.md](../../docs/cockpit/ARCHITEKTUR.md#android-app-matrix-22102026).
 
 ```bash
-packages/android-cockpit/build.sh            # Release bauen, APK nach ~/Desktop/Yep-Cockpit.apk
+packages/android-cockpit/build.sh            # Release bauen, APK nach ~/Desktop/Matrix.apk
 ANDROID_SERIAL=emulator-5554 packages/android-cockpit/build.sh --debug   # bauen und aufspielen
 ```
 

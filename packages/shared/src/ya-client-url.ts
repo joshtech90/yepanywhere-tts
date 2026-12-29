@@ -18,27 +18,27 @@ function normalizePath(pathname: string): string {
 export function normalizeYaClientBaseUrl(raw: string): string {
   const trimmed = raw.trim();
   if (!trimmed) {
-    throw new Error("YA URL is required");
+    throw new Error("Matrix URL is required");
   }
 
   let url: URL;
   try {
     url = new URL(withDefaultScheme(trimmed));
   } catch {
-    throw new Error("YA URL must be a valid host or URL");
+    throw new Error("Matrix URL must be a valid host or URL");
   }
 
   if (url.protocol !== "https:" && url.protocol !== "http:") {
-    throw new Error("YA URL must use http:// or https://");
+    throw new Error("Matrix URL must use http:// or https://");
   }
   if (!url.hostname) {
-    throw new Error("YA URL must include a host");
+    throw new Error("Matrix URL must include a host");
   }
   if (url.username || url.password) {
-    throw new Error("YA URL must not include credentials");
+    throw new Error("Matrix URL must not include credentials");
   }
   if (url.search || url.hash) {
-    throw new Error("YA URL must not include query or hash");
+    throw new Error("Matrix URL must not include query or hash");
   }
 
   const path = normalizePath(url.pathname);

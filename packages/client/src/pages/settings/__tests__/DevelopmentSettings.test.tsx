@@ -230,11 +230,12 @@ describe("DevelopmentSettings", () => {
   }>([
     {
       notice: { components: ["wrapper"], ownership: "wrapper" },
-      guidance: "Dev wrapper changed. Restart pnpm dev or the YA launcher.",
+      guidance: "Dev wrapper changed. Restart pnpm dev or the Matrix launcher.",
     },
     {
       notice: { components: ["provider-host"], ownership: "wrapper" },
-      guidance: "Provider host changed. Restart pnpm dev or the YA launcher.",
+      guidance:
+        "Provider host changed. Restart pnpm dev or the Matrix launcher.",
     },
     {
       notice: { components: ["provider-host"], ownership: "external" },
@@ -246,7 +247,7 @@ describe("DevelopmentSettings", () => {
         ownership: "external",
       },
       guidance:
-        "Dev wrapper and provider host changed. Restart pnpm provider-host and pnpm dev (or the YA launcher).",
+        "Dev wrapper and provider host changed. Restart pnpm provider-host and pnpm dev (or the Matrix launcher).",
     },
   ])(
     "keeps ownership-specific guidance in the restart row after reload ($guidance)",

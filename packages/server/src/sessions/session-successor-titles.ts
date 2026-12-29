@@ -18,11 +18,10 @@ function isGeneratedRestartHandoffTitle(text: string): boolean {
   const title = stripMarkdownHeading(compactRestartTitleText(text));
   return (
     /^Restart Handoff\b/i.test(title) ||
-    /^Handoff:\s*Restart Handoff\b/i.test(title) ||
-    /^Handoff:\s*Yep Anywhere is starting this as a fresh agent session\b/i.test(
+    /^(?:Handoff:\s*)?(?:Yep Anywhere|Matrix) is starting this as a fresh agent session\b/i.test(
       title,
     ) ||
-    /^Yep Anywhere is starting this as a fresh agent session\b/i.test(title)
+    /^Handoff:\s*Restart Handoff\b/i.test(title)
   );
 }
 

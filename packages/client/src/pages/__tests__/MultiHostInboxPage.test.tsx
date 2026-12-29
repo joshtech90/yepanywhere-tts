@@ -894,7 +894,7 @@ describe("MultiHostInboxPage", () => {
     fireEvent.click(
       screen.getByRole("button", { name: "Filter by Started via" }),
     );
-    fireEvent.click(screen.getByRole("menuitemradio", { name: "YA UI" }));
+    fireEvent.click(screen.getByRole("menuitemradio", { name: "Matrix UI" }));
     expect(titles()).toEqual(["Alpha mine"]);
     fireEvent.click(
       screen.getByRole("button", { name: "Filter by Started via" }),

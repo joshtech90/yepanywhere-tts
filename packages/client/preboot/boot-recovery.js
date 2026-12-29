@@ -238,7 +238,7 @@
     card.setAttribute("data-ya-boot-card", "");
 
     const heading = document.createElement("h1");
-    heading.textContent = "Couldn't load Yep Anywhere";
+    heading.textContent = "Couldn't load Matrix";
 
     const body = document.createElement("p");
     body.textContent = reasonMessage(reason);
@@ -280,9 +280,7 @@
     if (canAutoReload) {
       failed = true;
       recordRecovery(routeKey);
-      setBootShellStatus(
-        isDefinitive ? "Updating Yep Anywhere…" : "Reconnecting…",
-      );
+      setBootShellStatus(isDefinitive ? "Updating Matrix…" : "Reconnecting…");
       location.replace(buildReloadUrl());
       return;
     }

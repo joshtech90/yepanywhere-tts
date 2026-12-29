@@ -3,9 +3,9 @@ import type { Message } from "../supervisor/types.js";
 
 const TEXT: Record<AntigravityHistoryGap, string> = {
   missing:
-    "Earlier history cannot be shown: this conversation's Antigravity log does not hold it, and YA reads history only from that log. Resuming continues the conversation with the context agy kept.",
+    "Earlier history cannot be shown: this conversation's Antigravity log does not hold it, and Matrix reads history only from that log. Resuming continues the conversation with the context agy kept.",
   unknown:
-    "Earlier history cannot be shown: YA cannot read Antigravity's log for this conversation. Resuming continues the conversation with the context agy kept.",
+    "Earlier history cannot be shown: Matrix cannot read Antigravity's log for this conversation. Resuming continues the conversation with the context agy kept.",
 };
 
 /**

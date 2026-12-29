@@ -103,7 +103,7 @@ def summarize_model_load_error(
             "downloading or reconstructing Hugging Face model files. Free the "
             "cache/tmp filesystem used by the server, or set HF_HUB_CACHE, "
             "HF_XET_CACHE, and TMPDIR to a filesystem with enough space before "
-            "starting YA."
+            "starting Matrix."
         )
     if (
         "gated repo" in lower
@@ -116,7 +116,7 @@ def summarize_model_load_error(
             f"Model load failed for {model_name}: Hugging Face authentication "
             f"or model access is required. Run `pixi run --frozen -e {pixi_env} hf "
             "auth login`, accept the model terms on Hugging Face if prompted, "
-            "then restart YA."
+            "then restart Matrix."
         )
     compact = " ".join(message.split())
     if len(compact) > 700:

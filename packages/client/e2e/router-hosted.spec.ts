@@ -33,7 +33,7 @@ test("hosted pairing keeps URL/name typing responsive and presents the owner cod
   await page.getByRole("radio", { name: "Hosted", exact: true }).click();
   await expect(
     page.getByRole("textbox", { name: "Name", exact: true }),
-  ).toHaveValue("Yep Anywhere on test-host");
+  ).toHaveValue("Matrix on test-host");
   for (const viewport of [
     { width: 1000, height: 600 },
     { width: 375, height: 812 },
@@ -41,7 +41,7 @@ test("hosted pairing keeps URL/name typing responsive and presents the owner cod
     await page.setViewportSize(viewport);
     for (const [label, text] of [
       ["HTTPS router URL", "https://aar.example.com"],
-      ["Name", "Yep Anywhere on laptop"],
+      ["Name", "Matrix on laptop"],
     ] as const) {
       const input = page.getByRole("textbox", { name: label, exact: true });
       await input.fill("");

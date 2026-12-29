@@ -119,7 +119,7 @@ object Push {
             }
             val abo = JSONObject()
                 .put("browserProfileId", "android-app-" + Schluessel.installation(ctx))
-                .put("deviceName", "Yep-App ${Build.MODEL}")
+                .put("deviceName", "Matrix-App ${Build.MODEL}")
                 .put(
                     "subscription",
                     JSONObject()

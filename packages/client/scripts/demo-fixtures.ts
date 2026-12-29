@@ -81,7 +81,7 @@ interface Carrier {
 }
 
 const DEMO_NOTE =
-  "> **Demo note:** replies in this demo are scripted and run entirely in your browser. Install Yep Anywhere to supervise Claude Code, Codex or Antigravity on your own machine.";
+  "> **Demo note:** replies in this demo are scripted and run entirely in your browser. Install Matrix to supervise Claude Code, Codex or Antigravity on your own machine.";
 
 const DENIED_RESULT =
   "The user doesn't want to proceed with this tool use. The tool use was rejected (eg. if it was a file edit, the new_string was NOT written to the file). STOP what you are doing and wait for the user to tell you how to proceed.";
@@ -671,7 +671,7 @@ async function main(): Promise<void> {
       };
     const recovery = statics["/agent-auth-router/recovery"] as Json;
     if (typeof recovery.defaultPairingName === "string")
-      recovery.defaultPairingName = "Yep Anywhere on alex-dev-mbp";
+      recovery.defaultPairingName = "Matrix on alex-dev-mbp";
     statics["/public-shares/status"] = {
       ...(statics["/public-shares/status"] as Json),
       configured: true,

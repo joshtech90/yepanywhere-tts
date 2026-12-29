@@ -268,7 +268,7 @@ function refusingPiProcess(options: {
           extensionPath: `command:${PI_EFFORT_RETRY_COMMAND}`,
           event: "command",
           error:
-            "Yep Anywhere effort retry: the session does not end in a failed reply",
+            "Matrix effort retry: the session does not end in a failed reply",
         });
       }
       reply();

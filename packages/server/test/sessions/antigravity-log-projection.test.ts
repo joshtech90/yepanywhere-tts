@@ -596,7 +596,7 @@ describe("Antigravity log projection", () => {
     ).toEqual([
       ...['"1"', "number", "null", "boolean", "number"].map(
         (value, index) =>
-          `step-0:tool-${index}:result result error This result cannot be shown: YA cannot read its record in Antigravity's log (GENERIC at step ${index + 1} has ${value} for exit_code).`,
+          `step-0:tool-${index}:result result error This result cannot be shown: Matrix cannot read its record in Antigravity's log (GENERIC at step ${index + 1} has ${value} for exit_code).`,
       ),
       `step-${invalidCodes.length + 1} informational Why: USER_INPUT at step ${invalidCodes.length + 1} has an unrecognized field "exit_code".`,
     ]);
@@ -932,7 +932,7 @@ describe("Antigravity log projection", () => {
       "step-0 user A",
       "step-1:tool-0:call call Read",
       "step-1:tool-1:call call Read",
-      'step-1:tool-0:result result error This result cannot be shown: YA cannot read its record in Antigravity\'s log (GENERIC at step 2 has source "MODEL" and status "PAUSED").',
+      'step-1:tool-0:result result error This result cannot be shown: Matrix cannot read its record in Antigravity\'s log (GENERIC at step 2 has source "MODEL" and status "PAUSED").',
       "step-1:tool-1:result result RESULT_3",
       'step-4 informational Why: PLANNER_RESPONSE at step 4 has an unrecognized field "images".',
       "step-6:text assistant LAST",

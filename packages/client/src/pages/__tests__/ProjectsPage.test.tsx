@@ -335,7 +335,7 @@ describe("ProjectsPage", () => {
     ).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Remove project" }));
     expect(confirm).toHaveBeenLastCalledWith(
-      expect.stringContaining("YA's project list"),
+      expect.stringContaining("Matrix's project list"),
     );
     confirm.mockRestore();
   });

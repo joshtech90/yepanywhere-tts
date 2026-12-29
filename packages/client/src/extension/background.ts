@@ -164,7 +164,7 @@ function openSidePanel(tab: ChromeTab): void {
 chrome.action.onClicked.addListener((tab) => {
   if (__EXTENSION_DEV_WORKER_HASH__ && devReopenWindows?.delete(tab.windowId)) {
     openSidePanel(tab);
-    void chrome.action.setTitle({ title: "Yep Anywhere" });
+    void chrome.action.setTitle({ title: "Matrix" });
     void chrome.action.setBadgeText({ text: "" });
     return;
   }
@@ -177,8 +177,8 @@ chrome.action.onClicked.addListener((tab) => {
 // Titles are fixed English, like the manifest's: the worker does not load
 // the client's message catalog.
 const MENU_ITEMS = [
-  { id: "open-app", title: "Open Yep Anywhere" },
-  { id: "open-popup", title: "Open Yep Anywhere in a popup window" },
+  { id: "open-app", title: "Open Matrix" },
+  { id: "open-popup", title: "Open Matrix in a popup window" },
   { id: "open-side-panel", title: "Open the side panel" },
 ] as const;
 

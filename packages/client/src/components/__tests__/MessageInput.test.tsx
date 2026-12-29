@@ -2375,12 +2375,12 @@ describe("MessageInput", () => {
     fireEvent.contextMenu(screen.getByRole("button", { name: "voice" }));
     expect(
       screen.getByRole("radio", {
-        name: "Grok STT through YA",
+        name: "Grok STT through Matrix",
       }),
     ).toBeDefined();
     expect(
       screen.queryByRole("radio", {
-        name: "Grok STT through YA batch",
+        name: "Grok STT through Matrix batch",
       }),
     ).toBeNull();
     fireEvent.click(screen.getByRole("radio", { name: /Deepgram STT/ }));
@@ -3927,7 +3927,7 @@ describe("MessageInput", () => {
     fireEvent.contextMenu(screen.getByRole("button", { name: "voice" }));
     expect(
       screen.queryByRole("radio", {
-        name: "Grok STT through YA batch",
+        name: "Grok STT through Matrix batch",
       }),
     ).toBeNull();
     expect(
@@ -3941,7 +3941,7 @@ describe("MessageInput", () => {
 
     fireEvent.click(
       screen.getByRole("radio", {
-        name: "Grok STT through YA",
+        name: "Grok STT through Matrix",
       }),
     );
     expect(mockSetSpeechMethod).toHaveBeenCalledWith("ya-grok");
@@ -3988,7 +3988,7 @@ describe("MessageInput", () => {
 
     expect(
       screen.queryByRole("radio", {
-        name: "Grok STT through YA batch",
+        name: "Grok STT through Matrix batch",
       }),
     ).toBeNull();
   });

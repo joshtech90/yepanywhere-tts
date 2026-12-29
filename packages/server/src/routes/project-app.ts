@@ -496,7 +496,7 @@ export function createProjectAppRoutes(deps: {
       return c.json({ error: "Tailscale is not installed or logged in" }, 409);
     if (status.setupCommand)
       return c.json(
-        { error: `YA may not change Funnel; run ${status.setupCommand}` },
+        { error: `Matrix may not change Funnel; run ${status.setupCommand}` },
         409,
       );
     if (!status.ports.includes(parsed.data.httpsPort))

@@ -3,9 +3,9 @@
 <plist version="1.0">
 <dict>
     <key>CFBundleName</key>
-    <string>Yep Cockpit</string>
+    <string>Matrix</string>
     <key>CFBundleDisplayName</key>
-    <string>Yep Cockpit</string>
+    <string>Matrix</string>
     <key>CFBundleIdentifier</key>
     <string>de.smartzone.yep-cockpit</string>
     <key>CFBundleExecutable</key>

@@ -30,7 +30,7 @@ assert.equal(manifest.version, version);
 assert.equal(manifest.manifest_version, 3);
 assert.equal(
   manifest.name,
-  "Yep Anywhere",
+  "Matrix",
   "Development builds cannot be packaged for the store",
 );
 assert.deepEqual([...manifest.permissions].sort(), [

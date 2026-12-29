@@ -3,7 +3,7 @@ import { useEffect } from "react";
 import { appendComposerBeacon } from "../lib/composerBeacon";
 import { useProjectCodeNamePreferences } from "./useProjectCodeNamePreferences";
 
-const BASE_TITLE = "Yep Anywhere";
+const BASE_TITLE = "Matrix";
 export const PROJECT_CODE_NAME_TITLE_ATTRIBUTE = "data-project-code-name";
 
 /**

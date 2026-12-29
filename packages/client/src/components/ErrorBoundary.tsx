@@ -124,7 +124,7 @@ function formatClientCrashDiagnostic(
   serverVersion: string | null,
 ): string {
   const lines = [
-    "Yep Anywhere client fatal error",
+    "Matrix client fatal error",
     `Timestamp: ${context?.capturedAt ?? "unknown"}`,
     `URL: ${context?.url ?? "unknown"}`,
     `Client version: ${getClientVersion()}`,

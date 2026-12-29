@@ -51,7 +51,7 @@ News of the sessions under you.`;
         <UserPromptBlock content={content} />
       </I18nProvider>,
     );
-    fireEvent.click(screen.getByText("Yep Anywhere told the boss"));
+    fireEvent.click(screen.getByText("Matrix told the boss"));
     expect(screen.getByText("Build (release)").tagName).toBe("STRONG");
     const event = screen.getByText("Task complete now — Passed (all)");
     expect(event.className).toBeTruthy();

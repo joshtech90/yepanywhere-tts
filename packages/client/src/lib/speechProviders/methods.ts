@@ -49,42 +49,42 @@ const SERVER_BACKEND_LABELS: Record<
   { label: string; description: string }
 > = {
   "ya-grok": {
-    label: "Grok STT through YA",
-    description: "Browser streams PCM audio through YA to xAI.",
+    label: "Grok STT through Matrix",
+    description: "Browser streams PCM audio through Matrix to xAI.",
   },
   "ya-groq": {
     label: "Groq Whisper STT",
-    description: "Groq Whisper speech-to-text through YA.",
+    description: "Groq Whisper speech-to-text through Matrix.",
   },
   "ya-deepgram": {
     label: "Deepgram STT",
-    description: "Deepgram speech-to-text through YA.",
+    description: "Deepgram speech-to-text through Matrix.",
   },
   "ya-whisper": {
     label: "Whisper STT",
-    description: "Local Whisper speech-to-text through YA.",
+    description: "Local Whisper speech-to-text through Matrix.",
   },
   "ya-parakeet": {
     label: "Parakeet STT",
-    description: "Local Transformers Parakeet speech-to-text through YA.",
+    description: "Local Transformers Parakeet speech-to-text through Matrix.",
   },
   "ya-nemo": {
     label: "NeMo Parakeet STT",
-    description: "Local NeMo Parakeet speech-to-text through YA.",
+    description: "Local NeMo Parakeet speech-to-text through Matrix.",
   },
   "ya-granite": {
     label: "Granite Speech STT",
     description:
-      "Local IBM Granite Speech through YA: more accurate than Parakeet, slower per utterance.",
+      "Local IBM Granite Speech through Matrix: more accurate than Parakeet, slower per utterance.",
   },
   "ya-dummy": {
     label: "Dummy STT",
-    description: "Test speech backend through YA.",
+    description: "Test speech backend through Matrix.",
   },
   "ya-qwen": {
     label: "Qwen3 ASR STT",
     description:
-      "Local Qwen3 ASR through YA; batch recognition with automatic GPU selection.",
+      "Local Qwen3 ASR through Matrix; batch recognition with automatic GPU selection.",
   },
 };
 
@@ -134,7 +134,7 @@ function describeBrowserNative(userAgent?: string): SpeechMethodDescriptor {
     id: "browser-native",
     label: formatBrowserNativeLabel(label),
     description: label.likelySupported
-      ? "Uses the browser's speech recognition directly, not through YA."
+      ? "Uses the browser's speech recognition directly, not through Matrix."
       : "This browser is unlikely to support Web Speech recognition.",
     clientSupported: browserNativeAvailable() && label.likelySupported,
     serverRouted: false,
@@ -171,7 +171,7 @@ function formatServerBackendLabel(id: string): string {
       .filter(Boolean)
       .map(normalizeBackendLabelPart)
       .join(" ") || trimmed;
-  return trimmed.startsWith("ya-") ? `YA ${formatted}` : formatted;
+  return trimmed.startsWith("ya-") ? `Matrix ${formatted}` : formatted;
 }
 
 function describeServerBackend(id: string): SpeechMethodDescriptor {
@@ -180,7 +180,8 @@ function describeServerBackend(id: string): SpeechMethodDescriptor {
     id,
     label: knownBackend?.label ?? formatServerBackendLabel(id),
     description:
-      knownBackend?.description ?? "Server-routed transcription through YA.",
+      knownBackend?.description ??
+      "Server-routed transcription through Matrix.",
     clientSupported: true,
     serverRouted: true,
   };

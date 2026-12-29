@@ -469,7 +469,9 @@ describe("RemoteCompatibilityNotices", () => {
       />,
     );
 
-    expect(screen.getByText("Upgrade Node.js before updating YA")).toBeTruthy();
+    expect(
+      screen.getByText("Upgrade Node.js before updating Matrix"),
+    ).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Dismiss" })).toBeNull();
     expect(
       screen.getByRole("button", { name: "Remind me later" }),
@@ -502,6 +504,8 @@ describe("RemoteCompatibilityNotices", () => {
     expect(
       screen.getByText("Compatibility level 0; recommended 10"),
     ).toBeTruthy();
-    expect(screen.getByText(/newer than your local YA server/i)).toBeTruthy();
+    expect(
+      screen.getByText(/newer than your local Matrix server/i),
+    ).toBeTruthy();
   });
 });

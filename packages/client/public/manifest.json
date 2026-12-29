@@ -1,6 +1,6 @@
 {
-  "name": "Yep Anywhere",
-  "short_name": "Yep Anywhere",
+  "name": "Matrix",
+  "short_name": "Matrix",
   "description": "Access your AI agents from anywhere",
   "start_url": ".",
   "display": "standalone",

@@ -23,7 +23,7 @@ export function localSttEnv(): NodeJS.ProcessEnv {
 }
 
 function localSttReadyHint(task: string, environment = PIXI_STT_ENV): string {
-  return `Run \`pixi run -e ${environment} ${task}\` from the YA checkout, then restart YA.`;
+  return `Run \`pixi run -e ${environment} ${task}\` from the Matrix checkout, then restart Matrix.`;
 }
 
 function formatBytes(bytes: number): string {

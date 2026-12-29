@@ -361,7 +361,7 @@ export function createPublicShareRoutes(deps: PublicShareRoutesDeps): Hono {
       viewerBaseUrl = resolvePublicShareViewerBaseUrl(yaClientBaseUrl);
     } catch (error) {
       yaClientBaseUrlError =
-        error instanceof Error ? error.message : "Invalid YA URL";
+        error instanceof Error ? error.message : "Invalid Matrix URL";
     }
     return c.json({
       enabled: readiness.enabled,
@@ -578,7 +578,7 @@ export function createPublicShareRoutes(deps: PublicShareRoutesDeps): Hono {
     } catch (error) {
       return c.json(
         {
-          error: error instanceof Error ? error.message : "Invalid YA URL",
+          error: error instanceof Error ? error.message : "Invalid Matrix URL",
         },
         400,
       );

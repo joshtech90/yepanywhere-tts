@@ -261,7 +261,7 @@ test("automatically discovers Jira and GitHub references from viewed and recent 
       .click();
     await page.getByRole("menuitem", { name: "Set display title…" }).click();
     await page
-      .getByRole("textbox", { name: "Display title in Yep Anywhere" })
+      .getByRole("textbox", { name: "Display title in Matrix" })
       .fill("Automatic association evidence");
     await page.getByRole("button", { name: "Save title" }).click();
     await search.fill("Automatic association evidence");

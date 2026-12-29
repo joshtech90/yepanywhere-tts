@@ -275,7 +275,7 @@ function reportUnusablePiRegistry(
 ): void {
   const log = getLogger();
   const message =
-    "Left pi's model registry unchanged: YA cannot read it or parse it as plain JSON";
+    "Left pi's model registry unchanged: Matrix cannot read it or parse it as plain JSON";
   if (relevant) log.warn({ error, path }, message);
   else log.debug({ error, path }, message);
 }

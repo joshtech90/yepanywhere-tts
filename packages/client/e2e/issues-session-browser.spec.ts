@@ -203,7 +203,7 @@ for (const viewport of [
     await page.getByRole("button", { name: "Actions for TF-3996" }).click();
     await page.getByRole("menuitem", { name: "Set display title…" }).click();
     await page
-      .getByRole("textbox", { name: "Display title in Yep Anywhere" })
+      .getByRole("textbox", { name: "Display title in Matrix" })
       .fill("Repair mapping request");
     await page.getByRole("button", { name: "Save title" }).click();
     await expect(

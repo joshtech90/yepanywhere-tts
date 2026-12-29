@@ -135,7 +135,7 @@ export function buildRestartHandoff(params: {
       ? [
           "## Queued User Turns (Not Yet Processed)",
           "",
-          "These user turns were accepted by YA's deferred queue after the source transcript. No agent response in the source session has processed them yet.",
+          "These user turns were accepted by Matrix's deferred queue after the source transcript. No agent response in the source session has processed them yet.",
           "",
           queuedMessages.map(formatRestartQueuedMessage).join("\n\n"),
         ].join("\n")
@@ -144,11 +144,11 @@ export function buildRestartHandoff(params: {
   const intro =
     params.purpose === "cold-session"
       ? [
-          "Yep Anywhere is starting this as a fresh agent session because the user sent a new message to an earlier session that had been idle too long to resume cheaply.",
+          "Matrix is starting this as a fresh agent session because the user sent a new message to an earlier session that had been idle too long to resume cheaply.",
           "The user's new message is at the end, under **New Message**. It may be a new, independent request: answer it on its own terms, and use the earlier session below only when the message refers to something it explains. Do not resume or repeat the earlier session's work unless the new message asks for that.",
         ]
       : [
-          "Yep Anywhere is starting this as a fresh agent session because the previous process became unhealthy or was manually restarted.",
+          "Matrix is starting this as a fresh agent session because the previous process became unhealthy or was manually restarted.",
           "Treat the transcript below as context, not as a new request to repeat. Prefer any provider-native compact summary when present, then use the recent user turns and summarized activity to continue the user's latest unresolved work after checking the live repository state.",
         ];
 
@@ -194,7 +194,7 @@ function formatRestartTranscriptPath(params: {
   if (!trimmed) {
     return undefined;
   }
-  const host = compactRestartLine(params.host?.trim() || "YA server", 160);
+  const host = compactRestartLine(params.host?.trim() || "Matrix server", 160);
   return `- Full transcript on ${host} (read or grep there for detail beyond this summary): ${compactRestartLine(
     trimmed,
     400,

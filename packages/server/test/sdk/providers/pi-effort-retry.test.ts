@@ -101,7 +101,7 @@ describe("YA's pi extension", () => {
           sessionManager: sessionEndingIn(entries),
           navigateTree,
         }),
-      ).rejects.toThrow(/^Yep Anywhere effort retry:/);
+      ).rejects.toThrow(/^Matrix effort retry:/);
     }
     expect(navigateTree).not.toHaveBeenCalled();
     expect(appendEntry).not.toHaveBeenCalled();

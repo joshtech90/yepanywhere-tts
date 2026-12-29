@@ -631,7 +631,7 @@ function createNavigationFallbackResponse(url, scopeUrl) {
     "<!doctype html>" +
     '<html lang="en"><head><meta charset="utf-8">' +
     '<meta name="viewport" content="width=device-width,initial-scale=1">' +
-    "<title>Yep Anywhere</title>" +
+    "<title>Matrix</title>" +
     "<style>" +
     "html{background:#181818;color:#e4e4e7;font:15px/1.5 system-ui,-apple-system,sans-serif}" +
     "@media(prefers-color-scheme:light){html{background:#faf9f5;color:#18181b}}" +
@@ -642,7 +642,7 @@ function createNavigationFallbackResponse(url, scopeUrl) {
     "a{display:inline-block;padding:10px 18px;border-radius:8px;background:#d97757;color:#fff;text-decoration:none;font-weight:500;font-size:14px}" +
     '</style></head><body><main role="alert">' +
     "<h1>Connection timed out</h1>" +
-    "<p>Could not reach Yep Anywhere right now. Check your connection and try again.</p>" +
+    "<p>Could not reach Matrix right now. Check your connection and try again.</p>" +
     `<a href="${retryHref}">Retry</a>` +
     // The Cockpit remembers its other machine (CockpitHostSwitch.tsx); with
     // this one down, that is the way on instead of retrying.
@@ -1446,7 +1446,7 @@ async function presentPush(data) {
       requireInteraction: urgency === "persistent",
       silent: urgency === "silent",
     };
-    return self.registration.showNotification("Yep Anywhere", options);
+    return self.registration.showNotification("Matrix", options);
   }
 
   await restoreSettings();
@@ -1493,7 +1493,7 @@ async function presentPush(data) {
 }
 
 async function showPendingInputNotification(data) {
-  const title = data.projectName || "Yep Anywhere";
+  const title = data.projectName || "Matrix";
   const options = {
     body: data.summary || "Waiting for input",
     tag: `session-${data.sessionId}`,
@@ -1515,7 +1515,7 @@ async function showPendingInputNotification(data) {
 }
 
 function showSessionHaltedNotification(data) {
-  const title = data.projectName || "Yep Anywhere";
+  const title = data.projectName || "Matrix";
   const reasonText = {
     completed: "Task completed",
     error: "Task encountered an error",
@@ -1538,7 +1538,7 @@ function showSessionHaltedNotification(data) {
 }
 
 function showProjectInactiveNotification(data) {
-  const title = data.projectName || "Yep Anywhere";
+  const title = data.projectName || "Matrix";
   const options = {
     body: "Project is inactive",
     tag: `project-inactive-${data.projectId}`,
@@ -1564,7 +1564,7 @@ function showYaInactiveNotification() {
     },
   };
 
-  return self.registration.showNotification("Yep Anywhere", options);
+  return self.registration.showNotification("Matrix", options);
 }
 
 /**

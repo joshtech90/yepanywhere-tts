@@ -1,4 +1,4 @@
-# Yep Cockpit für macOS (Fork-eigen)
+# Matrix für macOS (Fork-eigen)
 
 Schlanke native Mac-App um die beiden Cockpits dieses Forks (Mac und aihub).
 Sie ersetzt nicht `packages/desktop` von upstream: jene App bringt einen

@@ -408,9 +408,7 @@ function SingleRouterSettings({
                 if (request.current === id && status.origin)
                   await hostedRouterApi.connect(
                     status.origin,
-                    status.pairingName ??
-                      status.defaultPairingName ??
-                      "Yep Anywhere",
+                    status.pairingName ?? status.defaultPairingName ?? "Matrix",
                   );
               })
             }

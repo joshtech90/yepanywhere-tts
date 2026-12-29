@@ -1,5 +1,5 @@
 #!/bin/zsh
-# Baut die Android-App "Yep Cockpit" und legt die APK auf den Schreibtisch.
+# Baut die Android-App "Matrix" und legt die APK auf den Schreibtisch.
 #
 #   packages/android-cockpit/build.sh            Release bauen, nach ~/Desktop
 #   packages/android-cockpit/build.sh --debug    Debug bauen und auf das per
@@ -12,7 +12,7 @@
 #   (Projekt smartzone-cockpit-push); fehlt sie, baut die App ohne Push
 #
 # Fuer andere Nutzer (z.B. Kati, nur aihub): YEP_RECHNER=aihub YEP_OHNE_PUSH=1
-# build.sh baut nur diese Rechner, ohne Push, als ~/Desktop/Yep-Cockpit-aihub.apk.
+# build.sh baut nur diese Rechner, ohne Push, als ~/Desktop/Matrix-aihub.apk.
 # - Signatur: eigener Schluessel (CN=joshtech90) aus ~/.yepcockpit-signing,
 #   gesichert im privaten Repo claude-memory (projects-container/android-signierung)
 set -euo pipefail
@@ -154,6 +154,6 @@ fi
 ./gradlew --quiet "${ARGS[@]}" testReleaseUnitTest assembleRelease
 APK="$HIER/app/build/outputs/apk/release/app-release.apk"
 [[ -f $APK ]] || APK="$HIER/app/build/outputs/apk/release/app-release-unsigned.apk"
-ZIEL="$HOME/Desktop/Yep-Cockpit${YEP_RECHNER:+-${YEP_RECHNER//,/-}}.apk"
+ZIEL="$HOME/Desktop/Matrix${YEP_RECHNER:+-${YEP_RECHNER//,/-}}.apk"
 cp "$APK" "$ZIEL"
 echo "APK: $ZIEL"

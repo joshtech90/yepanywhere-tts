@@ -1,5 +1,5 @@
 /**
- * Yep Anywhere's pi extension, loaded into every pi session YA launches
+ * Matrix's pi extension, loaded into every pi session YA launches
  * (`pi --extension <this file>`). It supplies live-to-saved transcript identity,
  * registers a command used by YA's effort fallback, and, when YA asks for it,
  * holds each tool call for YA's permission decision (see pi-permissions.ts).
@@ -42,8 +42,7 @@ export default function yepAnywherePiExtension(pi) {
   delete process.env[LAUNCH_INSTRUCTIONS_ENV];
 
   pi.registerCommand(EFFORT_RETRY_COMMAND, {
-    description:
-      "Yep Anywhere: set aside a turn refused over its thinking level",
+    description: "Matrix: set aside a turn refused over its thinking level",
     handler: async (args, ctx) => {
       const record = JSON.parse(args);
       const refused = ctx.sessionManager.getLeafEntry();
@@ -53,7 +52,7 @@ export default function yepAnywherePiExtension(pi) {
         refused.message.stopReason !== "error"
       ) {
         throw new Error(
-          "Yep Anywhere effort retry: the session does not end in a failed reply",
+          "Matrix effort retry: the session does not end in a failed reply",
         );
       }
       const prompt = refused.parentId
@@ -61,13 +60,13 @@ export default function yepAnywherePiExtension(pi) {
         : undefined;
       if (prompt?.type !== "message" || prompt.message.role !== "user") {
         throw new Error(
-          "Yep Anywhere effort retry: the failed reply does not answer a prompt directly",
+          "Matrix effort retry: the failed reply does not answer a prompt directly",
         );
       }
       const { cancelled } = await ctx.navigateTree(prompt.id);
       if (cancelled) {
         throw new Error(
-          "Yep Anywhere effort retry: another extension cancelled the navigation",
+          "Matrix effort retry: another extension cancelled the navigation",
         );
       }
       pi.appendEntry(EFFORT_RETRY_ENTRY_TYPE, {
@@ -94,7 +93,7 @@ export default function yepAnywherePiExtension(pi) {
     for (const turn of pending) turn.doubted = true;
   };
   pi.registerCommand(USER_TURN_COMMAND, {
-    description: "Yep Anywhere: name the user turn sent next",
+    description: "Matrix: name the user turn sent next",
     handler: async (args) => {
       const { ids, steer, sha256, withdraw, mayArrive } = JSON.parse(args);
       if (withdraw) {
@@ -226,7 +225,7 @@ export default function yepAnywherePiExtension(pi) {
       if (!ctx.hasUI) {
         return {
           block: true,
-          reason: "Yep Anywhere permission approval channel is unavailable",
+          reason: "Matrix permission approval channel is unavailable",
         };
       }
       const raw = await ctx.ui.input(
@@ -254,7 +253,7 @@ export default function yepAnywherePiExtension(pi) {
         reason:
           typeof decision?.reason === "string" && decision.reason
             ? decision.reason
-            : "Tool execution denied by Yep Anywhere",
+            : "Tool execution denied by Matrix",
         ...(decision?.terminate === true ? { terminate: true } : {}),
       };
     });

@@ -83,7 +83,7 @@ export function switchModelCandidates(
   if (!candidates.length)
     throw new RouterUnavailable(
       409,
-      "YA does not know this session's model yet. Send a message first, then switch accounts.",
+      "Matrix does not know this session's model yet. Send a message first, then switch accounts.",
     );
   return candidates;
 }

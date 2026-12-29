@@ -205,7 +205,7 @@ api.routerConnectionsRecovery = async () => {
   return {
     routers: [structuredClone(hostedRouter), structuredClone(localRouter)],
     defaultRouterId: localRouter.routerId,
-    defaultPairingName: "Yep Anywhere on test-host",
+    defaultPairingName: "Matrix on test-host",
   };
 };
 api.routerConnectionOverview = async () => ({

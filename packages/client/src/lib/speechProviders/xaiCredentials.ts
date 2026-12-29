@@ -87,7 +87,7 @@ export async function getXaiSttStreamingSecret(): Promise<XaiSttStreamingSecret>
   const clientSecret = response.clientSecret?.trim();
   if (!clientSecret) {
     throw new Error(
-      "No xAI STT streaming secret available. Add a browser key in Speech settings or configure the YA server xAI STT key.",
+      "No xAI STT streaming secret available. Add a browser key in Speech settings or configure the Matrix server xAI STT key.",
     );
   }
   return {

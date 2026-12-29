@@ -105,7 +105,7 @@ function warnOfNewFields(conversationId: string, fields: string[] = []): void {
   for (const field of unseen) warnedNewFields.add(field);
   getLogger().warn(
     { conversationId, fields: unseen },
-    "Antigravity's log has fields YA does not know; their records are shown without them",
+    "Antigravity's log has fields Matrix does not know; their records are shown without them",
   );
 }
 

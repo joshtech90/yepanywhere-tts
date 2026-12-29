@@ -59,7 +59,7 @@ const BOOT_SHELL_MARKUP =
   "<span data-ya-boot-label>Loading…</span>" +
   "</div>" +
   "<noscript><style>#yep-boot-shell{display:none!important}</style>" +
-  "<div data-ya-boot-noscript>JavaScript is required to run Yep Anywhere.</div>" +
+  "<div data-ya-boot-noscript>JavaScript is required to run Matrix.</div>" +
   "</noscript></div>";
 
 function buildBootRecoveryScript(): string {

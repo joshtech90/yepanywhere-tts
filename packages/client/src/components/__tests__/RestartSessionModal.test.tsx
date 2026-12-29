@@ -171,7 +171,7 @@ describe("RestartSessionModal", () => {
         expect.objectContaining({
           handoffText: "# Handoff\n\nwhat the successor needs",
           restartMode: undefined,
-          reason: "Manual restart from Yep Anywhere",
+          reason: "Manual restart from Matrix",
         }),
       );
     });

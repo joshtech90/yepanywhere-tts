@@ -99,7 +99,7 @@ def missing_dependency_hint(
     return (
         f"Model load failed for {model_name}: Granite Speech needs {missing}, "
         "which is not installed in the pixi stt environment. Run `pixi run -e "
-        "stt stt-bootstrap-granite` from the YA checkout, then restart YA. "
+        "stt stt-bootstrap-granite` from the Matrix checkout, then restart Matrix. "
         f"Underlying error: {message}"
     )
 

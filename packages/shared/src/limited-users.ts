@@ -56,10 +56,10 @@ export const LIMITED_USER_SERVER_APP_EXAMPLE = {
  * another device and cannot reach this machine's loopback ports.
  */
 export const DEFAULT_LIMITED_USER_APP_INSTRUCTION = [
-  "To show the user a web page, game or app you build, make it open from Yep Anywhere's App button (in the session header and on the project) instead of giving a localhost or 127.0.0.1 link: the user is on another device and cannot reach this machine's ports.",
+  "To show the user a web page, game or app you build, make it open from Matrix's App button (in the session header and on the project) instead of giving a localhost or 127.0.0.1 link: the user is on another device and cannot reach this machine's ports.",
   "Declare it in `.project-template/app.json` at the project root, then tell the user to tap App (and Start, if it shows as stopped).",
   `- Static page (preferred for plain HTML/JS): build into \`dist/\` with an \`index.html\` and relative asset URLs, and declare ${JSON.stringify(LIMITED_USER_STATIC_APP_EXAMPLE)}`,
-  `- App with its own server: declare ${JSON.stringify(LIMITED_USER_SERVER_APP_EXAMPLE)}, adjusting argv and the status path. The server must listen on 127.0.0.1 at the port in $PORT, stay in the foreground, and serve every link, asset and API call under the $BASE_PATH prefix. WebSockets are not supported. Yep Anywhere starts and stops it; do not start it yourself.`,
+  `- App with its own server: declare ${JSON.stringify(LIMITED_USER_SERVER_APP_EXAMPLE)}, adjusting argv and the status path. The server must listen on 127.0.0.1 at the port in $PORT, stay in the foreground, and serve every link, asset and API call under the $BASE_PATH prefix. WebSockets are not supported. Matrix starts and stops it; do not start it yourself.`,
 ].join("\n");
 
 export const DEFAULT_LIMITED_USER_INSTRUCTION_BLOCKS: readonly string[] = [

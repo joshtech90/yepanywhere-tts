@@ -314,7 +314,7 @@ test("opens original interactive files through relay grants and a separate HTTPS
   );
   const fileShell = await fileResponse?.text();
   expect(fileShell).toContain('<div id="root">');
-  expect(fileShell).toContain("<title>Yep Anywhere - Remote</title>");
+  expect(fileShell).toContain("<title>Matrix - Remote</title>");
   expect(fileShell).not.toContain("<title>Field notes mockup</title>");
   expect(artifactRequests).toEqual([]);
   // HTML opens in the confined static preview; the play toggle admits the

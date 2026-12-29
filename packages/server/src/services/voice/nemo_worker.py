@@ -67,7 +67,7 @@ def stale_nemo_encoder_hint(
     return (
         f"Model load failed for {model_name}: this model needs a newer "
         "NeMo encoder. Run `pixi run -e stt-nemo nemo-bootstrap` to "
-        "install YA's isolated NeMo 3 runtime."
+        "install Matrix's isolated NeMo 3 runtime."
     )
 
 

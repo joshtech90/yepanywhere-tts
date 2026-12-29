@@ -200,7 +200,7 @@ function AddRouterForm({
   const [editedName, setName] = useState<string>();
   const [label, setLabel] = useState("");
   const [socketPath, setSocketPath] = useState("");
-  const name = editedName ?? defaultName ?? "Yep Anywhere";
+  const name = editedName ?? defaultName ?? "Matrix";
   return (
     <form
       className={styles.card}

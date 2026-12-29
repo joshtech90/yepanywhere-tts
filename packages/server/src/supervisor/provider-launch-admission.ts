@@ -29,7 +29,7 @@ export class ClaudeExecutableUnavailable extends Error {
 
   constructor() {
     super(
-      "The Claude Code executable is missing or cannot run. If you just updated dependencies, reload the Yep Anywhere server and retry. If you configured a custom executable, check its path and permissions.",
+      "The Claude Code executable is missing or cannot run. If you just updated dependencies, reload the Matrix server and retry. If you configured a custom executable, check its path and permissions.",
     );
   }
 }

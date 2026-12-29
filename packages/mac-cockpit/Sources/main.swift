@@ -147,7 +147,7 @@ final class CockpitFenster: NSWindowController, NSWindowDelegate, WKNavigationDe
         let fenster = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1280, height: 860),
                                styleMask: [.titled, .closable, .miniaturizable, .resizable],
                                backing: .buffered, defer: false)
-        fenster.title = "Yep Cockpit"
+        fenster.title = "Matrix"
         fenster.titleVisibility = .hidden
         fenster.minSize = NSSize(width: 420, height: 400)
         fenster.center()
@@ -609,14 +609,14 @@ final class AppSteuerung: NSObject, NSApplicationDelegate, UNUserNotificationCen
             return e
         }
 
-        _ = menue("Yep Cockpit", [
-            eintrag("Über Yep Cockpit", #selector(NSApplication.orderFrontStandardAboutPanel(_:)), ""),
+        _ = menue("Matrix", [
+            eintrag("Über Matrix", #selector(NSApplication.orderFrontStandardAboutPanel(_:)), ""),
             .separator(),
-            eintrag("Yep Cockpit ausblenden", #selector(NSApplication.hide(_:)), "h"),
+            eintrag("Matrix ausblenden", #selector(NSApplication.hide(_:)), "h"),
             eintrag("Andere ausblenden", #selector(NSApplication.hideOtherApplications(_:)), "h",
                     [.command, .option]),
             .separator(),
-            eintrag("Yep Cockpit beenden", #selector(NSApplication.terminate(_:)), "q"),
+            eintrag("Matrix beenden", #selector(NSApplication.terminate(_:)), "q"),
         ])
         _ = menue("Bearbeiten", [
             eintrag("Widerrufen", Selector(("undo:")), "z"),

@@ -436,7 +436,7 @@ test("shows another program's append to an open stopped conversation, with the e
 });
 
 // Plan 195 step 8: no ACP replay fallback. A stopped conversation whose
-// log YA cannot read shows one row saying so, and starts no agy to read it.
+// log Matrix cannot read shows one row saying so, and starts no agy to read it.
 test("shows a stopped conversation whose log it cannot read as one row saying so", async ({
   browser,
 }) => {
@@ -470,7 +470,7 @@ test("shows a stopped conversation whose log it cannot read as one row saying so
     );
     const main = page.getByRole("main");
     await expect(
-      main.getByText(/Earlier history cannot be shown: YA cannot read/),
+      main.getByText(/Earlier history cannot be shown: Matrix cannot read/),
     ).toBeVisible({ timeout: 20_000 });
     await expect(main.getByText(/TURN_\d+_REPLY/)).toHaveCount(0);
     await expect(main.getByText("UNSHOWN_REPLY")).toHaveCount(0);

@@ -27,7 +27,9 @@ for (const viewport of [
       page.getByText("mockproject", { exact: true }).first(),
     ).toBeVisible();
     const notice = page.getByTestId("remote-compatibility-notice");
-    await expect(notice).toContainText("Check the runtime before updating YA");
+    await expect(notice).toContainText(
+      "Check the runtime before updating Matrix",
+    );
     await expect(notice).toContainText("You can keep using this server");
     await expect(page.getByText("Server changed", { exact: true })).toHaveCount(
       0,
@@ -53,7 +55,9 @@ for (const viewport of [
     await expect(notice).toHaveCount(0);
     await page.goto(`${baseURL}/settings/about`);
     await expect(
-      page.getByText("Check the runtime before updating YA", { exact: true }),
+      page.getByText("Check the runtime before updating Matrix", {
+        exact: true,
+      }),
     ).toBeVisible();
   });
 }

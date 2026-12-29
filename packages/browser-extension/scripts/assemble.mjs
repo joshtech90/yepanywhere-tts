@@ -63,7 +63,7 @@ const icons = Object.fromEntries(
 
 const manifest = {
   manifest_version: 3,
-  name: development ? "Yep Anywhere (Dev)" : "Yep Anywhere",
+  name: development ? "Matrix (Dev)" : "Matrix",
   description:
     "Supervise coding agents on your servers and find related sessions beside GitHub issues, pull requests and Jira tickets.",
   version,
@@ -71,7 +71,7 @@ const manifest = {
   key: identity.key,
   icons,
   action: {
-    default_title: "Yep Anywhere",
+    default_title: "Matrix",
     default_icon: icons,
   },
   background: { service_worker: "background.js", type: "module" },

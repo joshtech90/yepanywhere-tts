@@ -17,7 +17,7 @@ const accounts = Array.from({ length: 48 }, (_, index) => ({
 const state: AgentAuthRouterRecovery = {
   state: "disconnected",
   routerId: null,
-  defaultPairingName: "Yep Anywhere on test-host",
+  defaultPairingName: "Matrix on test-host",
   reachable: null,
   checkedAt: new Date().toISOString(),
   accounts: [],

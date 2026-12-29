@@ -956,7 +956,7 @@ export class AntigravityLogProjection {
     const content =
       record.type === "GENERIC"
         ? antigravityResultText(record.content)
-        : `This result cannot be shown: YA cannot read its record in Antigravity's log (${record.reason}).`;
+        : `This result cannot be shown: Matrix cannot read its record in Antigravity's log (${record.reason}).`;
     const toolUseResult = structuredToolResult(owner, index, record, content);
     const resultMessage = this.push({
       type: "user",
@@ -1155,7 +1155,7 @@ export class AntigravityLogProjection {
           uuid: id(),
           timestamp,
           content:
-            "This step cannot be shown: YA cannot read its record in Antigravity's log.",
+            "This step cannot be shown: Matrix cannot read its record in Antigravity's log.",
           details: [`Why: ${record.reason}.`],
         });
         return;
