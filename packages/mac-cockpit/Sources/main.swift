@@ -390,7 +390,7 @@ final class CockpitFenster: NSWindowController, NSWindowDelegate, WKNavigationDe
                                           ssh: rechner[index].ssh)
         else { return antworten(false, nil) }
         let datei = FileManager.default.temporaryDirectory
-            .appendingPathComponent("yep-terminal-\(UUID().uuidString).command")
+            .appendingPathComponent("matrix-terminal-\(UUID().uuidString).command")
         do {
             try skript.write(to: datei, atomically: true, encoding: .utf8)
             try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: datei.path)
